@@ -18,4 +18,3 @@
 .contribution-dialog-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--theme-line); }
 .contribution-confirm { min-width: 166px; }
 .contribution-dialog-error { margin: 0; padding: 0 22px 12px; }
-.contribution-dialog :focus-visible, .contribution-toggle button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 3px; }

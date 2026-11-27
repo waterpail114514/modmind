@@ -15,7 +15,6 @@
   --action-fill: var(--theme-action);
   --action-hover: var(--theme-action-hover);
   --focus-stroke: var(--theme-focus);
-  --focus-fill: var(--theme-inset);
   --selection-fill: var(--theme-selection);
   --mm-success: var(--theme-success);
   --mm-success-wash: var(--theme-success-bg);
@@ -71,21 +70,12 @@
 .app-shell :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']), select, textarea) {
   color: var(--theme-text); background-color: var(--theme-surface); border: 1px solid var(--theme-line); border-radius: 6px;
 }
-.app-shell select:not([multiple]) {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 28px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--theme-muted) 50%),
-    linear-gradient(135deg, var(--theme-muted) 50%, transparent 50%);
-  background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%;
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-}
-.app-shell .minimal-quota-preferences select,
-.app-shell .image-workflow-switcher select {
-  background-image: none;
-}
+/* These compact pickers already supply a separate chevron. */
+:is(.minimal-quota-preferences, .image-workflow-switcher, .oc-model-select) select::picker-icon { display: none; }
+/* Searchable pickers keep their own rows and use the same selection feedback. */
+body [role='listbox'] [role='option'][aria-selected='true'] { background-color: var(--theme-selected); }
+body [role='listbox'] [role='option']:is(:hover, [data-active='true'], [data-highlighted]):not([aria-disabled='true'], :disabled) { background-color: var(--theme-panel); }
+body [role='listbox'] [role='option']:focus-visible { box-shadow: inset 0 0 0 1px var(--theme-focus); }
 .app-shell input[type='search'] {
   appearance: none;
   -webkit-appearance: none;
@@ -100,11 +90,7 @@
 }
 .app-shell input:is([type='checkbox'], [type='radio'], [type='range']) { accent-color: var(--theme-action); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) :is(.titlebar, .main-content, .project-launcher, .production-page, .modpack-workspace, .standard-page, .settings-page, .empty-state) { background: var(--mm-background); color: var(--text); border-color: var(--line); }
-.app-shell:is(.dark-mode, :not(.dark-mode)) .sidebar { background: var(--mm-sidebar); border-color: var(--line); backdrop-filter: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(.titlebar-name, .sidebar-nav button, .project-switcher, .new-project-side) { color: var(--text); }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(.project-switcher, .new-project-side) { background: transparent; border-color: var(--line); box-shadow: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) .sidebar .sidebar-nav :is(.sidebar-nav-item.active, .sidebar-nav-item[aria-current='page']) { background: var(--mm-accent-wash); color: var(--text); box-shadow: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) .sidebar .sidebar-nav :is(.sidebar-nav-item.active, .sidebar-nav-item[aria-current='page']) > svg { color: var(--mm-accent); }
+.app-shell:is(.dark-mode, :not(.dark-mode)) .titlebar-name { color: var(--text); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) .settings-page .settings-section { background: transparent; border-color: var(--line); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) :is(.content-toolbar, .mc-test-header, .production-tabs, .resource-pack-toolbar, .resource-pack-body, .image-workflow-library, .image-workflow-sidebar, .image-process-tools, .image-workflow-results, .ftb-quest-chapters, .ftb-quest-panel-title, .ftb-quest-canvas-heading, .plugin-search-results, .dialog, .interaction-dialog, .ftb-quest-book) { background: var(--surface); color: var(--text); border-color: var(--line); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) :is(.secondary-button, .field-label > input, .field-label > select, .field-label > textarea, .resource-pack-toolbar select) { color: var(--text); background: var(--surface); border-color: var(--line); box-shadow: none; }
@@ -134,27 +120,12 @@
 .app-shell:is(.dark-mode, :not(.dark-mode)) .react-flow__node-quest.selected .ftb-quest-node { border-color: var(--focus-stroke); box-shadow: 0 1px 4px color-mix(in srgb, var(--theme-shadow) 9.41%, transparent); filter: none; }
 .app-shell .react-flow { --xy-node-boxshadow-selected: 0 0 0 1px var(--focus-stroke); --xy-node-boxshadow-hover: 0 1px 4px color-mix(in srgb, var(--theme-shadow) 9.41%, transparent); }
 
-/* Pointer focus is quiet; keyboard focus uses a neutral underline instead of a frame. */
-.app-shell :focus, .ftb-ctx-menu :focus { outline: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(button, summary, a, [role='button'], [role='tab']):focus-visible,
-.app-shell:is(.dark-mode, :not(.dark-mode)) [tabindex]:not(input):not(textarea):not(select):focus-visible {
-  outline: none; box-shadow: inset 0 -2px 0 var(--focus-stroke);
-}
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(input, select, textarea):focus { outline: none; border-color: var(--focus-stroke); box-shadow: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(input, select, textarea):focus-visible { outline: none; box-shadow: inset 0 -1px 0 var(--focus-stroke); }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(.settings-search, .project-search, .modpack-list-search, .keybind-search, .third-party-search, .mapping-search-box, .agent-composer, .inspiration-composer):focus-within { outline: none; border-color: var(--focus-stroke); box-shadow: none; }
-.app-shell :is(.settings-search, .project-search, .modpack-list-search, .keybind-search, .third-party-search, .mapping-search-box, .agent-composer, .inspiration-composer) :is(input, textarea):focus-visible { box-shadow: none; }
-.app-shell:is(.dark-mode, :not(.dark-mode)) .expert-mode-toggle input:focus-visible + .expert-mode-track,
-.app-shell:is(.dark-mode, :not(.dark-mode)) .switch-control input:focus-visible + span { outline: none; box-shadow: 0 2px 0 var(--focus-stroke); }
-.app-shell:is(.dark-mode, :not(.dark-mode)) :is(.primary-button, .send-button, .agent-primary-button, .agent-send-button):focus-visible { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--theme-on-action) 70%, transparent); }
-.app-shell .monaco-editor :focus { outline: none; box-shadow: none; }
+/* The host rule also applies to styles loaded by installed workspaces. */
+:focus, .app-shell :is(.monaco-editor, .monaco-diff-editor) .synthetic-focus { outline: none !important; }
+.app-shell .monaco-editor :focus { box-shadow: none; }
 .ftb-ctx-menu { background: var(--mm-floating-surface); color: var(--text); border-color: var(--line); }
 .ftb-ctx-menu button { color: inherit; }
-.ftb-ctx-menu button:focus-visible { outline: none; background: var(--focus-fill); box-shadow: inset 0 -2px 0 var(--focus-stroke); }
 .app-shell ::selection { color: var(--text); background: var(--selection-fill); }
-@media (forced-colors: active) {
-  .app-shell :focus-visible { outline: 1px solid CanvasText; outline-offset: 2px; }
-}
 
 .theme-preset-row { margin-bottom: 18px; }
 .app-shell:is(.dark-mode, :not(.dark-mode)) :is(.danger-button, .primary-button.decompile-danger-confirm), .app-shell .window-control.close:hover { background: var(--theme-danger-action); color: var(--theme-on-action); border-color: var(--theme-danger-action); }
@@ -166,6 +137,10 @@
 .app-shell .server-console-output, .app-shell .log-section pre { background: var(--theme-console); color: var(--theme-console-text); }
 .app-shell .server-console-gutter, .app-shell .server-console-empty { color: var(--theme-console-muted); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) button.agent-send-button:disabled { background: var(--theme-inset); color: var(--theme-muted); }
+/* Resume stays a secondary action while a new message is being drafted, so the
+   send button remains the only filled primary circle in the composer. */
+.app-shell:is(.dark-mode, :not(.dark-mode)) button.agent-send-button.resume.compact { background: var(--agent-fill-2); color: var(--agent-primary); }
+.app-shell:is(.dark-mode, :not(.dark-mode)) button.agent-send-button.resume.compact:hover:not(:disabled) { background: var(--theme-accent); color: var(--theme-on-action); }
 .app-shell:is(.dark-mode, :not(.dark-mode)) :is(.external-agent-reasoning-control button.active, .agent-segmented button.active) { background: var(--theme-action); color: var(--theme-on-action); }
 .app-shell .react-flow { --xy-background-color: var(--theme-canvas); --xy-background-pattern-dots-color: var(--theme-grid); --xy-minimap-background-color: var(--theme-panel); --xy-minimap-mask-background-color: color-mix(in srgb, var(--theme-canvas) 70%, transparent); --xy-minimap-node-background-color: var(--theme-strong-line); --xy-controls-button-background-color: var(--theme-surface); --xy-controls-button-color: var(--theme-text); --xy-controls-button-border-color: var(--theme-line); }
 @container (max-width: 600px) { .theme-preset-row { flex-wrap: wrap; } }

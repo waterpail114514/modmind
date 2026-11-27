@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 public final class ShaderSessionAgent {
     private static Instrumentation instrumentation;
     private static String sessionId, secret;
+    private static boolean intermediary;
     private static volatile Class<?> minecraftClass, irisClass;
     private static volatile long lastRequest = System.nanoTime();
     private static final long started = System.nanoTime();
@@ -27,6 +28,7 @@ public final class ShaderSessionAgent {
         Properties properties = new Properties();
         try (Reader input = Files.newBufferedReader(Path.of(configuration), StandardCharsets.UTF_8)) { properties.load(input); }
         sessionId = properties.getProperty("sessionId"); secret = System.getenv("MODMIND_SHADER_SESSION_TOKEN");
+        intermediary = "1.21.1".equals(properties.getProperty("minecraft"));
         int port = Integer.parseInt(properties.getProperty("port"));
         if (sessionId == null || !sessionId.matches("[a-f0-9-]{36}") || secret == null || !secret.matches("[a-f0-9]{64}") || port < 1024 || port > 65535) throw new IllegalArgumentException("Invalid owned session configuration");
         ServerSocket server = new ServerSocket();
@@ -40,7 +42,7 @@ public final class ShaderSessionAgent {
                 } catch (SocketTimeoutException ignored) {
                 } catch (Exception ignored) { if (server.isClosed()) break; }
                 if (System.nanoTime() - started > TimeUnit.MINUTES.toNanos(20) || System.nanoTime() - lastRequest > TimeUnit.MINUTES.toNanos(5)) {
-                    try { onGameThread(() -> { invoke(client(), "stop"); return null; }); stopping = true; }
+                    try { requestStop(); stopping = true; }
                     catch (Exception ignored) {
                         if (System.nanoTime() - started > TimeUnit.MINUTES.toNanos(21) || System.nanoTime() - lastRequest > TimeUnit.MINUTES.toNanos(6)) {
                             System.err.println("ModMind shader session lease expired; owned client did not stop gracefully");
@@ -76,7 +78,7 @@ public final class ShaderSessionAgent {
                         return json(observe());
                     });
                 } else if (request[2].equals("stop")) {
-                    onGameThread(() -> { invoke(client(), "stop"); return null; });
+                    requestStop();
                     stopping = true; result = "{\"requested\":true}";
                 } else throw new IllegalArgumentException("Unsupported operation");
             } catch (Exception error) { status = "error"; result = reason(error); }
@@ -97,9 +99,12 @@ public final class ShaderSessionAgent {
         if (irisClass == null) irisClass = loaded("net.irisshaders.iris.Iris"); return irisClass;
     }
     private static Object client() throws Exception {
-        if (minecraftClass == null) minecraftClass = loaded("net.minecraft.client.Minecraft");
-        Object client = minecraftClass.getMethod("getInstance").invoke(null);
+        if (minecraftClass == null) minecraftClass = loaded(intermediary ? "net.minecraft.class_310" : "net.minecraft.client.Minecraft");
+        Object client = minecraftClass.getMethod(intermediary ? "method_1551" : "getInstance").invoke(null);
         if (client == null) throw new IllegalStateException("Client not ready"); return client;
+    }
+    private static void requestStop() throws Exception {
+        onGameThread(() -> { invoke(client(), intermediary ? "method_1592" : "stop"); return null; });
     }
     private static Object invoke(Object receiver, String name, Object... args) throws Exception {
         Class<?> type = receiver instanceof Class<?> c ? c : receiver.getClass();

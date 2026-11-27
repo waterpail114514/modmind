@@ -4,7 +4,6 @@ import { isJavaLoader } from '../../../src/shared/projectPlatform'
 
 export function quickTestUnavailable(project: ProjectInfo): string | undefined {
   if (project.draft) return '请先确认项目信息并完成制作。'
-  if (project.loader === 'velocity') return 'Velocity 是代理插件，需要配置后端世界服后才能进入游戏测试。'
   if (project.loader === 'bedrock') return '基岩版需要将导出的 .mcaddon 导入已安装的 Minecraft 客户端。'
   if (!isJavaLoader(project.loader) && project.kind !== 'server-plugin') return '网易版需要在官方开发者工作台中打开工程并启动测试。'
   return undefined

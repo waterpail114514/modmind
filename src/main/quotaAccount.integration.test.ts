@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { accountAppearance } from '../shared/accountProfile'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { DeviceUsage } from '../shared/types'
@@ -40,6 +41,7 @@ function harness(usage?: DeviceUsage) {
   }
   const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ success: true, data: usage ?? zeroUsage() })))
   const sandbox = {
+    accountAppearance,
     providerCatalogRevision: 0,
     ensureQuotaRoutingReady: vi.fn(async () => {}),
     isFreeDeviceAccount: () => false,

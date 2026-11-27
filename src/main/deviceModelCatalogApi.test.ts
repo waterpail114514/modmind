@@ -83,7 +83,7 @@ describe('website model catalog protocol', () => {
     expect(result.models.find(m => m.id === 'gpt-6-astra')).toMatchObject({ available: true })
     f.catalog.status = 503
     const unavailable = await f.service.discoverModels()
-    expect(unavailable.message).toContain('尚未就绪')
+    expect(unavailable.message).toContain('模型列表暂时不可用')
     expect(unavailable.models.some(m => m.id === 'gpt-6-astra')).toBe(true)
     expect(f.preferences().model).toBe('gpt-6-astra')
   })

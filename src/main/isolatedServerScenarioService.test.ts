@@ -66,13 +66,18 @@ it('rejects unsafe setup before runtime downloads and records assertion failure 
   const outcome = await f.wait(task.taskId)
   expect(outcome).toMatchObject({ status: 'failed', result: { success: false, failedStep: 1, completed: 0, cleanup: 'complete' } })
 })
-it('fails changed JARs before provisioning and cancels on project switch', async () => {
+it('rejects changed JARs and keeps a running scenario bound to its owning project', async () => {
   const f = await fixture()
   const task = f.service.start(f.project, { ...f.input, fixture: { ...f.input.fixture, jars: [{ ...f.input.fixture.jars[0], sha256: 'f'.repeat(64) }] } })
   expect((await f.wait(task.taskId)).error).toContain('SHA-256 不符')
   expect(f.java).not.toHaveBeenCalled(); expect(f.install).not.toHaveBeenCalled()
   const active = f.service.start(f.project, { ...f.input, steps: [{ command: 'hang', expect: ['never'], timeoutMs: 120000 }] })
-  await f.service.projectChanged('another-project')
+  const other = { ...f.project, path: path.join(f.root, 'another-project') }
+  expect(f.service.isBusy(other.path)).toBe(false)
+  await expect(f.service.read(other, active.taskId)).rejects.toThrow('不属于')
+  await expect(f.service.cancel(other, active.taskId)).rejects.toThrow('找不到')
+  expect(await f.service.read(f.project, active.taskId)).toMatchObject({ status: 'running' })
+  await f.service.cancel(f.project, active.taskId)
   expect((await f.wait(active.taskId)).status).toBe('cancelled')
 })
 it('does not call discovered metadata loaded evidence until server startup has completed', () => {

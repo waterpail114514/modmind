@@ -1,4 +1,6 @@
 import type { BlockbenchAction, BlockbenchBounds, BlockbenchBridgeStatus } from './blockbench'
+import type { AccountAppearance, AccountProfile } from './accountProfile'
+import type { LinkDeviceOverview, LinkExchangeView, LinkPackagePreview, LinkProjectTransfer, LinkReceivedPreview, LinkStorageVersionView } from './deviceLink'
 import type { LocalServerEvent, LocalServerState, LocalTestApi, MinecraftApi, MinecraftRuntimeState } from './minecraft'
 import type { MappingsApi } from './mappings'
 import type { ProductionApi, ProjectFileMutationResult } from './production'
@@ -15,11 +17,13 @@ export type LoaderKind = JavaLoaderKind | AddonPlatformKind | ServerPluginPlatfo
 export type ProjectKind = 'mod' | 'modpack' | 'server-plugin' | (string & {})
 
 export type LoaderSupportTier = 'stable' | 'experimental'
+export type LoaderDistribution = 'ornithe-gen2'
 
 export interface LoaderVersionOption {
   loader: LoaderKind
   minecraftVersion: string
   loaderVersion: string
+  loaderDistribution?: LoaderDistribution
   apiVersion?: string
   qslVersion?: string
   javaVersion: number
@@ -47,6 +51,7 @@ export interface ProjectInfo {
   namespaceSource?: 'generated' | 'ai' | 'manual'
   createdAt: string
   loaderVersion?: string
+  loaderDistribution?: LoaderDistribution
   apiVersion?: string
   qslVersion?: string
   javaVersion?: number
@@ -54,10 +59,23 @@ export interface ProjectInfo {
   toolDataDirectory?: '.modmind'
 }
 
+export interface RecentProjectEntry {
+  path: string
+  name: string
+  pinned: boolean
+  project: ProjectInfo | null
+}
+
+export interface ProjectLocationCheck {
+  success: boolean
+  issues: string[]
+}
+
 export interface ProjectCreateInput {
   studioValues?: Record<string, string>
   studioId?: string
   name: string
+  namespace?: string
   loader: LoaderKind
   minecraftVersion: string
   /** Optional version detected from an existing project's build metadata. */
@@ -96,7 +114,7 @@ export interface ModpackLocalModule {
  * archives: runtime files, including local JARs, live below `overrides/`.
  */
 export type ModpackLayout = 'workspace' | 'instance' | 'archive'
-export type ModpackImportFormat = 'workspace' | 'instance' | 'prism' | 'multimc' | 'curseforge' | 'modrinth' | 'hmcl' | 'pcl'
+export type ModpackImportFormat = 'workspace' | 'instance' | 'prism' | 'multimc' | 'curseforge' | 'modrinth' | 'hmcl' | 'pcl' | 'packwiz'
 
 export interface ModpackImportSource {
   format: ModpackImportFormat
@@ -331,6 +349,41 @@ export interface ModpackSearchHit {
   serverSide: 'client' | 'server' | 'both' | 'unknown'
   iconUrl?: string
   updatedAt?: string
+  createdAt?: string
+  author?: string
+}
+
+export type ModpackCatalogSort = 'downloads' | 'newest' | 'updated'
+export type ModpackCatalogCategory = 'optimization' | 'utility' | 'technology' | 'magic' | 'adventure' | 'worldgen' | 'decoration' | 'library'
+export interface ModpackCatalogSearch {
+  offset: number
+  sort?: ModpackCatalogSort
+  category?: ModpackCatalogCategory
+  refresh?: boolean
+}
+
+export interface ModpackCatalogProject {
+  name: string
+  projectUrl: string
+  description?: string
+  descriptionFormat?: 'markdown' | 'html'
+  summary?: string
+  license?: string
+}
+
+export interface ModpackCatalogSelection {
+  provider: 'modrinth' | 'curseforge'
+  projectId: string
+  versionId: string
+  projectPath?: string
+}
+
+export interface ModpackCatalogPlan {
+  catalogPlanId?: string
+  root: string
+  entries: Array<{ id: string; provider: 'modrinth' | 'curseforge'; projectId: string; name: string; version?: string; versionId?: string; status: 'installed' | 'new' | 'update' | 'unresolved'; bytes?: number }>
+  relationships: Array<{ from: string; to: string; kind: 'required' | 'optional' | 'incompatible' | 'embedded' }>
+  issues: string[]
 }
 
 export interface ModpackSearchResponse {
@@ -338,6 +391,7 @@ export interface ModpackSearchResponse {
   total: number
   hits: ModpackSearchHit[]
   error?: string
+  stale?: boolean
 }
 
 export interface ModpackFileOption {
@@ -349,6 +403,7 @@ export interface ModpackFileOption {
   side: 'client' | 'server' | 'both' | 'unknown'
   size?: number
   publishedAt?: string
+  channel?: 'release' | 'beta' | 'alpha'
 }
 
 export type ModpackMigrationStatus = 'compatible' | 'replacement' | 'source-port' | 'missing' | 'unknown'
@@ -536,6 +591,7 @@ export interface ProjectMigrationResult {
 export type ExistingProjectKind = 'complete' | 'partial' | 'api-docs' | 'modpack'
 
 export interface ExistingModpackAnalysis {
+  blockedReason?: string
   format: ModpackImportFormat
   layout: ModpackLayout
   loaderVersion?: string
@@ -546,6 +602,7 @@ export interface ExistingModpackAnalysis {
 
 export interface ExistingProjectAnalysis {
   minecraftVersions?: string[]
+  loaders?: JavaLoaderKind[]
   studio?: { id: string; name: string; pluginId: string; available: boolean }
   sourcePath: string
   sourceName: string
@@ -555,7 +612,7 @@ export interface ExistingProjectAnalysis {
   documentCount: number
   detectedFiles: string[]
   reasons: string[]
-  inferred: ProjectCreateInput & { namespace: string }
+  inferred: Omit<ProjectCreateInput, 'loader'> & { namespace: string; loader?: ProjectCreateInput['loader'] }
   modpack?: ExistingModpackAnalysis
 }
 
@@ -636,8 +693,11 @@ export type AiAttachmentSelectionKind = 'files' | 'directory'
 
 export type PipelineStage = 'planning' | 'writing' | 'checking' | 'building' | 'complete' | 'error'
 
-/** The visible product surface; it is independent from the configured AI backend. */
-export type UiMode = 'beginner' | 'advanced'
+/**
+ * Retained so feature-plugin hosts keep passing a stable value; the product now
+ * has a single UI surface. Read it as "not simplified", never as a mode switch.
+ */
+export type UiMode = 'advanced'
 
 export type BeginnerTaskState = 'idle' | 'working' | 'success' | 'error'
 
@@ -747,7 +807,7 @@ export interface BeginnerCodexPreparationResult {
 export type DeviceConnectionStatus = 'disconnected' | 'authorizing' | 'connected' | 'error'
 export type DeviceKeyStatus = 'ACTIVE' | 'FROZEN'
 
-export interface DeviceConnectionState {
+export interface DeviceConnectionState extends AccountAppearance {
   modelCatalogRevision?: number
   account?: string
   status: DeviceConnectionStatus
@@ -781,6 +841,8 @@ export interface RemoteConnectionState {
 
 /** 外部 MCP 接入桥（--mcp-bridge）的运行状态，供设置页开关展示。 */
 export interface McpBridgeState {
+  clientConfig?: string
+  error?: string
   /** 用户偏好：是否允许外部 MCP 客户端接入。 */
   enabled: boolean
   /** 桥接服务当前是否正在监听。 */
@@ -800,6 +862,10 @@ export interface AppVersionCheckResult {
   currentChannel: 'stable' | 'beta'
   targetChannel: 'stable' | 'beta'
   downloadUrl?: string
+  feedUrl?: string
+  signedRelease?: import('./releaseCatalog').AppRelease
+  upgradeToStable20?: boolean
+  reinstallVersion?: string
 }
 
 export type AppUpdatePhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error'
@@ -817,7 +883,7 @@ export interface AppUpdateState {
   message?: string
 }
 
-export interface DeviceUsage {
+export interface DeviceUsage extends AccountAppearance {
   keyStatus: DeviceKeyStatus
   frozenReason: string | null
   balanceCents: string
@@ -939,7 +1005,12 @@ export interface JavaPreferences {
 }
 
 export interface AgentSettings {
+  smartWorkflow?: boolean
+  workbenchModelMode?: import('./smartWorkflow').WorkbenchModelMode
+  workbenchTier?: import('./smartWorkflow').WorkbenchTier
   codingBackend: CodingBackend
+  /** Unset allows automatic installation on both desktop AI surfaces. */
+  allowAutomaticFeatureInstall?: boolean | 'beginner'
   /** Permits automatic context compaction beyond the standard 256K budget. */
   allowLongerContext?: boolean
   /** Historical storage key; applies to both workbench engines, never inspiration or external terminals. */
@@ -1233,6 +1304,7 @@ export interface ConversationSummary {
   pinned?: boolean
   titleSource?: 'ai' | 'manual'
   archived?: boolean
+  archiving?: boolean
   parent?: ConversationBranchPoint
 }
 
@@ -1302,7 +1374,24 @@ export interface ConversationEventsPage {
   nextSequence: number | null
 }
 
+export interface WorkbenchQueuedTurn {
+  /** Captured by the main process from the owning run. */
+  route?: Pick<AiCreateCodeOptions, 'workbenchPhase' | 'modelSelection' | 'workbenchFeatures'> & { backend: CodingBackend; profile: AiExecutionProfile }
+  id: string
+  text: string
+  attachments?: AiAttachment[]
+  status?: 'waiting' | 'sending' | 'paused'
+  detail?: string
+}
+
 export interface AiCreateCodeOptions {
+  requestId?: string
+  displayPrompt?: string
+  draftRequest?: { message: string; initialize: boolean }
+  captureRequest?: string
+  preparedPaidRoute?: import('./aiSelection').PaidTaskRoute
+  /** Current user utterance for routing, separate from fallback conversation history. */
+  routingRequest?: string
   /** Fixed host guidance for the first inspiration exchange and its retries. */
   onboarding?: 'moko-inspiration'
   /** Conversation guidance, not a separate execution lane or permission mode. */
@@ -1331,7 +1420,24 @@ export interface AiCreateCodeOptions {
   forkFrom?: { sessionId: string; lastTurnId?: string; beforeTurnId?: string; nativeMode: 'native' | 'visible-history-rebuild' }
 }
 
+export interface AiProjectRun {
+  runId: string
+  projectPath: string
+  conversationId?: string
+  generation?: number
+  turnId?: string
+  sessionId?: string
+  startedAt: string
+  surface: AiSurface
+  backend: CodingBackend
+  access: 'read' | 'write'
+  status: 'queued' | 'running' | 'approval' | 'stopping'
+}
+
 export interface AiProjectTaskState {
+  revision?: number
+  runs?: AiProjectRun[]
+  externalTodo?: PipelineEvent['todo']
   codingSessionId?: string
   /** Stable start time of the active workspace run, including pre-session setup. */
   startedAt?: string
@@ -1375,6 +1481,7 @@ export interface AiBackendSwitchResult {
 }
 
 export interface AiBackendReadyEvent {
+  conversationId?: string
   backend: CodingBackend
   projectPath: string
   switchId?: number
@@ -1387,6 +1494,7 @@ export interface AiCancellationResult {
 }
 
 export interface AiPlan {
+  itemEditorIds?: string[]
   summary: string
   tasks: string[]
   files: Array<{ path: string; purpose: string }>
@@ -1436,6 +1544,7 @@ export type SidebarViewId =
   | 'modpack-server-content'
   | 'modpack-files'
   | 'inspiration'
+  | 'project-knowledge'
   | 'image-studio'
   | 'blockbench'
   | 'minecraft'
@@ -1489,11 +1598,20 @@ export interface AppDialogRequest {
   title: string
   message: string
   detail?: string
+  /** Short category shown above the subject, for example a submission kind. */
+  subjectLabel?: string
+  /** The item the dialog is about, shown once above a list of its entries. */
+  subject?: string
+  /** Ordered entries rendered as a numbered list instead of the detail text. */
+  items?: string[]
+  /** One closing line such as what happens after confirming. */
+  note?: string
   confirmLabel?: string
   cancelLabel?: string
 }
 
 export interface ModMindApi {
+  community: import('./community').CommunityApi
   developer: import('./developerWorkbench').DeveloperApi
   skills: {
     list: () => Promise<import('./userSkills').UserSkill[]>
@@ -1520,7 +1638,6 @@ export interface ModMindApi {
     onUpdateState: (listener: (state: AppUpdateState) => void) => () => void
     onOpenSettings: (listener: () => void) => () => void
     onOpenView: (listener: (view: SidebarViewId) => void) => () => void
-    onDetachedWindowClosed: (listener: (target: DetachedWindowTarget) => void) => () => void
     onDialogRequest: (listener: (request: AppDialogRequest) => void) => () => void
     resolveDialog: (requestId: string, confirmed: boolean) => Promise<void>
     onCloseRequested: (listener: () => void) => () => void
@@ -1542,6 +1659,17 @@ export interface ModMindApi {
     onChanged: (listener: (snapshot: DownloadActivitySnapshot) => void) => () => void
   }
   project: {
+    getDirectory: () => Promise<string>
+    chooseDirectory: () => Promise<string | null>
+    relocate: (projectPath: string) => Promise<ProjectInfo | null>
+    relocateTo: (projectPath: string) => Promise<ProjectInfo | null>
+    relink: (projectPath: string) => Promise<ProjectInfo | null>
+    duplicate: (projectPath: string) => Promise<ProjectInfo | null>
+    listLibrary: () => Promise<RecentProjectEntry[]>
+    pinRecent: (projectPath: string, pinned: boolean) => Promise<void>
+    checkLocation: (projectPath: string) => Promise<ProjectLocationCheck>
+    exportBackup: (projectPath: string) => Promise<string | null>
+    restoreBackup: () => Promise<ProjectInfo | null>
     listLoaderVersions: (refresh?: boolean) => Promise<LoaderVersionOption[]>
     create: (input: ProjectCreateInput) => Promise<ProjectInfo | null>
     createDraft: (message: string) => Promise<ProjectInfo>
@@ -1577,9 +1705,9 @@ export interface ModMindApi {
     deleteWorkbenchData: (relativePath: string, projectPath?: string) => Promise<void>
     reveal: (relativePath?: string, projectPath?: string) => Promise<void>
     hasExportArtifact: (projectPath?: string) => Promise<boolean>
-    exportArtifact: () => Promise<string | null>
+    exportArtifact: (input?: { existing: true; projectPath: string }) => Promise<string | null>
     prepareIde: () => Promise<string[]>
-    openIde: () => Promise<void>
+    openIde: (projectPath?: string) => Promise<void>
     captureIdea: (prompt: string, projectPath?: string) => Promise<void>
     previewMigration: (input: ProjectMigrationInput) => Promise<ProjectMigrationPreview>
     migrate: (input: ProjectMigrationInput) => Promise<ProjectMigrationResult | null>
@@ -1587,6 +1715,7 @@ export interface ModMindApi {
   }
   modpack: {
     get: () => Promise<ModpackManifest>
+    readModsManifest: () => Promise<ModpackManifest>
     refreshMods: () => Promise<ModpackManifest>
     resumeImport: () => Promise<ModpackManifest>
     cancelImport: () => Promise<void>
@@ -1617,7 +1746,9 @@ export interface ModMindApi {
     providers: () => Promise<ModpackProviderInfo[]>
     recommendProviders: () => Promise<ModpackSearchResponse[]>
     recommendMcmod: () => Promise<McmodSearchResult[]>
-    searchProviders: (query: string, providers?: Array<'modrinth' | 'curseforge'>) => Promise<ModpackSearchResponse[]>
+    searchProviders: (query: string, providers?: Array<'modrinth' | 'curseforge'>, options?: ModpackCatalogSearch) => Promise<ModpackSearchResponse[]>
+    providerDetails: (provider: 'modrinth' | 'curseforge', projectId: string) => Promise<ModpackCatalogProject>
+    providerReleaseNotes: (provider: 'modrinth' | 'curseforge', projectId: string, versionId: string) => Promise<string>
     listProviderFiles: (provider: 'modrinth' | 'curseforge', projectId: string) => Promise<ModpackFileOption[]>
     installProviderFile: (provider: 'modrinth' | 'curseforge', projectId: string, versionId: string) => Promise<ModpackManifest>
     previewMigration: (input: Pick<ModpackMigrationCreateInput, 'loader' | 'minecraftVersion'>) => Promise<ModpackMigrationAssessment>
@@ -1700,12 +1831,14 @@ export interface ModMindApi {
   diagnostics: {
     reportError: (error: import('./diagnostics').DiagnosticErrorPayload, operation?: string) => void
     reportEvent: (event: import('./diagnostics').DiagnosticUiEvent) => void
+    savePageSnapshot: (page: DiagnosticPageSnapshot) => Promise<void>
     pickAttachments: () => Promise<import('./diagnostics').DiagnosticAttachment[]>
     readState: (limit?: number) => Promise<unknown>
     exportLogs: (pages?: DiagnosticPageSnapshot[], options?: import('./diagnostics').DiagnosticExportOptions) => Promise<string | null>
   }
   device: {
     getState: () => Promise<DeviceConnectionState>
+    getProfile: (force?: boolean) => Promise<AccountProfile | null>
     authorize: () => Promise<DeviceConnectionState>
     cancelAuthorization: () => Promise<DeviceConnectionState>
     disconnectLocal: () => Promise<DeviceConnectionState>
@@ -1719,7 +1852,8 @@ export interface ModMindApi {
     resetModelSelection: (surface: 'workspace' | 'inspiration') => Promise<void>
     onAiPreferences: (listener: (preferences: BeginnerAiPreferences) => void) => () => void
     onAiSelection: (listener: (value: { surface: 'workspace' | 'inspiration'; selection?: import('./aiSelection').AiModelSelection }) => void) => () => void
-    selectModel: (model: string, selection?: import('./quotaModels').QuotaModelSelection) => Promise<import('./quotaModels').QuotaModelSwitchResult>
+    selectModel: (model: string, selection?: import('./quotaModels').QuotaModelSelection, target?: { projectPath: string; conversationId: string }) => Promise<import('./quotaModels').QuotaModelSwitchResult>
+    prepareModelForSend: (selection: import('./aiSelection').AiModelSelection) => Promise<import('./aiSelection').PaidTaskRoute | undefined>
     openSite: (path?: string) => Promise<void>
     onState: (listener: (state: DeviceConnectionState) => void) => () => void
   }
@@ -1728,6 +1862,39 @@ export interface ModMindApi {
     start: () => Promise<RemoteConnectionState>
     stop: () => Promise<RemoteConnectionState>
     onState: (listener: (state: RemoteConnectionState) => void) => () => void
+    overview: (refresh?: boolean) => Promise<LinkDeviceOverview>
+    register: (reauthorize?: boolean) => Promise<LinkDeviceOverview>
+    disconnect: () => Promise<LinkDeviceOverview>
+    cloud: {
+      connect: () => Promise<import('./cloudStorage').CloudOverview>
+      overview: () => Promise<import('./cloudStorage').CloudOverview>
+      prices: () => Promise<import('./cloudStorage').CloudPrices>
+      quote: (spec?: import('./cloudStorage').CloudSpec) => Promise<import('./cloudStorage').CloudOrder>
+      orders: (cursor?: string) => Promise<{ items: import('./cloudStorage').CloudOrder[]; nextCursor?: string | null }>
+      order: (id: string) => Promise<import('./cloudStorage').CloudOrder>
+      openOrder: (id: string) => Promise<void>
+      openSite: (destination: 'storage' | 'redeem') => Promise<void>
+      rememberKey: (projectId: string, recoveryKey: string, versionId?: string) => Promise<void>
+    }
+    exchange: {
+      activePhoneTransfer: () => Promise<LinkProjectTransfer | null>
+      cancelPhoneTransfer: (id: string) => Promise<void>
+      onPhoneTransfer: (listener: (value: LinkProjectTransfer | null) => void) => () => void
+      overview: () => Promise<LinkExchangeView>
+      progress: () => Promise<LinkExchangeView['progress']>
+      projects: () => Promise<{ id: string; name: string }[]>
+      conversations: (projectId: string) => Promise<{ id: string; title: string }[]>
+      prepare: (projectId: string, conversations: string[], baseRevision?: string) => Promise<LinkPackagePreview>
+      localPackages: () => Promise<Pick<LinkExchangeView, 'packages' | 'received'>>
+      previewReceived: (id: string) => Promise<LinkReceivedPreview>
+      removeLocal: (id: string) => Promise<void>
+      pause: () => Promise<void>
+      saveStorage: (packageId: string, kind: 'backup' | 'private', recoveryKey: string, retentionDays?: number) => Promise<LinkStorageVersionView>
+      restoreStorage: (id: string, recoveryKey: string) => Promise<LinkReceivedPreview>
+      installCopy: (id: string) => Promise<{ name: string; projectId: string }>
+      apply: (id: string, localRevision: string) => Promise<{ name: string; recovery: string }>
+      openStorage: () => Promise<void>
+    }
   }
   mcpBridge: {
     getState: () => Promise<McpBridgeState>
@@ -1746,18 +1913,24 @@ export interface ModMindApi {
     pickAttachments: (kind: AiAttachmentSelectionKind, projectPath?: string) => Promise<AiAttachment[]>
     importAttachments: (files: File[], projectPath?: string) => Promise<AiAttachment[]>
     validateAttachments: (attachments: AiAttachment[], projectPath?: string) => Promise<AiAttachment[]>
-    cancelCode: (sessionId?: string, projectPath?: string) => Promise<AiCancellationResult>
+    cancelCode: (sessionId?: string, projectPath?: string, conversationId?: string, expectedRunId?: string) => Promise<AiCancellationResult>
     clearQuotaCredentials: () => Promise<void>
-    getRecovery: (projectPath?: string) => Promise<AiRecoveryInfo>
-    getProjectTaskState: (projectPath?: string) => Promise<AiProjectTaskState>
-    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('./workbenchFeatures').WorkbenchFeatures) => Promise<CodingResult>
-    switchBackend: (backend: CodingBackend, projectPath?: string, sessionScope?: string, switchId?: number) => Promise<AiBackendSwitchResult>
+    onTaskStateChanged?: (listener: (projectPath: string, revision: number) => void) => () => void
+    getRecovery: (projectPath?: string, conversationId?: string) => Promise<AiRecoveryInfo>
+    followups: (projectPath: string, conversationId: string, generation: number, action: 'list' | 'add' | 'remove' | 'send', value?: WorkbenchQueuedTurn | string) => Promise<WorkbenchQueuedTurn[]>
+    getProjectTaskState: (projectPath?: string, conversationId?: string) => Promise<AiProjectTaskState>
+    updateModelSelection: (selection: import('./aiSelection').SurfaceAiSelection, target: { projectPath: string; surface: 'workspace' | 'inspiration'; conversationId: string }) => Promise<{ updated: boolean }>
+    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('./workbenchFeatures').WorkbenchFeatures, modelSelection?: import('./aiSelection').SurfaceAiSelection) => Promise<CodingResult>
+    switchBackend: (backend: CodingBackend, projectPath?: string, sessionScope?: string, switchId?: number, modelSelection?: import('./aiSelection').SurfaceAiSelection) => Promise<AiBackendSwitchResult>
     onBackendReady: (listener: (event: AiBackendReadyEvent) => void) => () => void
-    restoreRecovery: () => Promise<SnapshotInfo | null>
+    restoreRecovery: (conversationId?: string, projectPath?: string) => Promise<SnapshotInfo | null>
     onProgress: (listener: (event: PipelineEvent) => void) => () => void
     onOutput: (listener: (event: AiOutputEvent) => void) => () => void
   }
   conversations: {
+    /** Read-only trajectory of one specialist receipt, paged by event offset. */
+    specialistSession?: (projectPath: string, taskId: string, offset?: number, limit?: number) => Promise<import('./specialistSession').SpecialistSessionPage>
+    onRemoteUser?: (listener: (event: { projectPath: string; surface?: AiSurface; record: ConversationEventRecord }) => void) => () => void
     list: (projectPath: string, surface?: AiSurface, includeArchived?: boolean) => Promise<ConversationSummary[]>
     read: (projectPath: string, conversationId: string) => Promise<ConversationDocument | null>
     readProjection?: (projectPath: string, conversationId: string) => Promise<ConversationDocument | null>
@@ -1851,7 +2024,7 @@ export interface ModMindApi {
     readEvidence: (projectPath: string, input: import('./inspirationEvidence').InspirationEvidenceRequest) => Promise<import('./inspirationEvidence').InspirationEvidence>
     readKnowledge: (projectPath: string) => Promise<import('./inspirationKnowledge').InspirationNote[]>
     onKnowledgeChanged: (listener: (event: { projectPath: string; notes: import('./inspirationKnowledge').InspirationNote[] }) => void) => () => void
-    updateKnowledge: (projectPath: string, input: { id?: string; title?: string; content?: string; remove?: boolean }) => Promise<import('./inspirationKnowledge').InspirationNote[]>
+    updateKnowledge: (projectPath: string, input: import('./inspirationKnowledge').InspirationKnowledgeUpdate) => Promise<import('./inspirationKnowledge').InspirationNote[]>
   }
   decompile: {
     pickJar: () => Promise<string | null>
@@ -1872,6 +2045,7 @@ export interface ModMindApi {
     getSettings: () => Promise<ImageStudioSettings>
     saveSettings: (settings: ImageStudioSettingsInput) => Promise<ImageStudioSettings>
     capabilities: () => Promise<ImageStudioCapabilities>
+    cancelGeneration?: (id: string) => Promise<void>
     generate: (request: ImageGenerationRequest) => Promise<ImageGenerationResult>
     process: (operation: 'perfect-pixel' | 'remove-background', dataUrl: string, options?: ImageProcessingOptions) => Promise<ImageProcessingResult>
     history: () => Promise<ImageHistoryItem[]>

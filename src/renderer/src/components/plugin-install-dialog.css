@@ -49,7 +49,6 @@
 .plugin-install-footer .primary-button:hover { background: var(--theme-action-hover); border-color: var(--theme-action-hover); }
 .plugin-install-footer button { min-height: 38px; padding: 0 16px; border-radius: 8px; font-size: 12px; }
 .plugin-install-footer .secondary-button { min-width: 76px; }
-.plugin-install-dialog button:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 3px; }
 @media (max-width: 480px) {
   .plugin-install-header { padding: 20px 20px 18px; }
   .plugin-install-header h2 { font-size: 17px; }

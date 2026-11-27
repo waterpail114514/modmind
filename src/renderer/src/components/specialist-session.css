@@ -1,0 +1,21 @@
+/* A specialist session replaces the workbench in place and keeps the same column. */
+.specialist-session { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; container-type: inline-size; color: var(--agent-text-1); background: var(--agent-surface); }
+.specialist-session-crumb { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--theme-line); font-size: 13px; }
+.specialist-crumb-parent { min-width: 0; max-width: 40%; overflow: hidden; padding: 0; border: 0; color: var(--theme-muted); background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.specialist-crumb-parent:hover { color: var(--theme-text); text-decoration: underline; text-underline-offset: 3px; }
+.specialist-crumb-parent:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; border-radius: 4px; }
+.specialist-crumb-separator { flex-shrink: 0; color: var(--theme-muted); }
+.specialist-crumb-current { min-width: 0; overflow: hidden; color: var(--theme-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.specialist-crumb-back { flex-shrink: 0; align-self: center; width: 26px; height: 26px; margin-right: 2px; }
+.specialist-session-crumb small { flex-shrink: 0; margin-left: auto; color: var(--theme-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.specialist-session-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 12px; border-bottom: 1px solid var(--theme-line); color: var(--theme-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.specialist-session-meta span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.specialist-session-status { display: flex; align-items: center; gap: 8px; margin: 14px auto; padding: 9px 12px; width: min(800px, calc(100% - clamp(80px, 10%, 240px))); box-sizing: border-box; border-radius: 8px; color: var(--theme-muted); background: var(--theme-panel); font-size: 12px; }
+.specialist-session-status span { min-width: 0; overflow-wrap: anywhere; }
+.specialist-session-body { flex: 1; min-height: 0; overflow-y: auto; width: min(800px, calc(100% - clamp(80px, 10%, 240px))); box-sizing: border-box; margin: 0 auto; padding: 14px 8px 22px; font-size: 13px; }
+.specialist-session-live { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 0 10px; color: var(--theme-muted); font-size: 11px; }
+@container (max-width: 760px) {
+  .specialist-session-status, .specialist-session-body { width: calc(100% - 28px); }
+  .specialist-session-crumb small { display: none; }
+  .specialist-crumb-parent { max-width: 32cqw; }
+}

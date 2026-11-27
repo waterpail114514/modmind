@@ -65,7 +65,9 @@ THE SOFTWARE.
 
 ---
 
-## 数据与游戏资源（不在本包内）
+## 原版目录与实例资源
+
+原版物品的名称、ID 和类型复用「物品与装备」的版本目录，来源为 PrismarineJS/minecraft-data 和 misode/mcmeta 中对应版本的 Minecraft 数据。目录随包包含常用版本的快照。
 
 `items.json` / `icons/` / 图集等**不进这个包**（体积原因），由「游戏数据采集」功能包按需从**用户本地实例**产出，
 或随独立网页应用（`app/data/`）分发。贴图与模型来自用户本机安装的 Minecraft 与 Mod；

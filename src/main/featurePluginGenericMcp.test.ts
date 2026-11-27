@@ -6,7 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { FeaturePluginService } from './featurePluginService'
 import { ModMindBridge, type ExternalAgentBridgeHandlers } from './externalAgents'
-import type { FeaturePluginDefinition, FeaturePluginManifest } from '../shared/featurePlugins'
+import type { FeaturePluginDefinition, FeaturePluginInvocationContext, FeaturePluginManifest } from '../shared/featurePlugins'
 import type { ProjectInfo } from '../shared/types'
 
 it('discovers and invokes a new plugin without feature-specific host handlers, including lifecycle and inspiration boundaries', async () => {
@@ -17,18 +17,25 @@ it('discovers and invokes a new plugin without feature-specific host handlers, i
     capabilities: [{ id: 'palette', name: 'Palette inspection', description: 'Read and save project palettes' }],
     actions: [
       { id: 'palette_read', handler: 'read', permission: 'read', projectRequired: true, inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
-      { id: 'palette_save', handler: 'save', permission: 'write', projectRequired: true, inputSchema: { type: 'object', additionalProperties: false, properties: { color: { $ref: '#/$defs/color' } }, required: ['color'], $defs: { color: { type: 'string', pattern: '^#[0-9a-f]{6}$' } } } }
+      { id: 'palette_save', handler: 'save', permission: 'write', projectRequired: true, inputSchema: { type: 'object', additionalProperties: false, properties: { color: { $ref: '#/$defs/color' } }, required: ['color'], $defs: { color: { type: 'string', pattern: '^#[0-9a-f]{6}$' } } } },
+      { id: 'palette_submit', handler: 'submit', permission: 'write', projectRequired: true, stagedSubmission: true, inputSchema: {
+        type: 'object', additionalProperties: false, properties: { mode: { enum: ['draft', 'submit'] }, color: { type: 'string', pattern: '^#[0-9a-f]{6}$' } }, required: ['mode', 'color']
+      } }
     ],
-    tools: [{ name: 'modmind_example_palette_read', action: 'palette_read', description: 'Read palette' }, { name: 'modmind_example_palette_save', action: 'palette_save', description: 'Save palette' }]
+    tools: [{ name: 'modmind_example_palette_read', action: 'palette_read', description: 'Read palette' }, { name: 'modmind_example_palette_save', action: 'palette_save', description: 'Save palette' },
+      { name: 'modmind_example_palette_submit', action: 'palette_submit', description: 'Draft or submit a palette' }]
   }
   const manager = new FeaturePluginService(path.join(root, 'plugins'), {
     requireFrom: path.resolve('package.json'), capabilities: {}, options: () => ({}), projectRoot: () => root,
     catalog: [definition], busy: () => false, changed: () => undefined
   })
   const project = { name: 'Generic plugin', namespace: 'generic', path: root, loader: 'fabric', minecraftVersion: '1.21.1', createdAt: '' } as ProjectInfo
+  let approved = false
   const handlers = {
     projectInfo: project, featureCatalog: async () => manager.catalog(), featureTools: async (surface: 'workbench' | 'inspiration') => manager.tools(surface),
-    featureInvoke: (id: string, action: string, input: Record<string, unknown>, context: object) => manager.invoke(id, action, input, context),
+    featureInvoke: (id: string, action: string, input: Record<string, unknown>, context: FeaturePluginInvocationContext) => manager.invoke(id, action, input, {
+      ...context, submissionAuthorization: approved && action === 'palette_submit' && input.mode === 'submit' ? { id: 'test-grant', accountId: 'test-account' } : undefined
+    }),
     reviewAction: async () => ({ approved: true, complete: true, risk: 'low', dangerousOperations: [], feedback: '' })
   } as unknown as ExternalAgentBridgeHandlers
   const bridges: ModMindBridge[] = [], children: ChildProcessWithoutNullStreams[] = []
@@ -59,11 +66,17 @@ it('discovers and invokes a new plugin without feature-specific host handlers, i
     expect((await rpc('tools/list')).result.tools.some((tool: { name: string }) => tool.name === 'modmind_example_palette_read')).toBe(false)
     const absent = JSON.parse((await call('modmind_feature_catalog')).result.content[0].text)
     expect(absent.features.find((feature: { id: string }) => feature.id === definition.id)).toMatchObject({ state: 'not-installed', available: false })
-    const files = new Map([['main.cjs', Buffer.from('exports.activate=()=>{let color="#ffffff";return {actions:{read:()=>({color}),save:input=>({color:color=input.color})}}}')], ['renderer.js', Buffer.from('')], ['renderer.css', Buffer.from('')]])
+    const files = new Map([['main.cjs', Buffer.from(`exports.activate=()=>{
+      let color="#ffffff";
+      return { describeSubmission: (_, input) => ({ title: 'Apply palette', detail: input.color, confirmLabel: 'Apply' }), actions: {
+        read: () => ({color}), save: input => ({color: color=input.color}),
+        submit: input => input.mode === 'draft' ? {draft: input.color} : {color: color=input.color}
+      }}
+    }`)], ['renderer.js', Buffer.from('')], ['renderer.css', Buffer.from('')]])
     const manifest: FeaturePluginManifest = { ...definition, files: Object.fromEntries([...files].map(([name, bytes]) => [name, createHash('sha256').update(bytes).digest('hex')])) }
     files.set('manifest.json', Buffer.from(JSON.stringify(manifest)))
     await manager.install({ manifest, files })
-    expect((await rpc('tools/list')).result.tools.filter((tool: { name: string }) => tool.name.startsWith('modmind_example_'))).toHaveLength(2)
+    expect((await rpc('tools/list')).result.tools.filter((tool: { name: string }) => tool.name.startsWith('modmind_example_'))).toHaveLength(3)
     expect((await call('modmind_example_palette_save', { color: 'invalid' })).result.isError).toBe(true)
     expect((await call('modmind_example_palette_save', { color: '#22aabb' })).result.isError).toBeUndefined()
     expect(JSON.parse((await call('modmind_example_palette_read')).result.content[0].text)).toEqual({ color: '#22aabb' })
@@ -71,6 +84,14 @@ it('discovers and invokes a new plugin without feature-specific host handlers, i
     expect((await inspiration('tools/list')).result.tools.some((tool: { name: string }) => tool.name === 'modmind_example_palette_save')).toBe(false)
     expect((await inspiration('tools/call', { name: 'modmind_example_palette_save', arguments: { color: '#ffffff' } })).result.isError).toBe(true)
     expect(JSON.parse((await inspiration('tools/call', { name: 'modmind_example_palette_read', arguments: {} })).result.content[0].text)).toEqual({ color: '#22aabb' })
+    const stage = (mode: string) => inspiration('tools/call', { name: 'modmind_example_palette_submit', arguments: { mode, color: '#fbcedc' } })
+    expect((await inspiration('tools/list')).result.tools.some((tool: { name: string }) => tool.name === 'modmind_example_palette_submit')).toBe(true)
+    expect(JSON.parse((await stage('draft')).result.content[0].text)).toEqual({ draft: '#fbcedc' })
+    expect((await stage('submit')).result.isError).toBe(true)
+    expect(JSON.parse((await call('modmind_example_palette_read')).result.content[0].text)).toEqual({ color: '#22aabb' })
+    expect(manager.describeSubmission(definition.id, 'palette_submit', { mode: 'submit', color: '#fbcedc' }, project).review.detail).toBe('#fbcedc')
+    approved = true
+    expect(JSON.parse((await stage('submit')).result.content[0].text)).toEqual({ color: '#fbcedc' })
     await manager.setEnabled(definition.id, false)
     expect((await call('modmind_example_palette_read')).result.isError).toBe(true)
     await manager.uninstall(definition.id)

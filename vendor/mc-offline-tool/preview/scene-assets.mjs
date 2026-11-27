@@ -31,7 +31,7 @@ const readEntryFast = (buf, e) => {
   const s = p + 30 + nl + el
   const d = buf.subarray(s, s + e.compressedSize)
   if (e.method === 0) return Buffer.from(d)
-  if (e.method === 8) return zlib.inflateRawSync(d)
+  if (e.method === 8) return zlib.inflateRawSync(d, { maxOutputLength: Math.max(1, e.size) })
   throw new Error('zip method ' + e.method)
 }
 
@@ -108,8 +108,8 @@ function packer(size) {
   }
 }
 
-export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log = () => {}, registryPath = '' } = {}) {
-  if (!instanceDir) throw new Error('createSceneAssets 需要 instanceDir（实例目录，例如 …/versions/GregTech Leisure）')
+export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlocks, dataVersion, pad = 2, log = () => {}, registryPath = '' } = {}) {
+  if (!instanceDir && !catalogBlocks) throw new Error('缺少建筑预览的资源来源')
   let DB = null
 
   // ---- 方块注册表（可选，但强烈建议）：id → **默认态属性** ----
@@ -178,8 +178,9 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
     return OPT
   }
 
-  function load() {
-    if (DB) return DB
+  function sourceArchives() {
+    // An automatically discovered vanilla client contributes only its own resources.
+    if (catalogBlocks) return clientFile ? [[clientFile, 0]] : []
     const jarNames = fs.readdirSync(instanceDir).filter(f => f.endsWith('.jar'))
     const clientJar = jarNames.includes(path.basename(instanceDir)+'.jar') ? path.basename(instanceDir)+'.jar' : jarNames[0]
     if (!clientJar) throw new Error('实例目录里找不到客户端 jar：' + instanceDir)
@@ -191,13 +192,19 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
         if (e.isDirectory()) walk(p)
         else if (e.name.endsWith('.jar')) srcs.push([p, 1])
       }
-    })(path.join(mcDir, 'libraries'))
+    })(path.join(mcDir ?? mcRoot(), 'libraries'))
     const modsDir = path.join(instanceDir, 'mods')
     if (fs.existsSync(modsDir)) for (const f of fs.readdirSync(modsDir).sort()) if (f.endsWith('.jar')) srcs.push([path.join(modsDir, f), 2])
+    return srcs
+  }
 
+  function load() {
+    if (DB) return DB
+    const srcs = sourceArchives()
     const blockstates = new Map(), models = new Map(), tex = new Map()
-    let sourceDataVersion
+    let sourceDataVersion = dataVersion
     for (const [p, prio] of srcs.sort((a, b) => a[1] - b[1])) {
+      let jsonBytes = 0
       let buf; try { buf = fs.readFileSync(p) } catch { continue }
       let es; try { es = listEntries(buf) } catch { continue }
       for (const e of es) {
@@ -209,10 +216,21 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
         const q = n.split('/')
         if (q.length < 4) continue
         const ns = q[1], cat = q[2]
+        if (catalogBlocks) {
+          if (ns !== 'minecraft' || e.size > 16 * 1024 * 1024) continue
+          if (cat === 'models' || cat === 'blockstates') {
+            if (e.size > 1024 * 1024 || jsonBytes + e.size > 32 * 1024 * 1024) continue
+            jsonBytes += e.size
+          }
+        }
         try {
           if (cat === 'blockstates' && n.endsWith('.json')) blockstates.set(`${ns}:${q[3].slice(0, -5)}`, JSON.parse(readEntryFast(buf, e)))
           else if (cat === 'models' && n.endsWith('.json')) models.set(`${ns}:${q.slice(3).join('/').slice(0, -5)}`, JSON.parse(readEntryFast(buf, e)))
-          else if (cat === 'textures' && n.endsWith('.png')) tex.set(`${ns}:${q.slice(3).join('/').slice(0, -4)}`, readEntryFast(buf, e))
+          else if (cat === 'textures' && n.endsWith('.png')) {
+            const id = `${ns}:${q.slice(3).join('/').slice(0, -4)}`
+            // Keep the vanilla client's compressed image until a placed block references it.
+            tex.set(id, clientFile ? () => readEntryFast(buf, e) : readEntryFast(buf, e))
+          }
         } catch { /* 坏条目跳过 */ }
       }
     }
@@ -288,7 +306,7 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
       const b = S.tex.get(p)
       if (!b) { missing.push(p); continue }
       try {
-        const im = decode(b)
+        const im = decode(typeof b === 'function' ? b() : b)
         imgs.push({ p, im })
         let hasAlpha = false
         for (let i = 3; i < im.data.length; i += 4) if (im.data[i] < 255) { hasAlpha = true; break }
@@ -322,10 +340,22 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
     const needBs = new Set(), needModel = new Set(), needTex = new Set()
     const defaults = {}                       // 裸名 → 推出来的默认属性（回传前端，放置时带上）
     const blockTex = new Map()                // blockId → 它引用到的贴图集合（用来算半透明标志）
+    const simplified = new Map()
+    function addSchematicBlock(id) {
+      const model = schematicModel(id, S)
+      needBs.add(id)
+      needModel.add(model)
+      needTex.add(model)
+      blockTex.set(id, new Set([model]))
+      simplified.set(id, { variants: { '': { model } } })
+    }
     for (const s of states) {
       const { id, props: given } = parseState(s)
       const bs = S.blockstates.get(id)
-      if (!bs) continue
+      if (!bs) {
+        if (catalogBlocks?.has(id)) addSchematicBlock(id)
+        continue
+      }
       needBs.add(id)
       const ns = nsOf(id)
       // ★ 关键：裸名（无属性）按"默认态"处理 —— 否则纯 multipart 的方块（如 ae2:controller）
@@ -354,8 +384,15 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
         const v = matchVariant(bs.variants, props)
         for (const it of v ? (Array.isArray(v) ? v : [v]) : []) if (it?.model) addModel(it.model)
       }
+      if (catalogBlocks && !blockTex.get(id)?.size) addSchematicBlock(id)
     }
     const out = finish(needBs, needModel, needTex, states, blockTex)
+    if (simplified.size) {
+      Object.assign(out.blockstates, Object.fromEntries(simplified))
+      out.simplifiedBlocks = [...simplified.keys()]
+      out.unknownStates = out.unknownStates.filter(state => !simplified.has(parseState(state).id))
+      out.stats.unknownStates = out.unknownStates.length
+    }
     out.defaults = defaults
     return out
   }
@@ -475,4 +512,27 @@ export function createSceneAssets({ instanceDir, mcDir = mcRoot(), pad = 2, log 
   }
 
   return { load, buildForStates, buildAll, texCount: () => load().tex.size }
+}
+
+// A hatched cube marks occupied cells when the exact model is unavailable. Only its
+// rendering uses this model; the palette keeps the selected block ID and properties.
+function schematicModel(id, assets) {
+  const colors = [[157,137,111], [137,153,117], [120,147,160], [154,128,141], [164,149,108], [133,134,158]]
+  let hash = 0
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  const index = hash % colors.length
+  const key = 'modmind_preview:block/schematic_' + index
+  if (!assets.models.has(key)) {
+    const pixels = Buffer.alloc(16 * 16 * 4)
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const offset = (16 * y + x) * 4
+      const shade = (x + y) % 8 === 0 ? 0.78 : 1
+      colors[index].forEach((channel, i) => { pixels[offset+i] = Math.round(channel * shade) })
+      pixels[offset+3] = 255
+    }
+    assets.tex.set(key, encodeRGBA(16,16,pixels))
+    const faces = Object.fromEntries(['up','down','north','south','east','west'].map(face => [face, {texture:'#all', cullface:face}]))
+    assets.models.set(key, { textures: {all:key}, elements: [{from:[0,0,0], to:[16,16,16], faces}] })
+  }
+  return key
 }

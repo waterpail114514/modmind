@@ -11,7 +11,7 @@ import { setCanvasAccount, canvasStorageKey } from "./identity";
 import { CanvasDatabase, CanvasRevisionConflict, type LocalCanvasRun, type LocalCanvasTemplate } from "./storage";
 import { loadCanvasSettings, saveCanvasSettings, type CanvasProviderSettings } from "./settings";
 import { setCanvasCatalog } from "./catalog";
-import { blobDataUrl, generateCanvasImages, imageBlob } from "./transport";
+import { normalizeUploadedImage, blobDataUrl, generateCanvasImages, imageBlob } from "./transport";
 
 type Job = { run: LocalCanvasRun; controller: AbortController; settings: CanvasProviderSettings; graph: SerializedCanvasGraph };
 type QueueSummary = { id: string; title: string; status: string; error: string | null };
@@ -27,6 +27,7 @@ export class OpenCanvasRuntime {
   private jobs: Job[] = [];
   private running = false;
   private disposed = false;
+  private queueEpoch = 0;
   private releaseLifetime?: () => void;
   private listeners = new Set<() => void>();
   private summaries: QueueSummary[] = [];
@@ -106,6 +107,7 @@ export class OpenCanvasRuntime {
   }
 
   async enqueue(canvasId: string, nodeId: string, revision: number) {
+    const epoch = this.queueEpoch;
     if (this.disposed) throw new Error("画布已关闭，请刷新页面");
     const canvas = await this.database.get<CanvasDocumentRecord>("canvases", canvasId);
     const node = canvas?.graph.nodes.find(item => item.id === nodeId);
@@ -124,8 +126,13 @@ export class OpenCanvasRuntime {
     };
     run.nodePatch = { nodeId, status: "queued", errorMessage: null, lastRunId: run.id };
     const updated = await this.database.enqueueRun(run, revision);
-    this.jobs = this.jobs.filter(job => !finalStatus(job.run.status)).slice(-50);
-    this.jobs.push({ run, controller: new AbortController(), settings: structuredClone(this.settings), graph: canvas.graph });
+    this.jobs = this.jobs.filter(job => !finalStatus(job.run.status));
+    const job = { run, controller: new AbortController(), settings: structuredClone(this.settings), graph: canvas.graph };
+    if (this.disposed || epoch !== this.queueEpoch) {
+      await this.finishJob(job, "canceled", "已离开画布，排队任务已取消");
+      throw new Error("已离开画布，排队任务已取消");
+    }
+    this.jobs.push(job);
     this.emit();
     window.setTimeout(() => { void this.pump(); }, 0);
     return { run, nodePatch: run.nodePatch, revision: updated.revision };
@@ -135,13 +142,14 @@ export class OpenCanvasRuntime {
     if (this.running || this.disposed) return;
     this.running = true;
     try {
-      for (const job of this.jobs) {
-        if (job.run.status !== "pending") continue;
+      while (!this.disposed) {
+        const job = this.jobs.find(item => item.run.status === "pending" && !item.controller.signal.aborted);
+        if (!job) break;
         const execute = () => this.execute(job);
         // A single account's tabs share the same execution slot.
         if (navigator.locks) {
           try { await navigator.locks.request(`modmind-open-canvas-execute:${this.userId}`, { signal: job.controller.signal }, execute); }
-          catch { if (!finalStatus(job.run.status)) await this.finishJob(job, "canceled", "任务已取消"); }
+          catch { if (!job.controller.signal.aborted && !finalStatus(job.run.status)) await this.finishJob(job, "canceled", "任务已取消"); }
         } else await execute();
       }
     } finally { this.running = false; this.emit(); }
@@ -171,7 +179,7 @@ export class OpenCanvasRuntime {
       const references = [...descriptor.inputs.imageInputs, ...descriptor.inputs.styleReferenceInputs, ...descriptor.inputs.omniReferenceInputs].map(item => item.url);
       if (data.nodeType === "image") {
         const result = await generateCanvasImages({ settings: job.settings, node: data, prompt: descriptor.prompt, references, signal });
-        const outputs: CanvasNodeMedia[] = result.assets.map(asset => ({ url: asset.dataUrl, assetId:asset.id, source:"generated", mimeType:"image/png" }));
+        const outputs: CanvasNodeMedia[] = result.assets.map(asset => ({ url: asset.dataUrl, assetId:asset.id, source:"generated", mimeType:asset.dataUrl.slice(5,asset.dataUrl.indexOf(";")) }));
         if (!outputs.length) throw new Error(result.error || "图片服务没有返回结果");
         patch = {nodeId:node.id, image:outputs[0], imageOutputs:outputs, selectedImageIndex:0};
         run.outputAsset = outputs[0]; run.costCredits = result.credits;
@@ -203,7 +211,7 @@ export class OpenCanvasRuntime {
 
   async cancel(runId: string) {
     const job = this.jobs.find(item => item.run.id === runId);
-    if (!job || finalStatus(job.run.status)) return;
+    if (!job || finalStatus(job.run.status) || job.controller.signal.aborted) return;
     const queued = job.run.status === "pending";
     if (!queued) throw new Error("本批次已提交，请等待结果；可取消尚未开始的排队任务");
     job.controller.abort();
@@ -212,9 +220,18 @@ export class OpenCanvasRuntime {
 
   hasActiveJobs() { return this.jobs.some(job => !finalStatus(job.run.status)); }
 
+  stopJobs() {
+    this.queueEpoch++;
+    for (const job of this.jobs) {
+      if (finalStatus(job.run.status) || job.controller.signal.aborted) continue;
+      if (job.run.status === "pending") void this.cancel(job.run.id);
+      else job.controller.abort();
+    }
+  }
+
   dispose() {
     this.disposed = true;
-    this.jobs.filter(job => !finalStatus(job.run.status)).forEach(job => job.controller.abort());
+    this.stopJobs();
     this.releaseLifetime?.();
     if (activeRuntime === this) activeRuntime = null;
   }
@@ -235,11 +252,12 @@ export class OpenCanvasRuntime {
       const allowed = isAudio ? /^(audio\/(mpeg|mp3|wav|x-wav|wave))$/ : isVideo ? /^video\/(mp4|quicktime)$/ : /^image\/(png|jpeg|webp|gif|avif)$/;
       const limit = isAudio || isVideo ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
       if (!allowed.test(file.type) || file.size > limit) throw new Error(`不支持此文件格式，或文件超过 ${limit / 1024 / 1024} MB`);
-      const dataUrl = await blobDataUrl(file);
-      return reply(isAudio ? { urls: [dataUrl] } : { media: { url: dataUrl, source: "uploaded", mimeType: file.type, size: file.size, durationSec: Number(init.body.get("durationSec")) || null } });
+      const media = isAudio || isVideo ? file : await normalizeUploadedImage(file);
+      const dataUrl = await blobDataUrl(media);
+      return reply(isAudio ? { urls: [dataUrl] } : { media: { url: dataUrl, source: "uploaded", mimeType: media.type, size: media.size, durationSec: Number(init.body.get("durationSec")) || null } });
     }
     if (parts[0] !== "api" || parts[1] !== "canvas" || !parts[2]) {
-      if (url.protocol === "data:" || url.protocol === "blob:") return fetch(input, init);
+      if (url.protocol === "data:" || url.protocol === "blob:") return new Response(await imageBlob(url.href, init.signal ?? undefined));
       throw new Error("画布请求地址不受支持");
     }
     const canvasId = parts[2];

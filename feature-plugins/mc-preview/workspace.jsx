@@ -7,6 +7,7 @@ import * as legacy from '../../vendor/mc-offline-tool/preview/src/projects.js'
 import { TEMPLATE } from './workspace-template.js'
 import { CSS } from './workspace-style.js'
 import { scrollbarStyles } from '../../src/shared/scrollbars'
+import { selectStyles } from '../../src/shared/selectStyles'
 import GameResourceSources from '../sdk/GameResourceSources'
 
 globalThis.deepslate = deepslateNS.default || deepslateNS
@@ -37,7 +38,7 @@ function PreviewWorkspace(props) {
     lifecycle=lifecycle.catch(()=>{}).then(async()=>{
       if(disposed)return
       shadow.innerHTML=''
-      const style=document.createElement('style');style.textContent=CSS+'\n'+scrollbarStyles('var(--theme-subtle)', '.mcp-wrap')
+      const style=document.createElement('style');style.textContent=CSS+'\n'+selectStyles+scrollbarStyles('var(--theme-subtle)', '.mcp-wrap')
       const wrap=document.createElement('div');wrap.className='mcp-wrap';wrap.innerHTML=TEMPLATE
       shadow.append(style,wrap)
       const $=id=>shadow.getElementById(id)
@@ -114,7 +115,7 @@ function PreviewWorkspace(props) {
         delete el.dataset.ready;delete el.dataset.projectPath
       })
     }
-  },[projectPath,reload])
+  },[projectPath,props.project?.minecraftVersion,reload])
   const recoveryEntries=legacy.list()
   const recoverOne=async id=>{
     setRecovering(true);setRecoveryError('')

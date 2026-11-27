@@ -1,3 +1,4 @@
+import { workflowPreferences } from '../shared/smartWorkflow'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { synchronizeCodexProfiles } from './codexProfiles'
 import { readFileSync, promises as fs } from 'node:fs'
@@ -45,8 +46,9 @@ async function fixture() {
   }
   await fs.writeFile(target, JSON.stringify(initial))
   const state: any = vm.createContext({
+    workflowPreferences, readDeviceCredentials: async () => null,
     fs: { ...fs }, path, Buffer, URL, randomUUID, console, sameApiBaseUrl, synchronizeCodexProfiles, LEGACY_CODEX_PROFILE_ID: 'legacy-codex',
-    app: { getPath: () => root }, agentSettingsWriteTail: Promise.resolve(),
+    activeAiRuns: new Map(), app: { getPath: () => root }, agentSettingsWriteTail: Promise.resolve(),
     normalizeAppearance, normalizeAgentApprovalMode, mergeAgentSettingsPatch,
     normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits, isReasoningEffort,
     normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort,
@@ -56,7 +58,7 @@ async function fixture() {
     APP_SETTING_KEYS: ['darkMode', 'closeBehavior', 'javaPreferences']
   })
   for (const name of ['settingsFile', 'normalizeNetworkProxyUrl', 'normalizeJavaPreferences', 'readSettings',
-    'writeAgentSettingsAtomically', 'saveAgentSettings', 'publicAgentSettings', 'applyAppSettingWrite', 'writeStoredBeginnerAiPreferences']) {
+    'writeAgentSettingsAtomically', 'saveAgentSettings', 'publicAgentSettings', 'initializeWorkbenchPreferences', 'applyAppSettingWrite', 'writeStoredBeginnerAiPreferences']) {
     vm.runInContext(ts.transpileModule(original(name), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, state)
   }
   state.beginnerAiPreferencesFile = () => path.join(root, 'beginner-ai-preferences.json')
@@ -94,6 +96,17 @@ describe('settings persistence audit regressions', () => {
     expect(await fs.readFile(target)).toEqual(old)
     expect(await fs.readFile(beginner, 'utf8')).toBe('{"model":"old-model"}')
     expect((await fs.readdir(root)).sort()).toEqual(['beginner-ai-preferences.json', 'settings.json'])
+  }, 15_000)
+
+  it('AUD193 retries a transient settings lock and persists the chosen model', async () => {
+    const { root, state } = await fixture()
+    const target = path.join(root, 'beginner-ai-preferences.json')
+    await fs.writeFile(target, '{"model":"old-model"}')
+    const rename = fs.rename.bind(fs)
+    const replace = vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EPERM' })).mockImplementation(rename)
+    await state.writeStoredBeginnerAiPreferences({ model: 'chosen-model' })
+    expect(JSON.parse(await fs.readFile(target, 'utf8')).model).toBe('chosen-model')
+    expect(replace).toHaveBeenCalledTimes(2)
   })
 
   it('AUD108 preserves old bytes after a partial temporary write failure and permits retry', async () => {
@@ -139,6 +152,17 @@ describe('settings persistence audit regressions', () => {
     }
     await expect(state.saveIpc({}, { darkMode: true })).rejects.toThrow('已保留原文件')
     expect(await fs.readFile(target)).toEqual(old)
+  })
+
+  it('persists new managed defaults before first login and preserves an existing manual connection', async () => {
+    const { state, root, target, initial, raw } = await fixture()
+    await state.initializeWorkbenchPreferences()
+    expect(await raw()).toEqual({ ...initial, smartWorkflow: true, workbenchModelMode: 'manual', workbenchTier: 'balanced' })
+    await fs.rm(target)
+    await state.initializeWorkbenchPreferences()
+    await fs.writeFile(path.join(root, 'beginner-ai-preferences.json'), '{"model":"device-default"}')
+    await state.initializeWorkbenchPreferences()
+    expect(await state.readSettings()).toMatchObject({ smartWorkflow: true, workbenchModelMode: 'managed', workbenchTier: 'balanced' })
   })
 
   it('creates settings on first use, reads from a fresh context, and recovers the queue after failure', async () => {

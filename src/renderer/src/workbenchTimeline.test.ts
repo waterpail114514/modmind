@@ -58,11 +58,21 @@ describe('workbench timeline adapter', () => {
       { eventId: 'c2', conversationId: 'c', generation: 0, turnId: 't2', sequence: 4, kind: 'output', time: 'T', payload: { kind: 'usage', content: '', turnId: 't2', time: 'T', usage: { model: 'gpt-6-sol', contextWindow: 1050000 } } }
     ]
     const restored = replayWorkbenchEvents([], JSON.parse(JSON.stringify(records)))
-    expect(workbenchContextUsageState(latestWorkbenchUsage(restored))).toEqual({ kind: 'capacity', ratio: .1, percent: 10 })
+    expect(workbenchContextUsageState(latestWorkbenchUsage(restored))).toEqual({ kind: 'capacity', ratio: .1, percent: 10, projectedRatio: .1, projectedPercent: 10 })
     const persisted = JSON.parse(JSON.stringify(restored)).map(normalizeStoredWorkbenchTimeline)
-    expect(workbenchContextUsageState(latestWorkbenchUsage(persisted))).toEqual({ kind: 'capacity', ratio: .1, percent: 10 })
+    expect(workbenchContextUsageState(latestWorkbenchUsage(persisted))).toEqual({ kind: 'capacity', ratio: .1, percent: 10, projectedRatio: .1, projectedPercent: 10 })
     const next = reduceWorkbenchOutput(persisted, { kind: 'usage', content: '', turnId: 't2', time: 'T', usage: { inputTokens: 21000 } })
-    expect(workbenchContextUsageState(latestWorkbenchUsage(next))).toEqual({ kind: 'capacity', ratio: .02, percent: 2 })
+    expect(workbenchContextUsageState(latestWorkbenchUsage(next))).toEqual({ kind: 'capacity', ratio: .02, percent: 2, projectedRatio: .02, projectedPercent: 2 })
+  })
+
+  it('projects the next request separately from the last measured prompt', () => {
+    // The reply becomes part of the next prompt; a ring that ignores it reads
+    // calm right up until the provider rejects the turn.
+    expect(workbenchContextUsageState({ contextTokens: 900000, outputTokens: 100000, contextWindow: 1000000 }))
+      .toEqual({ kind: 'capacity', ratio: .9, percent: 90, projectedRatio: 1, projectedPercent: 100 })
+    // Billing-only records add nothing: their counters describe a whole run.
+    expect(workbenchContextUsageState({ inputTokens: 5000000, outputTokens: 5000000, cumulative: true, contextTokens: 100000, contextWindow: 1000000 }))
+      .toEqual({ kind: 'capacity', ratio: .1, percent: 10, projectedRatio: .1, projectedPercent: 10 })
   })
 
   it('updates real runtime context usage without adding a visible timeline row', () => {
@@ -72,7 +82,7 @@ describe('workbench timeline adapter', () => {
     expect(next).toHaveLength(1)
     expect(next[0].usage).toMatchObject(usage)
     expect(workbenchContextUsageState({ inputTokens: 5000000, cumulative: true, contextWindow: 1000000 })).toEqual({ kind: 'tokens' })
-    expect(workbenchContextUsageState({ inputTokens: 5000000, cumulative: true, contextTokens: 100000, contextWindow: 1000000 })).toEqual({ kind: 'capacity', ratio: .1, percent: 10 })
+    expect(workbenchContextUsageState({ inputTokens: 5000000, cumulative: true, contextTokens: 100000, contextWindow: 1000000 })).toEqual({ kind: 'capacity', ratio: .1, percent: 10, projectedRatio: .1, projectedPercent: 10 })
   })
   it('merges notice updates across retries and progress events without erasing other turns or details', () => {
     const notice = { key: 'retry', detail: '正在自动恢复', occurrences: 1 }
@@ -297,7 +307,7 @@ describe('workbench timeline adapter', () => {
   it('keeps context status available before usage and with an unknown window', () => {
     expect(workbenchContextUsageState(undefined)).toEqual({ kind: 'waiting' })
     expect(workbenchContextUsageState({ inputTokens: 24_763, outputTokens: 122 })).toEqual({ kind: 'tokens' })
-    expect(workbenchContextUsageState({ inputTokens: 80_000, contextWindow: 100_000 })).toEqual({ kind: 'capacity', ratio: 0.8, percent: 80 })
+    expect(workbenchContextUsageState({ inputTokens: 80_000, contextWindow: 100_000 })).toEqual({ kind: 'capacity', ratio: 0.8, percent: 80, projectedRatio: 0.8, projectedPercent: 80 })
   })
 
   it('keeps the final answer after retries and tools even when response arrived first', () => {
@@ -459,5 +469,22 @@ describe('workbench timeline adapter', () => {
     expect(workbenchRewindTimelineTo(items, 'u2').map((item) => item.id)).toEqual(['u1', 't1', 'a1'])
     expect(workbenchRewindTimelineTo(items, 'a1').map((item) => item.id)).toEqual(['u1', 't1', 'a1'])
     expect(workbenchRewindTimelineTo(items, 'missing')).toBe(items)
+  })
+})
+
+describe('resumed turn clock', () => {
+  it('moves a reused connection row forward when the task resumes much later', () => {
+    const morning = reduceWorkbenchProgress([], { id: 'a', runId: 'r', turnId: 't', stage: 'planning', title: 'Codex 已恢复会话', detail: '继续任务', status: 'running', time: '2026-11-24T03:33:42.051Z', sequence: 1172 })
+    const afternoon = reduceWorkbenchProgress(morning, { id: 'b', runId: 'r', turnId: 't', stage: 'planning', title: 'Codex 已恢复会话', detail: '继续任务', status: 'running', time: '2026-11-24T07:28:13.485Z', sequence: 1195 })
+    expect(afternoon).toHaveLength(1)
+    // The old row is reused, but its clock no longer counts the paused hours.
+    expect(afternoon[0].id).toBe(morning[0].id)
+    expect(afternoon[0].time).toBe('2026-11-24T07:28:13.485Z')
+  })
+
+  it('keeps the original time for a reconnect within the same attempt', () => {
+    const first = reduceWorkbenchProgress([], { id: 'a', runId: 'r', turnId: 't', stage: 'planning', title: '正在准备工具', detail: '确认连接', status: 'running', time: '2026-11-24T03:33:41.755Z', sequence: 1171 })
+    const again = reduceWorkbenchProgress(first, { id: 'b', runId: 'r', turnId: 't', stage: 'planning', title: '正在准备工具', detail: '确认连接', status: 'running', time: '2026-11-24T03:33:45.000Z', sequence: 1172 })
+    expect(again[0].time).toBe('2026-11-24T03:33:41.755Z')
   })
 })

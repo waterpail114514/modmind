@@ -9,7 +9,9 @@ describe('configured Codex reasoning choices', () => {
     const efforts = selectedReasoningEfforts('deepseek-v4.1-flash', configured)
     expect(efforts).toEqual(['none', 'low', 'medium', 'high', 'ultra'])
     expect(reasoningSelectionEffort('ultra', { source: 'registry', controls: ['effort'], efforts: ['high'] }, efforts)).toBe('ultra')
-    expect(() => reasoningSelectionEffort('xhigh', undefined, efforts)).toThrow('未开放')
+    // A stored level the model cannot take degrades to the model default instead of
+    // blocking the turn; the settings page explains the skip separately.
+    expect(reasoningSelectionEffort('xhigh', undefined, efforts)).toBeUndefined()
     expect(selectedReasoningEfforts('another', configured)).toEqual(DEFAULT_CODEX_REASONING_EFFORTS)
   })
 

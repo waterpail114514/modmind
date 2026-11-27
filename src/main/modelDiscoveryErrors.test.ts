@@ -1,3 +1,4 @@
+import { requestModelCatalog } from './modelCatalogRequest'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
@@ -8,6 +9,7 @@ const source = ast.statements.find(node => ts.isFunctionDeclaration(node) && nod
 function harness() {
   const networkFetch = vi.fn(async () => Response.json({ data: [{ id: 'fixture-model' }] }))
   const context = vm.createContext({ URL, AbortSignal, networkFetch,
+    requestModelCatalog: (url: string, key: string) => requestModelCatalog(url, key, networkFetch),
     normalizeApiBaseUrl: (base: string) => base.replace(/\/$/, ''),
     quotaConfiguration: { current: () => 1 }, scannedModelCapabilities: new Map(), quotaPreferenceKey: (base: string) => base,
     modelReasoningCatalog: { refresh: async () => {}, enrich: (models: unknown) => models },
@@ -15,10 +17,15 @@ function harness() {
     orderModelsForAgent: (models: unknown[]) => models
   })
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context)
-  return { fetch: networkFetch, run: () => context.discoverAvailableModels('https://fixture.invalid/v1', 'do-not-expose-key', '无法读取供应商模型列表') }
+  return { fetch: networkFetch, catalog: context.modelReasoningCatalog, run: () => context.discoverAvailableModels('https://fixture.invalid/v1', 'do-not-expose-key', '无法读取供应商模型列表') }
 }
 
 describe('model discovery failure reasons', () => {
+  it('does not wait for an unrelated reasoning reference when the account catalog is ready', async () => {
+    const h = harness()
+    h.catalog.refresh = () => new Promise(() => {})
+    await expect(h.run()).resolves.toMatchObject({ models: [{ id: 'fixture-model' }] })
+  }, 1000)
   it.each([
     [new DOMException('timeout', 'TimeoutError'), '网络请求超时'],
     [Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }), '无法解析供应商地址'],
@@ -43,7 +50,7 @@ describe('model discovery failure reasons', () => {
     const h = harness()
     h.fetch.mockResolvedValue(new Response('', { status }))
     await expect(h.run()).rejects.toThrow(`HTTP ${status}`)
-    expect(h.fetch).toHaveBeenCalledOnce()
+    expect(h.fetch).toHaveBeenCalledTimes(status === 503 ? 2 : 1)
   })
 
   it('keeps invalid JSON distinct from a missing endpoint', async () => {

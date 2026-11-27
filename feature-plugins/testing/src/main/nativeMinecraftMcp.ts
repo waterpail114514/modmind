@@ -91,7 +91,7 @@ export async function installNativeMcp(entry: NonNullable<ReturnType<typeof nati
   const cache = path.join(app.getPath('userData'), 'test-tools', 'minecraft-mod-mcp', `${entry.sha256}.jar`)
   const valid = await fs.readFile(cache).then(bytes => createHash('sha256').update(bytes).digest('hex') === entry.sha256).catch(() => false)
   if (!valid) await verifiedDownload.download({
-    sources: [{ id: 'minecraft-mod-mcp', label: 'Minecraft Mod MCP', url: entry.url }, { id: 'minecraft-mod-mcp-mirror', label: 'Minecraft Mod MCP 镜像', url: `https://ghfast.top/${entry.url}` }],
+    sources: [{ id: 'minecraft-mod-mcp-mirror', label: 'Minecraft Mod MCP 镜像', url: `https://ghfast.top/${entry.url}` }, { id: 'minecraft-mod-mcp', label: 'Minecraft Mod MCP', url: entry.url }],
     destination: cache, expectedHash: { algorithm: 'sha256', value: entry.sha256 }, maxBytes: 16 * 1024 * 1024, signal
   })
   signal?.throwIfAborted()

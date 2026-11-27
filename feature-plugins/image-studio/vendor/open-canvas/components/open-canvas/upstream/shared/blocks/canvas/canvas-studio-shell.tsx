@@ -1366,7 +1366,7 @@ function renderNodePreview(
   if (data.nodeType === 'text') {
     return data.plainText.trim() ? (
       <div className="max-h-[340px] min-h-[220px] cursor-grab overflow-y-auto rounded-[20px] border border-white/8 bg-white/[0.03] p-4 text-sm leading-6 text-white/82">
-        <pre className="font-inherit break-words whitespace-pre-wrap">
+        <pre className="oc-text-preview font-inherit break-words whitespace-pre-wrap">
           {data.plainText}
         </pre>
       </div>
@@ -3091,6 +3091,7 @@ function BaseCanvasNode({
     <div
       data-selected={selected ? 'true' : 'false'}
       data-node-kind={data.nodeType}
+      data-status={data.status}
       style={data.nodeType === 'image' || data.nodeType === 'video' ? { width: width || 340 } : undefined}
       className={cn(
         'oc-node-card group/node relative cursor-grab overflow-visible rounded-[24px] border border-white/15 bg-[#151515] p-4 text-white shadow-[0_25px_70px_rgba(0,0,0,0.45)] transition-[box-shadow,border-color,transform] duration-200 hover:border-white/28 hover:shadow-[0_0_0_1px_rgba(255,255,255,0.05),0_20px_56px_rgba(0,0,0,0.52)]',

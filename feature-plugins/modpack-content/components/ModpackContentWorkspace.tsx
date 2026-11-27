@@ -198,7 +198,7 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
     setModsLoading(supportsModFilter)
     if (supportsModFilter) void window.modmind.modpack.configModIdentities(project.path)
       .then(mods => { if (current) setModIdentities(mods) })
-      .catch(() => { if (current) setModsError('模组识别失败，请刷新重试') })
+      .catch(() => { if (current) setModsError('模组识别失败，请稍后重试') })
       .finally(() => { if (current) setModsLoading(false) })
     return () => { current = false }
   }, [project.path, supportsModFilter, previewRevision])
@@ -376,7 +376,12 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
       <span className="resource-pack-origin">{remote ? `${remote} 个远程来源 · ` : ''}{items.length ? formatBytes(total) : info.description}</span>
       <div className="resource-pack-actions">
         <button className="icon-button" title="刷新内容列表" disabled={Boolean(busy) || initialLoading} onClick={() => run('refresh', async () => { await load(() => true, true); setPreviewRevision(value => value + 1) })}><RefreshCw size={16} /></button>
-        {info.starters.length ? <label className="pack-content-create"><Plus size={15} /><select aria-label="新建文件" value="" disabled={Boolean(busy)} onChange={event => { const starter = info.starters.find(item => item.path === event.target.value); if (starter) onCreateFile(dataPackStarterPath(project.minecraftVersion, starter.path), starter.content?.(project)) }}><option value="" disabled>新建文件</option>{info.starters.map(starter => <option key={starter.path} value={starter.path}>{starter.label}</option>)}</select></label> : null}
+        {info.starters.length ? <label className="pack-content-create"><Plus size={15} /><select aria-label="新建文件" value="" disabled={Boolean(busy)} onChange={event => {
+          const starter = info.starters.find(item => item.path === event.target.value)
+          if (!starter) return
+          try { onCreateFile(dataPackStarterPath(project.minecraftVersion, starter.path), starter.content?.(project)) }
+          catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
+        }}><option value="" disabled>新建文件</option>{info.starters.map(starter => <option key={starter.path} value={starter.path}>{starter.label}</option>)}</select></label> : null}
         <button className="secondary-button" disabled={Boolean(busy)} onClick={importLocal}><Upload size={15} />{section === 'worlds' ? '导入世界目录' : '导入文件'}</button>
         <button className="secondary-button" aria-expanded={downloadOpen} aria-controls="pack-content-download" onClick={() => setDownloadOpen(value => !value)}><CloudDownload size={15} />从链接添加</button>
       <button className="secondary-button" onClick={() => void openCodeEditor(selectedItem && isEditableContent(selectedItem) ? selectedItem.path : undefined)}><FileCode2 size={15} />代码编辑器</button></div>

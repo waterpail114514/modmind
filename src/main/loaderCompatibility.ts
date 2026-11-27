@@ -1,6 +1,9 @@
-import type { JavaLoaderKind, LoaderKind, ProjectInfo } from '../shared/types'
+import type { JavaLoaderKind, LoaderDistribution, LoaderKind, ProjectInfo } from '../shared/types'
 import { isJavaLoader, isServerPluginPlatform } from '../shared/projectPlatform'
 import { pluginJavaVersion, supportsPluginTarget } from '../shared/serverPluginCompatibility'
+import { isOrnitheTarget } from '../shared/ornitheTargets'
+import { fabricSnapshot } from '../shared/minecraftExperimentalTargets'
+import { bedrockTargets, neteaseTargets } from '../shared/addonTargets'
 
 export interface LoaderBuildCompatibility {
   javaVersion: number
@@ -50,12 +53,12 @@ function between(version: string, minimum: string, maximum: string): boolean {
 
 export function supportsProjectCreation(loader: LoaderKind, minecraftVersion: string): boolean {
   if (isServerPluginPlatform(loader)) return supportsPluginTarget(loader, minecraftVersion)
-  if (loader === 'fabric') return between(minecraftVersion, '1.14', '26.3')
+  if (loader === 'fabric') return minecraftVersion === fabricSnapshot.game || isOrnitheTarget(minecraftVersion) || between(minecraftVersion, '1.14', '26.3')
   if (loader === 'quilt') return ['1.18.2', '1.19.2', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21'].includes(minecraftVersion)
   if (loader === 'forge') return between(minecraftVersion, '1.6.4', '26.3')
   if (loader === 'neoforge') return between(minecraftVersion, '1.20.2', '26.3')
-  if (loader === 'bedrock') return ['1.20.80', '1.21.100', '1.26.30'].includes(minecraftVersion)
-  return minecraftVersion === '3.8'
+  if (loader === 'bedrock') return bedrockTargets.some(target => target.engine === minecraftVersion)
+  return neteaseTargets.some(target => target.sdk === minecraftVersion)
 }
 
 export function assertProjectCreationSupported(loader: LoaderKind, minecraftVersion: string): void {
@@ -91,9 +94,10 @@ export function javaRuntimeTargetForJavaVersion(version: number): string {
   return 'jre-legacy'
 }
 
-export function buildJavaRangeForProject(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion'>): { minimum: number; maximum?: number } {
+export function buildJavaRangeForProject(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion' | 'loaderDistribution'>): { minimum: number; maximum?: number } {
   if (isServerPluginPlatform(project.loader)) return { minimum: Math.max(17, pluginJavaVersion(project.loader, project.minecraftVersion)) }
   if (!isJavaLoader(project.loader)) return { minimum: 0 }
+  if (project.loaderDistribution === 'ornithe-gen2') return { minimum: 25 }
   const gameJava = javaVersionForMinecraft(project.minecraftVersion)
   if (project.loader === 'forge' && compareMinecraftVersions(project.minecraftVersion, '1.17') < 0) return { minimum: 8, maximum: 8 }
   if (project.loader === 'forge' && compareMinecraftVersions(project.minecraftVersion, '1.18') < 0) return { minimum: 16, maximum: 16 }
@@ -102,14 +106,17 @@ export function buildJavaRangeForProject(project: Pick<ProjectInfo, 'loader' | '
   return { minimum: gameJava }
 }
 
-export function loaderBuildCompatibility(loader: JavaLoaderKind, minecraftVersion: string): LoaderBuildCompatibility {
+export function loaderBuildCompatibility(loader: JavaLoaderKind, minecraftVersion: string, distribution?: LoaderDistribution): LoaderBuildCompatibility {
   const javaVersion = javaVersionForMinecraft(minecraftVersion)
   let gradleVersion: string
   let pluginVersion: string
 
-  if (loader === 'fabric') {
-    gradleVersion = minecraftVersion === '26.3' ? '9.6.0' : '9.5.1'
-    pluginVersion = minecraftVersion === '26.3' ? '1.17.21' : '1.17.17'
+  if (loader === 'fabric' && minecraftVersion === fabricSnapshot.game) {
+    gradleVersion = fabricSnapshot.gradle
+    pluginVersion = fabricSnapshot.loom
+  } else if (loader === 'fabric') {
+    gradleVersion = distribution === 'ornithe-gen2' ? '9.7.1' : minecraftVersion === '26.3' ? '9.6.0' : '9.5.1'
+    pluginVersion = distribution === 'ornithe-gen2' ? '1.18.4' : minecraftVersion === '26.3' ? '1.17.21' : '1.17.17'
   } else if (loader === 'quilt') {
     gradleVersion = '8.9'
     pluginVersion = '1.7.4'
@@ -154,11 +161,12 @@ export function loaderBuildCompatibility(loader: JavaLoaderKind, minecraftVersio
   }
 }
 
-export function gradleVersionForProject(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion'>): string {
+export function gradleVersionForProject(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion' | 'loaderDistribution'>): string {
   if (isServerPluginPlatform(project.loader)) return '9.5.1'
   if (!isJavaLoader(project.loader)) throw new Error(`${project.loader} projects do not use Gradle`)
-  if (supportsProjectCreation(project.loader, project.minecraftVersion)) {
-    return loaderBuildCompatibility(project.loader, project.minecraftVersion).gradleVersion
+  if (supportsProjectCreation(project.loader, project.minecraftVersion)
+    && (project.loader !== 'fabric' || !isOrnitheTarget(project.minecraftVersion) || project.loaderDistribution === 'ornithe-gen2')) {
+    return loaderBuildCompatibility(project.loader, project.minecraftVersion, project.loaderDistribution).gradleVersion
   }
   if (project.loader === 'fabric' && compareMinecraftVersions(project.minecraftVersion, '1.18') < 0) return '7.6.4'
   if (project.loader === 'forge') {
@@ -170,9 +178,9 @@ export function gradleVersionForProject(project: Pick<ProjectInfo, 'loader' | 'm
   return '8.12.1'
 }
 
-export function gradleWrapperProperties(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion'>): string {
+export function gradleWrapperProperties(project: Pick<ProjectInfo, 'loader' | 'minecraftVersion' | 'loaderDistribution'>): string {
   if (!isJavaLoader(project.loader)) throw new Error(`${project.loader} projects do not use Gradle Wrapper`)
-  const compatibility = loaderBuildCompatibility(project.loader, project.minecraftVersion)
+  const compatibility = loaderBuildCompatibility(project.loader, project.minecraftVersion, project.loaderDistribution)
   return [
     'distributionBase=GRADLE_USER_HOME',
     'distributionPath=wrapper/dists',

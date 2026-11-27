@@ -8,10 +8,10 @@ export const WORKBENCH_REQUEST_GUIDANCE = `当前在工作台承接用户请求�
 - 继承用户仍有效的限制，以后来的明确变更为准。“只出 JAR、由我测试、不要启动”意味着继续修复和构建，但不启动客户端或服务器、不操作用户游戏；给出产物和手动验收步骤。功能已开放、skill 建议测试或旧方案要求测试，都不能覆盖用户的限制。
 - 历史回答里的“本轮只读/下一轮工程阶段”只描述当时状态，不限制当前工作台请求。历史方案不等于用户已选择，构建成功不等于功能验收；如实说明已做、未做和受阻事项，不承诺不存在的后台监看。`
 
-/** Beginner conversations always use the capable workspace runner, including
- * setup and option replies. The phase parameter only serves legacy workflows. */
-export function isWorkbenchDiscussion(project: Pick<ProjectInfo, 'draft'>, phase?: 'discussion' | 'engineering', beginnerAgent = false): boolean {
-  return !beginnerAgent && (Boolean(project.draft) || phase === 'discussion')
+/** Legacy beginner conversations always use the capable workspace runner. The
+ * phase parameter only serves legacy workflows. */
+export function isWorkbenchDiscussion(project: Pick<ProjectInfo, 'draft'>, phase?: 'discussion' | 'engineering', legacyBeginnerAgent = false): boolean {
+  return !legacyBeginnerAgent && (Boolean(project.draft) || phase === 'discussion')
 }
 
 /** Keep project ownership and cancellation on the workspace while reusing the read-only inspiration runner. */
@@ -23,12 +23,13 @@ export function workbenchFlowOptions(discussion: boolean): Pick<AiCreateCodeOpti
   return { surface: 'workspace', ...(discussion ? { workbenchPhase: 'discussion' as const } : {}) }
 }
 
-export function workbenchFlowBackend(mode: 'beginner' | 'advanced', configured: CodingBackend, engineeringHandoff: boolean): CodingBackend {
-  return mode === 'beginner' || engineeringHandoff ? 'quota' : configured
+/** The product has one UI surface; the handoff decision alone picks the engine. */
+export function workbenchFlowBackend(configured: CodingBackend, engineeringHandoff: boolean): CodingBackend {
+  return engineeringHandoff ? 'quota' : configured
 }
 
 export function discussionPrompt(request: string, context: string, project: Pick<ProjectInfo, 'name' | 'loader' | 'minecraftVersion' | 'draft'>, autoStartDraft = false): string {
-  return `你正在灵感台的快速只读问答阶段。用简体中文直接回答，先理解需求和给出可执行的方案；仅在缺少影响结果的信息时追问，一次一个问题。不要写文件、安装、构建或运行测试，也不要声称已经完成制作。${autoStartDraft && project.draft ? '用户确认作品类型、版本和平台后，应用会自动创建工程并开始制作。补充信息选项应明确写出具体选择，不再要求额外点击开始制作。' : '用户通过对话里的制作选项明确交给工程阶段。'}\n${draftProjectContext(project, autoStartDraft)}\n${context ? `\n最近对话：\n${context}\n` : ''}\n用户最新请求：\n${request}\n\n${DISCUSSION_CHOICES_INSTRUCTION}`
+  return `你正在灵感台的快速只读问答阶段。用简体中文直接回答，先理解需求和给出可执行的方案；仅在缺少影响结果的信息时追问，一次一个问题。不要写项目文件、安装项目依赖、构建或运行测试，也不要声称已经完成制作。${autoStartDraft && project.draft ? '用户确认作品类型、版本和平台后，应用会自动创建工程并开始制作。补充信息选项应明确写出具体选择，不再要求额外点击开始制作。' : '用户通过对话里的制作选项明确交给工程阶段。'}\n${draftProjectContext(project, autoStartDraft)}\n${context ? `\n最近对话：\n${context}\n` : ''}\n用户最新请求：\n${request}\n\n${DISCUSSION_CHOICES_INSTRUCTION}`
 }
 
 export function engineeringHandoffPrompt(context: string, automatic = false): string {

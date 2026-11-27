@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { FORGE_GRADLE_MIRROR_PREFLIGHT_INIT } from './forgeGradlePolicy'
+import { NEOFORGE_CDN_MAVEN } from './neoForgeMaven'
 
 export function isManagedRepositoryFailure(log: string): boolean {
-  return /https:\/\/(?:repo\.huaweicloud\.com|maven\.aliyun\.com|bmclapi2\.bangbang93\.com)\//i.test(log)
-    && /Could not (?:GET|HEAD|download|resolve|get resource)|timed? out|UnknownHostException|Connection reset|status code (?:404|408|429|5\d\d)/i.test(log)
+  return /https:\/\/(?:repo\.huaweicloud\.com|maven\.aliyun\.com|bmclapi2\.bangbang93\.com|neoforged\.forgecdn\.net)\//i.test(log)
+    && /Could not (?:GET|HEAD|download|resolve|get resource)|timed? out|UnknownHostException|Connection reset|status code (?:403|404|408|429|5\d\d)/i.test(log)
 }
 
 // Applied only to managed invocations. Custom/private repositories are untouched.
@@ -21,10 +22,13 @@ def configureMirrors = { repositories ->
       'repo1.maven.org': ['https://repo.huaweicloud.com/repository/maven/', '/maven2'],
       'plugins.gradle.org': ['https://maven.aliyun.com/repository/gradle-plugin/', '/m2'],
       'maven.minecraftforge.net': ['https://bmclapi2.bangbang93.com/maven/', ''],
+      'maven.neoforged.net': ['https://bmclapi2.bangbang93.com/maven/', '/releases'],
       'repo.spongepowered.org': ['https://bmclapi2.bangbang93.com/maven/', '/repository/maven-public'],
       'libraries.minecraft.net': ['https://bmclapi2.bangbang93.com/maven/', '']
     ][uri.host]
-    if (!mapping || uri.path.replaceAll('/+$', '') != mapping[1]) return
+    def repoPath = uri.path.replaceAll('/+$', '')
+    def legacySponge = uri.host == 'repo.spongepowered.org' && repoPath == '/maven'
+    if (!mapping || (repoPath != mapping[1] && !legacySponge)) return
     if (uri.host == 'repo.spongepowered.org' && gradle.gradleVersion.tokenize('.')[0].toInteger() < 5) return
     // getCredentials() creates an empty credential object and can make even a
     // public original repository fail with "Username must not be null".
@@ -36,15 +40,19 @@ def configureMirrors = { repositories ->
     } catch (Exception ignored) { return }
     def name = 'ModMind mirror ' + repository.name
     if (repositories.findByName(name)) return
-    def mirror = repositories.maven { r ->
-      r.name = name
-      r.url = mapping[0]
-      // BMCLAPI's SNAPSHOT metadata is not Maven snapshot metadata. Let the
-      // original Sponge repository resolve those versions; mirror releases.
-      if (uri.host == 'repo.spongepowered.org') r.mavenContent { releasesOnly() }
+    def urls = [mapping[0]]
+    if (uri.host == 'maven.neoforged.net') urls.add('${NEOFORGE_CDN_MAVEN}/')
+    urls.eachWithIndex { target, index ->
+      def mirror = repositories.maven { r ->
+        r.name = index == 0 ? name : name + ' ForgeCDN'
+        r.url = target
+        // BMCLAPI's SNAPSHOT metadata is not Maven snapshot metadata. Let the
+        // original Sponge repository resolve those versions; mirror releases.
+        if (uri.host == 'repo.spongepowered.org') r.mavenContent { releasesOnly() }
+      }
+      repositories.remove(mirror)
+      repositories.add(repositories.indexOf(repository), mirror)
     }
-    repositories.remove(mirror)
-    repositories.add(repositories.indexOf(repository), mirror)
   }
 }
 def configureSettings = { settings ->

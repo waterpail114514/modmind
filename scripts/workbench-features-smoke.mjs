@@ -104,11 +104,15 @@ try {
     await page.screenshot({ path: path.join(work, `width-${width}.png`) })
     await page.keyboard.press('Escape')
   }
+  // The simplified surface was removed: the single UI keeps the feature controls
+  // after a reload, and a stale stored mode value must not hide them.
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'beginner'))
   await page.reload()
   await page.getByRole('textbox', { name: '发送给 AI 的消息' }).waitFor()
-  assert.equal(await controls.count(), 0)
-  assert.equal(await trigger.count(), 0)
+  assert.equal(await trigger.count(), 1)
+  await trigger.click()
+  await controls.waitFor()
+  await page.keyboard.press('Escape')
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ success: true, work, sentFeatures: calls[0].options.workbenchFeatures }, null, 2))
 } finally {

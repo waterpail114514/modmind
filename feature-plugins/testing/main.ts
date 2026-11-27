@@ -4,10 +4,10 @@ import { app,dialog } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { CreationFeedbackService } from '../../src/main/creationFeedbackService'
-import { probeJavaHomeInfo } from '../../src/main/buildRuntime'
+import { probeJavaHomeInfo, projectArtifactName } from '../../src/main/buildRuntime'
 import { ServerFixtureService } from './src/main/serverFixtureService'
 import { IsolatedServerScenarioService } from './src/main/isolatedServerScenarioService'
-import { installFixtureRuntime } from './src/main/serverFixtureRuntime'
+import { installCachedServerRuntime, installFixtureRuntime } from './src/main/serverFixtureRuntime'
 import { diagnosticJournal } from '../../src/main/diagnosticLog'
 import { downloadActivities } from '../../src/main/downloadActivityService'
 import type { NativeFeatureHost } from '../../src/main/index'
@@ -27,13 +27,13 @@ import { LocalServerManager } from "./src/main/localServerService"
 import { LocalTestService } from "./src/main/localTestService"
 import { MinecraftRuntimeManager } from "./src/main/minecraftRuntime"
 import { nativeMcpFor } from "./src/main/nativeMinecraftMcp"
-import { NativeMinecraftTestService } from "./src/main/nativeMinecraftTestService"
+import { copyNativeTestInstance, NativeMinecraftTestService } from "./src/main/nativeMinecraftTestService"
 import { PlayerTestService } from "./src/main/playerTestService"
 import { BackgroundMinecraftTestService } from './src/main/backgroundMinecraftTestService'
 import { runRenderedMinecraftTest } from "./src/main/renderedMinecraftTest"
-import { readServerProfile, saveServerProfile, serverCoreVersions, serverCoreBuilds, importLocalServerCore } from "./src/main/serverCoreService"
+import { readServerProfile, saveServerProfile, serverCoreVersions, serverCoreBuilds, importLocalServerCore, serverTestClientProject } from "./src/main/serverCoreService"
 import { SERVER_PACK_CREATOR_MIN_JAVA } from "./src/main/serverPackCreatorService"
-import { addServerPackMods,buildServerPack,createServerPackArchive,installServerRuntime,readExistingServerPack,readServerPackManifest,removeServerPackMod,serverRuntimeDownloadDescription } from "./src/main/serverPackService"
+import { addServerPackMods,buildServerPack,createServerPackArchive,readExistingServerPack,readServerPackManifest,removeServerPackMod,serverRuntimeDownloadDescription } from "./src/main/serverPackService"
 import type { buildAndJoinServer,runServerScenario,ServerJoinVerificationResult } from "./src/main/serverVerificationService"
 import type { ServerCore, ServerProfile } from '../../src/shared/serverPlugin'
 export function activate(options: { host: NativeFeatureHost; pluginDirectory: string }) {
@@ -87,10 +87,21 @@ minecraftRuntime = new MinecraftRuntimeManager({
 actions.build_status = () => minecraftRuntime!.buildRecoveryState()
 actions.cancel_build = () => minecraftRuntime!.cancelBuild()
 localServerManager = new LocalServerManager({
-    getProject: () => host.currentProject,
+    getProject: () => host.aiProjectContext.getStore() ?? host.currentProject,
     getJavaPath: (project, major) => project ? host.aiProjectContext.run(project, () => requireMinecraftRuntime().ensureJavaRuntime(undefined, major)) : requireMinecraftRuntime().ensureJavaRuntime(undefined, major),
     cacheDirectory: path.join(app.getPath('userData'), 'server-cores'),
+    runtimeCacheDirectory: path.join(app.getPath('userData'), 'server-scenario-runtimes'),
     buildPlugin: (project, signal) => host.aiProjectContext.run(project, () => host.buildProjectWithLock(signal)),
+    prepareModClient: (project, destination, signal) => host.aiProjectContext.run(project, () => host.withMinecraftResourceLock(async () => {
+        const artifact = await host.buildProjectWithLock(signal)
+        const runtime = requireMinecraftRuntime()
+        await runtime.ensureManagedLoaderApi(project, signal)
+        await copyNativeTestInstance(runtime.instanceRoot(project), destination)
+        const staged = path.join(destination, 'mods', projectArtifactName(project))
+        await fs.mkdir(path.dirname(staged), { recursive: true })
+        await fs.copyFile(artifact.path, staged)
+        return staged
+    }, signal)),
     onState: (state) => {
         host.mainWindow?.webContents.send('local-server:state', state);
         localTestService?.serverChanged(state);
@@ -104,10 +115,7 @@ localTestService = new LocalTestService({
     project: host.requireProject,
     server: localServerManager,
     createClient: async (project, onState, onEvent) => {
-        const profile = project.kind === 'server-plugin' ? await readServerProfile(project) : undefined;
-        if (profile?.core === 'velocity')
-            throw new Error('Velocity 需要后端世界服，请使用单独启动服务端');
-        const clientProject = profile ? { ...project, minecraftVersion: profile.version } : project;
+        const clientProject = await serverTestClientProject(project);
         return new MinecraftRuntimeManager({
             getProject: () => clientProject,
             vanillaClient: project.kind === 'server-plugin',
@@ -130,14 +138,18 @@ playerTestService = new PlayerTestService({ server: () => {
     }, currentProject: () => host.currentProject, headless: requireHeadlessMc, javaPreferences: async () => (await host.readSettings()).javaPreferences, onEvent: host.forwardMinecraftRuntimeEvent,
     background: new BackgroundMinecraftTestService({
         currentProject: () => host.currentProject,
-        launch: operation => host.withMinecraftResourceLock(operation),
+        withResources: (operation, signal) => host.withMinecraftResourceLock(operation, signal),
         build: (project, signal) => host.aiProjectContext.run(project, () => host.buildProjectWithLock(signal)),
+        modpackInstanceDirectory: project => requireMinecraftRuntime().instanceRoot(project),
         server: () => localServerManager!,
-        createRuntime: (project, directory, vanilla) => new MinecraftRuntimeManager({
-            getProject: () => project, instanceDirectory: directory, vanillaClient: vanilla,
-            getJavaPreference: async () => (await host.readSettings()).javaPreferences,
-            onState: () => undefined, onEvent: host.forwardMinecraftRuntimeEvent
-        })
+        createRuntime: async (project, directory, vanilla) => {
+            const clientProject = await serverTestClientProject(project);
+            return new MinecraftRuntimeManager({
+                getProject: () => clientProject, instanceDirectory: directory, vanillaClient: vanilla,
+                getJavaPreference: async () => (await host.readSettings()).javaPreferences,
+                onState: () => undefined, onEvent: host.forwardMinecraftRuntimeEvent
+            });
+        }
     }),
     native: new NativeMinecraftTestService({
         currentProject: () => host.currentProject,
@@ -395,9 +407,18 @@ async function runProjectTestMatrix(targets: TestTarget[], signal?: AbortSignal,
     return host.withMinecraftResourceLock(() => runProjectTestMatrixUnlocked(targets, signal, onProgress));
 }
 
+function assertLocalTestOwner(project: ProjectInfo): void {
+    for (const instance of [localTestService, localServerManager]) {
+        if (!instance?.isBusy()) continue
+        const owner = instance.getState().projectPath
+        if (!owner || !sameProjectPath(owner, project.path)) throw new Error(owner ? `本机测试实例由 ${path.basename(owner)} 项目使用，请切回该项目管理` : '本机测试实例正在使用')
+    }
+}
+
 async function localServerAgentOperation(project: ProjectInfo, input: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     if (!localServerManager || !host.currentProject || !sameProjectPath(project.path, host.currentProject.path))
         throw new Error('本机服务端操作需要当前项目');
+    assertLocalTestOwner(project);
     const manager = localServerManager;
     const feedback = new CreationFeedbackService(project);
     let result: unknown;
@@ -407,7 +428,9 @@ async function localServerAgentOperation(project: ProjectInfo, input: Record<str
             result = manager.getState();
         else if (input.operation === 'stop') {
             await playerTestService?.stop();
+            assertLocalTestOwner(project);
             await localTestService?.stop();
+            assertLocalTestOwner(project);
             result = await manager.stop();
         }
         else if (input.operation === 'command')
@@ -420,14 +443,18 @@ async function localServerAgentOperation(project: ProjectInfo, input: Record<str
         else if (input.operation === 'start') {
             if (localTestService?.isBusy())
                 throw new Error('请先停止页面中的本机测试');
-            const cancel = (): void => { void manager.stop().catch(() => undefined); };
+            const existing = manager.getState();
             signal?.throwIfAborted();
-            signal?.addEventListener('abort', cancel, { once: true });
-            try {
-                result = await manager.start();
-            }
-            finally {
-                signal?.removeEventListener('abort', cancel);
+            if (existing.running && existing.projectPath && sameProjectPath(project.path, existing.projectPath)) {
+                result = existing;
+            } else {
+                const cancel = (): void => { void manager.stop().catch(() => undefined); };
+                signal?.addEventListener('abort', cancel, { once: true });
+                try {
+                    result = await manager.start();
+                } finally {
+                    signal?.removeEventListener('abort', cancel);
+                }
             }
         }
         else
@@ -437,6 +464,10 @@ async function localServerAgentOperation(project: ProjectInfo, input: Record<str
         operationError = error;
     }
     const state = manager.getState();
+    if (state.projectPath && !sameProjectPath(project.path, state.projectPath)) {
+        if (operationError) throw operationError;
+        return { stage: 'idle', running: false };
+    }
     let text = '';
     if (state.logPath) {
         const cursorKey = `${project.path}:${state.sessionId}`;
@@ -470,6 +501,7 @@ async function localServerAgentOperation(project: ProjectInfo, input: Record<str
 async function managedServerJoin(options: Parameters<typeof buildAndJoinServer>[0]): Promise<ServerJoinVerificationResult> {
     if (!localServerManager || !host.currentProject || !sameProjectPath(host.currentProject.path, options.project.path))
         throw new Error('联机验证需要当前项目');
+    assertLocalTestOwner(options.project);
     return localServerManager.verify({ port: options.port, onlineMode: options.onlineMode, acceptEula: options.acceptEula }, async (state, signal) => {
         const runtime = requireMinecraftRuntime();
         await runtime.prepare(signal);
@@ -482,6 +514,7 @@ async function managedServerJoin(options: Parameters<typeof buildAndJoinServer>[
 async function managedServerScenario(options: Parameters<typeof runServerScenario>[0]): Promise<Awaited<ReturnType<typeof runServerScenario>>> {
     if (!localServerManager || !host.currentProject || !sameProjectPath(host.currentProject.path, options.project.path))
         throw new Error('场景验证需要当前项目');
+    assertLocalTestOwner(options.project);
     return localServerManager.verify({ port: options.port, onlineMode: options.onlineMode, acceptEula: options.acceptEula }, (_state, signal) => localServerManager!.runScenario(options.steps, signal));
 }
 diagnosticHandle('minecraft:getState', () => requireMinecraftRuntime().refresh());
@@ -524,7 +557,13 @@ diagnosticHandle('minecraft:stop', async () => {
     return state;
 });
 diagnosticHandle('minecraft:syncProjectMod', () => requireMinecraftRuntime().syncProjectMod());
-diagnosticHandle('minecraft:syncModpack', () => requireMinecraftRuntime().syncModpack());
+diagnosticHandle('minecraft:syncModpack', () => {
+    const project = host.requireProject();
+    return host.withMinecraftResourceLock(() => {
+        if (!host.currentProject || !sameProjectPath(project.path, host.currentProject.path)) throw new Error('项目已切换，请在当前整合包重新同步');
+        return host.aiProjectContext.run(project, () => requireMinecraftRuntime().syncModpack());
+    });
+});
 diagnosticHandle('minecraft:syncKubeJsServerScripts', () => syncCurrentKubeJsServerScripts());
 diagnosticHandle('minecraft:listMods', () => requireMinecraftRuntime().listMods());
 diagnosticHandle('minecraft:removeMod', (_event, name: string) => requireMinecraftRuntime().removeMod(name));
@@ -621,7 +660,7 @@ diagnosticHandle('modpack:installServerRuntime', async (_event, input: unknown) 
             progress(message, 0.05);
         }, undefined, ({ source, downloaded, total }) => progress(`正在从 ${source} 下载 Minecraft 兼容 Java`, 0.05 + 0.35 * (total > 0 ? downloaded / total : 0), downloaded, total));
         progress('正在下载并安装服务端 Loader', 0.42);
-        const runtime = await installServerRuntime({
+        const runtime = await installCachedServerRuntime(path.join(app.getPath('userData'), 'server-scenario-runtimes'), {
             serverPack: pack,
             javaPath: runtimeJavaPath,
             onDownloadProgress: ({ source, downloaded, total }) => progress(`正在从 ${source.label} 下载服务端 Loader`, total ? 0.42 + 0.5 * downloaded / total : undefined, downloaded, total)
@@ -741,8 +780,10 @@ diagnosticHandle('modpack:runServerScenario', async (_event, input: unknown) => 
         const record = step as Record<string, unknown>;
         return { command: String(record.command ?? ''), expect: Array.isArray(record.expect) ? record.expect.map(String) : [], timeoutMs: typeof record.timeoutMs === 'number' ? record.timeoutMs : undefined };
     });
-    if (localServerManager?.isRunning())
+    if (localServerManager?.isRunning()) {
+        assertLocalTestOwner(project);
         return localServerManager.runScenario(steps);
+    }
     if (project.kind === 'server-plugin')
         throw new Error('请先启动本机服务端，再执行场景');
     const javaPath = await requireMinecraftRuntime().ensureJavaRuntime();
@@ -767,37 +808,50 @@ diagnosticHandle('local-test:getState', () => localTestService?.getState());
 diagnosticHandle('local-test:start', (_event, options: LocalTestOptions) => {
     if (!localTestService)
         throw new Error('本机测试服务不可用');
-    return localTestService.start(options);
+    const project = host.requireProject();
+    assertLocalTestOwner(project);
+    return host.aiProjectContext.run(project, () => localTestService!.start(options));
 });
-diagnosticHandle('local-test:stop', () => localTestService?.stop());
+diagnosticHandle('local-test:stop', () => {
+    assertLocalTestOwner(host.requireProject());
+    return localTestService?.stop();
+});
 diagnosticHandle('modpack:getServerState', () => {
     if (!localServerManager)
         throw new Error('本机服务端管理器不可用');
     return localServerManager.getState();
 });
 diagnosticHandle('modpack:startServer', async (_event, input: unknown) => {
+    const project = host.requireProject();
+    assertLocalTestOwner(project);
     if (localTestService?.isBusy())
         throw new Error('请先停止当前测试');
     if (!localServerManager)
         throw new Error('本机服务端管理器不可用');
     const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
-    return localServerManager.start({ port: typeof value.port === 'number' ? value.port : undefined, acceptEula: true, onlineMode: value.onlineMode === true });
+    return host.aiProjectContext.run(project, () => localServerManager!.start({ port: typeof value.port === 'number' ? value.port : undefined, acceptEula: true, onlineMode: value.onlineMode === true }));
 });
 diagnosticHandle('modpack:stopServer', async () => {
+    const project = host.requireProject();
+    assertLocalTestOwner(project);
     await localTestService?.stop();
+    assertLocalTestOwner(project);
     if (!localServerManager)
         throw new Error('本机服务端管理器不可用');
     return localServerManager.stop();
 });
 diagnosticHandle('modpack:restartServer', async (_event, input: unknown) => {
+    const project = host.requireProject();
+    assertLocalTestOwner(project);
     if (localTestService?.isBusy())
         throw new Error('请先停止当前测试');
     if (!localServerManager)
         throw new Error('本机服务端管理器不可用');
     const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
-    return localServerManager.restart({ port: typeof value.port === 'number' ? value.port : undefined, acceptEula: true, onlineMode: value.onlineMode === true });
+    return host.aiProjectContext.run(project, () => localServerManager!.restart({ port: typeof value.port === 'number' ? value.port : undefined, acceptEula: true, onlineMode: value.onlineMode === true }));
 });
 diagnosticHandle('modpack:sendServerCommand', (_event, command: unknown) => {
+    assertLocalTestOwner(host.requireProject());
     if (!localServerManager)
         throw new Error('本机服务端管理器不可用');
     return localServerManager.sendCommand(typeof command === 'string' ? command : '');
@@ -813,7 +867,11 @@ diagnosticHandle('tests:generateWorkflow', () => generateGithubWorkflow(host.req
 const testingProject = (root: unknown, mutation = false): ProjectInfo => {
   const project = host.requireProject()
   if (typeof root !== 'string' || !sameProjectPath(root,project.path) || project.kind !== 'server-plugin') throw new Error('服务端插件项目已切换或不存在')
-  if (mutation && (localServerManager?.isBusy() || host.runsForProject(project.path).length)) throw new Error('请先停止服务端和正在执行的任务')
+  if (mutation) {
+    host.assertProjectMutationAllowed(project.path, '修改服务端配置', true)
+    const owner = localServerManager?.getState().projectPath
+    if (localServerManager?.isBusy() && (!owner || sameProjectPath(owner, project.path))) throw new Error('请先停止当前项目的服务端')
+  }
   return project
 }
 diagnosticHandle('server-plugin:profile', (_, root) => readServerProfile(testingProject(root)))
@@ -873,14 +931,21 @@ actions.modpack_run_server_scenario = async (input, context) => {
   const outputDirectory = host.publicMcpOutputDirectory(project, input, path.join(project.path, '.modmind', 'server-scenario'))
   return host.withMinecraftResourceLock(() => managedServerScenario({ project, outputDirectory, port: typeof input.port === 'number' ? input.port : 25565, acceptEula: input.acceptEula !== false, onlineMode: input.onlineMode === true, javaPath, steps, onEvent: host.forwardMinecraftRuntimeEvent }))
 }
-return { actions, isolatedServerScenarioOperation, isolatedServerScenarios, buildServerPack, minecraftRuntime: minecraftRuntime!, localServerManager: localServerManager!, playerTestService: playerTestService!, localTestService: localTestService!, headlessMcService: headlessMcService!, syncCurrentKubeJsServerScripts, requireHeadlessMc, runHeadlessMinecraftSmoke, runManagedRenderedTest, runProjectTestMatrix, localServerAgentOperation, managedServerJoin, managedServerScenario,
-isBusy: () => Boolean(isolatedServerScenarios.isBusy() || localTestService?.isBusy() || localServerManager?.isBusy() || minecraftRuntime?.isBusy() || playerTestService?.isBusy() || headlessMcService?.isBusy()),
+const blocksProjectNavigation = () => Boolean(minecraftRuntime?.isBusy() || playerTestService?.isBusy() || headlessMcService?.isBusy())
+const isProjectInUse = (projectPath: string) => isolatedServerScenarios.isBusy(projectPath) ||
+    Boolean(playerTestService?.isBusy() || headlessMcService?.isBusy()) ||
+    [localTestService, localServerManager, minecraftRuntime].some(instance => {
+        const owner = instance?.getState().projectPath
+        return instance?.isBusy() && (!owner || sameProjectPath(owner, projectPath))
+    })
+return { actions, isolatedServerScenarioOperation, isolatedServerScenarios, buildServerPack, minecraftRuntime: minecraftRuntime!, localServerManager: localServerManager!, playerTestService: playerTestService!, localTestService: localTestService!, headlessMcService: headlessMcService!, syncCurrentKubeJsServerScripts, requireHeadlessMc, runHeadlessMinecraftSmoke, runManagedRenderedTest, runProjectTestMatrix, localServerAgentOperation, managedServerJoin, managedServerScenario, blocksProjectNavigation, isProjectInUse,
+isBusy: () => Boolean(blocksProjectNavigation() || isolatedServerScenarios.isBusy() || localTestService?.isBusy() || localServerManager?.isBusy()),
 async dispose() {
   const results = await Promise.allSettled([isolatedServerScenarios.stop(), playerTestService?.stop(), localTestService?.stop(), headlessMcService?.stop(), localServerManager?.destroy(), minecraftRuntime?.stop()])
   minecraftRuntime?.destroy()
   const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failed) throw failed.reason
 },
-async projectChanged(projectPath: string | null) { await isolatedServerScenarios.projectChanged(projectPath ?? undefined); await playerTestService?.projectChanged(projectPath ?? undefined); serverEvidenceCursors.clear() }
+async projectChanged(projectPath: string | null) { await playerTestService?.projectChanged(projectPath ?? undefined); serverEvidenceCursors.clear() }
 }
 }

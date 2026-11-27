@@ -4,7 +4,7 @@ import type { ProjectInfo } from '../../../src/shared/types'
 import type { GameCaptureView, GameControlView } from '../../../src/shared/gameControl'
 import '../background-game.css'
 
-export default function BackgroundGamePanel({ project }: { project: ProjectInfo }): React.JSX.Element {
+export default function BackgroundGamePanel({ project, photon }: { project: ProjectInfo; photon?: {effectCommand:string} }): React.JSX.Element {
   const [state, setState] = useState<GameControlView>({})
   const [capture, setCapture] = useState<GameCaptureView>()
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [characters, setCharacters] = useState('')
@@ -59,6 +59,17 @@ export default function BackgroundGamePanel({ project }: { project: ProjectInfo 
     return operation === 'resume' ? { ...next, ...await invoke('capture', { sessionId: id.current }) as GameControlView } : next
   })
   const action = (input: Record<string, unknown>) => run('action', () => invoke('action', { ...input, sessionId: id.current, requestId: crypto.randomUUID(), capture: true }))
+  function photonCommand(command: string) {
+    const sessionId = id.current
+    return run('action', async () => {
+      const view = await invoke('capture', {sessionId}) as GameControlView
+      const frame = view.captures?.[0]
+      // Photon 2.2.11 halves the render target six times with its default bloom settings.
+      if (!frame || Math.min(frame.framebufferWidth,frame.framebufferHeight,frame.width,frame.height)<64) throw new Error('游戏渲染画面过小，请还原测试窗口，待世界画面显示后重试。')
+      if (id.current !== sessionId) throw new Error('测试实例已切换，请重试。')
+      return invoke('action', {operation:'command',command,pressEnter:true,sessionId,requestId:crypto.randomUUID(),capture:true})
+    })
+  }
   const running = Boolean(state.running), preparing = state.status === 'running' && !state.ready
   const ai = state.ready && state.ownership === 'ai'
   const label = preparing ? '正在准备游戏' : state.error ? '准备失败' : running ? state.ownership === 'human' ? '由你控制' : state.ownership === 'paused' ? 'AI 已暂停' : 'AI 后台控制中' : '尚未启动'
@@ -93,6 +104,8 @@ export default function BackgroundGamePanel({ project }: { project: ProjectInfo 
         <div className="background-game-framebar"><span>{capture ? `${capture.width} × ${capture.height} · 第 ${capture.frameId} 帧` : '等待游戏画面'}</span><button className="icon-button" title="更新游戏画面" disabled={!state.ready || reading.current} onClick={() => void refresh()}><RefreshCw size={15} /></button></div>
       </div>
       <aside className="background-game-controls">
+        {photon && <button className="secondary-button" title="在单人世界中打开 Photon 编辑器" disabled={!ai || !!busy} onClick={()=>void photonCommand('/photon_editor')}>打开原生编辑器</button>}
+        {photon?.effectCommand && <button className="secondary-button" title={photon.effectCommand} disabled={!ai || !!busy} onClick={()=>void photonCommand(photon.effectCommand)}><Play size={15}/>播放导出的特效</button>}
         {!running && !preparing && project.kind !== 'modpack' && project.kind !== 'server-plugin' ? <label><input type="checkbox" checked={clean} onChange={event => setClean(event.target.checked)} />不加载项目 Mod</label> : null}
         {!running && !preparing && project.kind === 'server-plugin' ? <label><input type="checkbox" checked={eula} onChange={event => setEula(event.target.checked)} />接受 Minecraft EULA 并启动本机测试服</label> : null}
         <div className="background-game-keys" aria-label="游戏按键">{['W', 'A', 'S', 'D', 'Space', 'E', 'Escape'].map(key => <button className="secondary-button" key={key} disabled={!ai || Boolean(busy)} onClick={() => void action({ operation: 'key', key, durationMs: key === 'Space' ? 100 : 200 })}>{key === 'Space' ? '跳跃' : key === 'E' ? '背包' : key === 'Escape' ? 'Esc' : key}</button>)}</div>

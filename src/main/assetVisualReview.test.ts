@@ -46,4 +46,12 @@ describe('asset visual review', () => {
     const front = await rectangleCapture('north', 240, 160, 60, 90)
     expect((await reviewAssetCaptures([front], 1.5)).findings.some(finding => finding.checkId === 'reference-proportion-mismatch')).toBe(false)
   })
+  it('judges a slender reference by its long edge while catching tiny framing and wrong proportions', async () => {
+    const tall = await rectangleCapture('north',160,160,12,132)
+    const small = await rectangleCapture('north',160,160,4,44)
+    const full = await reviewAssetCaptures([tall],11)
+    expect(full.findings.some(f => ['low-occupancy','reference-proportion-mismatch'].includes(f.checkId))).toBe(false)
+    expect((await reviewAssetCaptures([small],11)).findings.some(f => f.checkId === 'low-occupancy')).toBe(true)
+    expect((await reviewAssetCaptures([tall],20)).findings.some(f => f.checkId === 'reference-proportion-mismatch')).toBe(true)
+  })
 })

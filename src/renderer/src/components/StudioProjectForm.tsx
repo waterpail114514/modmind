@@ -1,25 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, Plus, RefreshCw, X } from 'lucide-react'
 import type { LoaderVersionOption, ProjectInfo } from '../../../shared/types'
+import { fabricSnapshot } from '../../../shared/minecraftExperimentalTargets'
 import { studioFieldVisible, studioFormInput, studioFormValues, studioCreationRecords, type StudioDefinition, type StudioFormField } from '../../../shared/studios'
 import { useFeaturePlugins } from '../featurePlugins'
 
-function fieldOptions(field: StudioFormField, values: Record<string, string>, catalog: LoaderVersionOption[]) {
-  if (field.source) return catalog.filter(option => option.loader === values[field.source!.loaderField]).map(option => ({ value: option.minecraftVersion, title: option.minecraftVersion }))
+function fieldOptions(field: StudioFormField, values: Record<string, string>, catalog: LoaderVersionOption[], projectKind: string) {
+  if (field.source) return catalog
+    .filter(option => option.loader === values[field.source!.loaderField]
+      && (projectKind === 'mod' || (!option.loaderDistribution && option.minecraftVersion !== fabricSnapshot.game)))
+    .map(option => ({ value: option.minecraftVersion, title: option.loaderDistribution ? `${option.minecraftVersion} · Ornithe（实验）`
+      : option.minecraftVersion === fabricSnapshot.game ? `${option.minecraftVersion}（实验）` : option.minecraftVersion }))
   return (field.options ?? []).filter(option => studioFieldVisible(option.when, values))
 }
-function reconcile(definition: StudioDefinition, values: Record<string, string>, catalog: LoaderVersionOption[]): Record<string, string> {
+function reconcile(definition: StudioDefinition, values: Record<string, string>, catalog: LoaderVersionOption[], preserveEmptyLoader = false): Record<string, string> {
   const next = { ...values }
   for (let pass = 0; pass < 3; pass++) for (const field of definition.creation?.fields ?? []) {
-    if (!studioFieldVisible(field.when, next) || field.type === 'input') continue
-    const options = fieldOptions(field, next, catalog)
+    if (!studioFieldVisible(field.when, next) || field.type === 'input' || preserveEmptyLoader && field.bind === 'loader' && !next[field.id]) continue
+    const options = fieldOptions(field, next, catalog, definition.projectKind)
     if (options.length && !options.some(option => option.value === next[field.id])) next[field.id] = options.find(option => option.value === field.default)?.value ?? options[0].value
   }
   return next
 }
 
-export function StudioFields({ definition, values, onChange, disabled = false, lockedBindings = [], versionCandidates, fieldId }: {
-  definition: StudioDefinition; values: Record<string, string>; onChange: (values: Record<string, string>) => void; disabled?: boolean; lockedBindings?: Array<NonNullable<StudioFormField['bind']>>; versionCandidates?: string[]; fieldId?: string
+export function StudioFields({ definition, values, onChange, disabled = false, lockedBindings = [], versionCandidates, fieldId, preserveEmptyLoader = false }: {
+  definition: StudioDefinition; values: Record<string, string>; onChange: (values: Record<string, string>) => void; disabled?: boolean; lockedBindings?: Array<NonNullable<StudioFormField['bind']>>; versionCandidates?: string[]; fieldId?: string; preserveEmptyLoader?: boolean
 }): React.JSX.Element {
   const [manualVersion, setManualVersion] = useState(false)
   const dynamic = Boolean(definition.creation?.fields.some(field => field.source))
@@ -37,13 +42,13 @@ export function StudioFields({ definition, values, onChange, disabled = false, l
     return () => { alive = false }
   }, [dynamic, revision])
   useEffect(() => {
-    const next = reconcile(definition, values, catalog)
+    const next = reconcile(definition, values, catalog, preserveEmptyLoader)
     if (JSON.stringify(next) !== JSON.stringify(values)) onChange(next)
-  }, [definition, values, catalog, onChange])
-  const change = (id: string, value: string): void => onChange(reconcile(definition, { ...values, [id]: value }, catalog))
+  }, [definition, values, catalog, onChange, preserveEmptyLoader])
+  const change = (id: string, value: string): void => onChange(reconcile(definition, { ...values, [id]: value }, catalog, preserveEmptyLoader))
   return <div className="studio-declared-fields">
     {(definition.creation?.fields ?? []).filter(field => studioFieldVisible(field.when, values) && (!fieldId || field.id === fieldId)).map(field => {
-      const options = fieldOptions(field, values, catalog)
+      const options = fieldOptions(field, values, catalog, definition.projectKind)
       const fieldDisabled = disabled || field.readOnly || Boolean(field.bind && lockedBindings.includes(field.bind))
       return <div className="field-label studio-declared-field" key={field.id} data-onboarding-field={field.id} data-onboarding-bind={field.bind} data-onboarding-readonly={Boolean(fieldDisabled)}>
         <label htmlFor={`studio-field-${field.id}`}>{field.title}</label>

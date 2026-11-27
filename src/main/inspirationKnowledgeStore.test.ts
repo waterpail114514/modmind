@@ -58,3 +58,23 @@ it('requires an id for ambiguous titles and rejects ids belonging to other proje
   await expect(store.save(project, { id: foreign.id, title: '设定', content: '丙' })).rejects.toThrow('不存在')
   expect(await store.read(project)).toHaveLength(2)
 })
+
+it('rejects editing or deleting a newer version of a local note', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-knowledge-')); roots.push(root)
+  const store = new InspirationKnowledgeStore(root)
+  const project = path.join(root, 'project')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-11-22T01:00:00Z'))
+    const original = await store.save(project, { title: '设定', content: '旧内容' })
+    vi.setSystemTime(new Date('2026-11-22T01:00:01Z'))
+    const saved = await store.save(project, { id: original.id, title: '设定', content: '新内容' })
+    const stale = { id: original.id, expectedUpdatedAt: original.updatedAt }
+    await expect(store.update(project, { ...stale, title: '设定', content: '编辑中的内容' })).rejects.toThrow('已更新')
+    await expect(store.update(project, { ...stale, remove: true })).rejects.toThrow('已更新')
+    expect(await store.read(project)).toEqual([saved])
+    const expectedUpdatedAt = saved.updatedAt
+    await expect(store.update(project, { id: saved.id, expectedUpdatedAt, remove: true })).resolves.toEqual([])
+    await expect(store.update(project, { id: saved.id, expectedUpdatedAt, title: '设定', content: '再次编辑' })).rejects.toThrow('删除')
+  } finally { vi.useRealTimers() }
+})

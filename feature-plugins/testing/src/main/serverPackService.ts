@@ -17,6 +17,12 @@ import { isSafeModJarFileName, safeModJarFileName } from '../../../../src/main/m
 import { validateJavaArchive } from '../../../../src/main/javaArchive'
 import { quiltOfficialInstallerChecksum } from '../../../../src/main/quiltInstallerChecksum'
 import { validateQuiltServerLauncher } from '../../../../src/main/quiltServerLauncher'
+import { NEOFORGE_CDN_MAVEN, NEOFORGE_MAVEN_HOSTS, NEOFORGE_OFFICIAL_MAVEN, NEOFORGE_QLU_MAVEN, neoForgeInstallerSha256, withNeoForgeProjectMirror } from '../../../../src/main/neoForgeMaven'
+import { neoForgeArtifactVersion, sameLoaderVersion } from '../../../../src/main/minecraftLoaderVersion'
+import { BMCLAPI_BASE_URL } from '../../../../src/main/minecraftVersionManifest'
+import { archiveEntries, archiveRead } from '../../../../src/main/archiveInspection'
+import { isJavaLoader } from '../../../../src/shared/projectPlatform'
+import { assertContentTarget } from '../../../../src/main/contentInstallTransaction'
 
 export interface ServerPackOptions {
   outputDirectory: string
@@ -274,21 +280,28 @@ function loaderSources(loader: JavaLoaderKind, minecraftVersion: string, loaderV
   const artifact = loader === 'forge' || minecraftVersion === '1.20.1' ? 'forge' : 'neoforge'
   const version = loader === 'forge'
     ? `${minecraftVersion}-${loaderVersion}${/^1\.(?:7|8)\./.test(minecraftVersion) && !loaderVersion.endsWith(`-${minecraftVersion}`) ? `-${minecraftVersion}` : ''}`
-    : minecraftVersion === '1.20.1' && !loaderVersion.startsWith('1.20.1-') ? `1.20.1-${loaderVersion}` : loaderVersion
+    : neoForgeArtifactVersion(minecraftVersion, loaderVersion)
   const coordinate = `${loader === 'forge' ? 'net/minecraftforge' : 'net/neoforged'}/${artifact}/${version}/${artifact}-${version}-installer.jar`
-  const primary = `${loader === 'forge' ? 'https://maven.minecraftforge.net' : 'https://maven.neoforged.net/releases'}/${coordinate}`
+  if (loader === 'neoforge') {
+    const urls = withNeoForgeProjectMirror(NEOFORGE_MAVEN_HOSTS.map(host => `${host}/${coordinate}`), coordinate)
+    return { direct: false, sources: urls.map((url, index) => ({ id: `neoforge-${index}`, label: url.startsWith(`${NEOFORGE_CDN_MAVEN}/`) ? 'NeoForge ForgeCDN'
+      : url.startsWith(`${NEOFORGE_QLU_MAVEN}/`) ? '齐鲁工业大学镜像' : url.startsWith(`${NEOFORGE_OFFICIAL_MAVEN}/`) ? 'NeoForge 官方 Maven' : 'BMCLAPI 镜像', url })) }
+  }
+  const primary = `https://maven.minecraftforge.net/${coordinate}`
   const mirror = `https://bmclapi2.bangbang93.com/maven/${coordinate}`
-  return { direct: false, sources: [{ id: 'official', label: `${loader} 官方 Maven`, url: primary }, { id: 'bmclapi', label: 'BMCLAPI 镜像', url: mirror }] }
+  return { direct: false, sources: [{ id: 'bmclapi', label: 'BMCLAPI 镜像', url: mirror }, { id: 'official', label: `${loader} 官方 Maven`, url: primary }] }
 }
 
-async function detectInstalledServerRuntime(root: string, project: ProjectInfo, javaPath: string, requireMarker = true): Promise<ServerRuntimeResult | null> {
+export async function detectInstalledServerRuntime(root: string, project: ProjectInfo, javaPath: string, requireMarker = true): Promise<ServerRuntimeResult | null> {
   const expectedLoaderVersion = normalizedLoaderVersion(project.loader as JavaLoaderKind, project.minecraftVersion, project.loaderVersion ?? '')
   const markerPath = path.join(root, '.modmind-server-runtime.json')
   const marker = await fs.readFile(markerPath, 'utf8').then((content) => JSON.parse(content) as Partial<ServerRuntimeMarker>).catch(() => null)
   const markerMatches = Boolean(marker
     && marker.minecraftVersion === project.minecraftVersion
     && marker.loader === project.loader
-    && marker.loaderVersion === expectedLoaderVersion)
+    && typeof marker.loaderVersion === 'string'
+    && Boolean(expectedLoaderVersion)
+    && sameLoaderVersion(project.loader, project.minecraftVersion, marker.loaderVersion, expectedLoaderVersion))
   if (requireMarker && !markerMatches) return null
   const jarCandidates = project.loader === 'quilt' ? ['quilt-server-launch.jar'] : ['server.jar', `${project.loader}-server.jar`, 'forge-server.jar', 'neoforge-server.jar']
   const serverJar = (await Promise.all(jarCandidates.map(async (name) => {
@@ -303,8 +316,8 @@ async function detectInstalledServerRuntime(root: string, project: ProjectInfo, 
   }
   const generatedWindows = path.join(root, 'run.bat')
   const generatedUnix = path.join(root, 'run.sh')
-  if (!(await fs.stat(generatedWindows).then((stat) => stat.isFile()).catch(() => false)) && !(await fs.stat(generatedUnix).then((stat) => stat.isFile()).catch(() => false))) return null
   const script = process.platform === 'win32' ? generatedWindows : generatedUnix
+  if (!(await fs.stat(script).then((stat) => stat.isFile()).catch(() => false))) return null
   if (process.platform === 'win32') {
     const invocation = windowsCmdInvocation(script, ['nogui'])
     return { javaPath, launchCommand: [invocation.command, ...invocation.args], windowsVerbatimArguments: invocation.windowsVerbatimArguments, loader: project.loader as JavaLoaderKind, loaderVersion: expectedLoaderVersion }
@@ -405,8 +418,47 @@ export async function buildServerPack(project: ProjectInfo, options: ServerPackO
   }
 }
 
+/** Stage the actual build output and the dependencies from this project's managed instance. */
+export async function stageModTestServer(project: ProjectInfo, root: string, artifact: string, instance: string, signal: AbortSignal): Promise<ServerPackResult> {
+  await assertContentTarget(project.path, artifact)
+  const mods = path.join(instance, 'mods')
+  await assertContentTarget(project.path, mods)
+  const entries = await fs.readdir(mods, { withFileTypes: true })
+  const files = entries.filter(entry => entry.isFile() && isSafeModJarFileName(entry.name)).map(entry => entry.name)
+  if (path.dirname(artifact) !== mods || !files.includes(path.basename(artifact))) throw new Error('本机测试服缺少本次构建的项目 Mod')
+  const copiedMods: string[] = [], skippedClientMods: string[] = []
+  await fs.mkdir(path.join(root, 'mods'), { recursive: true })
+  for (const name of files) {
+    signal.throwIfAborted()
+    const file = path.join(mods, name)
+    if (project.loader === 'fabric' || project.loader === 'quilt') {
+      const entries = await archiveEntries(file)
+      const descriptor = project.loader === 'quilt' && entries.includes('quilt.mod.json') ? 'quilt.mod.json' : 'fabric.mod.json'
+      if (entries.includes(descriptor)) {
+        const metadata = JSON.parse((await archiveRead(file, descriptor)).toString('utf8'))
+        if ((descriptor === 'quilt.mod.json' ? metadata.minecraft?.environment : metadata.environment) === 'client') {
+          skippedClientMods.push(name)
+          continue
+        }
+      }
+    }
+    await fs.copyFile(file, path.join(root, 'mods', name))
+    copiedMods.push(name)
+  }
+  const manifestPath = path.join(root, 'modmind.server.json')
+  for (const directory of ['config', 'defaultconfigs', 'kubejs', 'scripts']) {
+    signal.throwIfAborted()
+    const source = path.join(instance, directory)
+    if (await fs.lstat(source).then(stat => stat.isDirectory(), (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error })) {
+      await fs.cp(source, path.join(root, directory), { recursive: true, filter: async file => !(await fs.lstat(file)).isSymbolicLink() })
+    }
+  }
+  await fs.writeFile(manifestPath, JSON.stringify({ minecraftVersion: project.minecraftVersion, loader: project.loader, loaderVersion: project.loaderVersion, mods: copiedMods, skippedClientMods }))
+  return { root, copiedMods, skippedClientMods, manifestPath, warnings: [] }
+}
+
 export async function installServerRuntime(options: ServerRuntimeInstallOptions, project: ProjectInfo): Promise<ServerRuntimeResult> {
-  if (project.kind !== 'modpack') throw new Error('a modpack project is required to install a server runtime')
+  if (!isJavaLoader(project.loader) || !['mod', 'modpack'].includes(project.kind ?? 'mod') || project.loaderDistribution === 'ornithe-gen2') throw new Error('当前项目没有匹配的独立服务端安装器')
   if (!(await fs.stat(options.javaPath).then((stat) => stat.isFile()).catch(() => false))) throw new Error('a valid Java executable is required')
   const loaderVersion = normalizedLoaderVersion(project.loader as JavaLoaderKind, project.minecraftVersion, project.loaderVersion ?? '')
   if (!loaderVersion) throw new Error(`no ${project.loader} loader version is recorded in the project`)
@@ -447,11 +499,21 @@ export async function installServerRuntime(options: ServerRuntimeInstallOptions,
       }
     }
     if (!installed) throw new Error(`Quilt 官方安装器均未通过校验：${failures.join('; ')}`)
-  } else await verifiedDownload.download({ sources: selected.sources, destination: target, validate: file => validateJavaArchive(file, { executable: true, installer: !selected.direct }), maxBytes: 512 * 1024 * 1024, retriesPerSource: 2, signal: options.signal, onProgress: options.onDownloadProgress })
+  } else {
+    const official = selected.sources.find(source => source.url.startsWith(`${NEOFORGE_OFFICIAL_MAVEN}/`))
+    const sha256 = official ? await neoForgeInstallerSha256(official.url, options.signal) : undefined
+    await verifiedDownload.download({ sources: selected.sources, destination: target, validate: file => validateJavaArchive(file, { executable: true, installer: !selected.direct }),
+      expectedHash: sha256 ? { algorithm: 'sha256', value: sha256 } : undefined, resume: Boolean(sha256), maxBytes: 512 * 1024 * 1024,
+      retriesPerSource: 2, signal: options.signal, onProgress: options.onDownloadProgress })
+  }
   if (!selected.direct) {
     const args = project.loader === 'quilt'
         ? ['-jar', target, 'install', 'server', project.minecraftVersion, loaderVersion, `--install-dir=${options.serverPack.root}`, '--download-server']
       : ['-jar', target, '--installServer']
+    if (project.loader === 'forge') {
+      const installer = await archiveRead(target, 'net/minecraftforge/installer/SimpleInstaller.class').catch(() => undefined)
+      if (installer?.includes('Use a specific mirror URL')) args.push('--mirror', BMCLAPI_BASE_URL + '/maven/')
+    }
     await runJava(options.javaPath, args, options.serverPack.root, options.signal)
     await fs.rm(target, { force: true })
   }

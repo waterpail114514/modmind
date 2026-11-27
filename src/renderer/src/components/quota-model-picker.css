@@ -56,6 +56,8 @@
 .quota-model-character-soft { filter: blur(2px); opacity: 0.35; mask-image: linear-gradient(to right, transparent, black 4%, transparent 12%, transparent 88%, black 96%, transparent); }
 .has-model-character .quota-model-copy { max-width: min(calc(100% - 110px), 405px); }
 .has-model-character .quota-model-switch { margin-left: auto; }
+.quota-model-retry { margin-left: 8px; padding: 0; border: 0; background: transparent; color: var(--theme-accent); font: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.quota-model-retry:disabled { opacity: .55; cursor: default; }
 .quota-model-row { display: flex; align-items: center; gap: 16px; min-height: 75px; padding: 13px 0; border-bottom: 1px solid var(--theme-line); }
 .quota-model-copy { flex: 1; min-width: 0; }
 .quota-model-copy strong { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -77,7 +79,6 @@
 .settings-page .quota-model-advanced .reasoning-effort-trigger span { margin-left: 6px; text-align: left; }
 .settings-page .quota-model-advanced .reasoning-effort-trigger strong { font-weight: 500; }
 .settings-page .quota-model-advanced .model-context-setting { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding-top: 20px; gap: 18px 20px; }
-.settings-page .quota-model-advanced :is(button, input, summary):focus-visible { outline: 2px solid var(--theme-action); outline-offset: 3px; }
 @container (max-width: 560px) {
   .settings-page .quota-model-advanced .beginner-ai-preferences,
   .settings-page .quota-model-advanced .model-context-setting { grid-template-columns: minmax(0, 1fr); }

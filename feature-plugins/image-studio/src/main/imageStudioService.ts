@@ -3,7 +3,6 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { diagnosticJournal, redactDiagnosticText } from '../../../../src/main/diagnosticLog'
 import { diagnosticValue } from '../../../../src/main/diagnosticContext'
-import { readDiagnosticResponse } from '../../../../src/main/networkDiagnostics'
 import { safeStorage } from 'electron'
 import sharp from 'sharp'
 import { downloadActivities } from '../../../../src/main/downloadActivityService'
@@ -52,10 +51,10 @@ interface HostedLease {
 export interface ImageStudioServiceOptions {
   userDataDir: string
   projectRoot: () => string | null
-  getHostedLease: (request?: ImageGenerationRequest, signal?: AbortSignal) => Promise<HostedLease>
+  getHostedLease: (request?: ImageGenerationRequest, signal?: AbortSignal, expectedOwner?: string) => Promise<HostedLease>
   /** Read-only metadata; opening the model picker must never reserve image credit. */
-  getHostedImageProvider?: () => Promise<{ available: boolean; message?: string; model: string | null; provider?: string | null; selection?: string }>
-  getSyncedImageApi?: () => Promise<{ customMode: boolean; imageApi: { baseUrl: string; apiKey: string; model: string } | null }>
+  getHostedImageProvider?: () => Promise<{ available: boolean; message?: string; model: string | null; provider?: string | null; selection?: string; sizes?: string[]; supportsCustomSizes?: boolean }>
+  getSyncedImageApi?: () => Promise<{ accountIdentity?: string; customMode: boolean; imageApi: { baseUrl: string; apiKey: string; model: string } | null }>
 }
 
 function normalizeBaseUrl(value: string): string {
@@ -88,40 +87,68 @@ function dataUrlFromValue(value: unknown): string | null {
   return null
 }
 
+async function readImageBody(response: Response, limit: number, signal?: AbortSignal): Promise<Buffer> {
+  const tooLarge = () => new Error('上游图片超过 20 MB 或响应超过接收上限')
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel()
+    throw tooLarge()
+  }
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('上游图片为空')
+  const chunks: Uint8Array[] = []
+  let received = 0
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      if (done) break
+      received += value.byteLength
+      if (received > limit) throw tooLarge()
+      chunks.push(value)
+    }
+  } finally { await reader.cancel().catch(() => undefined) }
+  return Buffer.concat(chunks, received)
+}
+
+async function verifiedImage(bytes: Buffer): Promise<string> {
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('上游图片为空或超过 20 MB')
+  const image = sharp(bytes, { limitInputPixels: 32_000_000, failOn: 'warning' })
+  let format: string | undefined
+  try {
+    format = (await image.metadata()).format
+    if (format === 'png' || format === 'jpeg' || format === 'webp') {
+      await image.stats() // Decode the pixels too. A valid header can precede truncated image data.
+    } else {
+      bytes = await image.png().toBuffer()
+      format = 'png'
+    }
+  } catch { throw new Error('上游返回的图片损坏或无法解码') }
+  if (bytes.length > MAX_IMAGE_BYTES) throw new Error('上游图片超过 20 MB')
+  return `data:image/${format};base64,${bytes.toString('base64')}`
+}
+
 async function materializeImageValue(value: unknown, signal?: AbortSignal): Promise<string | null> {
   signal?.throwIfAborted()
   const dataUrl = dataUrlFromValue(value)
   if (!dataUrl) return null
-  if (dataUrl.startsWith('data:')) return dataUrl
+  if (dataUrl.startsWith('data:')) {
+    const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1)
+    if (encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4) throw new Error('上游图片超过 20 MB')
+    return verifiedImage(Buffer.from(encoded, 'base64'))
+  }
   const activityId = downloadActivities.start({ label: '生成的图片', detail: new URL(dataUrl).host })
-  let bytes: Buffer
   try {
     const response = await networkFetch(dataUrl, { signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]) })
     if (!response.ok) throw new Error(`图片下载失败（HTTP ${response.status}）`)
-    if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) { await response.body?.cancel(); throw new Error('上游图片超过 20 MB') }
-    const chunks: Uint8Array[] = []
-    let received = 0
-    const reader = response.body?.getReader()
-    if (!reader) throw new Error('上游图片为空')
-    try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        received += value.byteLength
-        if (received > MAX_IMAGE_BYTES) throw new Error('上游图片超过 20 MB')
-        chunks.push(value)
-      }
-    } finally { await reader.cancel().catch(() => undefined) }
-    bytes = Buffer.concat(chunks)
-    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('上游图片为空或超过 20 MB')
-    downloadActivities.update(activityId, { downloadedBytes: bytes.length, totalBytes: Number(response.headers.get('content-length')) || bytes.length })
+    const bytes = await readImageBody(response, MAX_IMAGE_BYTES, signal)
+    const result = await verifiedImage(bytes)
+    downloadActivities.update(activityId, { downloadedBytes: bytes.length, totalBytes: bytes.length })
     downloadActivities.complete(activityId)
+    return result
   } catch (error) {
     downloadActivities.fail(activityId, error)
     throw error
   }
-  const normalized = await sharp(bytes).png().toBuffer()
-  return `data:image/png;base64,${normalized.toString('base64')}`
 }
 
 function parseReferenceImage(value: string): { buffer: Buffer; mime: string; extension: string } {
@@ -152,26 +179,14 @@ async function parseImagePayload(payload: unknown, signal?: AbortSignal): Promis
 async function parseImageResponse(response: Response, apiKey: string, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof parseImagePayload>>> {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
   if (contentType.startsWith('image/')) {
-    if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) { await response.body?.cancel(); throw new Error('上游图片超过 20 MB') }
-    const reader = response.body?.getReader()
-    if (!reader) throw new Error('上游图片为空')
-    const chunks: Uint8Array[] = []
-    let received = 0
-    try {
-      while (true) {
-        signal?.throwIfAborted()
-        const { value, done } = await reader.read()
-        if (done) break
-        received += value.byteLength
-        if (received > MAX_IMAGE_BYTES) throw new Error('上游图片超过 20 MB')
-        chunks.push(value)
-      }
-    } finally { await reader.cancel().catch(() => undefined) }
-    if (!received) throw new Error('上游图片为空')
-    const normalized = await sharp(Buffer.concat(chunks)).png().toBuffer()
-    return [{ dataUrl: `data:image/png;base64,${normalized.toString('base64')}` }]
+    return [{ dataUrl: await verifiedImage(await readImageBody(response, MAX_IMAGE_BYTES, signal)) }]
   }
-  if (!contentType.includes('text/event-stream')) return parseImagePayload(await response.json().catch(() => null), signal)
+  if (!contentType.includes('text/event-stream')) {
+    const bytes = await readImageBody(response, Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 65536, signal)
+    let payload: unknown
+    try { payload = JSON.parse(bytes.toString('utf8')) } catch { throw new Error('图片服务返回了无效的 JSON') }
+    return parseImagePayload(payload, signal)
+  }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('图片流为空')
   const decoder = new TextDecoder()
@@ -253,6 +268,12 @@ async function imageApiError(response: Response, apiKey: string): Promise<string
     status: response.status, requestId: response.headers.get('x-request-id') ?? response.headers.get('request-id'), responseTruncated: raw === null,
     responseBody: raw === null ? 'oversized or unavailable response omitted' : redactDiagnosticText(apiKey ? raw.replaceAll(apiKey, '[REDACTED]') : raw)
   } })
+  if (response.status === 524 || response.status === 504) {
+    return '图片供应商的网关等待响应超时，请先核对本次任务和额度记录。'
+  }
+  if (/^\s*<(?:!doctype\s+html\b|html\b)/i.test(raw ?? '') || response.headers.get('content-type')?.includes('text/html')) {
+    return response.status >= 500 ? '图片供应商的网关暂时不可用。' : '图片供应商返回了网页，请检查图片服务地址或网络连接。'
+  }
   if (raw === null) return '上游错误信息过大或无法读取，已省略'
   let payload: unknown
   try { payload = JSON.parse(raw) } catch { payload = raw }
@@ -380,21 +401,30 @@ export class ImageStudioService {
     const synced = await this.options.getSyncedImageApi?.()
     const ownKey = synced?.imageApi?.apiKey ?? await this.decryptKey(stored)
     if (synced?.customMode && !ownKey) throw new Error('自定义 API 模式下请配置图片 API')
-    const capabilities = { sizes: ['1024x1024', '1536x1024', '1024x1536', '2048x2048', '2048x1152', 'auto'], qualities: ['low', 'medium', 'high', 'auto'] as ImageStudioQuality[], moderations: ['auto', 'low'] as ImageStudioModeration[], supportsImageInput: true, supportsMask: true }
+    const capabilities = { sizes: ['1024x1024', '1536x1024', '1024x1536', 'auto'], qualities: ['low', 'medium', 'high', 'auto'] as ImageStudioQuality[], moderations: ['auto', 'low'] as ImageStudioModeration[], supportsImageInput: true, supportsMask: true }
     if (!ownKey) {
-      if (!this.options.getHostedImageProvider) throw new Error('请刷新账号连接后读取生图配置')
+      if (!this.options.getHostedImageProvider) throw new Error('请重新连接账号后读取生图配置')
       const provider = await this.options.getHostedImageProvider()
       if (!provider.available || !provider.model) throw new Error(provider.message || '当前生图供应商不可用，请在官网检查生图设置')
-      return { ...capabilities, models: [provider.model] }
+      return { ...capabilities, models: [provider.model],
+        ...(provider.sizes?.length ? { modelSizes: { [provider.model]: provider.sizes } } : {}),
+        ...(provider.supportsCustomSizes ? { flexibleSizeModels: [provider.model] } : {}) }
     }
     const key = ownKey
     const baseUrl = synced?.imageApi?.baseUrl ?? stored.baseUrl
     if (!baseUrl) throw new Error('请先在图像服务设置中填写并保存 Base URL')
     const response = await networkFetch(apiEndpoint(baseUrl, 'models'), { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) })
     if (!response.ok) throw new Error(`无法读取图片模型列表（HTTP ${response.status}）：${await imageApiError(response, key)}`)
-    const payload = await response.json() as { data?: Array<{ id?: unknown }> }
+    const payload = await response.json() as { data?: Array<{ id?: unknown; sizes?: unknown; supportsCustomSizes?: unknown }> }
     const models = [...new Set((Array.isArray(payload.data) ? payload.data : []).map((item) => typeof item?.id === 'string' ? item.id.trim() : '').filter(Boolean))]
-    return { models, ...capabilities }
+    const modelSizes: Record<string, string[]> = Object.create(null)
+    for (const item of Array.isArray(payload.data) ? payload.data : []) {
+      if (typeof item?.id !== 'string' || !Array.isArray(item.sizes)) continue
+      const sizes = item.sizes.filter((size): size is string => typeof size === 'string' && /^(auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/.test(size))
+      if (sizes.length) modelSizes[item.id.trim()] = sizes
+    }
+    const flexibleSizeModels = (Array.isArray(payload.data) ? payload.data : []).flatMap(item => typeof item?.id === 'string' && item.supportsCustomSizes === true ? [item.id.trim()] : [])
+    return { models, ...capabilities, ...(flexibleSizeModels.length ? { flexibleSizeModels } : {}), ...(Object.keys(modelSizes).length ? { modelSizes } : {}) }
   }
 
   async describe(includeModels = false): Promise<unknown> {
@@ -409,11 +439,12 @@ export class ImageStudioService {
     const request = normalizeImageGenerationRequest(input, source)
     const count = Math.min(Math.max(Number.isInteger(request.count) ? request.count : 1, 1), 10)
     let result: ImageGenerationResult | undefined
+    const batch: { route?: string; provider?: string } = {}
     for (let index = 0; index < count; index += 1) {
       try {
         signal?.throwIfAborted()
         // Acquire a fresh hosted lease immediately before each single-image request.
-        const next = await this.generateSingle({ ...request, count: 1 }, signal)
+        const next = await this.generateSingle({ ...request, count: 1 }, batch, signal)
         if (!result) result = next
         else {
           result.assets.push(...next.assets)
@@ -428,7 +459,7 @@ export class ImageStudioService {
     return result!
   }
 
-  private async generateSingle(request: ImageGenerationRequest, signal?: AbortSignal): Promise<ImageGenerationResult> {
+  private async generateSingle(request: ImageGenerationRequest, batch: { route?: string; provider?: string }, signal?: AbortSignal): Promise<ImageGenerationResult> {
     signal?.throwIfAborted()
     const prompt = String(request.prompt ?? '').trim()
     if (!prompt || prompt.length > 32_000) throw new Error('请输入 1 到 32000 个字符的图片描述')
@@ -443,12 +474,21 @@ export class ImageStudioService {
     if (ownKey && !configuredModel) throw new Error('请先在图像服务设置中选择并保存图片模型，或为本次请求指定 model')
     if (ownKey && !(synced?.imageApi?.baseUrl ?? stored.baseUrl)) throw new Error('请先在图像服务设置中填写并保存 Base URL')
     signal?.throwIfAborted()
-    const lease = hosted ? await this.options.getHostedLease({ ...request, count }, signal) : null
+    // Compare the effective connection before acquiring the next single-image lease.
+    const route = JSON.stringify([synced?.accountIdentity, hosted, ownKey, synced?.imageApi?.baseUrl ?? stored.baseUrl, configuredModel])
+    if (batch.route !== undefined && batch.route !== route) throw new Error('图像服务连接已切换，请确认后继续生成')
+    batch.route = route
+    const lease = hosted ? await this.options.getHostedLease({ ...request, count }, signal, synced?.accountIdentity) : null
     signal?.throwIfAborted()
     const baseUrl = lease?.baseUrl ?? synced?.imageApi?.baseUrl ?? stored.baseUrl
     const apiKey = lease?.apiKey ?? ownKey
     const model = lease ? lease.model : configuredModel
-    if (!model) throw new Error('图片授权缺少模型，请刷新账号连接后重试')
+    if (!model) throw new Error('图片授权缺少模型，请重新连接账号后重试')
+    if (lease) {
+      const selection = JSON.stringify([lease.provider, lease.model])
+      if (batch.provider !== undefined && batch.provider !== selection) throw new Error('额度模型或供应商已切换，请确认后继续生成')
+      batch.provider = selection
+    }
     const stream = lease?.provider === 'secondary' || lease?.provider === 'ls'
     const stylePrefix = request.style === 'minecraft'
       ? 'Minecraft pixel art asset, crisp hard-edged pixels, no gradients, no shadows. '
@@ -486,9 +526,22 @@ export class ImageStudioService {
     } else {
       headers['Content-Type'] = 'application/json'
     }
-    const response = await networkFetch(apiEndpoint(baseUrl, endpoint), { method: 'POST', headers, body: requestBody, signal: AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])]) })
+    const requestSignal = AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])])
+    const response = await networkFetch(apiEndpoint(baseUrl, endpoint), {
+      method: 'POST', headers, body: requestBody, signal: requestSignal
+    }, { retryImageConnection: true }).catch((error: unknown) => {
+      requestSignal.throwIfAborted()
+      if (!(error instanceof TypeError) || error.message !== 'fetch failed') throw error
+      const code = (error.cause as NodeJS.ErrnoException | undefined)?.code
+      if (code === 'UND_ERR_CONNECT_TIMEOUT') throw new Error('连接图片供应商超时，请检查网络或代理设置。', { cause: error })
+      throw new Error('与图片供应商的连接中断，请先核对本次任务和额度记录。', { cause: error })
+    })
     if (!response.ok) throw new Error(`图片生成失败（HTTP ${response.status}）：${await imageApiError(response, apiKey)}`)
-    const parsed = await parseImageResponse(response, apiKey, signal)
+    const parsed = await parseImageResponse(response, apiKey, signal).catch(error => {
+      diagnosticJournal.record({ subsystem: 'image-studio', operation: 'decode', phase: 'error', level: 'error',
+        message: 'Image generation response could not be decoded', data: { requestId, providerRequestId: response.headers.get('x-request-id'), model, hosted } })
+      throw error
+    })
     if (!parsed.length) throw new Error('图片服务没有返回可用图片数据')
     let processingError: string | undefined
     const processed = [] as typeof parsed

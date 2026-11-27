@@ -281,7 +281,7 @@ describe('quota model routing', () => {
     const f = routingFixture(); f.options.postStatus = 429
     const result = await f.router.select('kimi-k3')
     expect(result.status).toBe('error'); expect(JSON.stringify(result)).not.toContain('key-before')
-    f.tick(5000); await expect(f.router.select('kimi-k3')).rejects.toThrow('稍后')
+    f.tick(5000); await expect(f.router.select('kimi-k3')).rejects.toThrow('5 秒后可重试')
     f.tick(6000); f.options.postStatus = 200; expect((await f.router.select('kimi-k3')).status).toBe('ok')
   })
   it('invalidates catalogue across accounts and preserves usable offline display', async () => {

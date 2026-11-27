@@ -1,6 +1,6 @@
 {
   "name": "modmind",
-  "version": "2.0.0-preview.1",
+  "version": "2.0.0-preview.7",
   "private": true,
   "description": "AI-assisted Minecraft mod development workspace",
   "main": "out/main/index.js",
@@ -25,9 +25,9 @@
     "test:ffmpeg": "node --test scripts/verify-ffmpeg.test.mjs",
     "predist:win": "node scripts/verify-ffmpeg.mjs --repair",
     "predist:win:unsigned": "node scripts/verify-ffmpeg.mjs --repair",
-    "dist:win": "npm run build && electron-builder --win --config.forceCodeSigning=true && node scripts/verify-release.mjs && node scripts/prepare-update-artifacts.mjs",
-    "dist:win:unsigned": "set CSC_IDENTITY_AUTO_DISCOVERY=false&& npm run build && electron-builder --win && node scripts/verify-release.mjs --allow-unsigned && node scripts/prepare-update-artifacts.mjs",
-    "dist:linux": "npm run build && electron-builder --linux AppImage zip",
+    "dist:win": "npm run build && electron-builder --win --publish never --config.forceCodeSigning=true && node scripts/verify-release.mjs && node scripts/prepare-update-artifacts.mjs",
+    "dist:win:unsigned": "set CSC_IDENTITY_AUTO_DISCOVERY=false&& npm run build && electron-builder --win --publish never && node scripts/verify-release.mjs --allow-unsigned && node scripts/prepare-update-artifacts.mjs",
+    "dist:linux": "npm run build && electron-builder --linux AppImage zip --publish never",
     "dist:mac": "npm run dist:mac:release",
     "dist:mac:unsigned": "npm run build && node scripts/build-macos.mjs --allow-unsigned",
     "verify:release": "node scripts/verify-release.mjs",
@@ -64,6 +64,7 @@
     "7zip-bin": "^5.2.0",
     "ajv": "^8.20.0",
     "cheerio": "^1.1.2",
+    "dompurify": "3.4.16",
     "electron-updater": "^6.8.9",
     "extract-zip": "^2.0.1",
     "fast-xml-parser": "^5.11.2",
@@ -79,6 +80,7 @@
     "yazl": "3.3.1"
   },
   "devDependencies": {
+    "@lezer/java": "1.2.0",
     "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-dialog": "1.1.17",
     "@radix-ui/react-dropdown-menu": "2.1.18",
@@ -142,6 +144,12 @@
         "schemes": [
           "mcdev"
         ]
+      },
+      {
+        "name": "ModMind Account Login",
+        "schemes": [
+          "top.ether-studio.modmind"
+        ]
       }
     ],
     "copyright": "Copyright © ModMind contributors",
@@ -168,6 +176,10 @@
       "node_modules/7zip-bin/**"
     ],
     "extraResources": [
+      {
+        "from": "resources/external-mcp",
+        "to": "external-mcp"
+      },
       {
         "from": "resources/developer-kit",
         "to": "developer-kit",
@@ -247,7 +259,7 @@
       "icon": "resources/icon.ico",
       "publish": {
         "provider": "generic",
-        "url": "https://etherup.cn-nb1.rains3.com/"
+        "url": "https://etherup.cn-nb1.rains3.com/releases/snapshot/"
       }
     },
     "nsis": {
@@ -281,6 +293,10 @@
       ],
       "icon": "resources/icon.png",
       "category": "Development"
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://etherup.cn-nb1.rains3.com/releases/snapshot/"
     }
   },
   "overrides": {

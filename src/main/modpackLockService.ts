@@ -261,7 +261,6 @@ export async function auditModpackLock(project: ProjectInfo): Promise<{ success:
     const bytes = await fs.readFile(target).catch(() => null)
     if (!bytes) { errors.push(`missing ${mod.fileName}`); continue }
     if (bytes.length !== mod.size) { errors.push(`size mismatch ${mod.fileName}`); continue }
-    const { createHash } = await import('node:crypto')
     if (createHash('sha256').update(bytes).digest('hex') !== mod.sha256) errors.push(`sha256 mismatch ${mod.fileName}`)
   }
   return { success: !errors.length, checked: lock.mods.length, errors }

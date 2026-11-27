@@ -21,16 +21,51 @@ async function fixture(options: Parameters<typeof gameControlMcpFixture>[2] = {}
   let project = { name: 'MCP owned game', path: root, loader: 'fabric', minecraftVersion: '1.20.1', kind: 'mod' } as ProjectInfo
   const sessionId = randomUUID(), image = await sharp({ create: { width: 640, height: 360, channels: 3, background: '#345678' } }).png().toBuffer()
   const state = { family: 'glfw', ownership: 'ai', ready: true, active: true, coordinateRevision: sessionId + ':1', width: 640, height: 360, logicalWidth: 640, logicalHeight: 360, actionSequence: 0, frameId: 1 }
-  let running = false
   const transport = { sessionId, assertProject: () => {}, waitUntilReady: async () => state, status: async () => state, sync: async () => state,
     input: vi.fn(async () => ({ dispatched: true, actionSequence: ++state.actionSequence })), release: vi.fn(async () => {}),
     capture: async () => ({ ...state, frameId: ++state.frameId, capturedAt: Date.now(), image }), settle: async () => ({ settled: true, frameId: ++state.frameId }),
     ownership: async (owner: string) => { state.ownership = owner; return state } }
-  const service = new BackgroundMinecraftTestService({ currentProject: () => project, build: async () => { throw new Error('fixture must not build') },
-    createRuntime: () => ({ getState: () => ({ running }), launch: async () => { running = true }, stop: async () => { running = false }, getBackgroundGameControl: () => transport }) as never })
+  const snapshot = path.join(root, 'server-client')
+  await fs.mkdir(path.join(snapshot, 'mods'), { recursive: true })
+  await fs.writeFile(path.join(snapshot, 'mods/project.jar'), 'shared build')
+  const server = { getState: () => ({ projectPath: root, running: true, sessionId: 'shared-test', port: 25565 }), modClientSnapshot: () => snapshot, playerJoinCursor: () => 47, waitForTestPlayer: vi.fn(async () => {}), stop: vi.fn() }
+  const launch = vi.fn()
+  const service = new BackgroundMinecraftTestService({ currentProject: () => project, build: async () => { throw new Error('fixture must not build') }, server: () => server as never,
+    modpackInstanceDirectory: () => path.join(root, '.modmind/minecraft'),
+    createRuntime: () => {
+      let running = false
+      return { getState: () => ({ running }), launch: async (options: unknown) => { launch(options); running = true }, stop: async () => { running = false }, getBackgroundGameControl: () => transport } as never
+    } })
   const mcp = await gameControlMcpFixture(() => project, service, options); cleanups.push(mcp.close)
-  return { mcp, service, transport, project, setProject: (value: ProjectInfo) => { project = value } }
+  return { mcp, service, transport, project, server, launch, setProject: (value: ProjectInfo) => { project = value } }
 }
+
+it('routes two named players to one managed server, deduplicates retries and stops them individually', async () => {
+  const { mcp, server, launch } = await fixture()
+  const session = async (input: Record<string, unknown>) => data(await mcp.call('session', input))
+  const options = { operation: 'start', mode: 'rendered', serverSessionId: 'shared-test' }
+  expect(await session({ operation: 'capabilities' })).toMatchObject({ maxPlayers: 2, localModServer: true })
+  const stale = await session({ ...options, username: 'PlayerB', serverSessionId: 'old-server', waitSeconds: 1 })
+  expect(stale).toMatchObject({ status: 'failed', ready: false })
+  expect(launch).not.toHaveBeenCalled()
+  const [a, b] = await Promise.all(['PlayerA', 'PlayerB'].map(username => session({ ...options, username })))
+  expect(a.sessionId).not.toBe(b.sessionId)
+  expect(await session({ username: 'PlayerA', ...options })).toMatchObject({ sessionId: a.sessionId })
+  for (const player of [a, b]) {
+    expect(await session({ operation: 'state', sessionId: player.sessionId, waitSeconds: 1 })).toMatchObject({ ready: true, serverSessionId: 'shared-test', joinVerified: true })
+  }
+  expect(launch).toHaveBeenCalledTimes(2)
+  for (const username of ['PlayerA', 'PlayerB']) {
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ username, server: { ip: '127.0.0.1', port: 25565 } }))
+    expect(server.waitForTestPlayer).toHaveBeenCalledWith(username, 'shared-test', expect.any(AbortSignal), 47)
+  }
+  expect((await session({ operation: 'state' })).sessions).toHaveLength(2)
+  expect((await mcp.call('session', { ...options, username: 'PlayerC' })).result.isError).toBe(true)
+  expect((await mcp.call('session', { operation: 'stop' })).result.isError).toBe(true)
+  await session({ operation: 'stop', sessionId: b.sessionId })
+  expect(await session({ operation: 'state', sessionId: a.sessionId })).toMatchObject({ ready: true, username: 'PlayerA' })
+  expect(server.stop).not.toHaveBeenCalled()
+}, 45000)
 
 it.each([false, true])('discovers schemas and completes stdio -> workbench feature -> shared service -> MCP image (%s standalone)', async standalone => {
   const { mcp, transport } = await fixture({ standalone })

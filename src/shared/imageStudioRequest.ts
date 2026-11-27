@@ -32,12 +32,20 @@ function boolean(value: unknown, fallback: boolean, label: string): boolean {
   return value
 }
 
+export function checkReferenceBudget(images: readonly unknown[]): void {
+  if (images.length > 16) throw new Error('每次最多使用 16 张参考图')
+  // Leave room for the prompt and IPC envelope inside the host's 32 MiB limit.
+  const size = images.reduce<number>((total, image) => total + (typeof image === 'string' ? image.length : 0), 0)
+  if (size > 31 * 1024 * 1024) throw new Error('参考图总大小超过传输上限，请压缩图片或减少张数')
+}
+
 /** Validate all inputs before generation or hosted credit reservation, in both UI and MCP. */
 export function normalizeImageReferences(value: { referenceImage?: unknown; referenceImages?: unknown }): string[] {
   const single = text(value.referenceImage, '参考图')
   if (value.referenceImages !== undefined && !Array.isArray(value.referenceImages)) throw new Error('参考图列表必须是数组')
   const images = value.referenceImages as unknown[] | undefined
   if (single && images?.length) throw new Error('referenceImage 和 referenceImages 不能同时提供，请将参考图放入同一个列表')
+  checkReferenceBudget(images?.length ? images : single ? [single] : [])
   return (images?.length ? Array.from(images) : single ? [single] : []).map(item => {
     const image = text(item, '参考图')
     const match = /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(image)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextTokens, latestContextUsage, mergeContextUsage } from './contextUsage'
+import { contextPressure, contextTokens, latestContextUsage, mergeContextUsage, sameContextRoute } from './contextUsage'
 
 describe('persisted context usage', () => {
   const measured = { model: 'gpt-6-sol', backend: 'quota' as const, inputTokens: 105000, contextWindow: 1050000 }
@@ -32,6 +32,33 @@ describe('persisted context usage', () => {
     expect(latestContextUsage([])).toBeUndefined()
     expect(latestContextUsage([{ usage: measured }], { model: 'gpt-6-luna' })).toBeUndefined()
     expect(latestContextUsage([{ usage: measured }], { backend: 'codex' })).toBeUndefined()
+  })
+
+  it('separates the measured prompt from the next request projection', () => {
+    expect(contextPressure(undefined)).toEqual({})
+    // The reply is re-sent with the next prompt, so it counts toward occupancy.
+    expect(contextPressure({ contextTokens: 900000, outputTokens: 100000, contextWindow: 1000000 }))
+      .toEqual({ pressureTokens: 900000, projectedTokens: 1000000, contextWindow: 1000000, ratio: .9, projectedRatio: 1 })
+    // Without a window the sizes still report; ratios stay absent.
+    expect(contextPressure({ contextTokens: 12000 })).toEqual({ pressureTokens: 12000, projectedTokens: 12000 })
+  })
+
+  it('never derives pressure from cumulative billing counters', () => {
+    expect(contextPressure({ cumulative: true, inputTokens: 5000000, outputTokens: 800, contextWindow: 1000000 }))
+      .toEqual({ contextWindow: 1000000 })
+    // An explicit context measurement in the same record stays authoritative.
+    expect(contextPressure({ cumulative: true, inputTokens: 5000000, contextTokens: 100000, contextWindow: 1000000 }))
+      .toMatchObject({ pressureTokens: 100000, projectedTokens: 100000, ratio: .1 })
+  })
+
+  it('defines the route-change rule once for both merge and selection', () => {
+    expect(sameContextRoute(undefined, measured)).toBe(true)
+    expect(sameContextRoute(measured, { model: measured.model })).toBe(true)
+    // A capacity refreshed without a new measurement still describes this route.
+    const refreshedWindow = { ...measured, contextWindow: 512000 }
+    expect(sameContextRoute(measured, refreshedWindow)).toBe(true)
+    expect(sameContextRoute(measured, { model: 'gpt-6-luna' })).toBe(false)
+    expect(sameContextRoute(measured, { backend: 'codex' })).toBe(false)
   })
 
   it('ignores invalid measurements and reuses an unchanged snapshot', () => {

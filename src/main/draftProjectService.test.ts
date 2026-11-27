@@ -97,7 +97,7 @@ describe('conversation-only projects', () => {
     const parent = await documents()
     const first = await createDraftProject(parent, '做一把闪电剑')
     const second = await createDraftProject(parent, '做一把闪电剑')
-    expect(path.dirname(first.path)).toBe(path.join(parent, 'modmindproject'))
+    expect(path.dirname(first.path)).toBe(await fs.realpath(parent))
     expect(second.path).not.toBe(first.path)
     expect(first.draft?.target).toEqual({})
     expect(first.minecraftVersion).toBe('')

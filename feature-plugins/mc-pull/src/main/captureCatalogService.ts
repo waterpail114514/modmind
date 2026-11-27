@@ -16,7 +16,7 @@ async function captureData(projectPath: string): Promise<Captured | null> {
   if (cached?.fingerprint === fingerprint && Date.now() - cached.at < 30000) return cached.value
   const task = (async () => {
     const data = JSON.parse(await fs.readFile(file, 'utf8'))
-    if (!Array.isArray(data.ids) || !Array.isArray(data.names) || data.ids.length > 100000) throw new Error('采集目录损坏，请刷新资源来源')
+    if (!Array.isArray(data.ids) || !Array.isArray(data.names) || data.ids.length > 100000) throw new Error('采集目录损坏，请重新选择资源来源')
     const items: DataPackItem[] = [], iconNames = new Map<string, string>()
     data.ids.forEach((id: unknown, index: number) => {
       if (typeof id !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) return

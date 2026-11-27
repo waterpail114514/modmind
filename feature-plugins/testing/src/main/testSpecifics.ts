@@ -14,7 +14,7 @@ export async function installTestSpecifics(entry: NonNullable<ReturnType<typeof 
   const valid = await fs.readFile(cache).then(bytes => createHash('sha256').update(bytes).digest('hex') === entry.sha256).catch(() => false)
   if (!valid) {
     if (!installing.has(cache)) {
-      const request = verifiedDownload.download({ sources: [{ id: 'specifics-official', label: 'HMC Specifics', url: entry.url }, { id: 'specifics-mirror', label: 'HMC Specifics 镜像', url: `https://ghfast.top/${entry.url}` }], destination: cache, expectedHash: { algorithm: 'sha256', value: entry.sha256 }, maxBytes: 16 * 1024 * 1024, signal }).then(() => undefined)
+      const request = verifiedDownload.download({ sources: [{ id: 'specifics-mirror', label: 'HMC Specifics 镜像', url: `https://ghfast.top/${entry.url}` }, { id: 'specifics-official', label: 'HMC Specifics', url: entry.url }], destination: cache, expectedHash: { algorithm: 'sha256', value: entry.sha256 }, maxBytes: 16 * 1024 * 1024, signal }).then(() => undefined)
       installing.set(cache, request)
       void request.finally(() => installing.delete(cache)).catch(() => undefined)
     }

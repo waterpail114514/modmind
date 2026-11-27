@@ -7,6 +7,7 @@ import { parseProviderSnapshot, type ProviderSnapshot } from './providerSync'
 import { networkFetch } from './networkRequest'
 import { readImageServiceErrorBody, sanitizeImageServiceError } from '../shared/imageServiceErrors'
 import { PROVIDER_SYNC_CAPABILITY_HEADERS } from '../shared/providerAccounts'
+import { accountAppearance, type AccountAppearance } from '../shared/accountProfile'
 
 export const DEFAULT_DEVICE_MODEL = 'gpt-5.6-sol'
 export const DEFAULT_REASONING_EFFORT = 'high' as const
@@ -29,8 +30,8 @@ export interface CustomApiConfig {
 export type DevicePollResult =
   | { status: 'pending' }
   | { status: 'expired' }
-  | { status: 'ok'; baseUrl: string; apiKey: string; balanceCents: string; username: string; account?: string; group?: string | null; node?: string; sync?: ProviderSnapshot }
-  | { status: 'ok'; provider: 'custom'; usageTracked: false; requiresLocalSync: true; username: string }
+  | ({ status: 'ok'; baseUrl: string; apiKey: string; balanceCents: string; username: string; account?: string; group?: string | null; node?: string; sync?: ProviderSnapshot } & AccountAppearance)
+  | ({ status: 'ok'; provider: 'custom'; usageTracked: false; requiresLocalSync: true; username: string } & AccountAppearance)
 
 export class DeviceApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -183,18 +184,19 @@ export async function pollDeviceCode(siteUrl: string, code: string, signal: Abor
   }, '查询授权状态失败')
   if (data.status === 'pending' || data.status === 'expired') return { status: data.status }
   if (data.status !== 'ok') throw new DeviceApiError('查询授权状态失败：未知状态', 200)
+  const appearance = ['avatarUrl', 'avatarFrameUrl', 'helperExpiresAt'].some(key => key in data) ? accountAppearance(data, site) : {}
   if (data.protocolVersion === 2) {
     const sync = parseProviderSnapshot(data)
     const connection = sync.connections.find(c => c.account === sync.defaultAccount)!
     if (typeof data.username !== 'string' || !data.username.trim() || typeof data.balanceCents !== 'string' || !/^\d+$/.test(data.balanceCents)) throw new DeviceApiError('多供应商授权身份无效', 200)
-    return { status: 'ok', baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, username: data.username.trim(), balanceCents: data.balanceCents, account: connection.account, group: connection.group, ...(connection.node ? { node: connection.node } : {}), sync }
+    return { status: 'ok', ...appearance, baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, username: data.username.trim(), balanceCents: data.balanceCents, account: connection.account, group: connection.group, ...(connection.node ? { node: connection.node } : {}), sync }
   }
   if (customLocal) {
     const username = typeof data.username === 'string' ? data.username.trim() : ''
     if (data.provider !== 'custom' || data.usageTracked !== false || data.requiresLocalSync !== true || !username) {
       throw new DeviceApiError('自定义 API 授权响应无效', 200)
     }
-    return { status: 'ok', provider: 'custom', usageTracked: false, requiresLocalSync: true, username }
+    return { status: 'ok', ...appearance, provider: 'custom', usageTracked: false, requiresLocalSync: true, username }
   }
   const baseUrl = typeof data.baseUrl === 'string' ? normalizeRelayBaseUrl(data.baseUrl) : ''
   const apiKey = typeof data.apiKey === 'string' ? data.apiKey.trim() : ''
@@ -203,7 +205,7 @@ export async function pollDeviceCode(siteUrl: string, code: string, signal: Abor
   if (!baseUrl || !apiKey || !/^\d+$/.test(balanceCents) || !username) {
     throw new DeviceApiError('授权成功响应缺少必要字段', 200)
   }
-  return { status: 'ok', baseUrl, apiKey, balanceCents, username,
+  return { status: 'ok', ...appearance, baseUrl, apiKey, balanceCents, username,
     ...(typeof data.account === 'string' ? { account: data.account } : {}),
     ...(data.group === null || typeof data.group === 'string' ? { group: data.group } : {}),
     ...(typeof data.node === 'string' ? { node: data.node } : {}) }
@@ -225,6 +227,7 @@ export async function queryDeviceUsage(siteUrl: string, apiKey: string, signal: 
   if (keyStatus !== 'ACTIVE' && keyStatus !== 'FROZEN') throw new DeviceApiError('用量响应中的 Key 状态无效', 200)
   return {
     keyStatus,
+    ...(['avatarUrl', 'avatarFrameUrl', 'helperExpiresAt'].some(key => key in data) ? accountAppearance(data, site) : {}),
     frozenReason: typeof data.frozenReason === 'string' ? data.frozenReason : null,
     balanceCents: stringInteger(data, 'balanceCents'),
     usedQuota: stringInteger(data, 'usedQuota'),
@@ -237,6 +240,8 @@ export async function queryDeviceUsage(siteUrl: string, apiKey: string, signal: 
 }
 
 export interface DeviceImageService {
+  sizes?: string[]
+  supportsCustomSizes?: boolean
   selection: 'follow' | 'primary' | 'secondary' | 'ls'
   provider: 'primary' | 'secondary' | 'ls' | null
   available: boolean
@@ -285,7 +290,8 @@ export async function queryDeviceImageProvider(siteUrl: string, bearer: string, 
     return accounts.includes(String(choice.account)) && typeof choice.available === 'boolean'
       ? [{ account: choice.account as DeviceImageService['choices'][number]['account'], label: typeof choice.label === 'string' ? sanitizeImageServiceError(choice.label, secrets, 128) : String(choice.account), available: choice.available }] : []
   })
-  return { selection: data.selection as DeviceImageService['selection'], provider: data.provider as DeviceImageService['provider'], available: data.available, message: typeof data.message === 'string' ? sanitizeImageServiceError(data.message, secrets) : '', choices, model, leasePath: '/api/device/image-lease' }
+  const sizes = Array.isArray(data.sizes) ? data.sizes.filter((size): size is string => typeof size === 'string' && /^(auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/.test(size)) : []
+  return { ...(sizes.length ? { sizes } : {}), ...(data.supportsCustomSizes === true ? { supportsCustomSizes: true } : {}), selection: data.selection as DeviceImageService['selection'], provider: data.provider as DeviceImageService['provider'], available: data.available, message: typeof data.message === 'string' ? sanitizeImageServiceError(data.message, secrets) : '', choices, model, leasePath: '/api/device/image-lease' }
 }
 
 /** Request fresh image credentials with a routing session or account credential, never an image key. */

@@ -10,7 +10,7 @@ describe('native activity snapshots', () => {
     tracker.output('cmd', 'x'.repeat(20000))
     tracker.item({ id: 'cmd', type: 'commandExecution', exitCode: 1 }, true)
     expect(events.map(event => event.id)).toEqual(['cmd', 'cmd', 'cmd'])
-    expect(events.at(-1)?.activity).toMatchObject({ kind: 'command', command: 'npm run check', status: 'failed' })
+    expect(events.at(-1)?.activity).toMatchObject({ kind: 'command', command: 'npm run check', status: 'failed', exitCode: 1 })
     expect(events.at(-1)?.activity.output).toHaveLength(12000)
     tracker.output('cmd', 'late output')
     expect(events).toHaveLength(3)

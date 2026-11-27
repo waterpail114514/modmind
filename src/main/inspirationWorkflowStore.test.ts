@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { InspirationKnowledgeStore } from './inspirationKnowledgeStore'
+import { knowledgeInConversation } from '../shared/inspirationKnowledge'
 import { InspirationWorkflowStore } from './inspirationWorkflowStore'
 import { normalizeInspirationFeatures } from '../shared/inspirationFeatures'
 import { INSPIRATION_OPEN, INSPIRATION_CLOSE } from '../shared/inspirationWorkflow'
@@ -58,6 +59,43 @@ it('requires manual confirmation when auto-save is disabled and retains user edi
   expect(await knowledge.read(project)).toEqual([])
   await store.commit(project, identity, [{ index: 0, title: '技能设定', content: '冷却 9 秒，由用户编辑' }])
   expect((await knowledge.read(project))[0].content).toBe('冷却 9 秒，由用户编辑')
+})
+
+it('amends one decision across turns, preserves its sources through manual edits and restores the previous version on undo', async () => {
+  const { knowledge, project, store } = await fixture()
+  const features = normalizeInspirationFeatures()
+  const first = { title: '远航结算', content: '回港投递', sourceQuote: '回港投递' }
+  await store.submit(project, identity, { knowledge: [first] }, features, first.content, [])
+  await store.finalize(project, identity)
+  const [original] = await knowledge.read(project)
+  const next = { ...identity, turnId: 'revision' }
+  const revision = { ...first, id: original.id, expectedUpdatedAt: original.updatedAt, sourceQuote: '可以领船票', content: '回港投递可以领船票' }
+  await store.submit(project, next, { knowledge: [revision] }, features, revision.sourceQuote, [original])
+  await store.finalize(project, next)
+  expect(await knowledge.read(project)).toEqual([expect.objectContaining({ id: original.id, sourceMessageIds: ['turn:user', 'revision:user'] })])
+  await store.commit(project, next, [], true)
+  expect(await knowledge.read(project)).toEqual([original])
+  const [edited] = await knowledge.update(project, { id: original.id, title: first.title, content: '交回拓印' })
+  expect(edited).toMatchObject({ scope: 'project', sourceMessageIds: ['turn:user'] })
+  expect(edited.workflowReceipt).toBeUndefined()
+  await expect(store.commit(project, identity, [], true)).rejects.toThrow()
+})
+
+it('keeps equally named task decisions in their own conversations, including after a manual edit', async () => {
+  const { knowledge, project, store } = await fixture()
+  const features = normalizeInspirationFeatures()
+  for (const conversationId of ['first', 'second']) {
+    const key = { ...identity, conversationId }
+    const note = { title: '试玩规则', scope: 'task', content: conversationId, sourceQuote: conversationId }
+    await store.submit(project, key, { knowledge: [note] }, features, conversationId, await knowledge.read(project))
+    expect((await store.finalize(project, key))?.status).toBe('saved')
+  }
+  const notes = await knowledge.read(project)
+  expect(notes).toHaveLength(2)
+  const first = notes.find(n => knowledgeInConversation(n, 'first'))!
+  const [edited] = await knowledge.update(project, { id: first.id, content: '仅这轮', title: first.title })
+  expect(edited).toMatchObject({ taskConversationId: 'first', scope: 'task' })
+  expect(knowledgeInConversation(edited, 'second')).toBe(false)
 })
 it('rejects fabricated sources and stale baselines without partial writes', async () => {
   const { knowledge, project, store } = await fixture()

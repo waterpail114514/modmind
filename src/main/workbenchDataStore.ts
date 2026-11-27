@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
+import { copyProjectData, projectDataPath, type ProjectDataEndpoint } from './projectStorage'
 import { gzip, gunzip, createGunzip, createGzip } from 'node:zlib'
 import { Readable } from 'node:stream'
 import * as lockfile from 'proper-lockfile'
@@ -9,6 +10,7 @@ import type { ConversationEventRecord, WorkbenchDataReadResult, WorkbenchDataWri
 import { isMissingFileError, retryTransientFileLock } from './fileLockRetry'
 import { ConversationJournalIndex, conversationEventVersionKey } from './conversationJournalIndex'
 import { validateLargeWorkbenchJson } from './workbenchJsonValidation'
+import { withProjectMutation } from './projectMutation'
 
 const STORE_SCHEMA_VERSION = 1
 const MAX_CONTENT_BYTES = 256 * 1024 * 1024
@@ -377,7 +379,7 @@ export class WorkbenchDataStore {
   }
 
   async conversationJournalPage(projectPath: string, relativePath: string, conversationId: string, generation: number, afterSequence: number, limit: number): Promise<ConversationEventRecord[]> {
-    const versions = await this.indexedJournalRead(projectPath, relativePath, target => this.journalIndex.versions(target, conversationId, generation), value => value !== null)
+    const versions = await this.indexedJournalRead(projectPath, relativePath, target => this.journalIndex.versions(target, conversationId, generation, afterSequence), value => value !== null)
     const versionCache = new Map<string, number>()
     const latest = (eventId: string): number => {
       const cached = versionCache.get(eventId)
@@ -567,7 +569,9 @@ export class WorkbenchDataStore {
   }
 
   withConversationLock<T>(projectPath: string, conversationId: string, operation: () => Promise<T>): Promise<T> {
-    return withJournalLock(path.join(path.resolve(projectPath), '.modmind', 'workbench-store', `.conversation-${sha256(conversationId).slice(0, 24)}`), operation)
+    const target = path.join(path.resolve(projectPath), '.modmind', 'workbench-store', `.conversation-${sha256(conversationId).slice(0, 24)}`)
+    // All store instances in this process take turns before acquiring the inter-process file lock.
+    return withProjectMutation(target, () => withJournalLock(target, operation))
   }
 
   private dropReadCache(key: string): void {
@@ -645,6 +649,14 @@ export class WorkbenchDataStore {
     for (const key of this.readCache.keys()) if (key.startsWith(`${identity}\n`)) this.dropReadCache(key)
     for (const key of this.snapshotNames.keys()) if (key.startsWith(`${identity}\n`)) this.snapshotNames.delete(key)
     this.journalIndex.clear()
+  }
+
+  async copyProjectMirror(source: ProjectDataEndpoint, target: ProjectDataEndpoint, rollback: string[]): Promise<void> {
+    await this.flush()
+    for (const folder of ['workbench-mirror', 'workbench-journal']) {
+      const local = (projectPath: string) => path.join(this.userDataPath, folder, sha256(normalizedProjectIdentity(projectPath)).slice(0, 24))
+      await copyProjectData(projectDataPath(source, folder, local), projectDataPath(target, folder, local), rollback)
+    }
   }
 
   private laneKey(projectPath: string, key: string): string {

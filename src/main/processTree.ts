@@ -1,4 +1,5 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import path from 'node:path'
 
 const owned = new Map<ChildProcess, number>()
 const stopping = new WeakMap<ChildProcess, Promise<void>>()
@@ -52,18 +53,77 @@ function groupExists(child: ChildProcess): boolean {
   }
 }
 
-export function terminateProcessTree(child: ChildProcess, options: { gracefulTimeoutMs?: number } = {}): Promise<void> {
+const WINDOWS_SYSTEM_ROOT = process.env.SystemRoot || 'C:\\Windows'
+const WINDOWS_TASKKILL = path.win32.join(WINDOWS_SYSTEM_ROOT, 'System32', 'taskkill.exe')
+const WINDOWS_POWERSHELL = path.win32.join(WINDOWS_SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+function runWindowsCommand(file: string, args: string[], timeoutMs: number): Promise<{ failed: boolean; stdout: string }> {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout: timeoutMs }, (error, stdout) => {
+      resolve({ failed: Boolean(error), stdout: String(stdout ?? '') })
+    })
+  })
+}
+
+function processIsAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
+/** Direct children of a pid. Windows keeps reporting them after the parent exits, so orphans remain traceable. */
+async function windowsChildPids(parentPid: number, timeoutMs: number): Promise<number[]> {
+  const script = `$ErrorActionPreference='SilentlyContinue';Get-CimInstance Win32_Process -Filter "ParentProcessId=${parentPid}" | Select-Object -ExpandProperty ProcessId`
+  const { failed, stdout } = await runWindowsCommand(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], timeoutMs)
+  if (failed) return []
+  return stdout.split(/\s+/).map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid)
+}
+
+/**
+ * Terminates the descendants of a Windows process that has already exited.
+ * `taskkill /t` walks the tree of a *live* pid, so after the leader exits it can
+ * no longer reach anything; without this sweep a departed Codex CLI leaves the
+ * MCP server and background shell holding its inherited stdio pipes open, which
+ * keeps the turn pending forever (the UI stays on 正在处理 after the answer).
+ */
+async function terminateWindowsOrphans(deadPid: number, timeoutMs: number): Promise<void> {
+  // A live process means the pid was recycled; never touch a foreign tree.
+  if (processIsAlive(deadPid)) return
+  const found: number[] = []
+  const queue = [deadPid]
+  const seen = new Set<number>()
+  while (queue.length) {
+    for (const pid of await windowsChildPids(queue.shift()!, timeoutMs)) {
+      if (seen.has(pid)) continue
+      seen.add(pid)
+      found.push(pid)
+      queue.push(pid)
+    }
+  }
+  for (const pid of found.reverse()) {
+    if (!processIsAlive(pid)) continue
+    await runWindowsCommand(WINDOWS_TASKKILL, ['/pid', String(pid), '/t', '/f'], timeoutMs)
+  }
+}
+
+export function terminateProcessTree(child: ChildProcess, options: { gracefulTimeoutMs?: number; windowsTimeoutMs?: number } = {}): Promise<void> {
   const active = stopping.get(child)
   if (active) return active
   const task = (async () => {
     if (!child.pid || child.pid <= 1 || child.pid === process.pid) return
     if (process.platform === 'win32') {
-      if (child.exitCode != null || child.signalCode != null) return
+      const timeoutMs = options.windowsTimeoutMs ?? 3_000
+      if (child.exitCode != null || child.signalCode != null) {
+        await terminateWindowsOrphans(child.pid, timeoutMs).catch(() => undefined)
+        owned.delete(child)
+        return
+      }
       await new Promise<void>((resolve, reject) => {
-        const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' })
-        killer.once('error', reject)
-        killer.once('close', (code) => code === 0 || child.exitCode != null || child.signalCode != null ? resolve() : reject(new Error(`taskkill exited with ${code}`)))
+        execFile(WINDOWS_TASKKILL, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: timeoutMs }, error => {
+          if (error && child.exitCode == null && child.signalCode == null) reject(error)
+          else resolve()
+        })
       })
+      // The leader is gone now, so a straggler it spawned after the tree walk survives.
+      await terminateWindowsOrphans(child.pid!, timeoutMs).catch(() => undefined)
       owned.delete(child)
       return
     }

@@ -25,7 +25,7 @@ function project(loader: LoaderKind, minecraftVersion: string, loaderVersion = '
 
 describe('Minecraft loader templates', () => {
   it('bundles all 48 stable Fabric game versions for offline creation', () => {
-    const fabric = bundledLoaderCatalog().filter((option) => option.loader === 'fabric')
+    const fabric = bundledLoaderCatalog().filter(option => option.loader === 'fabric' && option.channel === 'release' && !option.loaderDistribution)
     expect(fabric).toHaveLength(48)
     expect(fabric.every((option) => Boolean(option.apiVersion))).toBe(true)
     expect(fabric.at(-1)?.minecraftVersion).toBe('1.14')
@@ -58,6 +58,13 @@ describe('Minecraft loader templates', () => {
     expect(files['build.gradle']).not.toContain('officialMojangMappings')
     expect(files['build.gradle']).toContain('implementation "net.fabricmc:fabric-loader:')
     expect(files['gradle.properties']).toContain('java_version=25')
+  })
+
+  it('uses Fabric’s normalized snapshot version only in the mod descriptor', () => {
+    const option = bundledLoaderCatalog().find(target => target.minecraftVersion === '26.4-snapshot-7')!
+    const files = projectTemplateFiles({ ...project('fabric', option.minecraftVersion), ...option })
+    expect(files['gradle.properties']).toContain('minecraft_version=26.4-snapshot-7')
+    expect(JSON.parse(files['src/main/resources/fabric.mod.json']).depends.minecraft).toBe('26.4-alpha.7')
   })
 
   it('omits Fabric API cleanly when upstream has no matching release', () => {
@@ -184,7 +191,7 @@ describe('Minecraft loader templates', () => {
         expect(entries.length).toBeGreaterThan(0)
         expect(entries.every((option) => supportsProjectCreation(loader, option.minecraftVersion))).toBe(true)
       }
-      expect(options.filter((option) => option.loader === 'fabric')).toHaveLength(48)
+      expect(options.filter(option => option.loader === 'fabric' && option.channel === 'release' && !option.loaderDistribution)).toHaveLength(48)
       for (const loader of ['fabric', 'forge', 'neoforge'] as const) {
         expect(options.find(option => option.loader === loader && option.minecraftVersion === '26.3')).toMatchObject({ javaVersion: 25 })
       }

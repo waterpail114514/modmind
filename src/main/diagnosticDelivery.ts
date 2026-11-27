@@ -1,27 +1,65 @@
 import { createWriteStream, promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { ZipFile } from 'yazl'
 import { DiagnosticArchiveCollector, type DiagnosticArchiveEntry } from './diagnosticArchive'
 import type { DiagnosticAttachment, DiagnosticExportOptions } from '../shared/diagnostics'
 
-/** Stream the ZIP to an atomic staging file; do not allocate a second full archive in memory. */
-export async function writeDiagnosticArchive(target: string, entries: DiagnosticArchiveEntry[]): Promise<void> {
+/** Collect and compress one entry at a time into an atomic staging file. */
+async function streamDiagnosticArchive(target: string, collect: (writeEntry: (entry: DiagnosticArchiveEntry) => Promise<void>, temporary: string) => Promise<void>): Promise<void> {
   const temporary = `${target}.${randomUUID()}.tmp`
   const archive = new ZipFile()
   const output = createWriteStream(temporary, { flags: 'wx', mode: 0o600 })
-  const writing = pipeline(archive.outputStream, output)
+  archive.on('error', error => output.destroy(error))
+  const abort = new AbortController()
+  const writing = pipeline(archive.outputStream, output).then(() => null, (error: Error) => {
+    abort.abort(error)
+    return error
+  })
+  const writeEntry = async ({ data, name }: DiagnosticArchiveEntry): Promise<void> => {
+    abort.signal.throwIfAborted()
+    // Yazl consumes entries in order. Limit the stream's chunks so that the
+    // compressor and output can apply backpressure even for large snapshots.
+    let input: Buffer | undefined = data
+    const source = Readable.from((function* () {
+      for (let offset = 0; input && offset < input.length; offset += 64 * 1024) yield input.subarray(offset, offset + 64 * 1024)
+    })(), { objectMode: false })
+    const consumed = new Promise<void>((resolve, reject) => {
+      source.once('end', resolve)
+      source.once('error', reject)
+    })
+    const onAbort = (): void => { source.destroy(abort.signal.reason) }
+    abort.signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      archive.addReadStream(source, name, { size: data.length })
+      await consumed
+    } finally {
+      // The ZIP writer keeps entry metadata until it writes the directory.
+      input = undefined
+      abort.signal.removeEventListener('abort', onAbort)
+      source.destroy()
+    }
+  }
   try {
-    for (const entry of entries) archive.addBuffer(entry.data, entry.name)
+    await collect(writeEntry, temporary)
+    abort.signal.throwIfAborted()
     archive.end()
-    await writing
+    const error = await writing
+    if (error) throw error
     await fs.rename(temporary, target)
   } catch (error) {
     output.destroy()
-    await writing.catch(() => undefined)
+    await writing
     throw error
   } finally { output.destroy(); await fs.rm(temporary, { force: true }).catch(() => undefined) }
+}
+
+export async function writeDiagnosticArchive(target: string, entries: DiagnosticArchiveEntry[]): Promise<void> {
+  await streamDiagnosticArchive(target, async writeEntry => {
+    for (const entry of entries) await writeEntry(entry)
+  })
 }
 
 export function diagnosticExportOptions(input: unknown): DiagnosticExportOptions {
@@ -67,7 +105,7 @@ export class DiagnosticAttachments {
           let offset = 0
           while (offset < bytes.length) { const read = await handle.read(bytes, offset, bytes.length - offset, offset); if (!read.bytesRead) break; offset += read.bytesRead }
           if (offset !== file.bytes) throw new Error('诊断附件读取不完整')
-          collector.addBuffer(`user-attachments/${index + 1}-${file.name}`, bytes, /\.csv$/i.test(file.name))
+          await collector.addBuffer(`user-attachments/${index + 1}-${file.name}`, bytes, /\.csv$/i.test(file.name))
         } finally { await handle.close() }
       } else await collector.addFile(file.path, `user-attachments/${index + 1}-${file.name}`)
     }
@@ -76,9 +114,26 @@ export class DiagnosticAttachments {
 
 export async function exportRecoveryDiagnostics(options: { logs: string; userData: string; target: string }): Promise<string> {
   if (!path.isAbsolute(options.target) || !options.target.toLowerCase().endsWith('.zip')) throw new Error('恢复导出目标必须是 ZIP 的绝对路径')
-  const collector = new DiagnosticArchiveCollector()
-  await collector.addDirectory(options.logs, 'app-logs', { include: file => /\.(?:log|json|jsonl)$/i.test(file), maxEntries: 2000 })
-  collector.addJson('recovery-export.json', { time: new Date().toISOString(), mode: 'without-main-window', userData: options.userData, note: '仅采集既有日志；没有创建新的应用会话标记或启动用户任务。' })
-  await writeDiagnosticArchive(options.target, collector.finalize())
+  await collectDiagnosticArchive(options.target, async collector => {
+    await collector.addDirectory(options.logs, 'app-logs', { include: file => /\.(?:log|json|jsonl)$/i.test(file), maxEntries: 2000 })
+    await collector.addJson('recovery-export.json', { time: new Date().toISOString(), mode: 'without-main-window', userData: options.userData, note: '仅采集既有日志；没有创建新的应用会话标记或启动用户任务。' })
+  })
   return options.target
+}
+
+export async function collectDiagnosticArchive(
+  target: string,
+  collect: (collector: DiagnosticArchiveCollector) => Promise<Record<string, unknown> | void>
+): Promise<number> {
+  let count = 0
+  await streamDiagnosticArchive(target, async (write, temporary) => {
+    const writeEntry = async (entry: DiagnosticArchiveEntry): Promise<void> => {
+      await write(entry)
+      count += 1
+    }
+    const collector = new DiagnosticArchiveCollector({ excludeFiles: [target, temporary] }, writeEntry)
+    const metadata = await collect(collector)
+    for (const entry of collector.finalize(metadata ?? {})) await writeEntry(entry)
+  })
+  return count
 }

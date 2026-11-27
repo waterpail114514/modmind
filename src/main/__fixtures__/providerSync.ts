@@ -61,12 +61,15 @@ export function providerFixture(paidAccount = 'secondary') {
           const body=JSON.parse(String(init.body))
           if (body.account && flags.crossProviderRequired) return new Response(JSON.stringify({ success: false, multiProviderSyncRequired: true }), { status: 409 })
           if (flags.groupPostStatus >= 400 && flags.groupPostStatus < 500 && !(flags.groupPostStatus === 409 && flags.groupPostAppliedOn409)) return new Response('{}', { status: flags.groupPostStatus })
-          flags.next={...owner.sync,defaultAccount:body.account??owner.sync.defaultAccount,connections:owner.sync.connections.map(c=>c.kind==='paid'?{...c,...(body.account?{account:body.account,apiKey:'target-paid-secret'}:{}),...(flags.rotatePaidKeys?{apiKey:`paid-group-secret-${body.group}`} : {}),group:body.group,models:undefined}:c)}
+          const before = flags.next
+          const paid = before.connections.find(c => c.kind === 'paid')
+          if (!paid || body.expectedAccount !== paid.account || body.expectedGroup !== paid.group || body.expectedSelectionRevision !== before.selectionRevision) return new Response('{}', { status: 409 })
+          flags.next={...before,selectionRevision:before.selectionRevision+1,defaultAccount:body.account??before.defaultAccount,connections:before.connections.map(c=>c.kind==='paid'?{...c,...(body.account?{account:body.account,apiKey:'target-paid-secret'}:{}),...(flags.rotatePaidKeys?{apiKey:`paid-group-secret-${body.group}`} : {}),group:body.group,models:undefined}:c)}
           flags.onGroupPost?.(body.group)
           if (flags.groupPostStatus!==200) return new Response('{}',{status:flags.groupPostStatus})
         }
         const paid = flags.next.connections.find(c => c.kind === 'paid')!
-        data = { account: flags.remoteRoute?.account ?? paid.account, current: flags.remoteRoute ? flags.remoteRoute.group : paid.group, canSwitch: true, canSwitchProvider: flags.canSwitchProvider, providers }
+        data = { account: flags.remoteRoute?.account ?? paid?.account ?? flags.next.defaultAccount, current: flags.remoteRoute ? flags.remoteRoute.group : paid?.group ?? null, selectionRevision: flags.next.selectionRevision, canSwitch: Boolean(paid), canSwitchProvider: Boolean(paid) && flags.canSwitchProvider, providers: paid ? providers : [] }
       }
       return new Response(JSON.stringify({ success: true, data }))
     }) as typeof fetch

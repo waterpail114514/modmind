@@ -1,3 +1,4 @@
+import { navigateRail, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -75,14 +76,7 @@ try {
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced'))
   await page.reload()
   await page.setViewportSize({ width: 1440, height: 900 })
-  const sidebar = page.locator('#main-sidebar')
-  await sidebar.getByRole('button', { name: '切换项目：发布拆分验证', exact: true }).waitFor()
-  const navigate = async name => {
-    const button = sidebar.getByRole('button', { name, exact: true, includeHidden: true }).and(sidebar.locator('button:not(.nav-caption)'))
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
-  }
+  const navigate = name => navigateRail(page, name)
   const snapshot = async name => {
     await page.screenshot({ path: path.join(work, `${name}.png`) })
     const overflow = await page.locator('.main-content').evaluate(element => element.scrollWidth - element.clientWidth)
@@ -139,7 +133,7 @@ try {
   await page.getByRole('button', { name: '保存并预检', exact: true }).click()
   await page.getByText('release-split-0.3.0.jar', { exact: true }).waitFor()
 
-  assert.equal(await sidebar.getByRole('button', { name: '内容与数据', exact: true, includeHidden: true }).count(), 0)
+  assert.equal(await (await openRailTools(page)).getByRole('button', { name: '内容与数据', exact: true }).count(), 0)
   await navigate('资源包')
   await page.getByRole('tab', { name: '内容与数据', exact: true }).click()
   await page.getByLabel('内容类型', { exact: true }).selectOption('recipe-shapeless')

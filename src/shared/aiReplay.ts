@@ -1,6 +1,5 @@
 import type { AiAttachment, AiTurnReplay } from './types'
 
-const MAX_REPLAY_ATTACHMENTS = 8
 const MAX_REPLAY_PROMPT_CHARS = 120_000
 
 function normalizedAttachment(value: unknown): AiAttachment | null {
@@ -28,7 +27,7 @@ export function normalizeAiTurnReplay(value: unknown): AiTurnReplay | undefined 
   const candidate = value as Partial<AiTurnReplay>
   if (typeof candidate.prompt !== 'string' || !candidate.prompt.trim()) return undefined
   const attachments = Array.isArray(candidate.attachments)
-    ? candidate.attachments.map(normalizedAttachment).filter((item): item is AiAttachment => item !== null).slice(0, MAX_REPLAY_ATTACHMENTS)
+    ? candidate.attachments.map(normalizedAttachment).filter((item): item is AiAttachment => item !== null)
     : []
   return {
     prompt: candidate.prompt.slice(0, MAX_REPLAY_PROMPT_CHARS),

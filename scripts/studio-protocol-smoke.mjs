@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { promises as fs, createWriteStream } from 'node:fs'
 import path from 'node:path'
@@ -291,7 +292,7 @@ try {
     await page.evaluate(projectPath => window.modmind.project.openRecent(projectPath), created.path)
     await page.reload()
     await page.setViewportSize({ width: 1280, height: 850 })
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '工作台', exact: true }).click()
+    await navigateRail(page, '工作台')
     await page.locator('.agent-workbench textarea').waitFor()
     const workbench = await page.evaluate(projectPath => window.modmind.studios.context('workbench', projectPath), created.path)
     const inspiration = await page.evaluate(projectPath => window.modmind.studios.context('inspiration', projectPath), created.path)
@@ -299,7 +300,7 @@ try {
     assert.equal(workbench.id, id)
     if (kind === 'server-plugin') assert.deepEqual((await page.locator('.agent-workbench .chat-welcome-options button > span:visible').allTextContents()).sort(), ['每日签到与奖励', '家与传送', '插件联动与兼容'].sort())
     await page.screenshot({ path: path.join(output, `${kind}-workbench.png`) })
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '灵感台', exact: true }).click()
+    await navigateRail(page, '灵感台')
     await page.locator('.inspiration-page:not([hidden]) textarea').waitFor()
     await page.screenshot({ path: path.join(output, `${kind}-inspiration.png`) })
     await page.setViewportSize({ width: 1080, height: 780 })

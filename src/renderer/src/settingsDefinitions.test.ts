@@ -22,10 +22,21 @@ describe('settings definition compatibility', () => {
     expect(result.visibleSections.map(section => section.id)).toEqual(['settings-ai'])
   })
   it('preserves category and section IDs, order, labels, descriptions and search keywords', () => {
-    expect(settingsCategories).toEqual(baseline.settings.categories)
+    expect(settingsCategories.filter(category => category.id !== 'cloud')).toEqual(baseline.settings.categories)
     const externalIds = new Set(['settings-image', 'settings-release'])
-    expect(settingsSections.filter(section => section.id !== 'settings-authors' && section.id !== 'settings-feature-plugins' && section.id !== 'settings-contributions').map(section => section.id === 'settings-ai'
+    const addedIds = new Set(['settings-cloud', 'settings-authors', 'settings-feature-plugins', 'settings-contributions', 'settings-project-storage', 'settings-feature-install'])
+    expect(settingsSections.filter(section => !addedIds.has(section.id)).map(section => section.id === 'settings-ai'
       ? { ...section, keywords: section.keywords.replace(' 更长上下文 超长上下文 256K 272K 消费', '') } : section.id === 'settings-appearance' ? { ...section, keywords: section.keywords.replace(' 字体大小 字号 缩放 font size zoom', '') } : section)).toEqual(baseline.settings.sections.filter(section => !externalIds.has(section.id)))
+  })
+
+  it('finds project storage from the migration search', () => {
+    const available = new Set(settingsSections.map(section => section.id))
+    expect(findSettingsSections(available, 'general', '迁移').visibleSections.map(section => section.id)).toEqual(['settings-project-storage'])
+  })
+
+  it('finds the official feature installation setting by the download action', () => {
+    const available = new Set(settingsSections.map(section => section.id))
+    expect(findSettingsSections(available, 'general', '自动下载').visibleSections.map(section => section.id)).toEqual(['settings-feature-install'])
   })
 
   it.each(['更长上下文', '超长上下文', '272K'])('finds the long-context option from %s', query => {

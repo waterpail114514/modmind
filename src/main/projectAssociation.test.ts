@@ -33,12 +33,20 @@ async function fixture() {
     assertProjectMutationAllowed: vi.fn(), assertProjectSwitchAllowed: vi.fn(),
     minecraftRuntime: { getState: () => ({ running: false }) },
     publicMcpBridge: {}, publicMcpBridgeProjectPath: projectPath,
-    stopPublicMcpBridge: vi.fn(async (_preserveFiles: boolean) => {}),
+    queuePublicMcp: (operation: () => Promise<void>) => operation(),
+    stopProjectMcpBridge: vi.fn(async (_preserveFiles: boolean) => {}),
     blockbenchBridge: { hide: vi.fn() }, emitProjectChanged: vi.fn(),
     readRecentProjects: async () => JSON.parse(await fs.readFile(configFile, 'utf8')) as ProjectInfo[],
     writeRecentProjects: vi.fn(async (projects: ProjectInfo[]) => { await fs.writeFile(configFile, JSON.stringify(projects)) })
   }
-  Object.assign(context, { optionalTestingService: () => ({ minecraftRuntime: context.minecraftRuntime }) })
+  Object.assign(context, {
+    optionalTestingService: () => ({ minecraftRuntime: context.minecraftRuntime }),
+    updateRecentProjects: async (update: (projects: ProjectInfo[]) => ProjectInfo[]) => {
+      const projects = update(await context.readRecentProjects())
+      await context.writeRecentProjects(projects)
+      return projects
+    }
+  })
   const js = ts.transpile(declaration.getText(ast), { target: ts.ScriptTarget.ES2022 })
   const remove = vm.runInNewContext(`${js}; removeProjectAssociation`, context) as (projectPath: string) => Promise<ProjectInfo[]>
   const hashes = async () => Object.fromEntries(await Promise.all(files.map(async file => [file, createHash('sha256').update(await fs.readFile(path.join(projectPath, file))).digest('hex') ])))
@@ -51,7 +59,7 @@ it('removes only the association, persists it, closes the active context and pre
   expect(await f.context.readRecentProjects()).toEqual([f.other])
   expect(await f.hashes()).toEqual(before)
   expect(f.context.currentProject).toBeNull()
-  expect(f.context.stopPublicMcpBridge).toHaveBeenCalledWith(true)
+  expect(f.context.stopProjectMcpBridge).toHaveBeenCalledWith(true)
   expect(f.context.emitProjectChanged).toHaveBeenCalledOnce()
 })
 
@@ -60,7 +68,7 @@ it('keeps another active project and its bridge intact', async () => {
   f.context.currentProject = f.other; f.context.publicMcpBridgeProjectPath = f.other.path
   expect(await f.remove(f.project.path)).toEqual([f.other])
   expect(f.context.currentProject).toEqual(f.other)
-  expect(f.context.stopPublicMcpBridge).not.toHaveBeenCalled()
+  expect(f.context.stopProjectMcpBridge).not.toHaveBeenCalled()
   expect(f.context.emitProjectChanged).not.toHaveBeenCalled()
 })
 

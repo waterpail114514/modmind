@@ -17,7 +17,7 @@ function TestingPage(context: FeaturePageContext): React.JSX.Element | null {
   useEffect(() => { if (request) setQuick(true) }, [request, project?.path])
   if (!project) return null
   const server = project.kind === 'server-plugin' || (context.routeData as { server?: boolean } | undefined)?.server
-  const client = <MinecraftTestWorkspace projectPath={project.path} beginner={context.uiMode === 'beginner'} modpack={project.kind === 'modpack'} onManageRelationships={() => context.navigate(context.hasPage('relationships') ? 'relationships' : 'features')} />
+  const client = <MinecraftTestWorkspace projectPath={project.path} modpack={project.kind === 'modpack'} onManageRelationships={() => context.navigate(context.hasPage('relationships') ? 'relationships' : 'features')} />
   return <>
     {server ? project.kind === 'server-plugin' && ['paper', 'spigot', 'folia'].includes(project.loader) ? <WorkspaceTabs label="服务端测试" sections={[
       { id: 'server', label: '服务端', render: () => <ServerTestWorkspace project={project} /> },

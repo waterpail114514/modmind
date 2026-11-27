@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as icons from 'lucide-react'
 import { Check, Download, LayoutGrid, LoaderCircle, PackagePlus, RefreshCw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { orderedFeatureGroups, type FeatureStoreEntry } from '../../../shared/featureStore'
@@ -8,6 +8,7 @@ import { useFeatureStore } from '../useFeatureStore'
 import { refreshFeaturePlugins, useFeaturePlugins } from '../featurePlugins'
 import { canSelectFeature, featureBundles, featureInstallPlan, isLocalFeatureEntry, isStudioEntry, isSupportEntry } from '../featureInstallPlan'
 import { useConfirmDialog } from './InteractionDialogs'
+import CommunityBrowser from './CommunityBrowser'
 import './features-page.css'
 
 const bytes = (value: number): string => value >= 1024 * 1024 ? `${(value / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(value / 1024)} KB`
@@ -26,7 +27,7 @@ function FeatureIcon({ entry }: { entry: FeatureStoreEntry }): React.JSX.Element
 export default function FeaturesPage({ project, uiMode, tutorialActive = false, onOpen, onSettings }: { project: ProjectInfo | null; uiMode: UiMode; tutorialActive?: boolean; onOpen: (id: string) => void; onSettings: (id: string) => void }): React.JSX.Element {
   const store = useFeatureStore(), local = useFeaturePlugins()
   const [view, setView] = useState<'features' | 'studios' | 'custom'>('features')
-  const [scope, setScope] = useState<'current' | 'all'>('current')
+  const [communityOpen, setCommunityOpen] = useState(false)
   const [category, setCategory] = useState('推荐组合')
   const [filter, setFilter] = useState<'all' | 'installed' | 'updates' | 'withdrawn'>('all')
   const [query, setQuery] = useState(''), [bundleId, setBundleId] = useState('mod')
@@ -39,19 +40,20 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
   const { confirm, dialog } = useConfirmDialog()
   const studioId = featureProjectStudioId(project)
   useEffect(() => {
-    setScope('current'); setCategory('推荐组合'); setSelection(null); setShowDetail(false); setChecked([])
+    setCategory('推荐组合'); setSelection(null); setShowDetail(false); setChecked([])
     setBundleId(featureBundles.find(bundle => bundle.studioId === studioId)?.id ?? 'mod')
     return () => { cancelBatch.current = true }
   }, [project?.path, studioId])
 
-  const workbenchEntries = useMemo(() => store.entries.filter(entry => !project || scope === 'all' || featureDefinitionApplies(entry.manifest, project)), [store.entries, project, scope])
+  // The catalogue always lists every workbench's features; scope only marks what the current one can open.
+  const workbenchEntries = store.entries
   const studios = store.entries.filter(isStudioEntry)
   const custom = store.entries.filter(isLocalFeatureEntry)
   const withdrawn = store.entries.filter(entry => entry.withdrawn)
   const tools = workbenchEntries.filter(entry => !isStudioEntry(entry) && !isSupportEntry(entry))
   const supports = workbenchEntries.filter(isSupportEntry)
   const groups = orderedFeatureGroups(tools)
-  const bundles = featureBundles.filter(bundle => !project || scope === 'all' || bundle.ids.some(id => tools.some(entry => entry.id === id)))
+  const bundles = featureBundles.filter(bundle => !project || bundle.ids.some(id => tools.some(entry => entry.id === id)))
   const bundle = bundles.find(value => value.id === bundleId) ?? bundles[0]
   const recommended = bundle ? tools.filter(entry => bundle.ids.includes(entry.id)) : []
   const activeCategory = ['推荐组合', '全部功能', '支持组件', ...groups].includes(category) ? category : '全部功能'
@@ -88,6 +90,11 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
     try { await operation(); await refreshFeaturePlugins() }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
+  }
+  const refreshCatalog = async (): Promise<void> => {
+    setNotice('')
+    try { await window.modmind.featurePlugins.refreshStore() }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
   }
   const install = (entry: FeatureStoreEntry): void => { void run(async () => {
     if (entry.installed && entry.available && entry.updateAvailable && !await confirm({ title: `更新${entry.name}？`, message: '请先保存正在编辑的内容。更新会保留已保存的项目文件和设置。', confirmLabel: '更新功能' })) return
@@ -141,8 +148,9 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
   const showSelectionBar = Boolean(batch?.running) || pending.length > 0 && (!activeJob || tutorialActive && activeJob.phase === 'error')
   const changeView = (next: 'features' | 'studios' | 'custom'): void => { setView(next); setFilter('all'); setQuery(''); setSelection(null); setShowDetail(false); setChecked([]) }
   const viewDependency = (entry: FeatureStoreEntry): void => {
-    setView(isStudioEntry(entry) ? 'studios' : 'features'); setScope('all'); setCategory(isSupportEntry(entry) ? '支持组件' : '全部功能'); setFilter('all'); setQuery(''); setSelection(entry.id)
+    setView(isStudioEntry(entry) ? 'studios' : 'features'); setCategory(isSupportEntry(entry) ? '支持组件' : '全部功能'); setFilter('all'); setQuery(''); setSelection(entry.id)
   }
+  if (communityOpen) return <CommunityBrowser onBack={() => { setCommunityOpen(false); void refreshFeaturePlugins() }} onManageLegacy={() => onOpen('plugins')} />
   return <div className={`features-page${view === 'studios' ? ' feature-studios-view' : view === 'custom' ? ' feature-custom-view' : ''}`}>
     <h1 className="visually-hidden">功能</h1>
     <header className="feature-store-topbar">
@@ -151,13 +159,14 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
           <button data-onboarding="features-tab" role="tab" aria-selected={view === 'features'} onClick={() => changeView('features')}><LayoutGrid size={16} />功能<span>{store.entries.filter(entry => !isStudioEntry(entry) && !isSupportEntry(entry)).length}</span></button>
           <button data-onboarding="studios-tab" role="tab" aria-selected={view === 'studios'} onClick={() => changeView('studios')}><icons.PanelsTopLeft size={16} />工作台<span>{studios.length}</span></button>
         </div>
-        <button className={`feature-store-import${view === 'custom' ? ' active' : ''}`} aria-pressed={view === 'custom'} disabled={locked} title="管理本地导入的功能与工作台" onClick={() => changeView('custom')}><PackagePlus size={16} />导入自制</button>
+        <button className="feature-store-import" onClick={() => setCommunityOpen(true)}><icons.Globe2 size={16} />社区</button>
+        <button className={`feature-store-import${view === 'custom' ? ' active' : ''}`} aria-pressed={view === 'custom'} title="管理本地导入的功能与工作台" onClick={() => changeView('custom')}><PackagePlus size={16} />导入自制</button>
       </div>
       <label className="feature-store-search"><Search size={15} /><input data-onboarding="feature-search" aria-label="搜索功能" placeholder={view === 'custom' ? '搜索自制功能或 ID' : view === 'studios' ? '搜索工作台' : '搜索功能'} value={query} onChange={event => { setQuery(event.target.value); setShowDetail(false) }} />{query && <button className="icon-button" aria-label="清除搜索" onClick={() => setQuery('')}><X size={13} /></button>}</label>
-      <button className="secondary-button compact" disabled={locked || store.checking} onClick={() => void run(() => window.modmind.featurePlugins.refreshStore())}><RefreshCw size={14} className={store.checking ? 'spin' : ''} />{store.checking ? '正在检查' : '检查更新'}</button>
+      <button className="secondary-button compact" disabled={store.checking} onClick={() => void refreshCatalog()}><RefreshCw size={14} className={store.checking ? 'spin' : ''} />{store.checking ? '正在检查' : '检查更新'}</button>
     </header>
-    {error && <div className="feature-store-notice" role="alert"><span>{error}</span><button disabled={locked || store.checking} onClick={() => notice ? setNotice('') : void run(() => window.modmind.featurePlugins.refreshStore())}>{notice ? '关闭' : '重试'}</button></div>}
-    {withdrawn.length > 0 && <div className="feature-withdrawn-notice" role="status"><span>{withdrawn.length} 项已安装功能已从官方目录下架。当前版本保留，可自行卸载。</span><button disabled={locked} onClick={() => { changeView('features'); setScope('all'); setCategory('全部功能'); setFilter('withdrawn') }}>查看已下架功能</button></div>}
+    {error && <div className="feature-store-notice" role="alert"><span>{error}</span><button disabled={!notice && store.checking} onClick={() => notice ? setNotice('') : void refreshCatalog()}>{notice ? '关闭' : '重试'}</button></div>}
+    {withdrawn.length > 0 && <div className="feature-withdrawn-notice" role="status"><span>{withdrawn.length} 项已安装功能已从官方目录下架。当前版本保留，可自行卸载。</span><button onClick={() => { changeView('features'); setCategory('全部功能'); setFilter('withdrawn') }}>查看已下架功能</button></div>}
     <div className={`feature-store-body${showDetail && selected ? ' detail-active' : ''}`}>
       {view === 'features' && <nav className="feature-store-categories" aria-label="功能分类">
         <button data-onboarding="recommended-features" className={activeCategory === '推荐组合' ? 'active' : ''} aria-pressed={activeCategory === '推荐组合'} onClick={() => { setCategory('推荐组合'); setShowDetail(false) }}><Sparkles size={15} /><span>推荐组合</span></button>
@@ -171,15 +180,14 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
         {view === 'features' && activeCategory === '推荐组合' && bundle && <div data-onboarding-bundle={bundle.id} className="feature-bundle-band">
           <div className="feature-bundle-heading"><Sparkles size={17} /><strong>推荐安装</strong></div>
           <div className="feature-bundle-picker" role="group" aria-label="推荐组合">{bundles.map(value => <button data-onboarding-bundle-option={value.id} key={value.id} aria-pressed={bundle.id === value.id} onClick={() => { setBundleId(value.id); setSelection(null); setShowDetail(false); setChecked([]) }}>{value.name}</button>)}</div>
-          <div className="feature-bundle-summary"><span>{recommended.length} 项功能 · {recommended.filter(entry => entry.available).length} 项已就绪 · {recommendationPlan.error ? '部分组件暂不可用' : `${bytes(recommendationPlan.bytes)}（含依赖）`}</span><button data-onboarding="bundle-select" className="secondary-button compact" disabled={locked || !recommended.some(canSelectFeature)} onClick={() => setChecked(recommended.filter(canSelectFeature).map(entry => entry.id))}>选择组合</button></div>
+          <div className="feature-bundle-summary"><span>{recommended.length} 项功能 · {recommended.filter(entry => entry.available).length} 项已就绪 · {recommendationPlan.error ? '部分组件暂不可用' : `${bytes(recommendationPlan.bytes)}（含依赖）`}</span><button data-onboarding="bundle-select" className="secondary-button compact" disabled={!recommended.some(canSelectFeature)} onClick={() => setChecked(recommended.filter(canSelectFeature).map(entry => entry.id))}>选择组合</button></div>
         </div>}
         <div className="feature-list-controls">
           <div data-onboarding="feature-filters" className="feature-store-filters" role="group" aria-label="功能状态">{statusFilters.map(([id, label]) => <button data-onboarding-filter={id} key={id} aria-pressed={filter === id} className={filter === id ? 'active' : ''} onClick={() => { setFilter(id); setShowDetail(false) }}>{label}<span>{scoped.filter(entry => id === 'all' || id === 'installed' && entry.installed || id === 'updates' && entry.updateAvailable || id === 'withdrawn' && entry.withdrawn).length}</span></button>)}</div>
-          {project && view === 'features' && <select data-onboarding="feature-scope" className="feature-scope-select" aria-label="工作台范围" value={scope} onChange={event => { setScope(event.target.value as 'current' | 'all'); setSelection(null); setChecked([]); setShowDetail(false) }}><option value="current">当前工作台</option><option value="all">全部工作台</option></select>}
         </div>
-        {view === 'studios' ? <div className="feature-store-list-heading"><strong>选择你的创作工作台</strong><span>{studios.filter(entry => entry.builtin).length} 个内置 · {studios.filter(entry => !entry.builtin).length} 个扩展</span></div> : <div className="feature-store-list-heading"><label className="feature-select-all"><input type="checkbox" aria-label="选择当前列表" checked={allChecked} disabled={locked || !selectables.length} onChange={() => setChecked(values => allChecked ? values.filter(id => !selectables.some(entry => entry.id === id)) : [...new Set([...values, ...selectables.map(entry => entry.id)])])} /><span>{activeCategory === '推荐组合' ? bundle?.name ?? '推荐组合' : activeCategory}</span></label><span>{shown.length} 项</span></div>}
+        {view === 'studios' ? <div className="feature-store-list-heading"><strong>选择你的创作工作台</strong><span>{studios.filter(entry => entry.builtin).length} 个内置 · {studios.filter(entry => !entry.builtin).length} 个扩展</span></div> : <div className="feature-store-list-heading"><label className="feature-select-all"><input type="checkbox" aria-label="选择当前列表" checked={allChecked} disabled={!selectables.length} onChange={() => setChecked(values => allChecked ? values.filter(id => !selectables.some(entry => entry.id === id)) : [...new Set([...values, ...selectables.map(entry => entry.id)])])} /><span>{activeCategory === '推荐组合' ? bundle?.name ?? '推荐组合' : activeCategory}</span></label><span>{shown.length} 项</span></div>}
         {!store.entries.length ? <div className="feature-store-empty" role="status">{store.error ? '功能目录暂不可用，请重试' : '正在读取功能目录…'}</div> : !shown.length ? <div className="feature-store-empty" role="status">{view === 'custom' ? query ? '没有匹配的自制功能' : '尚未导入自制功能' : `没有符合条件的${view === 'studios' ? '工作台' : '功能'}`}<button className="secondary-button compact" onClick={() => { setQuery(''); setFilter('all'); setCategory('全部功能') }}>清除筛选</button></div> : <div className={view === 'studios' ? 'feature-studio-grid' : undefined}>{shown.map(entry => <article data-onboarding-feature={entry.id} className={`feature-store-row${view === 'studios' ? ' feature-studio-card' : ''}${selected?.id === entry.id ? ' selected' : ''}${pending.includes(entry.id) ? ' checked' : ''}`} key={entry.id}>
-          {view === 'features' && <input className="feature-row-checkbox" type="checkbox" aria-label={`选择${entry.name}`} disabled={locked || !canSelectFeature(entry)} checked={pending.includes(entry.id)} onChange={() => toggle(entry.id)} />}
+          {view === 'features' && <input className="feature-row-checkbox" type="checkbox" aria-label={`选择${entry.name}`} disabled={!canSelectFeature(entry)} checked={pending.includes(entry.id)} onChange={() => toggle(entry.id)} />}
           <button className="feature-store-select" aria-label={`查看${entry.name}`} aria-pressed={selected?.id === entry.id} onClick={() => { setSelection(entry.id); setShowDetail(true) }}><FeatureIcon entry={entry} /><span className="feature-store-copy"><span className="feature-store-name">{entry.name}{entry.updateAvailable && <small>可更新</small>}{view === 'studios' && <small className="feature-studio-kind">{entry.builtin ? '内置' : '扩展工作台'}</small>}</span><span className="feature-store-description">{entry.description}</span><span className="feature-store-meta">{view === 'studios' ? entry.builtin ? '随软件提供' : entry.release ? `${entry.release.version} · ${bytes(entry.release.size)}` : entry.version : `${entry.installed ? entry.version : entry.release?.version ?? '待发布'}${entry.updateAvailable ? ` → ${entry.release!.version}` : ''}`}</span></span></button>
           <div className="feature-store-row-action">{primary(entry)}{view !== 'studios' && <span>{entry.withdrawn ? entry.enabled ? '已启用' : '已停用' : entry.incompatible ? '不兼容' : entry.available ? '已就绪' : entry.release ? bytes(entry.release.size) : entry.installed ? status(entry) : '未发布'}</span>}</div>
         </article>)}</div>}
@@ -189,7 +197,7 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
         <div className="feature-store-detail-heading"><FeatureIcon entry={selected} /><div><h2>{selected.name}</h2><span><ShieldCheck size={12} />{selected.builtin ? 'ModMind 内置工作台' : selected.installationSource === 'local' ? '本地导入' : selected.release || selected.installationSource === 'official' ? 'ModMind 官方' : '本地安装'}</span></div></div>
         <p className="feature-store-intro">{selected.description}</p>
         <div data-onboarding="feature-primary" className="feature-store-primary">{primary(selected, true)}</div>
-        {isStudioEntry(selected) && <section className="feature-studio-recommendation"><h3>配套工具</h3><div className="feature-store-tags">{featureBundles.find(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader')?.ids.map(id => store.entries.find(entry => entry.id === id)).filter((entry): entry is FeatureStoreEntry => Boolean(entry)).map(entry => <span key={entry.id}>{entry.name}</span>)}</div>{featureBundles.some(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader') ? <button className="secondary-button compact" onClick={() => { const preset = featureBundles.find(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader')!; setView('features'); setScope('all'); setBundleId(preset.id); setCategory('推荐组合'); setFilter('all'); setQuery(''); setSelection(null); setShowDetail(false) }}>查看推荐组合<icons.ArrowRight size={14} /></button> : <p>此工作台尚未提供推荐组合。</p>}</section>}
+        {isStudioEntry(selected) && <section className="feature-studio-recommendation"><h3>配套工具</h3><div className="feature-store-tags">{featureBundles.find(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader')?.ids.map(id => store.entries.find(entry => entry.id === id)).filter((entry): entry is FeatureStoreEntry => Boolean(entry)).map(entry => <span key={entry.id}>{entry.name}</span>)}</div>{featureBundles.some(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader') ? <button className="secondary-button compact" onClick={() => { const preset = featureBundles.find(value => value.studioId === selected.manifest?.studios?.[0]?.id || value.id === 'shader' && selected.id === 'studio-shader')!; setView('features'); setBundleId(preset.id); setCategory('推荐组合'); setFilter('all'); setQuery(''); setSelection(null); setShowDetail(false) }}>查看推荐组合<icons.ArrowRight size={14} /></button> : <p>此工作台尚未提供推荐组合。</p>}</section>}
         <dl className="feature-store-metadata"><div><dt>已安装版本</dt><dd>{selected.installed ? selected.version : '未安装'}</dd></div>{view !== 'custom' && <div><dt>下载大小</dt><dd>{selected.builtin ? '随软件提供' : selected.release ? bytes(selected.release.size) : '待发布'}</dd></div>}<div><dt>当前状态</dt><dd>{status(selected)}</dd></div><div><dt>ModMind 版本</dt><dd>{selected.release?.hostVersion ?? selected.manifest?.hostVersion ?? '未知'}</dd></div></dl>
         <dl className="feature-store-metadata"><div><dt>功能 ID</dt><dd>{selected.id}</dd></div></dl>{selected.withdrawn && <p className="feature-withdrawn-detail">此功能已从官方目录下架。已安装版本继续保留；是否卸载由你决定。</p>}{selected.error && <p className="feature-store-inline-error" role="alert">{selected.error}</p>}
         {!selected.builtin && view !== 'custom' && <section><h3>本次更新</h3>{selected.release ? <><div className="feature-store-release-meta">{selected.release.version}<time>{new Date(selected.release.publishedAt).toLocaleDateString('zh-CN')}</time></div>{selected.release.changelog.length ? <ul>{selected.release.changelog.map((line, index) => <li key={index}>{line}</li>)}</ul> : <p>此版本未提供更新说明。</p>}</> : <p>官方源尚未发布更新信息。</p>}</section>}
@@ -199,7 +207,7 @@ export default function FeaturesPage({ project, uiMode, tutorialActive = false, 
       </>}</dialog>
     </div>
     {showSelectionBar && <div data-onboarding="feature-batch" data-onboarding-pending={pending.join(',')} data-onboarding-running={Boolean(batch?.running)} data-onboarding-completed={batch?.completed ?? 0} data-onboarding-total={batch?.total ?? 0} className={`feature-selection-bar${pending.length ? ' has-selection' : ''}`} aria-live="polite">
-      {batch?.running ? <><span><LoaderCircle size={15} className="spin" />正在处理 {batch.completed + 1} / {batch.total} 项</span><button className="secondary-button compact" onClick={stopBatch}>取消剩余</button></> : <><div className="feature-selection-summary"><strong>已选 {pending.length} 项</strong><span>{plan.error ?? `${bytes(plan.bytes)}${plan.dependencies.length ? ` · 含 ${plan.dependencies.length} 个依赖组件` : ''}`}</span></div><button className="feature-clear-selection" disabled={locked} onClick={() => setChecked([])}>清除选择</button><button data-onboarding="bundle-install" className="primary-button compact" disabled={locked || Boolean(plan.error)} onClick={installBatch}><Download size={14} />{filter === 'updates' ? '更新所选' : '安装所选'}</button></>}
+      {batch?.running ? <><span><LoaderCircle size={15} className="spin" />正在处理 {batch.completed + 1} / {batch.total} 项</span><button className="secondary-button compact" onClick={stopBatch}>取消剩余</button></> : <><div className="feature-selection-summary"><strong>已选 {pending.length} 项</strong><span>{plan.error ?? `${bytes(plan.bytes)}${plan.dependencies.length ? ` · 含 ${plan.dependencies.length} 个依赖组件` : ''}`}</span></div><button className="feature-clear-selection" onClick={() => setChecked([])}>清除选择</button><button data-onboarding="bundle-install" className="primary-button compact" disabled={locked || Boolean(plan.error)} onClick={installBatch}><Download size={14} />{filter === 'updates' ? '更新所选' : '安装所选'}</button></>}
     </div>}
     {activeJob && !batch?.running && <div data-onboarding="feature-job" className={`feature-store-job ${activeJob.phase}`} role="status"><span>{loading ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}<strong>{activeJob.name}</strong>{activeJob.phase === 'downloading' ? `下载中 ${bytes(activeJob.downloaded)}${activeJob.total ? ` / ${bytes(activeJob.total)}` : ''}` : activeJob.phase === 'installing' ? '正在校验并安装' : activeJob.message}</span>{activeJob.phase === 'downloading' && <button onClick={() => void window.modmind.featurePlugins.cancelDownload()}>取消</button>}{activeJob.phase === 'error' && <button disabled={busy} onClick={() => void run(() => window.modmind.featurePlugins.installOfficial(activeJob.id))}>重试</button>}</div>}
     {dialog}

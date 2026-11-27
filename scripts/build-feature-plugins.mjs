@@ -17,8 +17,9 @@ const host = (filter, contents) => ({ name: 'host-' + filter.source.replace(/\W/
 }})
 const exportsOf = (name, value) => `const value = window.__modmindFeatureHost.${value}; export default value;\n` + Object.keys(require(name)).filter(k => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k)).map(k => `export const ${k} = value.${k};`).join('\n')
 const definitions = []
-const only = process.argv.find(argument => argument.startsWith('--only='))?.slice(7)
-if (!only || only === 'image-studio') await import('./build-image-canvas-css.mjs')
+const only = process.argv.find(argument => argument.startsWith('--only='))?.slice(7).split(',')
+if (only && (only.some(id => !/^[a-z][a-z0-9-]{0,63}$/.test(id)) || new Set(only).size !== only.length)) throw new Error('Use --only=id or --only=id1,id2 with distinct feature IDs')
+if (!only || only.includes('image-studio')) await import('./build-image-canvas-css.mjs')
 const exists = file => access(file).then(() => true, () => false)
 const sharedModules = ["diagnosticOperations", "diagnosticContext", "diagnosticArtifacts", "diagnosticFiles", "networkDiagnostics", 'buildRuntime', 'creationFeedbackService', 'diagnosticLog', 'downloadActivityService', 'downloadService', 'modpackService', 'modpackContentMetadata', 'curseForgePackMetadata', 'agentProtection', 'nativeFeatureServices', 'networkRequest', 'processTree', 'documentRead', 'projectTextRead', 'inspirationResearch', 'studioRegistry', 'projectTemplates', 'projectMutation']
 const sharedShims = []
@@ -56,7 +57,7 @@ for (const entry of await readdir(path.join(root, 'feature-plugins'), { withFile
   if (manifest.id !== entry.name || manifest.apiVersion !== 2 || manifest.format !== 'modmind-feature' || manifest.main !== 'main.cjs' || manifest.renderer !== 'renderer.js' || manifest.style !== 'renderer.css') throw new Error(`Invalid feature manifest: ${entry.name}`)
   const { files: _files, ...definition } = manifest
   definitions.push(definition)
-  if (only && only !== manifest.id) continue
+  if (only && !only.includes(manifest.id)) continue
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(manifest.version)) throw new Error(`Release versions must have three numeric components: ${manifest.id}`)
   if (manifest.id === 'shader-testing') {
     const agent = JSON.parse(await readFile(path.join(root, 'feature-plugins/shader-shared/src/main/shaderSessionAgent.json'), 'utf8'))
@@ -162,7 +163,9 @@ for (const entry of await readdir(path.join(root, 'feature-plugins'), { withFile
   await writeFile(path.join(output, 'manifest.json'), JSON.stringify({ ...definition, files }, null, 2))
   const archivePath = path.join(outputRoot, `${manifest.id}.${manifest.studios?.length ? 'mmstudio' : 'mmfeature'}`)
   await new Promise((resolve, reject) => {
-    const out = createWriteStream(archivePath), zip = archiver('zip', { zlib: { level: 9 } })
+    // Concurrent file stats enqueue entries in completion order. Serialize them
+    // so repeated builds keep the sorted ZIP order and the same package hash.
+    const out = createWriteStream(archivePath), zip = archiver('zip', { statConcurrency: 1, zlib: { level: 9 } })
     out.on('close', resolve); out.on('error', reject); zip.on('error', reject); zip.pipe(out)
     for (const file of ['manifest.json', ...Object.keys(files)].sort()) zip.file(path.join(output, file), { name: file, date: new Date('2000-01-01T00:00:00.000Z') })
     zip.finalize()
@@ -170,7 +173,8 @@ for (const entry of await readdir(path.join(root, 'feature-plugins'), { withFile
   await writeFile(path.join(output, 'build-inputs.json'), JSON.stringify({ main: Object.keys(mainBuild.metafile.inputs), renderer: Object.keys(rendererBuild.metafile.inputs) }, null, 2))
   console.log(archivePath)
 }
-if (only && !definitions.some(definition => definition.id === only)) throw new Error(`Unknown feature: ${only}`)
+const unknown = only?.find(id => !definitions.some(definition => definition.id === id))
+if (unknown) throw new Error(`Unknown feature: ${unknown}`)
 const catalogContent = JSON.stringify(definitions, null, 2)
 async function writeCatalog(file) {
   const previous = await readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error })

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
-import { MAX_AI_ATTACHMENTS } from '../../shared/aiAttachments'
 import type { AiAttachment, AiAttachmentSelectionKind } from '../../shared/types'
 
 export function attachmentTransferFiles(transfer: DataTransfer): File[] {
@@ -42,7 +41,6 @@ export function useAiAttachments(options: {
     setPicking(kind)
     setError('')
     try {
-      if (current.attachments.length + (files?.length ?? 1) > MAX_AI_ATTACHMENTS) throw new Error(`最多保留 ${MAX_AI_ATTACHMENTS} 个附件`)
       const selected = kind === 'transfer'
         ? await window.modmind.ai.importAttachments(files!, current.projectPath)
         : await window.modmind.ai.pickAttachments(kind, current.projectPath)
@@ -52,7 +50,6 @@ export function useAiAttachments(options: {
       for (const attachment of selected) {
         if (!existing.has(attachment.path)) { existing.add(attachment.path); next.push(attachment) }
       }
-      if (next.length > MAX_AI_ATTACHMENTS) throw new Error(`最多保留 ${MAX_AI_ATTACHMENTS} 个附件`)
       latest.current.onChange(next)
     } catch (cause) {
       if (mounted.current && version === generation.current.version) {

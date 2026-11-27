@@ -58,9 +58,10 @@ export function reasoningOptions(capabilities?: ModelReasoningCapabilities, allo
 
 export function reasoningSelectionEffort(level: BeginnerReasoningLevel, capabilities?: ModelReasoningCapabilities, allowedEfforts?: ReasoningEffort[]): ReasoningEffort | undefined {
   if (level === 'auto') return undefined
-  if (!(allowedEfforts ?? capabilities?.efforts ?? []).includes(level)) throw new Error(allowedEfforts
-    ? `当前模型未开放 ${level} 思考强度，请在设置中调整可选档位，或选择自动`
-    : `当前模型或线路未确认支持 ${level} 思考强度，请刷新模型列表并重新选择，或选择自动`)
+  // A level the current model cannot take is a settings mismatch, not a reason to
+  // fail the user's task: send the model default and let the settings page explain
+  // why the stored choice was skipped.
+  if (!(allowedEfforts ?? capabilities?.efforts ?? []).includes(level)) return undefined
   return level
 }
 

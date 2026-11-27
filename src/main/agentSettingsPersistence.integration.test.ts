@@ -14,7 +14,7 @@ function fixture() {
   let stored: any = { externalAgents: { codex: { mode: 'hosted', baseUrl: 'invalid-old-url', model: 'manual', modelAutoCompactTokenLimits: { manual: 99999999 } } }, encryptedAgentKeys: { codex: 'old-encrypted-key' } }
   const state: any = {
     Promise, JSON, Error, console, Buffer, sameApiBaseUrl, synchronizeCodexProfiles,
-    agentSettingsWriteTail: Promise.resolve(),
+    activeAiRuns: new Map(), agentSettingsWriteTail: Promise.resolve(),
     fs: { readFile: async () => JSON.stringify(stored) }, settingsFile: () => 'settings.json',
     normalizeAgentApprovalMode: (value: any) => value, normalizeNetworkProxyUrl: (value: any) => value,
     normalizeJavaPreferences: (value: any) => value, normalizeAppearance: () => ({}),
@@ -96,4 +96,16 @@ it('recovers the write queue after a disk failure', async () => {
   state.writeAgentSettingsAtomically.mockRejectedValueOnce(new Error('disk full'))
   await expect(state.saveAgentSettings(readStored(), false)).rejects.toThrow('disk full')
   await expect(state.saveAgentSettings({ ...readStored(), darkMode: true }, false)).resolves.toHaveProperty('darkMode', true)
+})
+
+it('keeps the running model override on catalog metadata refresh and applies an explicit default change', async () => {
+  const { state, readStored } = fixture()
+  const liveSelection = { update: vi.fn(), refresh: vi.fn() }
+  state.activeAiRuns.set('running', { backend: 'codex', liveSelection })
+  const settings = readStored()
+  await state.saveAgentSettings({ ...settings, externalAgents: { codex: { ...settings.externalAgents.codex, declaredModelContextWindows: { manual: 131072 } } } }, false)
+  expect(liveSelection.update).not.toHaveBeenCalled()
+  expect(liveSelection.refresh).toHaveBeenCalledOnce()
+  await state.saveAgentSettings({ ...readStored(), externalAgents: { codex: { ...readStored().externalAgents.codex, model: 'chosen-model' } } }, false)
+  expect(liveSelection.update).toHaveBeenCalledWith({ model: 'chosen-model', reasoningLevel: 'auto' })
 })

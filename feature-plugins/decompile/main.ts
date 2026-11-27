@@ -243,13 +243,8 @@ diagnosticHandle('decompile:createProjectFromJar', (_event, input: unknown) => h
     if (!(loader === 'velocity' ? /^[34]\.\d+\.\d+(?:-SNAPSHOT)?$/ : /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/).test(minecraftVersion))
         throw new Error('Minecraft 或代理 API 版本格式无效');
     const compatibility = await host.requireLoaderCatalog().resolve(loader, minecraftVersion);
-    const destination = await dialog.showOpenDialog(host.mainWindow!, { properties: ['openDirectory', 'createDirectory'] });
-    if (destination.canceled || !destination.filePaths[0])
-        return null;
     const namespace = host.slugify(name);
-    const projectPath = path.join(destination.filePaths[0], namespace);
-    if (await host.pathExists(projectPath))
-        throw new Error('目标项目目录已经存在，请选择其他位置或名称');
+    const projectPath = await host.allocateProjectDirectory(namespace);
     const project: ProjectInfo = {
         name,
         path: projectPath,
@@ -267,7 +262,6 @@ diagnosticHandle('decompile:createProjectFromJar', (_event, input: unknown) => h
     if (isServerPluginPlatform(loader))
         project.kind = 'server-plugin';
     let seededFileCount = 0;
-    await fs.mkdir(projectPath);
     try {
         await host.writeProjectTemplate(project, false);
         const seeded = await seedProjectFromDecompiledSources({

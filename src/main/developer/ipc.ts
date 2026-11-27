@@ -10,6 +10,7 @@ import type { AgentSettings, ProjectInfo } from '../../shared/types'
 import type { DeveloperConversation, DeveloperDebugInput } from '../../shared/developerWorkbench'
 
 export interface DeveloperAiHost {
+  community?: () => import('../communityService').CommunityService
   appearance?: () => Promise<import('../../shared/appTheme').AppAppearance>
   run: (options: ExternalAgentRunOptions, backend: AgentSettings['codingBackend'], sender: WebContents, selection?: AiModelSelection) => Promise<ExternalAgentRunResult>
 }
@@ -99,6 +100,25 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
     if (idle(sender) !== service) throw new Error('开发会话已切换，请重新导入')
     return service.importPackage(selected.filePaths[0], parent.filePaths[0])
   })
+  handle('prepareCommunity', async (sender, session: string) => {
+    const service = idle(sender), project = service.assert(session)
+    await service.build(session)
+    const artifact = await service.artifact(session)
+    if (!host.community) throw new Error('当前宿主未开放社区服务')
+    const result = await host.community().prepare(artifact.file, project.root)
+    service.assert(session); return result
+  })
+  handle('importCommunity', async (sender, id: string) => {
+    const service = idle(sender), previous = service.project?.session
+    if (!host.community) throw new Error('当前宿主未开放社区服务')
+    const downloaded = await host.community().downloaded(id)
+    if (!['feature', 'studio'].includes(downloaded.kind)) throw new Error('此包请通过旧版功能管理或游戏导入流程使用')
+    const options = { title: '选择开发副本的保存位置', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] }
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(sender)!, options)
+    if (result.canceled || !result.filePaths[0]) return null
+    if (idle(sender) !== service || service.project?.session !== previous) throw new Error('开发工程已切换，请重新导入')
+    return service.importPackage((await host.community().downloaded(id)).file, result.filePaths[0])
+  })
   handle('close', async (sender, session) => { const service = idle(sender); service.assert(session); await service.close() })
   handle('state', (sender, session) => state(sender).service.state(session))
   handle('read', (sender, session, file) => state(sender).service.read(session, file))
@@ -176,7 +196,25 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
     const emit = (kind: string, content: string, identity?: Record<string, unknown>) => { if (!sender.isDestroyed()) sender.send('developer:ai', { session, conversationId, event: { kind, content, time: new Date().toISOString(), runId, projectPath: project.root, ...identity } }) }
     let conversation: DeveloperConversation = (await entry.service.conversations(session)).find(item => item.id === conversationId) ?? { id: conversationId, title: prompt.slice(0, 36), prompt: '', timeline: [], updatedAt: new Date().toISOString() }
     const aiProject: ProjectInfo = { name: project.name, path: project.root, kind: 'developer', loader: 'extension', minecraftVersion: '1', namespace: project.id, createdAt: project.createdAt }
-    const bridge = developerBridge(entry.service, session, (page, dark) => capture(entry.service, session, page, dark))
+    const bridge = developerBridge(entry.service, session, (page, dark) => capture(entry.service, session, page, dark), host.community ? {
+      service: host.community, projectPath: project.root,
+      assertActive: () => { entry.service.assert(session) },
+      prepare: async () => { await entry.service.build(session); const artifact = await entry.service.artifact(session); return host.community!().prepare(artifact.file, project.root) },
+      confirmPublish: async (_id, draft) => {
+        const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender)!, { type: 'question', title: '上传社区', message: `${draft.name} ${draft.version}`, detail: `${draft.summary}\n\n将上传当前开发工程的功能包。提交后默认冻结 24 小时并等待认证。`, buttons: ['取消','上传社区'], defaultId: 0, cancelId: 0 })
+        return result.response === 1
+      },
+      import: async id => {
+        const downloaded = await host.community!().downloaded(id)
+        if (!['feature','studio'].includes(downloaded.kind)) throw new Error('此包请通过旧版功能管理或游戏导入流程使用')
+        const parent = path.join(project.root, 'community-imports')
+        await fs.mkdir(parent, { recursive: true })
+        entry.service.assert(session)
+        const importedService = new DeveloperService(kit, app.getPath('userData'))
+        try { const imported = await importedService.importPackage(downloaded.file, parent); return { status: 'completed', project: imported.project, activeProjectPath: project.root } }
+        finally { await importedService.close() }
+      }
+    } : undefined)
     let finalAnswer = ''
     let deliveredFinal = false
     try {

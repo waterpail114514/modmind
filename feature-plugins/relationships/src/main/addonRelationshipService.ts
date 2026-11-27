@@ -248,6 +248,7 @@ export function githubAcceleratedUrl(url: string): string {
 
 export class AddonRelationshipService {
   private readonly sessions = new Map<string, ImportSession>()
+  private readonly confirming = new Set<string>()
 
   constructor(private readonly options: ServiceOptions) {}
 
@@ -429,10 +430,8 @@ export class AddonRelationshipService {
       await fs.mkdir(root, { recursive: true })
       await verifiedDownload.download({
         sources: [
-          { id: 'github-tag', label: `GitHub ${github.tag}`, url: github.url },
-          // codeload.github.com is frequently unreachable without a proxy;
-          // the accelerator mirrors the same archive for direct connections.
-          { id: 'github-tag-ghfast', label: `GitHub 加速源 ${github.tag}`, url: githubAcceleratedUrl(github.url) }
+          { id: 'github-tag-ghfast', label: `GitHub 加速源 ${github.tag}`, url: githubAcceleratedUrl(github.url) },
+          { id: 'github-tag', label: `GitHub ${github.tag}`, url: github.url }
         ],
         destination: archive,
         maxBytes: 256 * 1024 * 1024,
@@ -463,7 +462,11 @@ export class AddonRelationshipService {
     const moved: string[] = []
     const backedUp: string[] = []
     const removedBackups: Array<{ source: string; backup: string }> = []
-    const nextRelationships: AddonRelationship[] = previousManifest.relationships.filter((entry) => entry.provider === 'private' || entry.provider === 'modmind-project')
+    const privateModIds = new Set(privateImports.flatMap(item => item.inspection.profile.modIds))
+    const plannedProjects = new Set(planEntries(plan).flatMap(entry => entry.selected ? [relationKey(entry.selected.provider, entry.selected.projectId)] : []))
+    // A private replacement keeps existing supporting files unless this plan replaces them.
+    const nextRelationships: AddonRelationship[] = previousManifest.relationships.filter((entry) => entry.provider === 'private' || entry.provider === 'modmind-project'
+      || privateImports.length > 0 && entry.automatic && !entry.modIds.some(id => privateModIds.has(id)) && !plannedProjects.has(relationKey(entry.provider, entry.projectId ?? '')))
     const retainedLocalIds = new Set(nextRelationships.map((entry) => entry.id))
     const nextDependencies: ManagedDependency[] = previousDependencies.filter((entry) => !entry.relationshipId || retainedLocalIds.has(entry.relationshipId))
     const keys = directKeys(plan)
@@ -757,10 +760,14 @@ export class AddonRelationshipService {
 
   async confirmImport(batchId: string, selections: AddonImportSelection[]): Promise<AddonRelationshipManifest> {
     const project = this.project()
+    this.expireSessions()
     const session = this.sessions.get(batchId)
     if (!session || path.resolve(session.projectPath) !== path.resolve(project.path)) throw new Error('导入确认已过期，请重新选择 JAR')
+    if (this.confirming.has(batchId)) throw new Error('本批模组正在导入，请等待完成')
     if (selections.length !== session.items.length) throw new Error('必须处理本次导入列表中的每个 JAR')
     const selectedById = new Map(selections.map((entry) => [entry.itemId, entry]))
+    if (selectedById.size !== session.items.length) throw new Error('导入选项包含重复文件，请重新检查')
+    if (selections.every(entry => entry.skip)) throw new Error('请至少选择一个要加入的模组')
     const additions: AddonPlatformInstallInput[] = []
     const overrides = new Map<string, string>()
     const privateImports: PrivateImport[] = []
@@ -768,8 +775,11 @@ export class AddonRelationshipService {
     for (const item of session.items) {
       const selection = selectedById.get(item.id)
       if (!selection) throw new Error(`尚未处理 ${item.inspection.fileName}`)
+      if (selection.skip) continue
+      if (!['required', 'optional', 'test'].includes(selection.role)) throw new Error('请选择有效的模组关系')
+      if (selection.privateMod && selection.match) throw new Error('私人模组和平台匹配只能选择一项')
       const exact = item.identified[0]
-      const match = selection.match ?? (exact ? { provider: exact.file.provider, projectId: exact.file.projectId, versionId: exact.file.versionId, name: exact.candidate.name, versionName: exact.file.versionName } : undefined)
+      const match = selection.privateMod ? undefined : selection.match ?? (exact ? { provider: exact.file.provider, projectId: exact.file.projectId, versionId: exact.file.versionId, name: exact.candidate.name, versionName: exact.file.versionName } : undefined)
       if (match) {
         const allowed = exact && match.provider === exact.file.provider && match.projectId === exact.file.projectId && match.versionId === exact.file.versionId
           || item.candidates.some((candidate) => candidate.provider === match.provider && candidate.projectId === match.projectId && candidate.versionId === match.versionId)
@@ -783,12 +793,17 @@ export class AddonRelationshipService {
         privateImports.push({ source: item.path, inspection: item.inspection, role: selection.role })
       } else throw new Error(`${item.inspection.fileName} 必须匹配平台项目或明确标记为私人定制模组`)
     }
+    this.confirming.add(batchId)
     try {
       const current = await this.list()
-      const plan = await this.planFor(this.platformSeeds(current.relationships, additions))
-      return await this.applyPlan(plan, overrides, privateImports, this.roleMap(this.platformSeeds(current.relationships, additions)))
-    } finally {
+      const replacedModIds = new Set(privateImports.flatMap(item => item.inspection.profile.modIds))
+      const seeds = this.platformSeeds(current.relationships.filter(entry => !entry.modIds.some(id => replacedModIds.has(id))), additions)
+      const plan = await this.planFor(seeds)
+      const result = await this.applyPlan(plan, overrides, privateImports, this.roleMap(seeds))
       this.sessions.delete(batchId)
+      return result
+    } finally {
+      this.confirming.delete(batchId)
     }
   }
 

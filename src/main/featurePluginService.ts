@@ -18,7 +18,8 @@ import { BUILTIN_FEATURE_CATALOG } from '../shared/featurePluginCatalog'
 import { sameProjectPath } from './projectPath'
 import { retryTransientFileLock } from './fileLockRetry'
 import type { ProjectInfo } from '../shared/types'
-import { featureActionApplies } from '../shared/featureApplicability'
+import { featureActionApplies, featureDefinitionApplies } from '../shared/featureApplicability'
+import type { FeatureProjectStatus } from '../shared/featurePlugins'
 import { FEATURE_PLUGIN_API, FEATURE_PLUGIN_UNPACKED_LIMIT, type FeaturePluginManifest, type FeaturePluginRecord, type FeaturePluginDefinition, type FeaturePluginCatalogEntry, type FeaturePluginDiscoveredTool, type FeaturePluginInvocationContext, type FeaturePluginRuntime, type FeaturePluginSurface } from '../shared/featurePlugins'
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
@@ -48,8 +49,9 @@ export class FeaturePluginService {
   private services = new Map<string, object>()
   private runtimes = new Map<string, FeaturePluginRuntime>()
   private emitters = new Map<string, symbol>()
-  private activeCalls = 0
-  private changing = false
+  private activeCalls = new Map<string, number>()
+  private changing: Set<string> | null = null
+  private shuttingDown = false
   private revision = 0
   private projectPath: string | null = null
   private builtinDirectories = new Map<string, string>()
@@ -57,7 +59,40 @@ export class FeaturePluginService {
   private assertMutable(id: string): void { if (this.builtinDirectories.has(id)) throw new Error('内置工作台随软件更新，不能停用、替换或卸载') }
   constructor(private readonly root: string, private readonly host: FeaturePluginHost) {}
   list(): FeaturePluginRecord[] { return [...this.records.values()].map(record => ({ ...structuredClone(record), contentHash: this.fingerprint(record.id) })) }
-  canChange(): boolean { return !this.changing && !this.activeCalls && !this.host.busy() && !this.hasBusyRuntime() }
+  canChange(id?: string): boolean {
+    if (this.changing || this.shuttingDown) return false
+    if (!id) return !this.activeCalls.size && !this.host.busy() && !this.hasBusyRuntime()
+    return [...this.affectedFeatures(id)].every(feature => !this.activeCalls.has(feature) && !this.runtimes.get(feature)?.isBusy?.())
+  }
+
+  assertCanChange(id: string): void {
+    if (!this.canChange(id)) throw new Error(`请等待 ${this.records.get(id)?.name ?? id} 或依赖它的功能完成当前任务后重试`)
+  }
+
+  private isChanging(id: string): boolean { return this.shuttingDown || Boolean(this.changing?.has(id)) }
+
+  private beginCall(id: string): () => void {
+    this.activeCalls.set(id, (this.activeCalls.get(id) ?? 0) + 1)
+    return () => {
+      const count = this.activeCalls.get(id)!
+      if (count > 1) this.activeCalls.set(id, count - 1)
+      else this.activeCalls.delete(id)
+    }
+  }
+
+  private affectedFeatures(id: string): Set<string> {
+    const affected = new Set([id])
+    for (let changed = true; changed;) {
+      changed = false
+      for (const manifest of this.manifests.values()) {
+        if (!affected.has(manifest.id) && manifest.dependencies?.some(dependency => affected.has(dependency))) {
+          affected.add(manifest.id)
+          changed = true
+        }
+      }
+    }
+    return affected
+  }
   activeService<T extends object>(id: string): T | undefined { return this.enabled(id) ? this.services.get(id) as T | undefined : undefined }
   fingerprint(id: string): string | undefined { const manifest = this.manifests.get(id); return manifest ? hash(Buffer.from(JSON.stringify(manifest))) : undefined }
   manifest(id: string): FeaturePluginDefinition | undefined { const manifest = this.manifests.get(id); return manifest ? definition(manifest) : undefined }
@@ -100,20 +135,53 @@ export class FeaturePluginService {
         if (!featureActionApplies(manifest, action, currentProject)) continue
         const scenarioReader = manifest.id === 'testing' && action.id === 'modpack_run_server_scenario' && surface === 'inspiration'
         const inputSchema = scenarioReader ? { ...structuredClone(action.inputSchema), properties: { ...structuredClone(action.inputSchema.properties as Record<string, unknown>), operation: { type: 'string', enum: ['state', 'files'] } }, required: ['operation'] } : structuredClone(action.inputSchema)
-        result.push({ ...structuredClone(tool), pluginId: manifest.id, inputSchema, permission: scenarioReader ? 'read' : action.permission, projectRequired: action.projectRequired ?? false, inspirationOutput: action.inspirationOutput })
+        result.push({ ...structuredClone(tool), pluginId: manifest.id, inputSchema, permission: scenarioReader ? 'read' : action.permission, projectRequired: action.projectRequired ?? false, inspirationOutput: action.inspirationOutput, stagedSubmission: action.stagedSubmission })
       }
     }
     return result
   }
+  describeSubmission(id: string, actionId: string, input: Record<string, unknown>, project: ProjectInfo) {
+    const manifest = this.manifests.get(id)
+    const action = manifest?.actions?.find(candidate => candidate.id === actionId)
+    if (!manifest || !action?.stagedSubmission || !this.enabled(id) || this.isChanging(id) || !featureActionApplies(manifest, action, project)) throw new Error('提交功能暂不可用')
+    validateInput(input, action.inputSchema)
+    if (input.mode !== 'submit') throw new Error('提交操作无效')
+    const review = this.service<FeaturePluginRuntime>(id).describeSubmission?.(actionId, structuredClone(input))
+    if (typeof review?.title !== 'string' || typeof review.detail !== 'string' || typeof review.confirmLabel !== 'string') throw new Error('插件未提供提交确认信息')
+    return { review, fingerprint: this.fingerprint(id) }
+  }
+  async recentProjectStatuses(projects: ProjectInfo[]): Promise<Record<string, Record<string, FeatureProjectStatus>>> {
+    const statuses = await Promise.all([...this.manifests.values()].filter(manifest =>
+      manifest.recentProjectStatus && this.enabled(manifest.id) && !this.isChanging(manifest.id)).map(async manifest => {
+      const runtime = this.service<FeaturePluginRuntime>(manifest.id)
+      if (!runtime.recentProjectStatus) return [manifest.id, {}] as const
+      const release = this.beginCall(manifest.id)
+      const entries: Array<[string, FeatureProjectStatus]> = []
+      try {
+        for (const project of projects) {
+          if (project.draft || !featureDefinitionApplies(manifest, project)) continue
+          try {
+            const status = await runtime.recentProjectStatus(structuredClone(project))
+            if (status && Buffer.byteLength(JSON.stringify(status)) <= 4096) entries.push([project.path, status])
+          } catch { /* One unavailable project leaves the remaining statuses usable. */ }
+        }
+      } finally { release() }
+      return [manifest.id, Object.fromEntries(entries)] as const
+    }))
+    return Object.fromEntries(statuses)
+  }
   async invoke(id: string, actionId: string, input: Record<string, unknown>, context: FeaturePluginInvocationContext = {}): Promise<unknown> {
     const action = this.manifests.get(id)?.actions?.find(action => action.id === actionId)
     if (!action) throw new Error('FEATURE_PLUGIN_ACTION_NOT_FOUND: 插件动作不存在')
-    if (!this.enabled(id) || this.changing) throw new Error('FEATURE_PLUGIN_UNAVAILABLE: 应用功能插件未启用')
+    if (!this.enabled(id) || this.isChanging(id)) throw new Error('FEATURE_PLUGIN_UNAVAILABLE: 应用功能插件未启用或正在变更')
     if (!object(input) || Buffer.byteLength(JSON.stringify(input)) > 32 * 1024 * 1024) throw new Error('插件参数过大或无效')
     const checkedInput = structuredClone(input)
     validateInput(checkedInput, action.inputSchema)
     const scenarioRead = id === 'testing' && action.id === 'modpack_run_server_scenario' && ['state', 'files'].includes(String(checkedInput.operation))
-    if (context.readOnly && !scenarioRead && action.permission !== 'read' && !(action.inspirationOutput && context.surface === 'inspiration' && context.allowInspirationOutput === true)) throw new Error('FEATURE_PLUGIN_READ_ONLY: 当前会话只允许读取')
+    const stagedSubmission = action.stagedSubmission && context.surface
+    const allowedSubmission = stagedSubmission && (checkedInput.mode === 'draft' || checkedInput.mode === 'submit' && Boolean(context.submissionAuthorization))
+    if (stagedSubmission && !allowedSubmission) throw new Error('FEATURE_PLUGIN_PERMISSION_DENIED: 本轮尚未获得提交授权')
+    if (context.readOnly && !scenarioRead && !allowedSubmission && action.permission !== 'read' && !(action.inspirationOutput && context.surface === 'inspiration' && context.allowInspirationOutput === true)) throw new Error('FEATURE_PLUGIN_READ_ONLY: 当前会话只允许读取')
     if (context.surface && action.surfaces && !action.surfaces.includes(context.surface)) throw new Error('FEATURE_PLUGIN_SURFACE_DENIED: 当前工作区不支持此动作')
     const currentProject = this.host.projectRoot?.() ?? null
     if (!featureActionApplies(this.manifests.get(id)!, action, this.host.project?.())) throw new Error('FEATURE_PLUGIN_STUDIO_MISMATCH: 此工具不适用于当前工作台')
@@ -123,14 +191,14 @@ export class FeaturePluginService {
     const runtime = this.service<FeaturePluginRuntime & Record<string, unknown>>(id)
     const handler = runtime.actions?.[action.handler] ?? runtime[action.handler]
     if (typeof handler !== 'function') throw new Error('FEATURE_PLUGIN_ACTION_NOT_FOUND: 插件未提供声明的动作')
-    this.activeCalls++
+    const release = this.beginCall(id)
     try {
       if (this.host.authorize && !await this.host.authorize(id, actionId, structuredClone(checkedInput), invocation)) throw new Error('FEATURE_PLUGIN_PERMISSION_DENIED: 插件动作未获批准')
       const latestProject = this.host.projectRoot?.() ?? null
       if (this.host.projectRoot && latestProject !== currentProject && (!latestProject || !currentProject || !sameProjectPath(latestProject, currentProject))) throw new Error('FEATURE_PLUGIN_PROJECT_MISMATCH: 项目已切换')
       if (!featureActionApplies(this.manifests.get(id)!, action, this.host.project?.())) throw new Error('FEATURE_PLUGIN_STUDIO_MISMATCH: 此工具不适用于当前工作台')
       return await diagnosticIpcOperations.run('feature-plugin', actionId, { pluginId: id, projectPath: invocation.projectPath, input: diagnosticValue(checkedInput) }, () => handler.call(runtime, checkedInput, invocation))
-    } finally { this.activeCalls-- }
+    } finally { release() }
   }
   async initialize(builtins: Array<{ id: string; directory: string }> = []): Promise<void> {
     await fs.mkdir(this.root, { recursive: true })
@@ -169,6 +237,10 @@ export class FeaturePluginService {
     }
   }
   service<T extends object>(id: string): T {
+    if (this.isChanging(id)) throw new Error('此功能正在更新或更改，请稍后再试')
+    return this.loadService<T>(id)
+  }
+  private loadService<T extends object>(id: string): T {
     if (!this.enabled(id)) throw new Error(`应用功能插件 ${this.records.get(id)?.name ?? id} 未启用，请在侧边栏 → 功能中安装或启用`)
     if (!this.services.has(id)) {
       try {
@@ -192,7 +264,7 @@ export class FeaturePluginService {
         const emitter = Symbol(id)
         this.emitters.set(id, emitter)
         const emitEvent = (event: string, value: unknown, windowId?: number): void => {
-          if (!this.enabled(id) || this.changing || this.emitters.get(id) !== emitter) return
+          if (!this.enabled(id) || this.isChanging(id) || this.emitters.get(id) !== emitter) return
           if (!this.manifests.get(id)?.events?.includes(event)) throw new Error('插件事件未声明')
           if (Buffer.byteLength(JSON.stringify(value) ?? '') > 1024 * 1024) throw new Error('插件事件超过 1 MiB')
           this.host.event?.(id, event, value, windowId)
@@ -209,10 +281,14 @@ export class FeaturePluginService {
         }
         if (this.manifests.get(id)!.apiVersion === FEATURE_PLUGIN_API && (this.manifests.get(id)!.actions ?? []).some(action => typeof (service as FeaturePluginRuntime).actions?.[action.handler] !== 'function' && typeof Reflect.get(service, action.handler) !== 'function')) throw new Error('插件动作实现与清单不一致')
         const guarded = (target: object, value: (...args: unknown[]) => unknown) => (...args: unknown[]) => {
-            if (!this.enabled(id) || this.changing || this.services.get(id) !== proxy) throw new Error('插件已停用或正在更改')
-            this.activeCalls++
-            try { const result = value.apply(target, args); if (result && typeof (result as Promise<unknown>).then === 'function') return Promise.resolve(result).finally(() => { this.activeCalls-- }); this.activeCalls--; return result }
-            catch (error) { this.activeCalls--; throw error }
+            if (!this.enabled(id) || this.isChanging(id) || this.services.get(id) !== proxy) throw new Error('插件已停用或正在更改')
+            const release = this.beginCall(id)
+            try {
+              const result = value.apply(target, args)
+              if (result && typeof (result as PromiseLike<unknown>).then === 'function') return Promise.resolve(result).finally(release)
+              release()
+              return result
+            } catch (error) { release(); throw error }
         }
         const actions = (service as FeaturePluginRuntime).actions
         const guardedActions = actions ? new Proxy(actions, { get: (target, property) => { const value = Reflect.get(target, property); return typeof value === 'function' ? guarded(target, value) : value } }) : undefined
@@ -233,10 +309,13 @@ export class FeaturePluginService {
     }
     return this.services.get(id) as T
   }
-  private async change(action: () => Promise<void>, additiveAgentInstall = false): Promise<FeaturePluginRecord[]> {
-    if (this.changing || this.activeCalls || (!additiveAgentInstall && (this.host.busy() || this.hasBusyRuntime()))) throw new Error('请等待当前插件任务或工作台任务完成后再更改插件')
-    this.changing = true
-    try { await action(); this.revision++; this.host.changed(); return this.list() } finally { this.changing = false }
+  private async change(id: string, action: (affected: Set<string>) => Promise<void>): Promise<FeaturePluginRecord[]> {
+    this.assertCanChange(id)
+    const affected = this.affectedFeatures(id)
+    this.changing = affected
+    try { await action(affected); this.revision++ } finally { this.changing = null }
+    this.host.changed()
+    return this.list()
   }
   private checkConflicts(manifest: FeaturePluginManifest): void {
     const visiting = new Set<string>(), visited = new Set<string>()
@@ -271,7 +350,7 @@ export class FeaturePluginService {
     for (const name of Object.keys(cache)) { const relative = path.relative(directory, name); if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) delete cache[name] }
   }
   async shutdown(): Promise<void> {
-    this.changing = true
+    this.shuttingDown = true
     const results = await Promise.allSettled([...this.runtimes.keys()].map(id => this.deactivate(id)))
     const failure = results.find(result => result.status === 'rejected')
     if (failure?.status === 'rejected') throw failure.reason
@@ -279,15 +358,19 @@ export class FeaturePluginService {
   async projectChanged(projectPath: string | null): Promise<void> {
     if (this.projectPath === projectPath || this.projectPath && projectPath && sameProjectPath(this.projectPath, projectPath)) return
     this.projectPath = projectPath
-    await Promise.all([...this.runtimes.values()].map(runtime => runtime.projectChanged?.(projectPath)))
+    await Promise.all([...this.runtimes].map(async ([id, runtime]) => {
+      if (this.isChanging(id) || !runtime.projectChanged) return
+      const release = this.beginCall(id)
+      try { await runtime.projectChanged(projectPath) } finally { release() }
+    }))
   }
   async stopForSignal(signal: AbortSignal): Promise<void> {
     await Promise.all([...this.runtimes.values()].map(runtime => runtime.stopForSignal?.(signal)))
   }
-  hasBusyRuntime(): boolean { return [...this.runtimes.values()].some(runtime => runtime.isBusy?.()) }
-  async install(prepared: PreparedPlugin, additiveAgentInstall = false): Promise<FeaturePluginRecord[]> {
-    return this.change(async () => {
-      const manifest = validate(prepared.files)
+  hasBusyRuntime(except?: string): boolean { return [...this.runtimes].some(([id, runtime]) => id !== except && runtime.isBusy?.()) }
+  async install(prepared: PreparedPlugin): Promise<FeaturePluginRecord[]> {
+    const manifest = validate(prepared.files)
+    return this.change(manifest.id, async () => {
       if (this.records.has(manifest.id)) throw new Error('此插件已安装；更新前请先卸载，已有项目数据和设置会保留')
       this.checkConflicts(manifest)
       const staging = path.join(this.root, '.install-' + randomUUID())
@@ -298,12 +381,13 @@ export class FeaturePluginService {
       } finally { await retryTransientFileLock(() => fs.rm(staging, { recursive: true, force: true })) }
       this.manifests.set(manifest.id, manifest)
       this.records.set(manifest.id, { id: manifest.id, name: manifest.name, version: manifest.version, enabled: true, manifest: definition(manifest) })
-    }, additiveAgentInstall)
+    })
   }
   /** Replace one verified package; keep the old directory until the new runtime loads. */
   async update(prepared: PreparedPlugin): Promise<FeaturePluginRecord[]> {
-    return this.change(async () => {
-      const manifest = validate(prepared.files), previous = this.manifests.get(manifest.id), record = this.records.get(manifest.id)
+    const manifest = validate(prepared.files)
+    return this.change(manifest.id, async (affected) => {
+      const previous = this.manifests.get(manifest.id), record = this.records.get(manifest.id)
       this.assertMutable(manifest.id)
       if (!previous || !record) throw new Error('请先安装此功能')
       this.checkConflicts(manifest)
@@ -314,14 +398,12 @@ export class FeaturePluginService {
         for (const [name, bytes] of prepared.files) { const target = path.join(staging, name); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes) }
         if (!record.enabled) await fs.writeFile(path.join(staging, 'disabled'), '')
         // Dependants may hold references to this runtime. Dispose them before replacing it.
-        const affected = new Set([manifest.id])
-        for (let changed = true; changed;) { changed = false; for (const value of this.manifests.values()) if (!affected.has(value.id) && value.dependencies?.some(id => affected.has(id))) { affected.add(value.id); changed = true } }
         for (const id of [...affected].reverse()) await this.deactivate(id)
         await retryTransientFileLock(() => fs.rename(directory, backup)); moved = true
         await retryTransientFileLock(() => fs.rename(staging, directory)); replaced = true
         this.manifests.set(manifest.id, manifest)
         this.records.set(manifest.id, { id: manifest.id, name: manifest.name, version: manifest.version, enabled: record.enabled, manifest: definition(manifest) })
-        if (this.enabled(manifest.id)) this.service(manifest.id)
+        if (this.enabled(manifest.id)) this.loadService(manifest.id)
       } catch (error) {
         if (replaced) { await this.deactivate(manifest.id).catch(() => undefined); await retryTransientFileLock(() => fs.rm(directory, { recursive: true, force: true })) }
         if (moved) await retryTransientFileLock(() => fs.rename(backup, directory))
@@ -333,9 +415,9 @@ export class FeaturePluginService {
       await retryTransientFileLock(() => fs.rm(backup, { recursive: true, force: true })).catch(() => undefined)
     })
   }
-  async setEnabled(id: string, enabled: boolean, additiveAgentInstall = false): Promise<FeaturePluginRecord[]> {
+  async setEnabled(id: string, enabled: boolean): Promise<FeaturePluginRecord[]> {
     this.assertMutable(id)
-    return this.change(async () => {
+    return this.change(id, async () => {
       if (!idPattern.test(id) || !this.records.has(id) || !this.manifests.has(id)) throw new Error('插件不可用，请重新安装')
       if (!enabled) this.assertNoDependents(id)
       if (enabled && this.manifests.get(id)!.dependencies?.some(dependency => !this.enabled(dependency))) throw new Error('请先安装并启用插件依赖')
@@ -343,11 +425,11 @@ export class FeaturePluginService {
       const marker = path.join(this.root, id, 'disabled')
       if (enabled) await fs.rm(marker, { force: true }); else await fs.writeFile(marker, '')
       Object.assign(this.records.get(id)!, { enabled, error: undefined })
-    }, enabled && additiveAgentInstall)
+    })
   }
   async uninstall(id: string): Promise<FeaturePluginRecord[]> {
     this.assertMutable(id)
-    return this.change(async () => {
+    return this.change(id, async () => {
       if (!idPattern.test(id) || !this.records.has(id)) throw new Error('插件不存在')
       this.assertNoDependents(id)
       await this.deactivate(id)

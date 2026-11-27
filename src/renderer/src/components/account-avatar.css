@@ -1,0 +1,3 @@
+.account-avatar { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; background: var(--theme-panel); color: var(--theme-accent); font-size: 13px; line-height: 1; vertical-align: middle; }
+.account-avatar-photo { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.account-avatar-frame { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: contain; pointer-events: none; }

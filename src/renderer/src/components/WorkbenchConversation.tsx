@@ -126,6 +126,9 @@ export default function WorkbenchConversation<T extends { id: string }>({ rows, 
     if (!scroller) return
     let touchY = 0
     let previousTop = scroller.scrollTop
+    const updateTopFade = (): void => {
+      scroller.toggleAttribute('data-top-fade', surface === 'workbench' && scroller.scrollTop > 1)
+    }
     const pause = (): void => { updateFollowing(false) }
     const onWheel = (event: WheelEvent): void => { if (event.deltaY < 0) pause(); loadIntent.current = event.deltaY < 0 ? 'older' : 'newer'; maybeLoad() }
     const onTouchStart = (event: TouchEvent): void => { touchY = event.touches[0]?.clientY ?? 0 }
@@ -148,6 +151,7 @@ export default function WorkbenchConversation<T extends { id: string }>({ rows, 
     const onScroll = (): void => {
       if (loadIntent.current && scroller.scrollTop !== previousTop) loadIntent.current = scroller.scrollTop < previousTop ? 'older' : 'newer'
       previousTop = scroller.scrollTop
+      updateTopFade()
       if (anchorPending.current && readingAnchor.current) captureAnchor()
       if (!historyRef.current?.browsing && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4) updateFollowing(true)
       maybeLoad()
@@ -162,6 +166,7 @@ export default function WorkbenchConversation<T extends { id: string }>({ rows, 
     scroller.addEventListener('keydown', onKeyDown)
     scroller.addEventListener('pointerdown', onPointerDown)
     scroller.addEventListener('scroll', onScroll, { passive: true })
+    updateTopFade()
     scrollToLatest()
     return () => {
       observer.disconnect()

@@ -1,0 +1,902 @@
+[
+  {
+    "id": "fabric-current",
+    "repository": "FabricMC/fabric-example-mod",
+    "ref": "HEAD",
+    "commit": "91f19010a4e764f193fe50acfe2c8ee68f1f15cd",
+    "url": "https://github.com/FabricMC/fabric-example-mod/tree/91f19010a4e764f193fe50acfe2c8ee68f1f15cd",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03",
+        "bytes": 7047
+      },
+      {
+        "path": "build.gradle",
+        "sha256": "57c9264059d1721d276416aaf506555954acf78ba3aa64cab3ecad3171da844d",
+        "bytes": 2140
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "04d8ef56e5e1e59d87701b71ba9af1d3f3895063fd9d5488a2f91b38644ecba5",
+        "bytes": 375
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "38b8e878723d3c673252fa1b35997a49e92c49020259a3239135903b93fda8a6",
+        "bytes": 207
+      },
+      {
+        "path": "src/main/resources/fabric.mod.json",
+        "sha256": "185e236f8205ce283171cf707515655af7e21328ff97e5d345114d6450ecfa84",
+        "bytes": 753
+      },
+      {
+        "path": "src/main/java/com/example/ExampleMod.java",
+        "sha256": "ed27ddcf7cf637b2d6fd2a9b08d4e50f12240bcef57ad43314b7cf298749425b",
+        "bytes": 914
+      }
+    ]
+  },
+  {
+    "id": "fabric-120",
+    "repository": "FabricMC/fabric-example-mod",
+    "ref": "refs/heads/1.20",
+    "commit": "00c743e22c6dc8b588aa969314c35e96b4cc5c86",
+    "url": "https://github.com/FabricMC/fabric-example-mod/tree/00c743e22c6dc8b588aa969314c35e96b4cc5c86",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03",
+        "bytes": 7047
+      },
+      {
+        "path": "build.gradle",
+        "sha256": "344c8f3dbf852d84d3f8e71b5a4a435d9b3309f7dfb2162feee85898f091f060",
+        "bytes": 2192
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "f3992bbf0e6033136d27d17cd30a817adb882633af5d1de3691226a9f2db0e6f",
+        "bytes": 374
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "38b8e878723d3c673252fa1b35997a49e92c49020259a3239135903b93fda8a6",
+        "bytes": 207
+      },
+      {
+        "path": "src/main/resources/fabric.mod.json",
+        "sha256": "1305471f7704282719cb84e6edaff27033488a5f41d3b75aef1b94054fc3cb46",
+        "bytes": 753
+      },
+      {
+        "path": "src/main/java/com/example/ExampleMod.java",
+        "sha256": "c2cac50e61eb00939451737d6730f12a3930c8e76f0d33c49c287b43d5f24f74",
+        "bytes": 915
+      }
+    ]
+  },
+  {
+    "id": "quilt",
+    "repository": "QuiltMC/quilt-template-mod",
+    "ref": "HEAD",
+    "commit": "9a6f89cd481e3f58f128596b5b043353bee6b3f2",
+    "url": "https://github.com/QuiltMC/quilt-template-mod/tree/9a6f89cd481e3f58f128596b5b043353bee6b3f2",
+    "files": [
+      {
+        "path": "LICENSE-TEMPLATE.md",
+        "sha256": "f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c",
+        "bytes": 6962
+      },
+      {
+        "path": "build.gradle",
+        "sha256": "3fa4922878ef22c9267767d271d192d1b33f894ae35a2b5d036a1d2b7c6bf008",
+        "bytes": 3734
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "a1339a2597f0266c195889b5abe3698e6f10c933a86dff6b027a3759ddb266f2",
+        "bytes": 225
+      },
+      {
+        "path": "gradle/libs.versions.toml",
+        "sha256": "9e7ac434c6195f2e242c4c39753005654a9c11ce693f29c8b204f17bffd472bc",
+        "bytes": 1358
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "1ab41bad3fee879bd08b2a49076e77abe2be5ce886ecf9d5c5667876b57fd2cd",
+        "bytes": 295
+      },
+      {
+        "path": "src/main/resources/quilt.mod.json",
+        "sha256": "168c82e8f2551b9c9708ede03c6291e16b8a59a127ab83de4273f8672aa7be20",
+        "bytes": 887
+      },
+      {
+        "path": "src/main/java/com/example/example_mod/ExampleMod.java",
+        "sha256": "b4f91f870ca8b661498d9ae8fc812cd836d8406784fa026e7eebf9cfe93e629b",
+        "bytes": 673
+      }
+    ]
+  },
+  {
+    "id": "neoforge-1211",
+    "repository": "NeoForgeMDKs/MDK-1.21.1-ModDevGradle",
+    "ref": "HEAD",
+    "commit": "e93d7f09d4eec12c76d1d7be9bf4eaad0246e9e0",
+    "url": "https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle/tree/e93d7f09d4eec12c76d1d7be9bf4eaad0246e9e0",
+    "files": [
+      {
+        "path": "build.gradle",
+        "sha256": "0e13a066fee7b5d33871820018bbdf6f29e996261ecf2e57eb9189657a8c4692",
+        "bytes": 7757
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "bdee13cb8bbb26c62123f186cd0e35c393d49def4ef92151c49879ee1c4ec733",
+        "bytes": 2005
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "a046c67e1f43e3de1fcd4c2ad0e9c850a663748cc90f86f53de240f1370b84f9",
+        "bytes": 162
+      },
+      {
+        "path": "src/main/templates/META-INF/neoforge.mods.toml",
+        "sha256": "e6ea94d4149b272e9765357fe289af025395f871d7e60871854b42482a728c2f",
+        "bytes": 4159
+      },
+      {
+        "path": "src/main/java/com/example/examplemod/Config.java",
+        "sha256": "4122b9034f9418b79095e052543fa53c0dd8d2e3ebe897d0feffc17bda9d6a54",
+        "bytes": 1955
+      }
+    ]
+  },
+  {
+    "id": "neoforge-1204",
+    "repository": "NeoForgeMDKs/MDK-1.20.4-NeoGradle",
+    "ref": "HEAD",
+    "commit": "fcbcb51d1ec95db62df0fc2ac7f32efe25f1d060",
+    "url": "https://github.com/NeoForgeMDKs/MDK-1.20.4-NeoGradle/tree/fcbcb51d1ec95db62df0fc2ac7f32efe25f1d060",
+    "files": [
+      {
+        "path": "build.gradle",
+        "sha256": "df7aa9beb4eaa8be3479a7e4f0815f1d67ee3e7aa39b7f11f1f98c49affbfb5a",
+        "bytes": 8044
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "8f7ced36508d30d27cb32523f23798779009bc4083bbb4449550dcab067a3dd6",
+        "bytes": 2018
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "994e79caad2f803a7cc6842c07e9926b0e61d19cc43003892d30d5f15552bd35",
+        "bytes": 225
+      },
+      {
+        "path": "src/main/resources/META-INF/mods.toml",
+        "sha256": "a49fb6dcbf1e94c011f175948f72a6f269911369ec2984757342dbaa324b90e6",
+        "bytes": 4150
+      },
+      {
+        "path": "src/main/java/com/example/examplemod/Config.java",
+        "sha256": "9ce88a8fd0488ad25fdf09f6fd48eabec3ddb8b79ba7e7e355bbf96bc4423031",
+        "bytes": 1928
+      }
+    ]
+  },
+  {
+    "id": "forge-1710",
+    "repository": "GTNewHorizons/ExampleMod1.7.10",
+    "ref": "HEAD",
+    "commit": "bf0843f5b29153ad76866d8390916b2e5b559e05",
+    "url": "https://github.com/GTNewHorizons/ExampleMod1.7.10/tree/bf0843f5b29153ad76866d8390916b2e5b559e05",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "540ae369448982a3ab943dcb5d93846a899f20111a3b25fda94f9dbb36f6c82c",
+        "bytes": 1073
+      },
+      {
+        "path": "LICENSE-template",
+        "sha256": "24f09d6d1dc1534b8efcaca939ddec1969cac255471aae25d299ab8e81ada29f",
+        "bytes": 1078
+      },
+      {
+        "path": "build.gradle.kts",
+        "sha256": "a8d220a3bbfedd08c1d95e049ff6a783dd12c5694cc0a86f64dd18797ae60e10",
+        "bytes": 56
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "54bb2308a208ee425088723335508509772d84fd3b22f661aeded32d29199965",
+        "bytes": 11696
+      },
+      {
+        "path": "settings.gradle.kts",
+        "sha256": "506a364984fc1ac8857c4264348e48147940ae0328277b809688de5147f215ed",
+        "bytes": 524
+      },
+      {
+        "path": "src/main/resources/LICENSE",
+        "sha256": "a406579cd136771c705c521db86ca7d60a6f3de7c9b5460e6193a2df27861bde",
+        "bytes": 1068
+      },
+      {
+        "path": "src/main/resources/mcmod.info",
+        "sha256": "1849669f456f082c4af48c3df9e546d079ca91b4622b8194efe9d3c347260b41",
+        "bytes": 524
+      },
+      {
+        "path": "src/main/java/com/myname/mymodid/ClientProxy.java",
+        "sha256": "0ce7c3ed1e21d73a32acd568239a478550881ba68f681472b971edbaeecceca9",
+        "bytes": 253
+      }
+    ]
+  },
+  {
+    "id": "forge-112",
+    "repository": "mezz/JustEnoughItems",
+    "ref": "refs/heads/1.12",
+    "commit": "4f70a47889e97f72d2c344fead75e1065c60e13a",
+    "url": "https://github.com/mezz/JustEnoughItems/tree/4f70a47889e97f72d2c344fead75e1065c60e13a",
+    "files": [
+      {
+        "path": "LICENSE.txt",
+        "sha256": "108c93a97f3011c196b8226f5019a9c09ade318fe3a802be2f7f5ddb2c3a0d04",
+        "bytes": 1076
+      },
+      {
+        "path": "build.gradle.kts",
+        "sha256": "f9477f928d42d0a76baa3422b3569a788b27b9e1f244bf4fd000f55e6cecf2fa",
+        "bytes": 12880
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "3547db5a2683f27b2392932e2be84e97e3c5daf6688c0c0fd15c0c116a29ae74",
+        "bytes": 336
+      },
+      {
+        "path": "settings.gradle.kts",
+        "sha256": "4334216e48a1e99adb6631f08efab7fa87153be10ce4cbc46399146e5fb74f2b",
+        "bytes": 518
+      },
+      {
+        "path": "src/main/java/mezz/jei/suffixtree/LICENSE.txt",
+        "sha256": "94ad31aa9c4a50007e1a96fc95143a3366f13d0ea84e535934f6a3a1a58aa0b1",
+        "bytes": 11355
+      },
+      {
+        "path": "src/main/resources/mcmod.info",
+        "sha256": "00a616660d6029cea5db9e128d77bf41f489ba884defa532edb6a913d402ff32",
+        "bytes": 308
+      },
+      {
+        "path": "src/main/java/mezz/jei/Internal.java",
+        "sha256": "e28fca8c439c9dddd5da6bf77940ca51cc249ac01cadde7b949776744352836e",
+        "bytes": 3436
+      }
+    ]
+  },
+  {
+    "id": "forge-116",
+    "repository": "VazkiiMods/Botania",
+    "ref": "refs/heads/1.16.x-forge",
+    "commit": "48d62fe88e2bc06d73c1fcb8f8b552c5f72c693d",
+    "url": "https://github.com/VazkiiMods/Botania/tree/48d62fe88e2bc06d73c1fcb8f8b552c5f72c693d",
+    "files": [
+      {
+        "path": "LICENSE.txt",
+        "sha256": "a1dafabb2f3dc6941527f59b9b55eaad4d6af271b7f81c34e351b6a007e6c22b",
+        "bytes": 3646
+      },
+      {
+        "path": "build.gradle",
+        "sha256": "bb1856106d31662c51337fde0eff7112fd0c7023aa006cc09d369519264fc650",
+        "bytes": 8241
+      },
+      {
+        "path": "garden_of_glass/build.gradle",
+        "sha256": "0254b7bda31787751b0351c1eed264f85b016e0dd42e8033a1e1d65be284b9c7",
+        "bytes": 2511
+      },
+      {
+        "path": "garden_of_glass/settings.gradle",
+        "sha256": "b97a62d18f4612e55412a1fd950f9d31b770389ee329a63633bcfee27d308571",
+        "bytes": 35
+      },
+      {
+        "path": "garden_of_glass/src/main/resources/META-INF/mods.toml",
+        "sha256": "8f780ef280a1e873f3ef1420d2e6536b06cc3c0f158eb53ae1b6e801cdc28b77",
+        "bytes": 621
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "17aece8fe468c9d6037187e81ddbfa3195c3b2330fd32a0e3eee993487ed56ed",
+        "bytes": 29
+      },
+      {
+        "path": "spotless/license_template.txt",
+        "sha256": "132e442d814434dc6c4820612ec8709c0032d6930b0d3f13ac1ef4dc135d9f75",
+        "bytes": 244
+      },
+      {
+        "path": "src/main/resources/META-INF/mods.toml",
+        "sha256": "7c765abe6f20339dab78e5bad48887824c939b04bdc7bb7e534076d9c5958078",
+        "bytes": 1335
+      },
+      {
+        "path": "web/fonts/LICENSE.txt",
+        "sha256": "510df9a0efe7558223e435a0dea156321edef9eba857d80f462adc00fcad8207",
+        "bytes": 20080
+      },
+      {
+        "path": "web/license.php",
+        "sha256": "afaf41f06f9bc72d7a8b70f34a5ab3e834bbec42d6654ffc1b6706735ecc1b51",
+        "bytes": 77
+      },
+      {
+        "path": "web/module/license.php",
+        "sha256": "872fd36b3b3c42b50f9e4e0c083d6e8443db4138fa8faf9298f02cedb5eccd11",
+        "bytes": 5392
+      },
+      {
+        "path": "garden_of_glass/src/main/java/vazkii/botania/common/GardenOfGlass.java",
+        "sha256": "1f2d19359b51e9314c0666ca8a6520fed411bf223d540605f59bee73bca06249",
+        "bytes": 372
+      }
+    ]
+  },
+  {
+    "id": "architectury",
+    "repository": "architectury/architectury-api",
+    "ref": "refs/heads/1.20",
+    "commit": "22caa2810877d03f0653cbcd0e1ea0114fcf6dd0",
+    "url": "https://github.com/architectury/architectury-api/tree/22caa2810877d03f0653cbcd0e1ea0114fcf6dd0",
+    "files": [
+      {
+        "path": "LICENSE.md",
+        "sha256": "1171d2933e66dbe4720bfe0ab30d5a519409c96adffca4358bc86f94ca59c654",
+        "bytes": 7612
+      },
+      {
+        "path": "build.gradle",
+        "sha256": "fdb43da4d9c323cc93decaff0ed91bbab42ef4f4eba1fe7e6141d200f5dc5f1b",
+        "bytes": 3650
+      },
+      {
+        "path": "common/build.gradle",
+        "sha256": "23ba31b989cab9f5b0baffde1eb28920d72a8db2777e3efe46c223c74a6cb7c4",
+        "bytes": 7267
+      },
+      {
+        "path": "fabric/build.gradle",
+        "sha256": "ecb2c0d127618d952259a17cf7bb45b282822e9609a1a74f8661f6735dc0e435",
+        "bytes": 4069
+      },
+      {
+        "path": "fabric/src/main/resources/fabric.mod.json",
+        "sha256": "b8f2213191492f2d8ba4e5e80e2fb9a5746f90ac9d51c0acd148e4cdd94881a1",
+        "bytes": 1173
+      },
+      {
+        "path": "forge/build.gradle",
+        "sha256": "a169cd8b9c8fbb03c9d7f41a2c88717f5d6663f2eb7203a648cd41c03f826422",
+        "bytes": 4567
+      },
+      {
+        "path": "forge/gradle.properties",
+        "sha256": "7f95080453517970ed4c4708e031b75585e7723417fde314ea0f1ccbf0359b56",
+        "bytes": 19
+      },
+      {
+        "path": "forge/src/main/resources/META-INF/mods.toml",
+        "sha256": "58d4d2953e816cba597931bc0f7b87a8dc6a731ea631048fad74ecea2ea12834",
+        "bytes": 616
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "2666e3c54b8bc4fb2763430c652d0e1b78eda065b9e6875c70f4fdf885d0588a",
+        "bytes": 427
+      },
+      {
+        "path": "settings.gradle",
+        "sha256": "bc6ebcab0b67fc699509dd2a862f14c0d28506f1e8d59c40decf67b8203785ef",
+        "bytes": 536
+      },
+      {
+        "path": "testmod-common/build.gradle",
+        "sha256": "9b3778c0e0318133274a3fc7404cf409da143991a72f8c96e13fc4710e32d412",
+        "bytes": 484
+      },
+      {
+        "path": "testmod-fabric/build.gradle",
+        "sha256": "06d3c129431515479b98b2bb4cc62b1c4b7f1b5e26ae574650ea1c7b45c80b77",
+        "bytes": 898
+      },
+      {
+        "path": "testmod-fabric/src/main/resources/fabric.mod.json",
+        "sha256": "ed44edda0db343c2d076d19c88e79553780025f2c13bec78269ec176093271f0",
+        "bytes": 370
+      },
+      {
+        "path": "testmod-forge/build.gradle",
+        "sha256": "d5d02915b54771c04abfeeea3d199105750879a200148175ed018637be3ec8c9",
+        "bytes": 952
+      },
+      {
+        "path": "testmod-forge/gradle.properties",
+        "sha256": "7f95080453517970ed4c4708e031b75585e7723417fde314ea0f1ccbf0359b56",
+        "bytes": 19
+      },
+      {
+        "path": "testmod-forge/src/main/resources/META-INF/mods.toml",
+        "sha256": "87742efa720e3fdf243c237560faf10c13fcb6957871d3a5a62a4cc32bf3b261",
+        "bytes": 363
+      },
+      {
+        "path": "common/src/main/java/dev/architectury/annotations/ForgeEvent.java",
+        "sha256": "eb12c40161fdc6f8bf755b093e6558fed176ae09cd9113c303a3917e2756467e",
+        "bytes": 1132
+      }
+    ]
+  },
+  {
+    "id": "stonecutter-blueprint",
+    "repository": "zannagh/mc-blueprint",
+    "ref": "HEAD",
+    "commit": "005b32a53a262b22ade598d655fe163d57b359bd",
+    "url": "https://github.com/zannagh/mc-blueprint/tree/005b32a53a262b22ade598d655fe163d57b359bd",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "bf6b29b1decdd69285161d86f3018fff8e62c1ee52d036222731b88a6f11ba97",
+        "bytes": 1066
+      },
+      {
+        "path": "buildSrc/build.gradle.kts",
+        "sha256": "d351cee4da1fd2af7e83ccb83b8a10bf57019c0cda32fbcea649a6d3d0213f11",
+        "bytes": 383
+      },
+      {
+        "path": "buildSrc/gradle.properties",
+        "sha256": "ac61972915db069750d9e189645210f6760a956bffe3dcdae6a84a7c4420166b",
+        "bytes": 27
+      },
+      {
+        "path": "common/build.gradle.kts",
+        "sha256": "c7dfd5d2ab86a0d42df2e696ed772bbe3c0e36e19c72d2874eb9fb0d94100d7e",
+        "bytes": 1398
+      },
+      {
+        "path": "fabric/build.gradle.kts",
+        "sha256": "b933d8530605bb0a440a85e4b56a1f634ee89850e3963913802d0d73d8412923",
+        "bytes": 1443
+      },
+      {
+        "path": "fabric/src/main/resources/fabric.mod.json",
+        "sha256": "6f6b96fb58385c27e636a0a5271d0e2b3a9d405093affb3cef3f89c0df71b2a1",
+        "bytes": 793
+      },
+      {
+        "path": "gradle.properties",
+        "sha256": "04d8e7f60661e97c90bebafecabde3ac6d2b74e67fbb8b85672921e51eb2ca84",
+        "bytes": 395
+      },
+      {
+        "path": "neoforge/build.gradle.kts",
+        "sha256": "b60eb508d7039641fd97ef6146cae7b03c5eb93179fd013593deff02597b39f1",
+        "bytes": 2177
+      },
+      {
+        "path": "neoforge/src/main/resources/META-INF/neoforge.mods.toml",
+        "sha256": "ef4f1ea89e4f2d9ee80dcc4d260d145f4bbe132f5b1f43a883ea8f0176fa004d",
+        "bytes": 541
+      },
+      {
+        "path": "paper/build.gradle.kts",
+        "sha256": "f37568ba91f754198a927ac93790443ee9ea6fedeb6ad91b3617e6224a3f96db",
+        "bytes": 1342
+      },
+      {
+        "path": "settings.gradle.kts",
+        "sha256": "10e5f771e75487d216c8226f79eac7efdf2ce24a70413828ee2a4fc34210979d",
+        "bytes": 1156
+      },
+      {
+        "path": "smoke/build.gradle.kts",
+        "sha256": "badc11a6d7d0a8271fb441a9ee26e7d3b682422f6a4e2fc2b5050edd3e1898c4",
+        "bytes": 2337
+      },
+      {
+        "path": "stonecutter.gradle.kts",
+        "sha256": "1f2af8b19e9cd30bb0c5b0586c7589589d468748d80d6a884a5305f8b8e7caf6",
+        "bytes": 561
+      },
+      {
+        "path": "stonecutter.properties.toml",
+        "sha256": "10a2f55cbb7e2a05936626f4ce84e7c6e57dc8e25068b55d9651f4f782f45bfa",
+        "bytes": 1821
+      },
+      {
+        "path": "buildSrc/src/main/kotlin/BuildExtensions.kt",
+        "sha256": "6e630fc3de5ac40a66ac22d9c6f782c18bcd8e7156c73e3e6009c8057559f1c8",
+        "bytes": 1483
+      }
+    ]
+  },
+  {
+    "id": "enigmatica6",
+    "repository": "EnigmaticaModpacks/Enigmatica6",
+    "ref": "HEAD",
+    "commit": "edf25e0f50ce6b8ff052f7d10ff3c748bb90eafe",
+    "url": "https://github.com/EnigmaticaModpacks/Enigmatica6/tree/edf25e0f50ce6b8ff052f7d10ff3c748bb90eafe",
+    "files": [
+      {
+        "path": "config/Advancedperipherals/general.toml",
+        "sha256": "e93ccb9bfe7c5c45395a4c0f996750418deb7035ccaad3dd677b143c8ca46147",
+        "bytes": 453
+      },
+      {
+        "path": "config/Advancedperipherals/metaphysics.toml",
+        "sha256": "708933b1de278e96e67050d8c589297e7cf6c7051c7c69e866068d6f150c026a",
+        "bytes": 1015
+      },
+      {
+        "path": "config/Advancedperipherals/methaphysics.toml",
+        "sha256": "708933b1de278e96e67050d8c589297e7cf6c7051c7c69e866068d6f150c026a",
+        "bytes": 1015
+      }
+    ]
+  },
+  {
+    "id": "enigmatica2",
+    "repository": "EnigmaticaModpacks/Enigmatica2",
+    "ref": "HEAD",
+    "commit": "fffb7ec4058d635e9f7bf3c1e0264fbf42cb362e",
+    "url": "https://github.com/EnigmaticaModpacks/Enigmatica2/tree/fffb7ec4058d635e9f7bf3c1e0264fbf42cb362e",
+    "files": [
+      {
+        "path": "config/brandon3055/ProjectIntelligence/DocUpdater/manifest.json",
+        "sha256": "82c6433273e6a50f56c1e92dec11793944ac808c8a832afa137223036adc2d1d",
+        "bytes": 470
+      },
+      {
+        "path": "config/brandon3055/ProjectIntelligence/manifest.json",
+        "sha256": "9c7a5e458ce75f08278aac7c353c3946d9dc3c74e24bf644f739bb158a4f9e94",
+        "bytes": 239
+      },
+      {
+        "path": "config/wizardry/manifest.json",
+        "sha256": "fa27ff23ff494919911e94ec946b0bef345b6090dd2fc72e0ea9bde139a0d62a",
+        "bytes": 2435
+      },
+      {
+        "path": "config/FarmingForBlockheads/Market.json",
+        "sha256": "ae04a4bc1855ab0bcfc03b28c7cec19a6d361a4e87ab692a8d5171d191a2e2e6",
+        "bytes": 3866
+      },
+      {
+        "path": "config/OpenModsLibCore.json",
+        "sha256": "1e88fc13abaf0c4c84542dda7fac06e8dd7ea78904e2a98561c145db04cb4f0f",
+        "bytes": 1639
+      },
+      {
+        "path": "config/architect/blacklist.json",
+        "sha256": "7921fdf495ecd9d7c1075ae9804e315c73a6e53b1db7fa70b03371fe4f927bf8",
+        "bytes": 1616
+      }
+    ]
+  },
+  {
+    "id": "additive",
+    "repository": "skywardmc/additive",
+    "ref": "HEAD",
+    "commit": "1243cbb48da72bbc9eea540ddc6cb2a0a9835372",
+    "url": "https://github.com/skywardmc/additive/tree/1243cbb48da72bbc9eea540ddc6cb2a0a9835372",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "9f0ae3273f6947863671deff2d5e8bec4209be93527514f122760fd3844f2624",
+        "bytes": 1066
+      },
+      {
+        "path": "versions/fabric/1.20.1/pack.toml",
+        "sha256": "b013dd44a773a5d892e56cec06141fb57db9f64cf18d9333baa75b474b2e122b",
+        "bytes": 244
+      },
+      {
+        "path": "versions/fabric/1.21.1/pack.toml",
+        "sha256": "45ce9e213d994f0e14d31d16e0ddd26af7d0f2d8f11ac21d8a5fff8fbded3ebb",
+        "bytes": 244
+      },
+      {
+        "path": "versions/fabric/1.21.11/pack.toml",
+        "sha256": "3c69b55c0125ed93903ac00aec360907e59602e741c6e50045d8f2fcac126a19",
+        "bytes": 246
+      },
+      {
+        "path": "versions/fabric/26.1.2/pack.toml",
+        "sha256": "1d2691a7e8a3ec646e751ee32b09863b1431ae46e40a8298bfc5bf14cffccf0b",
+        "bytes": 244
+      },
+      {
+        "path": "versions/fabric/26.2/pack.toml",
+        "sha256": "077dfff474f2efb92a2293688719bc036762f065d078138dbebaaf375e353a47",
+        "bytes": 240
+      },
+      {
+        "path": "versions/fabric/26.3/pack.toml",
+        "sha256": "b4034dd7f9a9c3b032bbadf5e1c8c29fcaad1f1cc7f266bd9af2b1aa48735e84",
+        "bytes": 240
+      },
+      {
+        "path": "versions/fabric/1.20.1/index.toml",
+        "sha256": "01d14a703f9df836e447c6743040d53e9c4ae66970752b28e250216b62dbebdd",
+        "bytes": 5150
+      },
+      {
+        "path": "versions/fabric/1.20.1/mods/adaptive-tooltips.pw.toml",
+        "sha256": "9e56c813c3000384bbb06f72500ea95b4407cd710143840a4a41440dbf1d8a1c",
+        "bytes": 445
+      },
+      {
+        "path": "versions/fabric/1.20.1/mods/animatica.pw.toml",
+        "sha256": "e94fd2f80b6029f19fb0c68d5bbf443a21645af0d668c5a544e3b3f23508fb61",
+        "bytes": 411
+      }
+    ]
+  },
+  {
+    "id": "fabulously-optimized",
+    "repository": "Fabulously-Optimized/fabulously-optimized",
+    "ref": "HEAD",
+    "commit": "9dbf48bc144e914a9f1ceb968c5c1b461bf5033a",
+    "url": "https://github.com/Fabulously-Optimized/fabulously-optimized/tree/9dbf48bc144e914a9f1ceb968c5c1b461bf5033a",
+    "files": [
+      {
+        "path": "CurseForge/manifest.json",
+        "sha256": "4bf04a7b5640a8ff6fbb549cb68792398aba8a8dfd1c997f1492c21a42efc32f",
+        "bytes": 5969
+      },
+      {
+        "path": "LICENSE.md",
+        "sha256": "0894bca720f0210ca86691a8b2dc9978167a90eaaa70228a1600672d28800d1a",
+        "bytes": 1489
+      },
+      {
+        "path": "Modrinth/modrinth.index.json",
+        "sha256": "dedae62dc15e9f1b0d11391d90806c3a7de8a9e95b6835f4ac90de694551095a",
+        "bytes": 31639
+      },
+      {
+        "path": "MultiMC-Packwiz/Fabulously Optimized (auto-update)/instance.cfg",
+        "sha256": "093b0d06be7b8aa03a390fa6710a4eeebcdc214032d7be3e691d69d8e6118f99",
+        "bytes": 303
+      },
+      {
+        "path": "MultiMC-Packwiz/Fabulously Optimized (auto-update)/mmc-pack.json",
+        "sha256": "e97ff9e784cd86958c761b78f7d8f4cab972efa0fc780757d187b2f7d4ce8442",
+        "bytes": 54
+      },
+      {
+        "path": "MultiMC/Fabulously Optimized x.y.z/instance.cfg",
+        "sha256": "39a9bb3fd0e9501c79de34f0b5c146cd0b0f21127643dea6c4e47967fc555c96",
+        "bytes": 259
+      },
+      {
+        "path": "MultiMC/Fabulously Optimized x.y.z/mmc-pack.json",
+        "sha256": "da261cdad596ac4de9613c87a505f2fbd223664e78bedb0000184243138f0a0b",
+        "bytes": 1388
+      },
+      {
+        "path": "Packwiz/1.16.5/pack.toml",
+        "sha256": "b3a46ca9aa7a4a8286d268719b1137151b858108dd412ad7169cfa65e78f0f92",
+        "bytes": 256
+      },
+      {
+        "path": "Packwiz/1.17.1/pack.toml",
+        "sha256": "9244dfec1c5bac8d962df6ec83cf9d84b43f1bd1217338823149ee341794511b",
+        "bytes": 255
+      },
+      {
+        "path": "Packwiz/1.18.1/pack.toml",
+        "sha256": "5a13113e29fc02dbdcab572528517491994f46ff6b0021b4c81b803217e9d9ef",
+        "bytes": 255
+      },
+      {
+        "path": "Packwiz/1.18.2/pack.toml",
+        "sha256": "a418905b17dae192a0492bd6e0927448390f85a4099234a1f7ae9a2fc1a0c0f0",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.18/pack.toml",
+        "sha256": "735db14d4e74127257f08eef9401c5d647f873e500d4d3fce4c7138a0914f886",
+        "bytes": 262
+      },
+      {
+        "path": "Packwiz/1.19.1/pack.toml",
+        "sha256": "bd05f923670ca8bd603e04cd59cb247d4520f114209c01d912938fd6a3c7cab3",
+        "bytes": 262
+      },
+      {
+        "path": "Packwiz/1.19.2/pack.toml",
+        "sha256": "8a86e9f54f6022f265ac8f7c2765b74a987a36d935691df65f1e4f5cdb392f7a",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.19.3/pack.toml",
+        "sha256": "4ff9b8524981350e931990ca1bc370a8697c81bb0ca3c965fdf8c4e01c44e507",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.19.4/pack.toml",
+        "sha256": "c1ff6b413d7a664885c47ee8445c1107fae97c974431974005e0c22ff243f502",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.19/pack.toml",
+        "sha256": "86dede7afab19bff3d567b0b8d1eb5e6cebd5dd8201dd1d9634d132c01c0b72c",
+        "bytes": 261
+      },
+      {
+        "path": "Packwiz/1.20.1/pack.toml",
+        "sha256": "a5204a6d55d50383d8e20b972b894ef1f54aa0feb91b4e52d30effb5af13d2f2",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.20.2/pack.toml",
+        "sha256": "2ff20c41191e3abbaaac813d47d77e096e0b921f8456260fc3c8ce837644da58",
+        "bytes": 276
+      },
+      {
+        "path": "Packwiz/1.20.3/pack.toml",
+        "sha256": "fd494f47003da1a2a0e0fdbd5b2eb832dfc662847decc217b77bbb154d5d1a13",
+        "bytes": 284
+      },
+      {
+        "path": "Packwiz/1.20.4/pack.toml",
+        "sha256": "56623a37148653966282c051088979fac94d665a7149ef2c402bf2792a8f8c59",
+        "bytes": 278
+      },
+      {
+        "path": "Packwiz/1.20.5/pack.toml",
+        "sha256": "bee5da20efc22a5701e1fb3b2c61b55950cbf763ef3743226a5a3bff505c227a",
+        "bytes": 286
+      },
+      {
+        "path": "Packwiz/1.20.6/pack.toml",
+        "sha256": "3137cef61236cb0f04fdebececf3f2daf6fbe01489683f1b3eb7df5737f98427",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.20/pack.toml",
+        "sha256": "16288a56031d187ef473f3af463e1ccfcc833627ebeedcd47048624e584c9fd4",
+        "bytes": 283
+      },
+      {
+        "path": "Packwiz/1.21.1/pack.toml",
+        "sha256": "c29ba485087ddd036604d4ee50167a7d7cd8cb39f6f8a488948cc7d02c850e21",
+        "bytes": 276
+      },
+      {
+        "path": "Packwiz/1.21.10/pack.toml",
+        "sha256": "3951ca15085292b65f907466924ef02b6a2a76ea8dd38538410b1a0e15438338",
+        "bytes": 278
+      },
+      {
+        "path": "Packwiz/1.21.11/pack.toml",
+        "sha256": "a83129b4e51d9110d63f36a14eaa1c0df5e32cde1e973c2d43dfc6d5a4395634",
+        "bytes": 278
+      },
+      {
+        "path": "Packwiz/1.21.2/pack.toml",
+        "sha256": "d7e13b66bc518af02a550cc817530d35c543eeae5d03ce31f932605212fbea63",
+        "bytes": 284
+      },
+      {
+        "path": "Packwiz/1.21.3/pack.toml",
+        "sha256": "4dacbffd2bc078fa0c208add856808cd616045ce0d340fa3df5629cf2522a8df",
+        "bytes": 284
+      },
+      {
+        "path": "Packwiz/1.21.4/pack.toml",
+        "sha256": "a0c0743a6719a162ef6b855dada86a52d024fc7d60dc758437cad94e42743ae4",
+        "bytes": 276
+      },
+      {
+        "path": "Packwiz/1.21.5/pack.toml",
+        "sha256": "fc90ec08faf982136725bfb0a2d07c329fc03ec7edbbb88f2cb645084b625407",
+        "bytes": 276
+      },
+      {
+        "path": "Packwiz/1.21.6/pack.toml",
+        "sha256": "4ca5957efcd2b8e787b80f26f721e89ce738879788f279ae85ce78ea7646a2aa",
+        "bytes": 286
+      },
+      {
+        "path": "Packwiz/1.21.7/pack.toml",
+        "sha256": "5ea0b68964ae15bf5fec8b711a0d981ca8f9168dc931b7f558a008ec7b012c28",
+        "bytes": 286
+      },
+      {
+        "path": "Packwiz/1.21.8/pack.toml",
+        "sha256": "93c3290864cd47201de18926075a30c33797fb580899c797d59f016b141042b1",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/1.21.9/pack.toml",
+        "sha256": "a9288baeea1a78f75b87e8af8a70b9c1ecb7702e7fd57ed0ebfa380def0d6954",
+        "bytes": 285
+      },
+      {
+        "path": "Packwiz/1.21/pack.toml",
+        "sha256": "bf3882cc9adfa9f9b79dd75aac70eabd54b2aab05ac8e5012111e61d12fe40fd",
+        "bytes": 282
+      },
+      {
+        "path": "Packwiz/26.1.1/pack.toml",
+        "sha256": "d4a0db2fe760b4ce300fec8e8e0315bf1b354166afb3edbab2913d40519129c5",
+        "bytes": 285
+      },
+      {
+        "path": "Packwiz/26.1.2/pack.toml",
+        "sha256": "7ff627ad30e2ad187ab9004ceb3512455f5b681400cc71392e82d0b70ce2085b",
+        "bytes": 277
+      },
+      {
+        "path": "Packwiz/26.1/pack.toml",
+        "sha256": "e6db1be222fa3d91ddbf7d012c49484469458fa61dde7fe54525b0dda41f6b2f",
+        "bytes": 283
+      },
+      {
+        "path": "Packwiz/26.2/pack.toml",
+        "sha256": "aaa5ab0614fecc65c4e6d2c6c66a78cbc818940ce8f8c90c73ea4ee2dc62111b",
+        "bytes": 275
+      },
+      {
+        "path": "Packwiz/26.3/pack.toml",
+        "sha256": "8887258ceaeaa0af0f00dee7c46a586237ab6a1988c3ec2fbb939cbf42203f3f",
+        "bytes": 282
+      },
+      {
+        "path": "Resource Packs/Chat Reporting Helper/License.txt",
+        "sha256": "42bb7429bcd7f9a0e148eff50770914ba1b9f9cf7e517299ef14cebcc58414b7",
+        "bytes": 1094
+      },
+      {
+        "path": "Resource Packs/Fast Better Grass/License.txt",
+        "sha256": "42bb7429bcd7f9a0e148eff50770914ba1b9f9cf7e517299ef14cebcc58414b7",
+        "bytes": 1094
+      },
+      {
+        "path": "Resource Packs/Mod Menu Helper/License.txt",
+        "sha256": "ad97bca36a5ff62ea068e8825e43a48d2005c4f47a157ed90f5a3aef76b479ae",
+        "bytes": 1478
+      }
+    ]
+  },
+  {
+    "id": "tfcvoltworks",
+    "repository": "DonFlymoor/TFCVoltworks",
+    "ref": "HEAD",
+    "commit": "98c7369658f505a7ef5ced0f9825c66516610841",
+    "url": "https://github.com/DonFlymoor/TFCVoltworks/tree/98c7369658f505a7ef5ced0f9825c66516610841",
+    "files": [
+      {
+        "path": "instance.cfg",
+        "sha256": "e76b5a61cbeaa00e25106e9fd819d99cd7b8973c19cea555e4d48f8c80f5d02a",
+        "bytes": 1329
+      },
+      {
+        "path": "mmc-pack.json",
+        "sha256": "60a1bff9981020d12a6bb74cf0e5eba4efd4c26023015eba2441454d06a61669",
+        "bytes": 983
+      }
+    ]
+  }
+]

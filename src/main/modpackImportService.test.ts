@@ -3,8 +3,8 @@ import { promises as fs } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { inspectExternalModpack, materializeExternalModpack, type ExternalModpackInspection } from './modpackImportService'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { inspectExternalModpack, materializeExternalModpack, readImportedModrinthFiles, type ExternalModpackInspection } from './modpackImportService'
 import extractZip from 'extract-zip'
 import { createStoredZip } from './bedrockAddon'
 
@@ -12,11 +12,49 @@ const roots: string[] = []
 const servers: http.Server[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })))
 })
 
 describe('external modpack import', () => {
+  it('tries a configured mirror first and keeps the original URLs for identity and fallback', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-mrpack-mirror-'))
+    roots.push(root)
+    const original = 'https://cdn.modrinth.com/data/project/versions/version/mod.jar?token=fixture'
+    const other = 'https://edge.forgecdn.net/files/1/2/other.jar'
+    const index = JSON.stringify({ dependencies: { minecraft: '1.21.1' }, files: [
+      { path: 'mods/mod.jar', downloads: [other, original], hashes: { sha1: 'a'.repeat(40) } }
+    ] })
+    await fs.writeFile(path.join(root, 'modrinth.index.json'), index)
+    vi.stubEnv('MODMIND_MODRINTH_MIRROR', '')
+    expect((await inspectExternalModpack(root))?.remoteFiles[0].downloads).toEqual([original, other])
+    vi.stubEnv('MODMIND_MODRINTH_MIRROR', 'https://mirror.example/modrinth/')
+    expect((await inspectExternalModpack(root))?.remoteFiles[0].downloads).toEqual([
+      'https://mirror.example/modrinth/data/project/versions/version/mod.jar', original, other
+    ])
+    const preserved = path.join(root, '.modmind', 'import')
+    await fs.mkdir(preserved, { recursive: true })
+    await fs.writeFile(path.join(preserved, 'modrinth.index.json'), index)
+    expect((await readImportedModrinthFiles(root))[0].downloads).toEqual([other, original])
+  })
+
+  it('prioritizes the matching Titanium URL without rewriting or discarding the original sources', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-import-source-order-')); roots.push(root)
+    const original = [
+      'https://mediafilez.forgecdn.net/files/9279/827/seleafculling-fabric-4.0.0%2b26.2-rc-1.jar',
+      'https://edge.forgecdn.net/files/9279/827/seleafculling-fabric-4.0.0%2b26.2-rc-1.jar',
+      'https://cdn.modrinth.com/data/1Ro7m06l/versions/zCzYA9mW/titanium-1.21-4.0.50.jar'
+    ]
+    const content = JSON.stringify({ dependencies: { minecraft: '1.21.1', neoforge: '21.1.265' }, files: [{ path: 'mods/titanium-1.21-4.0.50.jar', downloads: original, hashes: { sha512: 'a'.repeat(128) } }] })
+    await fs.writeFile(path.join(root, 'modrinth.index.json'), content)
+    const result = (await inspectExternalModpack(root))!.remoteFiles[0]
+    expect(result.downloads[0]).toBe(original[2])
+    for (const source of original) expect(result.downloads).toContain(source)
+    expect(result.downloads.filter(url => url.includes('ghproxy.net') && url.includes('/files/'))).toEqual([])
+    expect(result.hashes).toEqual({ sha512: 'a'.repeat(128) })
+    expect(await fs.readFile(path.join(root, 'modrinth.index.json'), 'utf8')).toBe(content)
+  })
   it('keeps newly downloaded files when the archive is copied to a different project root', async () => {
     const bytes = Buffer.alloc(2048, 3)
     const server = http.createServer((_request, response) => response.end(bytes))
@@ -248,5 +286,40 @@ describe('external modpack import', () => {
     expect(hits).toBe(2)
     expect(progress.filter((event) => event.phase === 'downloading').map((event) => event.attempt)).toEqual([1, 2])
     await expect(fs.readFile(path.join(root, 'mods', 'retry.jar'))).resolves.toEqual(bytes)
+  })
+
+  it('reuses verified files and a partial after the failed project directory is removed', async () => {
+    const first = Buffer.alloc(2048, 1), last = Buffer.alloc(2048, 2)
+    const requests: Array<[string | undefined, string | undefined]> = []
+    const server = http.createServer((request, response) => {
+      requests.push([request.url, request.headers.range])
+      if (request.url === '/first') { response.end(first); return }
+      if (requests.length === 2) {
+        response.writeHead(200, { 'Content-Length': last.length, ETag: '"v1"' })
+        response.write(last.subarray(0, 1024))
+        const timer = setTimeout(() => response.destroy(), 100)
+        response.once('close', () => clearTimeout(timer))
+      } else if (requests.length === 3) {
+        response.writeHead(503); response.end('offline')
+      } else {
+        response.writeHead(206, { 'Content-Range': 'bytes 1024-2047/2048', ETag: '"v1"' })
+        response.end(last.subarray(1024))
+      }
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-import-recovery-')); roots.push(root)
+    const target = path.join(root, 'project')
+    const options = { trackDownloadActivities: false, downloadCacheDirectory: path.join(root, 'shared-cache') }
+    const inspection: ExternalModpackInspection = { root, format: 'modrinth', layout: 'archive', localModFiles: [], overrideFiles: [], unresolvedDependencyCount: 0, warnings: [],
+      remoteFiles: [['first', first], ['last', last]].map(([name, bytes]) => ({ path: `mods/${name}.jar`, downloads: [`${base}/${name}`], hashes: { sha1: createHash('sha1').update(bytes).digest('hex') } })) }
+    await expect(materializeExternalModpack(inspection, target, options)).rejects.toThrow('all download sources failed')
+    await expect(fs.stat(path.join(target, 'overrides/mods/first.jar'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await fs.rm(target, { recursive: true, force: true })
+    await expect(materializeExternalModpack(inspection, target, options)).resolves.toMatchObject({ downloadedFiles: 1 })
+    expect(requests).toEqual([['/first', undefined], ['/last', undefined], ['/last', 'bytes=1024-'], ['/last', 'bytes=1024-']])
+    await expect(fs.readFile(path.join(target, 'overrides/mods/first.jar'))).resolves.toEqual(first)
+    await expect(fs.readFile(path.join(target, 'overrides/mods/last.jar'))).resolves.toEqual(last)
   })
 })

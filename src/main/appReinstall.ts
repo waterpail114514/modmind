@@ -1,3 +1,4 @@
+import { assertReleaseManifest, type AppRelease } from '../shared/releaseCatalog'
 import { createHash } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -6,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parse } from 'yaml'
 import type { AppUpdateState } from '../shared/types'
 import { parseAppVersion } from './appUpdatePolicy'
+import { appReleaseSource } from './appReleaseSource'
+import { fetchAppRelease } from './releaseCatalogClient'
 import { normalizeAppUpdateUrl } from './appUpdateService'
 import { verifiedDownload, type DownloadRequest, type DownloadResult } from './downloadService'
 import { downloadActivities } from './downloadActivityService'
@@ -41,6 +44,9 @@ export interface ReinstallPlan {
 
 interface ReinstallOptions extends ReinstallPaths {
   updateUrl: string
+  currentVersion?: string
+  releaseFeedUrl?: string
+  signedRelease?: AppRelease
   helperScriptPath: string
   report: (state: Partial<AppUpdateState>) => void
   fetchManifest?: (url: string) => Promise<string>
@@ -68,7 +74,7 @@ export function reinstallCleanupDirectories(options: ReinstallPaths): string[] {
     path.win32.join(options.localAppDataPath, 'modmind-updater'), path.win32.join(options.localAppDataPath, 'modtool-updater')
   ]
   if (!allowedData.slice(0, 4).some(value => normalize(value) === normalize(options.userDataPath))) {
-    throw new Error('当前使用自定义应用数据目录，无法自动彻底重装')
+    throw new Error('当前用的是自定义应用数据目录，没法自动彻底重装。请改用「覆盖安装」更新，或手动删除安装目录后重新下载安装包。')
   }
   const targets = [installDirectory, ...allowedData]
   assertSafeDirectories(options, targets)
@@ -90,11 +96,11 @@ function assertSafeDirectories(options: ReinstallPaths, targets: string[]): void
   }
 }
 
-export function parseReinstallManifest(text: string, baseUrl: string): { version: string; url: string; size: number; sha512: string } {
+export function parseReinstallManifest(text: string, baseUrl: string, channel: 'stable' | 'beta' = 'stable'): { version: string; url: string; size: number; sha512: string } {
   if (text.length > 1024 * 1024) throw new Error('更新清单过大')
   const metadata = parse(text, { maxAliasCount: 0 }) as { version?: unknown; files?: unknown }
   const version = typeof metadata?.version === 'string' ? parseAppVersion(metadata.version) : null
-  if (!version || version.channel !== 'stable' || !Array.isArray(metadata.files)) throw new Error('最新版安装清单无效')
+  if (!version || version.channel !== channel || !Array.isArray(metadata.files)) throw new Error('最新版安装清单无效')
   const installers = metadata.files.filter(file => file && typeof file.url === 'string' && file.url.toLowerCase().endsWith('.exe'))
   // The existing Windows publisher emits a single universal/x64 NSIS installer.
   // Refuse ambiguous feeds instead of silently choosing the wrong architecture.
@@ -138,10 +144,13 @@ export async function prepareOverwriteReinstall(options: ReinstallOptions): Prom
 
 async function prepareInstaller(options: ReinstallOptions, cleanupDirectories?: string[]): Promise<() => Promise<void>> {
   const installDirectory = path.dirname(options.executablePath)
-  const base = normalizeAppUpdateUrl(options.updateUrl)
+  const release = options.signedRelease ?? (options.currentVersion && !options.releaseFeedUrl ? await fetchAppRelease(appReleaseSource, process.platform, process.arch) : undefined)
+  const base = normalizeAppUpdateUrl(options.releaseFeedUrl ?? release?.feedUrl ?? options.updateUrl)
+  const channel = options.currentVersion ? parseAppVersion(options.currentVersion)?.channel ?? 'stable' : 'stable'
   const fetchManifest = options.fetchManifest ?? ((url: string) => fetchTextWithRetry(url, { timeoutMs: 15_000, attempts: 2, headers: { 'Cache-Control': 'no-cache' } }))
-  const manifest = parseReinstallManifest(await fetchManifest(new URL('latest.yml', base).toString()), base)
-  options.report({ latestVersion: manifest.version, targetChannel: 'stable', message: '正在下载最新版完整安装包', downloadedBytes: 0, totalBytes: manifest.size })
+  const manifest = parseReinstallManifest(await fetchManifest(new URL(channel === 'beta' ? 'beta.yml' : 'latest.yml', base).toString()), base, channel)
+  if (release) assertReleaseManifest(release, { version: manifest.version, files: [{ url: manifest.url, size: manifest.size, sha512: Buffer.from(manifest.sha512, 'hex').toString('base64') }] })
+  options.report({ latestVersion: manifest.version, targetChannel: channel, message: '正在下载最新版完整安装包', downloadedBytes: 0, totalBytes: manifest.size })
   // The package survives deletion of userData and the normal updater cache.
   const stageDirectory = await fs.mkdtemp(path.join(options.tempPath, 'ModMind-reinstall-'))
   if ([installDirectory, ...(cleanupDirectories ?? [])].some(root => within(root, stageDirectory))) {

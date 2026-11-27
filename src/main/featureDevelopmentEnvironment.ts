@@ -8,6 +8,10 @@ const requested = process.env.MODMIND_FEATURE_DEV
 export const featureDevelopment = !app.isPackaged && !process.env.MODMIND_DEVELOPER_HOST_CONFIG && requested
   && path.resolve(requested) === path.join(root, 'ready.json') ? { root, readyFile: path.join(root, 'ready.json'), profile: path.join(root, 'profile') } : null
 
+export const packagedFeatureDirectory = !app.isPackaged && !process.env.MODMIND_DEVELOPER_HOST_CONFIG
+  && !requested && process.env.MODMIND_LOAD_PACKAGED_FEATURES === '1'
+  ? path.join(app.getAppPath(), 'feature-plugin-dist') : null
+
 if (featureDevelopment) {
   mkdirSync(featureDevelopment.profile, { recursive: true })
   app.setPath('userData', featureDevelopment.profile)

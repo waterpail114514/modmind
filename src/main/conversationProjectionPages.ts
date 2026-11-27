@@ -9,7 +9,7 @@ import { splitDiscussionChoices } from '../shared/discussionChoices'
 
 type Offset = { start: number; bytes: number }
 type Snapshot = { signature: string; token: string; document: ConversationDocument; rows: Offset[]; embeddedEvents: number; file: string }
-const fields = ['id', 'surface', 'title', 'createdAt', 'updatedAt', 'generation', 'schemaVersion', 'lastSequence', 'checkpointSequence', 'native', 'nativeTurns', 'nativeTurnStarts', 'nativeForkPending', 'parent', 'agentMode', 'pinned', 'titleSource', 'archived']
+const fields = ['id', 'surface', 'title', 'createdAt', 'updatedAt', 'generation', 'schemaVersion', 'lastSequence', 'checkpointSequence', 'native', 'nativeTurns', 'nativeTurnStarts', 'nativeForkPending', 'parent', 'agentMode', 'pinned', 'titleSource', 'archived', 'archiving']
 
 /** Disposable JSONL/offset projection. Original snapshots and journals remain authoritative. */
 export class ConversationProjectionPages {

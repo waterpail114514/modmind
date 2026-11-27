@@ -3,16 +3,34 @@ import { Search, X } from 'lucide-react'
 import { ScrollArea } from './AppScrollbars'
 import { settingsCategories as categories, settingsSections, findSettingsSections, type SettingsSectionDefinition } from '../settingsDefinitions'
 
-export default function SettingsSections({ children, feedback = '', initialSection = '', extraSections = [] }: { children: ReactNode; feedback?: string; initialSection?: string; extraSections?: SettingsSectionDefinition[] }): React.JSX.Element {
+export default function SettingsSections({ children, feedback = '', initialSection = '', initialTarget = '', navigationKey = 0, extraSections = [] }: { children: ReactNode; feedback?: string; initialSection?: string; initialTarget?: string; navigationKey?: number; extraSections?: SettingsSectionDefinition[] }): React.JSX.Element {
   const sections = [...settingsSections, ...extraSections]
   const [activeCategory, setActiveCategory] = useState<string>(() => sections.find(section => section.id === initialSection)?.category ?? 'general')
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
+    const category = sections.find(section => section.id === initialSection)?.category
+    if (category) { setActiveCategory(category); setQuery('') }
+  }, [initialSection, navigationKey])
+  useLayoutEffect(() => {
     const scroller = scrollRef.current
     if (scroller) scroller.scrollTop = 0
   }, [activeCategory, query])
+  useLayoutEffect(() => {
+    if (!initialSection || query || activeCategory !== sections.find(section => section.id === initialSection)?.category) return
+    const frame = requestAnimationFrame(() => {
+      const scroller = scrollRef.current
+      const target = document.getElementById(initialTarget || initialSection)
+      if (!scroller || !target || !scroller.contains(target) || !target.getClientRects().length) return
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      if (initialTarget) {
+        const control = target.matches('input, select, button, textarea') ? target : Array.from(target.querySelectorAll<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled]), textarea:not([disabled])')).find(element => element.getClientRects().length > 0)
+        control?.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [initialSection, initialTarget, navigationKey, activeCategory, query])
   const content = new Map(Children.toArray(children).flatMap(child =>
     isValidElement<{ id?: string }>(child) && child.props.id ? [[child.props.id, child] as const] : []))
   const { searching, visibleSections } = findSettingsSections(new Set(content.keys()), activeCategory, query, extraSections)
@@ -40,7 +58,7 @@ export default function SettingsSections({ children, feedback = '', initialSecti
     {searching && <p className="settings-search-count" role="status">找到 {visibleSections.length} 个相关设置分区</p>}
     <div className="settings-category-content">
       {sections.map(section => <div key={section.id} hidden={!visibleIds.has(section.id)}>
-        {content.get(section.id)}
+        {section.id === 'settings-cloud' && !visibleIds.has(section.id) ? null : content.get(section.id)}
       </div>)}
     </div>
     {searching && visibleSections.length === 0 && <div className="settings-empty">

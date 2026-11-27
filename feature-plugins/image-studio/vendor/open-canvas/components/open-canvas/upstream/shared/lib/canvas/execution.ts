@@ -1,3 +1,4 @@
+import { imageWorkflowPrompt } from "../../../../../../../../../../src/shared/imageStudioPresets";
 import { AIMediaType, AITaskStatus } from '../../../extensions/ai/types';
 import type { AICreditScene } from '../ai-credit-rules';
 import {
@@ -471,7 +472,7 @@ export function buildCanvasMediaTaskDescriptor(
     prompt: nodeData.prompt,
     inputs,
   });
-  if (!prompt) {
+  if (!(nodeData.nodeType === 'image' ? imageWorkflowPrompt(nodeData, prompt) : prompt)) {
     return {
       ok: false,
       code: 'prompt_required',

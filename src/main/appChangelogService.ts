@@ -7,6 +7,7 @@ interface ChangelogState {
   schemaVersion: 1
   highestVersion: string
   pendingVersion: string | null
+  previousVersion?: string
 }
 
 interface ChangelogOptions {
@@ -46,8 +47,12 @@ export class AppChangelogService {
     this.state = {
       schemaVersion: 1,
       highestVersion: previousVersion && !upgraded ? previousVersion : currentVersion,
-      pendingVersion: this.automatic ? currentVersion : null
+      pendingVersion: this.automatic ? currentVersion : null,
+      previousVersion: upgraded
+        ? (previous?.pendingVersion ? previous.previousVersion ?? previousVersion : previousVersion) ?? undefined
+        : previous?.previousVersion
     }
+    if (this.state.previousVersion !== undefined && (typeof this.state.previousVersion !== 'string' || !parseAppVersion(this.state.previousVersion) || (compareSemanticAppVersions(this.state.previousVersion, this.state.highestVersion) ?? 0) >= 0)) delete this.state.previousVersion
     try { await this.save() } catch (error) {
       // If persistence is unavailable, avoid a popup that would repeat every launch.
       this.automatic = false
@@ -56,13 +61,16 @@ export class AppChangelogService {
   }
 
   snapshot(): AppChangelogSnapshot {
+    const previousVersion = this.state?.previousVersion
+    const releases = APP_CHANGELOG.filter(release => {
+      const comparison = compareSemanticAppVersions(release.version, this.options.currentVersion)
+      return comparison !== null && comparison <= 0
+    })
     return {
       currentVersion: this.options.currentVersion,
       automatic: this.automatic,
-      releases: APP_CHANGELOG.filter(release => {
-        const comparison = compareSemanticAppVersions(release.version, this.options.currentVersion)
-        return comparison !== null && comparison <= 0
-      })
+      releases,
+      updatedVersions: previousVersion && (compareSemanticAppVersions(previousVersion, this.options.currentVersion) ?? 0) < 0 ? releases.filter(release => (compareSemanticAppVersions(release.version, previousVersion) ?? 0) > 0).map(release => release.version) : undefined
     }
   }
 

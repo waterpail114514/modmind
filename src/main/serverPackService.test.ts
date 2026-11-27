@@ -20,8 +20,12 @@ function project(root: string): ProjectInfo { return { kind: 'modpack', name: 'S
 
 describe('server pack generation', () => {
   it('uses published Maven coordinates for NeoForge transition and historical Forge installers', () => {
-    expect(serverRuntimeDownloadDescription({ loader: 'neoforge', minecraftVersion: '1.20.1', loaderVersion: '1.20.1-47.1.106' }).sources[0]).toBe('https://maven.neoforged.net/releases/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar')
-    expect(serverRuntimeDownloadDescription({ loader: 'forge', minecraftVersion: '1.7.10', loaderVersion: '1.7.10-10.13.4.1614' }).sources[0]).toBe('https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-installer.jar')
+    const transition = serverRuntimeDownloadDescription({ loader: 'neoforge', minecraftVersion: '1.20.1', loaderVersion: '1.20.1-47.1.106' }).sources
+    expect(transition[0]).toBe('https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar')
+    expect(transition).toContain('https://maven.neoforged.net/releases/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar')
+    const modern = serverRuntimeDownloadDescription({ loader: 'neoforge', minecraftVersion: '1.21.1', loaderVersion: '21.1.209' }).sources
+    expect(modern[1]).toBe('https://mirrors4.qlu.edu.cn/bmclapi/net/neoforged/neoforge/21.1.209/neoforge-21.1.209-installer.jar')
+    expect(serverRuntimeDownloadDescription({ loader: 'forge', minecraftVersion: '1.7.10', loaderVersion: '1.7.10-10.13.4.1614' }).sources[0]).toBe('https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-installer.jar')
   })
   it.each(['forge', 'neoforge'] as const)('retains the selected Java for a cached %s run script', async loader => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-server-java-selection-')); roots.push(root)

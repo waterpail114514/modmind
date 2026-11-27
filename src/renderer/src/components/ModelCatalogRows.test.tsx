@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import ModelCatalogRows, { filterModelCatalog, groupModelCatalog, modelCatalogCurrent, modelCatalogDefaultSelection, modelCatalogFamilies, modelCatalogFailure, modelCatalogForProvider, modelCatalogKey, modelCatalogProvider, modelCatalogProviders, modelCatalogRouteLabel, modelCatalogSelection, partitionModelCatalog, readModelRouteChoices, rememberModelRoutes } from './ModelCatalogRows'
+import ModelCatalogRows, { filterModelCatalog, filterWorkbenchModelCatalog, groupModelCatalog, modelCatalogCurrent, modelCatalogDefaultSelection, modelCatalogFamilies, modelCatalogFailure, modelCatalogForProvider, modelCatalogKey, modelCatalogProvider, modelCatalogProviders, modelCatalogRouteLabel, modelCatalogSelection, partitionModelCatalog, readModelRouteChoices, rememberModelRoutes } from './ModelCatalogRows'
 import ModelProviderSelect from './ModelProviderSelect'
 import { quotaModelDisplayMetadata, quotaModelOptionKey } from '../../../shared/quotaModels'
 import type { AiModelInfo } from '../../../shared/types'
@@ -12,6 +12,91 @@ const option = (id: string, account = 'ls', group: string | null = '25', extra: 
 })
 
 describe('unified model and precise line choices', () => {
+  it('shows distinct GPT descriptions for catalog entries with only an ID and preserves provider copy', () => {
+    const ids = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.1-luna', 'gpt-6-astra']
+    const models = ids.map(id => option(id, 'ls', '25', { name: id, description: ' ' }))
+    const descriptions = models.map(model => quotaModelDisplayMetadata(model).description)
+    expect(descriptions.every(text => text.trim().length > 0)).toBe(true)
+    expect(new Set(descriptions).size).toBe(ids.length)
+    expect(filterModelCatalog(models, '推荐', '').slice(0,2).map(model => model.id)).toEqual(ids.slice(0,2))
+    for (const compact of [true,false]) {
+      const markup = renderToStaticMarkup(createElement(ModelCatalogRows, { models, compact, onSelect: () => undefined }))
+      for (const description of descriptions) expect(markup).toContain(description)
+    }
+    expect(quotaModelDisplayMetadata({ ...models[0], description: '此线路的补充说明' }).description).toBe('此线路的补充说明')
+  })
+
+  it('shortlists available workbench models with Astra first, one Gemini, and an explicitly free DeepSeek route', () => {
+    const astra = option('gpt-6.2-astra'), sol = option('gpt-6.2-sol')
+    const hydrogen = option('gemini-4-hydrogen'), carbon = option('gemini-4-carbon')
+    const alias = option('google/gemini-4-hydrogen')
+    const paid = option('deepseek-v4.1-flash'), free = option(paid.id, 'trial:one', null)
+    const legacy = option('gpt-6.1-sol')
+    const models = [legacy, paid, sol, carbon, alias, hydrogen, free, astra]
+    expect(filterWorkbenchModelCatalog(models, '推荐', '', modelCatalogKey(legacy))).toEqual([astra, hydrogen, sol, free])
+    expect(filterWorkbenchModelCatalog(models, '推荐', '', modelCatalogKey(alias))).toEqual([astra, alias, sol, free])
+    // An unverified candidate is still listed: the catalog did not confirm it, which
+    // is not the same as the route being absent. The alias wins the Gemini slot, so
+    // the older Carbon ID is not shortlisted alongside it.
+    const unverifiedAlias = { ...alias, modelEvidence: 'unknown' as const }
+    expect(filterWorkbenchModelCatalog([paid, { ...hydrogen, available: false }, unverifiedAlias, carbon], '推荐', '')).toEqual([unverifiedAlias])
+    expect(filterWorkbenchModelCatalog([paid, { ...free, available: false }], '推荐', '')).toEqual([])
+    expect(filterWorkbenchModelCatalog(models, '全部', '')).toHaveLength(models.length)
+    expect(filterWorkbenchModelCatalog(models, 'Gemini', '')).toContain(carbon)
+    expect(filterWorkbenchModelCatalog(models, '推荐', '6.1-sol')).toEqual([legacy])
+  })
+
+  it('ranks Gemini 4 Carbon first and keeps the 4 family visible ahead of older models', () => {
+    const models = ['gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-carbon-developer', 'gemini-5-new'].map(id => option(id))
+    const sorted = filterModelCatalog(models, 'Gemini', '')
+    const { primary, additionalGemini } = partitionModelCatalog(groupModelCatalog(sorted))
+    expect(primary.map(group => group.id)).toEqual(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen', 'gemini-5-new', 'gemini-3.8-flash'])
+    expect(additionalGemini.map(group => group.id)).toEqual(['gemini-4-carbon-developer', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'])
+    expect(quotaModelDisplayMetadata(models[5])).toMatchObject({ name: 'Gemini 4 Carbon', family: 'Gemini', recommended: true })
+  })
+
+  it('adds Gemini descriptions including prefixed IDs and preserves explicit upstream metadata', () => {
+    for (const id of ['gemini-4-carbon', 'google/gemini-4-argon', 'gemini-3.5-flash', 'gemini-2.5-flash-lite-preview-09-2025', 'gemini-3-pro-image', 'gemini-3.8-flash-tts']) {
+      expect(quotaModelDisplayMetadata(option(id, 'ls', '25', { description: ' ' }))).toMatchObject({ id, family: 'Gemini', description: expect.stringMatching(/\S/) })
+    }
+    expect(quotaModelDisplayMetadata(option('gemini-4-carbon', 'ls', '25', { description: '上游补充说明', name: 'Carbon 定制名称' }))).toMatchObject({ description: '上游补充说明', name: 'Carbon 定制名称' })
+    expect(quotaModelDisplayMetadata(option('gemini-3-pro-image')).description).toContain('图像生成')
+    expect(quotaModelDisplayMetadata(option('gemini-3.8-flash-tts')).description).toContain('语音合成')
+    expect(quotaModelDisplayMetadata(option('gemini-3.1-pro-high')).description).toContain('长文推理')
+    expect(quotaModelDisplayMetadata(option('gemini-4-carbon-high')).description).toContain('高思考强度版本')
+    expect(quotaModelDisplayMetadata(option('gemini-4-carbon', 'ls', '25', { name: 'gemini-4-carbon' })).name).toBe('Gemini 4 Carbon')
+  })
+
+  it('folds repeated Gemini 4 thinking variants while retaining exact IDs and all base models', () => {
+    const ids = ['gemini-4-carbon', 'gemini-4-carbon-high', 'gemini-4-carbon-low', 'gemini-4-carbon-medium', 'gemini-4-argon', 'gemini-4-argon-high', 'gemini-4-hydrogen', 'gemini-4-hydrogen-xhigh']
+    const models = ids.map(id => option(id))
+    const groups = groupModelCatalog(filterModelCatalog(models, 'Gemini', ''))
+    const result = partitionModelCatalog(groups)
+    expect(result.primary.map(group => group.id)).toEqual(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen'])
+    expect(new Set([...result.primary, ...result.additionalGemini].map(group => group.id))).toEqual(new Set(ids))
+    expect(result.additionalGemini.slice(0, 3).map(group => group.id)).toEqual(['gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low'])
+    expect(partitionModelCatalog(groups, modelCatalogKey(models[1])).primary.map(group => group.id)).toContain('gemini-4-carbon-high')
+    expect(filterModelCatalog(models, 'Gemini', 'carbon-high').map(model => model.id)).toEqual(['gemini-4-carbon-high'])
+  })
+
+  it('folds older Gemini models without losing paid and free routes, and promotes selected, failing or searched models', () => {
+    const older = option('gemini-3.1-pro-preview')
+    const failed = option('gemini-2.5-pro')
+    const models = [option('gemini-4-carbon'), older, option(older.id, 'secondary', 'other'), option(older.id, 'trial:one', null), failed, option('gemini-3.6-flash')]
+    const groups = groupModelCatalog(models)
+    const result = partitionModelCatalog(groups)
+    expect(result.primary.map(group => group.id)).toEqual(['gemini-4-carbon'])
+    expect(result.additionalGemini[0].routes).toHaveLength(3)
+    const pinned = partitionModelCatalog(groups, modelCatalogKey(older), '', failed.id)
+    expect(pinned.primary.map(group => group.id)).toEqual(['gemini-4-carbon', older.id, failed.id])
+    expect(pinned.additionalGemini.map(group => group.id)).toEqual(['gemini-3.6-flash'])
+    expect(partitionModelCatalog(groups, undefined, 'gemini').additionalGemini).toEqual([])
+    const markup = renderToStaticMarkup(createElement(ModelCatalogRows, { models, onSelect: () => undefined }))
+    expect(markup).toContain('更多 Gemini 模型')
+    expect(markup).toContain('可免费')
+    expect(markup.indexOf('data-model-id="gemini-4-carbon"')).toBeLessThan(markup.indexOf('<details class="model-catalog-more">'))
+  })
+
   it('folds undescribed GPT variants while preserving every supplier and free route', () => {
     const models = [option('gpt-6.1-sol'), option('gpt-4o'), option('gpt-4o', 'secondary', 'other'), option('gpt-4o', 'trial:one', null), option('gpt-reserve'), option('future-model')]
     const result = partitionModelCatalog(groupModelCatalog(models))
@@ -147,11 +232,15 @@ describe('unified model and precise line choices', () => {
     expect(rememberModelRoutes(next, groupModelCatalog([option('visible')], undefined, next))).toBe(next)
   })
 
-  it('never automatically selects an unverified group when only candidates exist', () => {
+  it('offers an unverified group as a selectable candidate and prefers a verified route once it appears', () => {
     const models = [option('future-model', 'ls', '74', { modelEvidence: 'unknown' }), option('future-model', 'ls', 'other', { modelEvidence: 'unknown' })]
-    expect(modelCatalogDefaultSelection(groupModelCatalog(models)[0])).toBeUndefined()
-    expect(modelCatalogForProvider(models, 'ls')).toEqual([])
-    expect(renderToStaticMarkup(createElement(ModelCatalogRows, { models, onSelect: () => undefined }))).toContain('选线路')
+    // Unverified means unconfirmed, not unavailable: the group is selectable and is
+    // marked instead of being dropped from the list.
+    expect(modelCatalogDefaultSelection(groupModelCatalog(models)[0])).toBe(models[0])
+    expect(modelCatalogForProvider(models, 'ls')).toEqual(models)
+    const markup = renderToStaticMarkup(createElement(ModelCatalogRows, { models, onSelect: () => undefined }))
+    expect(markup).toContain('待验证')
+    expect(markup).not.toContain('disabled=""')
     const verified = option('future-model', 'ls', '25')
     expect(modelCatalogDefaultSelection(groupModelCatalog([...models, verified])[0])).toBe(verified)
   })
@@ -173,7 +262,7 @@ describe('unified model and precise line choices', () => {
   })
 
   it('shows short business errors without Electron transport wrappers', () => {
-    expect(modelCatalogFailure(new Error("Error invoking remote method 'device:selectModel': Error: 已切换线路，但本组不支持所选模型"))).toBe('该线路暂不支持此模型，请刷新后重新选择。')
+    expect(modelCatalogFailure(new Error("Error invoking remote method 'device:selectModel': Error: 已切换线路，但本组不支持所选模型"))).toBe('这条线路暂不支持这个模型，请选择其他模型。')
     expect(modelCatalogFailure(new Error("Error invoking remote method 'device:selectModel': Error: 请在官网切换付费供应商后重新同步"))).toBe('请在官网切换付费供应商后重新同步')
   })
 

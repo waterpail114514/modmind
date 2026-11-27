@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, writeFile, readFile, cp } from 'node:fs/promises'
 import path from 'node:path'
@@ -31,10 +32,7 @@ require(${JSON.stringify(path.join(appRoot, 'out/main/index.js'))});`)
     await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced')); await page.reload()
     await page.locator('#app-loading').waitFor({ state: 'hidden' })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.webContents.setBackgroundThrottling(false)))
-    const nav = page.locator('#main-sidebar').getByRole('button', { name: '图像工坊', exact: true, includeHidden: true })
-    const caption = nav.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await nav.click()
+    await navigateRail(page, '图像工坊')
     for (const width of [1280, 1080]) {
       await page.setViewportSize({ width, height: 800 })
       for (const tab of ['工作流', '处理', '编辑']) {

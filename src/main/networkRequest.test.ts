@@ -1,8 +1,8 @@
 import { createServer, type Server } from 'node:http'
 import net from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { FormData as UndiciFormData } from 'undici'
-import { fetchTextWithRetry, getNetworkProxyUrl, postJsonWithRetry, proxyDispatcher, setNetworkProxy, retryAfterDelay, networkFetch } from './networkRequest'
+import { Agent, buildConnector, errors, fetch as undiciFetch, FormData as UndiciFormData } from 'undici'
+import { fetchJsonWithRetry, fetchTextWithRetry, getNetworkProxyUrl, postJsonWithRetry, proxyDispatcher, setNetworkProxy, retryAfterDelay, networkFetch, retryImageConnection } from './networkRequest'
 
 let server: Server
 const hitCounts = new Map<string, number>()
@@ -20,6 +20,10 @@ beforeAll(async () => {
     }
 
     if (req.url === '/missing') { res.writeHead(404); res.end('missing'); return }
+    if (req.url === '/portal' || req.url === '/temporary-portal' && hits === 1) {
+      res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html>Sign in</html>'); return
+    }
+    if (req.url === '/temporary-portal') { res.end('{"ok":true}'); return }
     if (req.url === '/rate-limit') {
       res.writeHead(429)
       res.end('slow down', () => onRateLimitResponse?.())
@@ -59,6 +63,71 @@ afterAll(async () => {
 })
 
 describe('networkRequest helpers', () => {
+  it.each(['json', 'multipart'])('recovers a timed-out handshake with one received %s POST', async format => {
+    let connections = 0
+    const connect = buildConnector({})
+    const agent = new Agent({ connect(options, callback) {
+      connections++
+      if (connections === 1) return callback(new errors.ConnectTimeoutError(), null)
+      connect(options, callback)
+    } })
+    const endpoint = format === 'multipart' ? '/multipart' : '/echo'
+    const previous = hitCounts.get('POST ' + endpoint) ?? 0
+    const form = new UndiciFormData()
+    form.append('image', new Blob(['reference']), 'sample.png')
+    try {
+      const response = await undiciFetch(`http://127.0.0.1:${port}${endpoint}`, {
+        method: 'POST', body: format === 'multipart' ? form : '{"prompt":"image"}',
+        dispatcher: retryImageConnection(agent)
+      })
+      if (format === 'multipart') {
+        const image = (await response.formData()).get('image')
+        expect(image && typeof image !== 'string' && await image.text()).toBe('reference')
+      } else expect(await response.json()).toEqual({ echoed: { prompt: 'image' } })
+      expect(connections).toBe(2)
+      expect(hitCounts.get('POST ' + endpoint)).toBe(previous + 1)
+    } finally { await agent.close() }
+  })
+
+  it('stops after two timed-out connections and preserves the transport error', async () => {
+    let connections = 0
+    const agent = new Agent({ connect(_options, callback) {
+      connections++
+      callback(new errors.ConnectTimeoutError(), null)
+    } })
+    try {
+      await expect(undiciFetch(`http://127.0.0.1:${port}/echo`, {
+        method: 'POST', body: '{}', dispatcher: retryImageConnection(agent)
+      })).rejects.toMatchObject({ cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } })
+      expect(connections).toBe(2)
+    } finally { await agent.close() }
+  })
+
+  it('does not resubmit after a provider reads a POST then drops the connection or returns HTTP 503', async () => {
+    const agent = new Agent()
+    let received = 0
+    const provider = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        received++
+        if (req.url === '/disconnect') req.socket.destroy()
+        else { res.writeHead(503); res.end('busy') }
+      })
+    })
+    await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
+    const origin = `http://127.0.0.1:${(provider.address() as { port: number }).port}`
+    const init = { method: 'POST', body: '{}', dispatcher: retryImageConnection(agent) }
+    try {
+      await expect(undiciFetch(origin + '/disconnect', init)).rejects.toThrow()
+      const response = await undiciFetch(origin + '/busy', init)
+      expect([response.status, await response.text()]).toEqual([503, 'busy'])
+      expect(received).toBe(2)
+    } finally {
+      await agent.close()
+      await new Promise<void>(resolve => provider.close(() => resolve()))
+    }
+  })
+
   it.each([['native', FormData], ['undici', UndiciFormData]] as const)('preserves %s multipart fields, repeated files and filenames', async (_name, Form) => {
     const body = new Form()
     body.append('prompt', '两张参考图')
@@ -114,6 +183,12 @@ describe('networkRequest helpers', () => {
   it('round-trips a JSON POST body', async () => {
     const result = await postJsonWithRetry<{ echoed?: { probe?: boolean } }>(`http://127.0.0.1:${port}/echo`, { probe: true })
     expect(result.echoed?.probe).toBe(true)
+  })
+  it('retries a temporary portal page and explains a persistent one', async () => {
+    await expect(fetchJsonWithRetry(`http://127.0.0.1:${port}/temporary-portal`, { attempts: 2 })).resolves.toEqual({ ok: true })
+    expect(hitCounts.get('GET /temporary-portal')).toBe(2)
+    await expect(fetchJsonWithRetry(`http://127.0.0.1:${port}/portal`, { attempts: 2 })).rejects.toThrow('校园网登录')
+    expect(hitCounts.get('GET /portal')).toBe(2)
   })
 })
 

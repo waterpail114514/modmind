@@ -1,10 +1,16 @@
-# 3D 建筑预览 1.15.1
+# 3D 建筑预览 1.17.1
+
+未选择实例时，方块栏和工作台的 `modmind_mc_preview_items` 使用「物品与装备」的版本目录和名称匹配规则。搜到原版方块即可摆放、填充和保存。预览自动读取项目、ModMind 运行时或默认启动器中匹配版本的客户端资源。缺少静态模型时用带斜纹的方块标示占位，建筑保存原始方块 ID 和状态。选择实例后显示该实例的条目和资源。
+
+1.16.1 将入口归入「资源」，宿主也兼容旧功能包的「创作」声明；默认「创作」只保留工作台和灵感台。保留用户自行编辑的侧栏布局。
+
+修复启用背景图后视口变成纯黑：宿主此时将 `--theme-canvas` 设为透明，原视口丢弃 alpha 后以不透明黑色清屏。现在三维视口使用宿主保留的 `--appearance-base`，由浏览器解析计算后的颜色，支持自定义颜色和 `color-mix()`；网格根据底色调整明暗。继续复用已有 Deepslate、主题变量和功能包机制，无新增依赖、资源下载或 MCP 接口。
 
 本次修复解决贡献版在 ModMind 中首次打开失败、资源入口分离、切回页面失效、存档不随项目保存、导入后相机进入建筑内部的问题。保留贡献者的编辑器、文件转换和 Deepslate 渲染核心，由 ModMind 提供项目存储与界面。
 
 ## 使用与交付
 
-构建产物为 `feature-plugin-dist/mc-preview.mmfeature`，依赖现有的 `mc-pull` 功能包。通过功能管理安装两个功能包，在模组项目中打开“3D 建筑预览”。点击“方块资源”选择已有的本地游戏实例，然后导入建筑或从空地开始摆放。资源来自所选实例，不自动下载客户端。
+构建产物为 `feature-plugin-dist/mc-preview.mmfeature`，依赖现有的 `mc-pull` 功能包。通过功能管理安装后，在模组项目中打开“3D 建筑预览”，搜索方块并点击地面摆放。需要使用特定整合包的方块和贴图时，在“方块资源”中选择对应实例。
 
 - 建筑菜单：新建、切换、复制、重命名、删除，另有旧版浏览器存档恢复入口。
 - 编辑：浏览、摆放、删除、拾取、框选、撤销与重做；网格、镜像和分层收进视图菜单。
@@ -45,6 +51,7 @@ MCP 修改后需重新打开建筑以载入；不会自动改动正在编辑的�
 node scripts/build-feature-plugins.mjs --only=mc-preview
 node --test scripts/mc-preview-core.test.mjs scripts/mc-offline-features.test.mjs
 node scripts/mc-preview-ui-smoke.mjs --real-instance=<本机已有的版本实例目录>
+node scripts/mc-preview-ui-smoke.mjs --theme-only
 npm run typecheck
 npm run theme:check
 ```
@@ -58,6 +65,13 @@ UI 脚本在全新的隔离 Electron profile 和项目中安装实际 `.mmfeatur
 1.15.1 验收：四组视角/缩放中，鼠标移动 80、40 像素对应画面移动误差小于 0.02 像素，反向拖动回位；移出画布释放、组合按键、指针取消/捕获丢失、失焦和 Esc 均通过（`test-results/mc-preview-ui/1793373383943/report.json`）。动画仍在运行时按右键，确认从按下瞬间的画面值接续且取消旧动画（`1793374173103/report.json`）。包含该动画测试、1080 窗口的建筑表面抓取及原有任务的 15 条完整回归通过、页面异常 0 条（`1793374388105/report.json`）；表面移动实测 65.002、−30.002 像素，建筑修订号不变。核心/集成 7 项、类型与主题检查通过。PNG 对照为最终报告同目录的 `pan-surface-before.png`、`pan-surface-during.png`，真实资源画面仍覆盖 1.20.1。未使用物理鼠标或触控板做人工手感验收。
 
 1.15.1 本地更新包 SHA-256：`f82d3cb58aabc5657ebdcf5982b3d01352581a797da752739c63eff5415c3c20`。
+
+1.16.1 验收（2026-11-17）：
+
+- 修改前在全新 Electron 配置中复现：浅色主题启用背景模式后，视口实际像素为 `[0,0,0,255]`，主题期望 `[245,246,247,255]`，回归断言失败（`test-results/mc-preview-ui/1794927958083/report.json`）。
+- 修改后的完整桌面回归 17 项通过，页面异常 0 条，覆盖有内容的建筑渲染、导入导出、编辑保存、导航和真实 stdio MCP 图片回读（`test-results/mc-preview-ui/1794928043123/report.json`）。资源使用脚本生成的本地实例夹具，本轮未运行真实游戏。
+- 专项回归 9 项通过：通过实际导航定义验证分组，读取 WebGL 像素验证深浅主题、背景模式、暖色主题、自定义 `color-mix()` 和 1080×680 窗口。深浅截图均已检查（`test-results/mc-preview-ui/1794928266889/report.json`）。
+- 导航与侧栏单测 16 项、建筑核心/功能集成测试 7 项、插件界面检查通过；功能包构建成功。全量类型检查被现有更新弹窗调用缺少 `settings` / `onNavigate` 阻断（`App.tsx`、`AppMaintenanceSettings.tsx`）；全量主题检查被现有 `community.css` 的硬编码颜色阻断。
 
 边界：
 

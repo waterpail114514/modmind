@@ -106,7 +106,7 @@ function SkinStudio({ context }: { context: FeaturePageContext }): React.JSX.Ele
     if (!project) throw new Error('请先打开一个 Minecraft 项目')
     const projectPath = project.path
     const result = await window.modmind.featurePlugins.invoke('skin-studio', action, { ...input, projectPath }) as T
-    if (projectRef.current !== projectPath) throw new Error('项目已切换，请刷新当前皮肤工作区')
+    if (projectRef.current !== projectPath) throw new Error('项目已切换，请重新打开皮肤工作区')
     return result
   }, [project])
   const refresh = useCallback(async (): Promise<void> => {

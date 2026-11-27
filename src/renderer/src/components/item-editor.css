@@ -55,7 +55,6 @@
 .item-editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 22px; max-width: 840px; padding-top: 24px; }
 .item-editor-fields label, .item-editor-texture-field { display: grid; align-content: start; gap: 8px; min-width: 0; font-size: 13px; font-weight: 500; }
 .item-editor-fields input, .item-editor-fields select { width: 100%; min-width: 0; height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; outline: none; color: var(--theme-text); background: var(--theme-surface); font: inherit; font-weight: 400; }
-.item-editor-fields input:focus, .item-editor-fields select:focus { border-color: var(--theme-focus); }
 .item-editor-fields input:disabled { opacity: .65; }
 .item-editor-texture-field { grid-column: 1 / -1; }
 .item-editor-texture-control { display: flex; align-items: center; gap: 12px; }

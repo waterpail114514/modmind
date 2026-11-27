@@ -58,3 +58,15 @@ describe('ModMind canvas adapter',()=>{
     expect(()=>parseCanvasDocument(converted)).not.toThrow();expect(JSON.stringify(old)).toBe(original)
   })
 })
+
+it('matches advertised model dimensions and keeps flexible resolutions for compatible models', () => {
+  const data = { ...node(), model: 'gpt-image-2', aspectRatio: '3:2', resolution: '1K' } as CanvasImageNodeData
+  expect(canvasImageSize(data)).toBe('1248x832')
+  expect(canvasImageSize(data, { ...defaultCanvasSettings(), modelSizes: { 'gpt-image-2': ['1024x1024', '1536x1024'] } })).toBe('1536x1024')
+})
+
+it('rejects oversized reference batches before invoking the image service', async () => {
+  const reference = 'data:image/png;base64,' + 'A'.repeat(11 * 1024 * 1024)
+  await expect(generateCanvasImages({ settings: defaultCanvasSettings(), node: node(), prompt: 'test', references: [reference, reference, reference], signal: new AbortController().signal })).rejects.toThrow('总大小')
+  expect(generate).not.toHaveBeenCalled()
+})

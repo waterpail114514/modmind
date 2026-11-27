@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockbenchThemeColors, getThemePalette, miniPaintThemeColors, normalizeBackground, normalizeCustomThemeColors, normalizeThemePreset, themeCssVariables, themePresets } from './appTheme'
+import { blockbenchThemeColors, builtinBackgrounds, getThemePalette, isBackgroundMediaFile, miniPaintThemeColors, normalizeBackground, normalizeCustomThemeColors, normalizeThemePreset, themeCssVariables, themePresets } from './appTheme'
 
 function luminance(hex: string): number {
   const channels = hex.slice(1).match(/../g)!.map(value => parseInt(value, 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
@@ -12,8 +12,18 @@ describe('application palettes', () => {
     const background = normalizeBackground({ media: { file: '12345678-1234-1234-1234-123456789012.mp4', name: 'demo.mp4', kind: 'image' }, opacity: 2, blur: 99 })
     expect(background.media?.kind).toBe('video')
     expect(background.opacity).toBe(1)
-    expect(background.blur).toBe(24)
+    expect(background.blur).toBe(40)
     expect(normalizeCustomThemeColors({ light: { canvas: 'red', accent: 'url(foo)' } })).toEqual({})
+  })
+  it('restores bundled backgrounds, applies new defaults, and preserves saved adjustments', () => {
+    expect(normalizeBackground(undefined)).toMatchObject({ media: null, opacity: 0.2, blur: 40 })
+    for (const media of builtinBackgrounds) {
+      expect(normalizeBackground({ media: { file: media.file, kind: 'video', name: 'changed' } }).media).toEqual(media)
+      expect(isBackgroundMediaFile(media.file)).toBe(false)
+    }
+    expect(normalizeBackground({ media: { file: 'builtin-unknown.webp', name: 'unknown' } }).media).toBeNull()
+    expect(normalizeBackground({ media: { file: '../builtin-summer-water.webp', name: 'invalid' } }).media).toBeNull()
+    expect(normalizeBackground({ media: builtinBackgrounds[0], opacity: 0.65, blur: 0 })).toMatchObject({ opacity: 0.65, blur: 0 })
   })
   it('derives readable custom palettes and synchronizes every adapter', () => {
     for (const canvas of ['#ffffff', '#000000', '#ff00ff', '#808080', '#00ffff']) for (const accent of ['#ffff00', '#000000', '#ffffff', '#008080']) {

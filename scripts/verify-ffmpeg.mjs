@@ -61,9 +61,9 @@ export async function verifyFfmpegExecutable(file) {
   return { version: version.stdout.toString().split(/\r?\n/)[0], audioBytes: audio.stdout.length }
 }
 
-export async function verifyBuildFfmpeg(root, { repair = false } = {}) {
+export async function verifyBuildFfmpeg(root, { repair = false, featureRuntime = false } = {}) {
   const entries = await bundledFfmpegEntries(root)
-  if (!entries.length) return { bundled: false, reason: 'FFmpeg is supplied by the separate media-runtime feature.' }
+  if (!entries.length && !featureRuntime) return { bundled: false, reason: 'FFmpeg is supplied by the separate media-runtime feature.' }
   const directory = path.join(root, 'node_modules/ffmpeg-static')
   const binary = path.join(directory, 'ffmpeg.exe')
   const missing = await fs.stat(binary).then(() => false, error => {
@@ -122,7 +122,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     if (index >= 0 && !process.argv[index + 1]) throw new Error('--installer requires an installer path')
     const result = index >= 0
       ? await verifyInstallerFfmpeg(root, process.argv[index + 1])
-      : await verifyBuildFfmpeg(root, { repair: process.argv.includes('--repair') })
+      : await verifyBuildFfmpeg(root, { repair: process.argv.includes('--repair'), featureRuntime: process.argv.includes('--feature-runtime') })
     console.log(JSON.stringify({ ffmpeg: 'verified', ...result }, null, 2))
   } catch (error) {
     console.error(`[ERROR] ${error.message}`)

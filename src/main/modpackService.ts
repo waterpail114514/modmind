@@ -1,7 +1,7 @@
 import { withoutLockedModProjects } from './modpackLockService'
 import { serializeProjectMutation } from './projectMutation'
 import { recordDiagnosticArtifact, recordDiagnosticManifest } from './diagnosticArtifacts'
-import { assertContentTarget } from './contentInstallTransaction'
+import { assertContentTarget, installContentTransaction } from './contentInstallTransaction'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, type Dirent } from 'node:fs'
 import { promises as fs } from 'node:fs'
@@ -80,7 +80,7 @@ function normalizeImportSource(value: unknown): ModpackImportSource | undefined 
   const format = record.format
   const layout = record.layout
   if (
-    !['workspace', 'instance', 'prism', 'multimc', 'curseforge', 'modrinth', 'hmcl', 'pcl'].includes(String(format))
+    !['workspace', 'instance', 'prism', 'multimc', 'curseforge', 'modrinth', 'hmcl', 'pcl', 'packwiz'].includes(String(format))
     || (layout !== 'workspace' && layout !== 'instance' && layout !== 'archive')
     || typeof record.importedAt !== 'string'
   ) return undefined
@@ -180,12 +180,25 @@ function validateManifest(manifest: ModpackManifest): void {
 }
 
 const modRefreshes = new Map<string, Promise<ModpackManifest>>()
+const localModFingerprints = new Map<string, { signature: string; record: ModpackManagedMod }>()
+const serializedModRefresh = serializeProjectMutation(scanModpackMods)
+
+async function cachedModRecord(file: string, name: string, minimumSize: number): Promise<ModpackManagedMod> {
+  const stat = await fs.stat(file)
+  const signature = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, minimumSize].join(':')
+  const cached = localModFingerprints.get(file)
+  if (cached?.signature === signature) return cached.record
+  const record = await fileRecord(file, name, minimumSize)
+  if (localModFingerprints.size >= 2_048) localModFingerprints.delete(localModFingerprints.keys().next().value!)
+  localModFingerprints.set(file, { signature, record })
+  return record
+}
 
 export function refreshModpackMods(project: ProjectInfo): Promise<ModpackManifest> {
   const key = path.resolve(project.path)
   const pending = modRefreshes.get(key)
   if (pending) return pending
-  const refresh = scanModpackMods(project).finally(() => { modRefreshes.delete(key) })
+  const refresh = serializedModRefresh(project).finally(() => { modRefreshes.delete(key) })
   modRefreshes.set(key, refresh)
   return refresh
 }
@@ -199,11 +212,11 @@ async function scanModpackMods(project: ProjectInfo): Promise<ModpackManifest> {
   })
   const previous = new Map(manifest.mods.map(mod => [mod.fileName.toLowerCase(), mod]))
   const mods: ModpackManagedMod[] = []
-  // Bound open file streams when scanning large packs; every refresh verifies the actual bytes.
+  // Verify changed files while reusing fingerprints for unchanged entries.
   const jars = entries.filter(entry => entry.isFile() && isSafeModJarFileName(entry.name))
   for (let offset = 0; offset < jars.length; offset += 4) {
     mods.push(...await Promise.all(jars.slice(offset, offset + 4).map(async entry => {
-      const record = await fileRecord(path.join(directory, entry.name), entry.name, manifest.source ? 0 : 1_024)
+      const record = await cachedModRecord(path.join(directory, entry.name), entry.name, manifest.source ? 0 : 1_024)
       const old = previous.get(entry.name.toLowerCase())
       return { ...record, addedAt: old?.addedAt ?? record.addedAt }
     })))
@@ -276,7 +289,7 @@ async function registerImportedModrinthFiles(project: ProjectInfo): Promise<void
 
 export const reconcileImportedModpack = serializeProjectMutation(async function reconcileImportedModpack(project: ProjectInfo): Promise<ModpackManifest> {
   const manifest = await readModpackManifest(project)
-  if (manifest.source?.format !== 'curseforge') return manifest
+  if (manifest.source?.format !== 'curseforge' && manifest.source?.format !== 'packwiz') return manifest
   const state = await reconcileCurseForgePack(project.path, modpackOverridesRoot(project, manifest))
   if (!state) return manifest
   const unresolvedDependencies = state.files.filter(item => item.required && item.status !== 'installed').length
@@ -314,6 +327,8 @@ export async function assertModpackDependenciesReady(project: ProjectInfo): Prom
   return manifest
 }
 
+const MODPACK_ARTIFACT_REPORT_VERSION = 2
+
 export async function auditImportedPackArtifacts(project: ProjectInfo): Promise<string[]> {
   const manifest = await readModpackManifest(project)
   const warnings: string[] = []
@@ -326,7 +341,7 @@ export async function auditImportedPackArtifacts(project: ProjectInfo): Promise<
   const target = path.join(project.path, '.modmind', 'import', 'artifact-report.json')
   await assertContentTarget(project.path, target)
   await fs.mkdir(path.dirname(target), { recursive: true })
-  await fs.writeFile(target, JSON.stringify({ checked: manifest.mods.length, connectorBridge, warnings }, null, 2), 'utf8')
+  await fs.writeFile(target, JSON.stringify({ version: MODPACK_ARTIFACT_REPORT_VERSION, checked: manifest.mods.length, connectorBridge, warnings }, null, 2), 'utf8')
   return warnings
 }
 
@@ -334,8 +349,12 @@ export async function readModpackImportStatus(project: ProjectInfo): Promise<Mod
   if (!isModpackProject(project)) return null
   const state = await readCurseForgePackState(project.path)
   const report = await fs.readFile(path.join(project.path, '.modmind', 'import', 'artifact-report.json'), 'utf8')
-    .then(text => JSON.parse(text) as { checked: number; warnings: string[] }).catch(() => null)
-  const compatibilityWarnings = report?.warnings ?? []
+    .then(text => JSON.parse(text) as { version?: number; checked: number; warnings: string[] }).catch(() => null)
+  let compatibilityWarnings = report?.warnings ?? []
+  // Recheck older reports that could have misidentified a game library or bootstrap service.
+  if ((project.loader === 'forge' || project.loader === 'neoforge') && report && (report.version ?? 0) < MODPACK_ARTIFACT_REPORT_VERSION && compatibilityWarnings.length) {
+    compatibilityWarnings = await auditImportedPackArtifacts(project).catch(() => compatibilityWarnings)
+  }
   if (state) return {
     total: state.files.length, installed: state.files.filter(file => file.status === 'installed').length,
     requiredPending: state.files.filter(file => file.required && file.status !== 'installed').length,
@@ -398,7 +417,7 @@ export const removeModpackFile = serializeProjectMutation(async function removeM
   if (lock.mods.some((mod) => mod.fileName.toLowerCase() === normalizedFileName)) {
     await writeModpackLock(project, { ...lock, mods: lock.mods.filter((mod) => mod.fileName.toLowerCase() !== normalizedFileName) })
   }
-  return nextManifest.source?.format === 'curseforge' ? reconcileImportedModpack(project) : nextManifest
+  return nextManifest.source?.format === 'curseforge' || nextManifest.source?.format === 'packwiz' ? reconcileImportedModpack(project) : nextManifest
 })
 
 export const addModpackModule = serializeProjectMutation(async function addModpackModule(project: ProjectInfo, module: ModpackLocalModule): Promise<ModpackManifest> {
@@ -513,11 +532,12 @@ export async function syncModpackOverrides(project: ProjectInfo, destinationRoot
   for (const relative of await collectOverrideFiles(sideRoot, false, new Set())) filesByPath.set(relative, managedDestination(sideRoot, relative))
   const files = [...filesByPath.keys()]
   const current = new Set(files)
-  await Promise.all(previous.filter((relative) => !current.has(relative)).map(async relative => {
+  const changes: Array<{ source: string | null; destination: string }> = []
+  for (const relative of previous.filter(value => !current.has(value))) {
     const target = managedDestination(destinationRoot, relative)
     await assertContentTarget(destinationRoot, target)
-    await fs.rm(target, { force: true })
-  }))
+    changes.push({ source: null, destination: target })
+  }
   for (const relative of files) {
     const source = filesByPath.get(relative)!
     const destination = managedDestination(destinationRoot, relative)
@@ -526,11 +546,12 @@ export async function syncModpackOverrides(project: ProjectInfo, destinationRoot
     const sourceStat = await fs.stat(source)
     const destinationStat = await fs.stat(destination).catch(() => null)
     if (destinationStat?.size === sourceStat.size && await sha256File(source) === await sha256File(destination)) continue
-    await fs.mkdir(path.dirname(destination), { recursive: true })
-    await fs.copyFile(source, destination)
+    changes.push({ source, destination })
   }
-  await recordDiagnosticArtifact(project, 'pack-overrides-synced', { entries: files.flatMap(name => [{ name: `source/${name}`, path: filesByPath.get(name)! }, { name: `deployed/${name}`, path: managedDestination(destinationRoot,name) }]), metadata: { destinationPath: destinationRoot, side, removed: previous.filter(name => !current.has(name)), copied: files.length } })
-  return files
+  return installContentTransaction(destinationRoot, changes, async () => {
+    await recordDiagnosticArtifact(project, 'pack-overrides-synced', { entries: files.flatMap(name => [{ name: `source/${name}`, path: filesByPath.get(name)! }, { name: `deployed/${name}`, path: managedDestination(destinationRoot,name) }]), metadata: { destinationPath: destinationRoot, side, removed: previous.filter(name => !current.has(name)), copied: files.length } })
+    return files
+  })
 }
 
 function reloadableKubeJsScript(relative: string): boolean {

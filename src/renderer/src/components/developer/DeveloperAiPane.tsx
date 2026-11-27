@@ -86,7 +86,7 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
   }
   const metadata: ProjectInfo = { name: project.name, path: project.root, kind: 'developer', loader: 'extension', minecraftVersion: '1', namespace: project.id, createdAt: project.createdAt }
   return <>
-    <AgentWorkbench independent project={metadata} uiMode="advanced" presentation="full" modpack={false}
+    <AgentWorkbench independent project={metadata} modpack={false}
       prompt={current?.prompt ?? ''} setPrompt={prompt => change(active, item => ({ ...item, prompt }))}
       attachments={[]} setAttachments={() => undefined} planning={running} taskState={running ? 'working' : status === 'success' ? 'success' : status === 'error' ? 'error' : 'idle'}
       aiPlan={null} aiTodo={[]} aiTimeline={(current?.timeline ?? []) as WorkbenchTimelineItem[]} processingStartedAt={started} aiOutputStatus={status} aiRecovery={null}
@@ -107,7 +107,7 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
       persistenceState={persist} persistenceMessage={persist === 'error' ? '对话保存失败，请重试' : undefined} historyState={history} onRetryHistory={() => void load()}
       backend={backend} onBackendChange={value => { setBackend(value); setSelection(value === 'quota' ? ai.preferences : { model: ai.settings.externalAgents?.codex?.model ?? '', reasoningLevel: ai.settings.externalAgents?.codex?.reasoningEffort ?? 'auto' }) }}
       onStart={() => void start()} workbenchFeatures={{ headlessTesting: false, renderedTesting: false, imageGeneration: false, modeling: false }} onWorkbenchFeaturesChange={() => undefined}
-      onCancel={() => { void window.modmind.developer.stopAi(project.session).catch(onError) }} onResume={() => void start()} onDismissRecovery={() => undefined}
+      onCancel={() => { void window.modmind.developer.stopAi(project.session).catch(onError) }} onResume={() => void start()}
       onRename={() => undefined} onSnapshot={() => undefined} onExport={() => undefined} onExportServerPack={() => undefined} onExportLogs={onShowLog} onTest={onShowLog} onAttachmentError={onError}
       canExportArtifact={false} building={false} deviceState={ai.deviceState} onOpenAccount={ai.onOpenAccount}
       beginnerAiPreferences={{ ...ai.preferences, ...selection }} beginnerAvailableModels={backend === 'quota' ? ai.models : []} beginnerModelProviders={backend === 'quota' ? ai.providers : undefined}

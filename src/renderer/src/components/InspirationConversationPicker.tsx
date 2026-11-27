@@ -4,10 +4,11 @@ import { useWorkbenchPopover } from '../useWorkbenchPopover'
 import { formatConversationTime } from '../workbenchConversations'
 import ConversationPickerList from './ConversationPickerList'
 
-export default function InspirationConversationPicker({ conversations, activeId, disabled, visible, onSelect, onNew, onDelete, onRename, onTogglePin }: {
+export default function InspirationConversationPicker({ conversations, activeId, disabled, readOnly, visible, onSelect, onNew, onDelete, onRename, onTogglePin }: {
   conversations: { id: string; title: string; updatedAt: string; pinned?: boolean }[]
   activeId: string
   disabled: boolean
+  readOnly?: boolean
   visible: boolean
   onSelect: (id: string) => void
   onNew: () => void
@@ -31,8 +32,8 @@ export default function InspirationConversationPicker({ conversations, activeId,
     {open && <div id={id} className="agent-picker-menu inspiration-conversation-menu" role="group" aria-label="灵感对话">
       <ConversationPickerList conversations={conversations} activeId={activeId} renderRow={conversation => <div key={conversation.id} className={`inspiration-conversation-option${conversation.id === activeId ? ' active' : ''}`}><button type="button" className="inspiration-conversation-select" aria-current={conversation.id === activeId ? 'true' : undefined} title={conversation.title} onClick={() => { onSelect(conversation.id); close() }}>
           <span>{conversation.pinned ? <Pin size={11} /> : null}{conversation.title}</span>{conversation.id === activeId && <Check size={13} />}
-        </button><div className="inspiration-conversation-trailing"><small>{formatConversationTime(conversation.updatedAt)}</small><div className="inspiration-conversation-actions"><button type="button" className="inspiration-conversation-action" aria-label={`重命名对话：${conversation.title}`} title="重命名对话" onClick={() => { close(); onRename(conversation.id) }}><Pencil size={13} /></button><button type="button" className="inspiration-conversation-action" aria-label={conversation.pinned ? `取消置顶：${conversation.title}` : `置顶对话：${conversation.title}`} title={conversation.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin(conversation.id)}>{conversation.pinned ? <PinOff size={13} /> : <Pin size={13} />}</button><button type="button" className="inspiration-conversation-delete" aria-label={`删除对话：${conversation.title}`} title="删除历史对话" onClick={() => { close(); onDelete(conversation.id) }}><Trash2 size={14} /></button></div></div></div>} />
-      <button type="button" className="inspiration-conversation-new" onClick={() => { onNew(); close() }}><Plus size={14} /><span>新建对话</span></button>
+        </button><div className="inspiration-conversation-trailing"><small>{formatConversationTime(conversation.updatedAt)}</small>{!readOnly && <div className="inspiration-conversation-actions"><button type="button" className="inspiration-conversation-action" aria-label={`重命名对话：${conversation.title}`} title="重命名对话" onClick={() => { close(); onRename(conversation.id) }}><Pencil size={13} /></button><button type="button" className="inspiration-conversation-action" aria-label={conversation.pinned ? `取消置顶：${conversation.title}` : `置顶对话：${conversation.title}`} title={conversation.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin(conversation.id)}>{conversation.pinned ? <PinOff size={13} /> : <Pin size={13} />}</button><button type="button" className="inspiration-conversation-delete" aria-label={`删除对话：${conversation.title}`} title="删除历史对话" onClick={() => { close(); onDelete(conversation.id) }}><Trash2 size={14} /></button></div>}</div></div>} />
+      <button type="button" className="inspiration-conversation-new" disabled={readOnly} onClick={() => { onNew(); close() }}><Plus size={14} /><span>新建对话</span></button>
     </div>}
   </div>
 }

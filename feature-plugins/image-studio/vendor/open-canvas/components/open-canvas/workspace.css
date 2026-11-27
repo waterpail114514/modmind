@@ -12,7 +12,6 @@
 .oc-file-actions { display:flex; align-items:center; gap:6px; min-width:0; overflow-x:auto; }
 .oc-button { display:inline-flex; min-height:34px; flex:none; align-items:center; justify-content:center; gap:6px; padding:7px 11px; border:1px solid var(--oc-border); border-radius:9px; background:var(--theme-surface); color:inherit; font:inherit; font-size:12px; line-height:1.3; white-space:nowrap; cursor:pointer; }
 .oc-button:hover { background:var(--oc-border); border-color:var(--theme-line); }
-.oc-button:focus-visible,.oc-template:focus-visible { outline:2px solid var(--theme-accent); outline-offset:3px; }
 .oc-button:disabled { opacity:.45; cursor:wait; }
 .oc-primary { border-color:var(--theme-accent); background:var(--theme-accent); color:var(--theme-text); font-weight:650; }
 .oc-primary:hover { background:var(--theme-surface); }
@@ -22,7 +21,6 @@
 .oc-form { display:grid; gap:16px; padding-top:8px; }
 .oc-field { display:flex; min-width:0; flex:1; flex-direction:column; gap:7px; font-size:13px; font-weight:500; color:var(--oc-text); }
 .oc-field input,.oc-field select { width:100%; min-height:40px; padding:9px 11px; border:1px solid var(--oc-border); border-radius:9px; outline:none; background:var(--oc-control); color:var(--oc-text); font-size:13px; }
-.oc-field input:focus,.oc-field select:focus { border-color:var(--theme-accent); box-shadow:0 0 0 2px var(--theme-accent); }
 .oc-field option { background:var(--oc-panel); color:var(--oc-text); }
 .oc-help { font-size:12px; line-height:1.7; color:var(--oc-muted); }
 .oc-error { border:1px solid var(--theme-danger); border-radius:8px; padding:10px 12px; background:var(--theme-danger); color:var(--theme-danger); font-size:13px; line-height:1.6; }
@@ -32,7 +30,6 @@
 .oc-custom-model>input { padding-right:42px; }
 .oc-model-dropdown { position:absolute; top:4px; right:4px; display:grid; place-items:center; width:32px; height:32px; border:0; border-radius:6px; background:transparent; color:var(--oc-muted); cursor:pointer; }
 .oc-model-dropdown:hover:enabled,.oc-model-dropdown[data-state=open] { background:var(--oc-hover); color:var(--oc-text); }
-.oc-model-dropdown:focus-visible { outline:2px solid var(--theme-accent); outline-offset:-2px; }
 .oc-model-dropdown:disabled { opacity:.4; cursor:default; }
 .oc-model-options { width:360px; max-width:calc(100vw - 32px); max-height:min(280px,var(--radix-dropdown-menu-content-available-height)); padding:5px; border-radius:10px; }
 .oc-model-options [role=menuitemradio] { min-height:34px; padding-top:8px; padding-bottom:8px; border-radius:6px; color:var(--oc-text); font:12px/1.5 Arial,"Microsoft YaHei",sans-serif; overflow-wrap:anywhere; cursor:pointer; }
@@ -183,13 +180,10 @@ body [data-announcement-float] { display:none; }
 .oc-reference-thumb>span { position:absolute; bottom:0; left:0; width:100%; padding:2px 3px; background:var(--theme-surface); color:var(--theme-text); font-size:9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .oc-reference-thumb>button { position:absolute; top:2px; right:2px; display:grid; place-content:center; width:14px; height:14px; border-radius:50%; background:var(--theme-surface); color:var(--theme-text); cursor:pointer; }
 .oc-reference-card,.oc-reference-preview-media { border-color:var(--oc-border); background:var(--oc-control); }
-.oc-reference-card:focus-visible { outline:2px solid var(--oc-muted); outline-offset:2px; }
 .oc-reference-preview { border-color:var(--oc-border); background:var(--oc-panel); color:var(--oc-text); color-scheme:var(--oc-color-scheme); }
 .oc-reference-actions .oc-reference-chip { border-color:var(--oc-border); background:var(--oc-control); color:var(--oc-text); }
 .oc-reference-actions button.oc-reference-chip { cursor:pointer; }
 .oc-reference-actions button.oc-reference-chip:hover { background:var(--oc-hover); color:var(--oc-text); }
-.oc-reference-actions button.oc-reference-chip:focus-visible { outline:2px solid var(--oc-muted); outline-offset:2px; }
-.oc-dock button:focus-visible,.oc-bottom-tools button:focus-visible,.oc-image-composer button:focus-visible { outline:2px solid var(--theme-line); outline-offset:2px; }
 @media(max-width:1000px) { .oc-bottom-tools { bottom:68px; left:12px; } .oc-minimap { margin-bottom:110px !important; } .oc-studio-header { max-width:calc(100% - 395px); } .oc-provider-button span { max-width:100px; } }
 @media(max-width:640px) {
   .oc-workspace-bar { top:48px; right:8px; flex-wrap:nowrap; padding:0; gap:5px; }
@@ -226,7 +220,6 @@ body {
 .oc-popover { position:fixed !important; z-index:130; bottom:auto; overflow:auto; overscroll-behavior:contain; padding:12px; border:1px solid var(--oc-border); border-radius:14px; background:var(--oc-panel); color:var(--oc-text); box-shadow:0 16px 48px var(--theme-shadow); font:12px/1.5 Arial,"Microsoft YaHei",sans-serif; color-scheme:var(--oc-color-scheme); }
 .oc-popover:focus { outline:none; }
 .oc-popover button { cursor:pointer; color:inherit; }
-.oc-popover button:focus-visible,.oc-search-results button:focus-visible { outline:2px solid var(--theme-accent); outline-offset:-2px; }
 .oc-popover button:disabled { opacity:.4; cursor:default; }
 .oc-popover .oc-settings-heading { margin-bottom:8px; }
 .oc-menu-rows { display:flex; flex-direction:column; gap:2px; }

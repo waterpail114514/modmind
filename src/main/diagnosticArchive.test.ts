@@ -1,8 +1,10 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import extractZip from 'extract-zip'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DiagnosticArchiveCollector, summarizeDiagnosticDirectory } from './diagnosticArchive'
+import { collectDiagnosticArchive } from './diagnosticDelivery'
 
 const temporaryRoots: string[] = []
 
@@ -17,6 +19,68 @@ function reportFrom(entries: Array<{ name: string; data: Buffer }>): Record<stri
 }
 
 describe('DiagnosticArchiveCollector', () => {
+  it('keeps complete page captures after ordinary generated-file budgets have been reached', async () => {
+    const collector = new DiagnosticArchiveCollector({ maxFileBytes: 64 * 1024, maxFiles: 10 })
+    for (let index = 0; index < 12; index++) {
+      await collector.addBuffer(`pages/${index}.html`, Buffer.from(`${'x'.repeat(70 * 1024)}TAIL-${index}`), false, true)
+      await collector.addJson(`pages/${index}.state.json`, { index }, true)
+    }
+    const entries = collector.finalize()
+    expect(entries.find(entry => entry.name === 'pages/11.html')?.data.toString()).toMatch(/TAIL-11$/)
+    expect(reportFrom(entries)).toMatchObject({ totals: { collected: 24, skipped: 0 } })
+  })
+  it('includes late AI logs after crossing the former 160 MiB budget', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-large-export-'))
+    temporaryRoots.push(root)
+    const snapshot = path.join(root, 'snapshot.gz')
+    const file = await fs.open(snapshot, 'w')
+    const snapshotSize = 21 * 1024 * 1024
+    try { await file.truncate(snapshotSize) } finally { await file.close() }
+    const aiLog = path.join(root, 'ai-output-events.jsonl')
+    await fs.writeFile(aiLog, '{"token":"private-value","message":"AI failure evidence"}\n{"partial":')
+    const target = path.join(root, 'support.zip')
+    const count = await collectDiagnosticArchive(target, async collector => {
+      for (let replica = 0; replica < 8; replica++) await collector.addFile(snapshot, `project/${replica}.gz`)
+      await collector.addFile(aiLog, 'app-logs/ai-output-events.jsonl')
+      await collector.addJson('support-request.json', { description: 'include generated evidence' })
+    })
+    expect(count).toBe(11)
+    const extracted = path.join(root, 'unpacked')
+    await extractZip(target, { dir: extracted })
+    expect((await fs.stat(path.join(extracted, 'project/7.gz'))).size).toBe(snapshotSize)
+    const exported = await fs.readFile(path.join(extracted, 'app-logs/ai-output-events.jsonl'), 'utf8')
+    expect(JSON.parse(exported)).toMatchObject({ message: 'AI failure evidence' })
+    expect(exported).not.toContain('private-value')
+    const report = JSON.parse(await fs.readFile(path.join(extracted, 'collection-report.json'), 'utf8'))
+    expect(report).toMatchObject({ limits: { maxTotalBytes: null }, totals: { collected: 10, skipped: 0 }, items: expect.arrayContaining([
+      expect.objectContaining({ archiveName: 'app-logs/ai-output-events.jsonl', status: 'collected', truncated: true })
+    ]) })
+    expect(report.totals.archiveBytes).toBeGreaterThan(160 * 1024 * 1024)
+  }, 30_000)
+
+  it('preserves an existing ZIP and cleans up staging after collection fails', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-export-failure-'))
+    temporaryRoots.push(root)
+    const target = path.join(root, 'support.zip')
+    await fs.writeFile(target, 'previous export')
+    await expect(collectDiagnosticArchive(target, async collector => {
+      await collector.addJson('event.json', { persisted: true })
+      throw new Error('collection interrupted')
+    })).rejects.toThrow('collection interrupted')
+    expect(await fs.readFile(target, 'utf8')).toBe('previous export')
+    expect(await fs.readdir(root)).toEqual(['support.zip'])
+  })
+
+  it('reports a write failure when the destination directory disappears', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-export-missing-directory-'))
+    temporaryRoots.push(root)
+    const target = path.join(root, 'missing', 'support.zip')
+    await expect(collectDiagnosticArchive(target, async collector => {
+      await collector.addBuffer('event.log', Buffer.alloc(1024 * 1024))
+    })).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.readdir(root)).toEqual([])
+  })
+
   it('collects newly modified logs and reports missing and partial files', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-archive-'))
     temporaryRoots.push(root)
@@ -46,7 +110,7 @@ describe('DiagnosticArchiveCollector', () => {
     temporaryRoots.push(root)
     const target = path.join(root, 'large.log')
     await fs.writeFile(target, `${'old-line\n'.repeat(10_000)}FINAL ROOT CAUSE\n`, 'utf8')
-    const collector = new DiagnosticArchiveCollector({ maxFileBytes: 64 * 1024, maxTotalBytes: 2 * 1024 * 1024 })
+    const collector = new DiagnosticArchiveCollector({ maxFileBytes: 64 * 1024 })
 
     await collector.addFile(target, 'logs/large.log')
     const entries = collector.finalize()

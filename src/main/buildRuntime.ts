@@ -27,7 +27,7 @@ import { describeProcessTermination,gradleDistributionDownloadUrl,MANAGED_GRADLE
 import { javaProxyOptions } from './javaEnvironment'
 import { boundedGradleJavaOptions, GRADLE_NETWORK_TIMEOUTS } from './gradleNetworkPolicy'
 import { ensureManagedJdk,type ManagedJdkProgress } from './jdkDownload'
-import { buildJavaRangeForProject,gradleVersionForProject,javaRuntimeTargetForJavaVersion,javaRuntimeTargetForMinecraft,javaVersionForMinecraft } from './loaderCompatibility'
+import { gradleChecksumForVersion, buildJavaRangeForProject,gradleVersionForProject,javaRuntimeTargetForJavaVersion,javaRuntimeTargetForMinecraft,javaVersionForMinecraft } from './loaderCompatibility'
 import { buildMavenPlugin } from './mavenBuild'
 import { validateRuntimeModArtifact } from './modpackArtifactValidation'
 import { collectBuiltModpackModuleArtifacts,writeModrinthPackArchive,readModpackManifest,readModpackModuleProject } from './modpackService'
@@ -894,7 +894,7 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
     }
     await this.prepareProjectDependencies?.(project, signal)
     await this.prepareGradleMavenFallback(project, signal, distributionRetryAttempt > 0)
-    await this.prepareGradleWrapperDownload(project, 0, signal)
+    if (distributionRetryAttempt === 0) await this.prepareGradleWrapperDownload(project, 0, signal)
     const runtime = await this.gradleRuntime(project, signal)
     const logDirectory = path.join(project.path, projectDataDirectory(project), 'builds')
     const logPath = path.join(logDirectory, 'minecraft-test-build.log')
@@ -1013,7 +1013,11 @@ protected async prepareGradleWrapperDownload(project: ProjectInfo, attempt: numb
     const configuredUrl = content.match(/^distributionUrl\s*=\s*(.+)$/mi)?.[1]?.trim().replaceAll('\\:', ':') ?? ''
     const preference = await this.getGradleDownloadSource?.() ?? 'auto'
     const sources = gradleDistributionSources(match[1], preference, match[2].toLowerCase() as 'bin' | 'all')
+    const knownSources = gradleDistributionSources(match[1], 'auto', match[2].toLowerCase() as 'bin' | 'all')
+    const canonicalUrl = configuredUrl.replace('https://downloads.gradle.org/', 'https://services.gradle.org/')
+    const managedUrl = knownSources.some(source => source.url === canonicalUrl)
     const checksum = content.match(/^distributionSha256Sum\s*=\s*([a-f0-9]{64})\s*$/mi)?.[1]
+      ?? (managedUrl && match[2] === 'bin' ? gradleChecksumForVersion(match[1]) : undefined)
     const property = (key: string): string => content.match(new RegExp(`^${key}\\s*=\\s*(.+)$`, 'mi'))?.[1]?.trim() ?? ''
     const defaultCache = ['distributionBase', 'zipStoreBase'].every(key => !property(key) || property(key) === 'GRADLE_USER_HOME')
       && ['distributionPath', 'zipStorePath'].every(key => !property(key) || property(key) === 'wrapper/dists')
@@ -1030,18 +1034,14 @@ protected async prepareGradleWrapperDownload(project: ProjectInfo, attempt: numb
           for await (const chunk of createReadStream(archive)) { signal?.throwIfAborted(); digest.update(chunk) }
           if (digest.digest('hex').toLowerCase() === checksum.toLowerCase()) return
         }
-        const trustedSources = sources.some(source => source.url === configuredUrl) ? sources : [{ id: 'project', label: '项目 Gradle 源', url: configuredUrl }]
+        const trustedSources = managedUrl ? sources : [{ id: 'project', label: '项目 Gradle 源', url: configuredUrl }]
         await verifiedDownload.download({ sources: trustedSources, destination: archive, expectedHash: { algorithm: 'sha256', value: checksum }, signal, stallTimeoutMs: 180_000, resume: true, retriesPerSource: 2, onProgress: progress => this.emitProgress('building-mod', `正在下载 Gradle ${match[1]}：${progress.source.label}`, progress.downloaded, progress.total ?? 0) })
         return
     }
-    // Keep the project's original/recommended distribution on the first run.
-    // Only rewrite the URL after a failed attempt, then walk every distinct
-    // mirror before surfacing the original failure.
-    if (attempt === 0 && configuredUrl) return
-    const alternatives = sources.filter((source) => source.url !== configuredUrl)
+    if (attempt === 0 && !managedUrl) return
     const index = sources.findIndex(source => source.url === configuredUrl)
-    const source = index >= 0 ? sources[(index + 1) % sources.length] : alternatives[0]
-    if (!source) return
+    const source = attempt === 0 || index < 0 ? sources[0] : sources[(index + 1) % sources.length]
+    if (!source || source.url === configuredUrl) return
     const next = content.replace(/distributionUrl=.*$/m, `distributionUrl=${source.url.replace(/:/g, '\\:')}`)
     if (next !== content) await fs.writeFile(propertiesPath, next, 'utf8')
   }
@@ -1069,7 +1069,7 @@ protected async prepareGradleMavenFallback(project: ProjectInfo, signal?: AbortS
 
 protected async runGradleBuild(project: ProjectInfo, signal?: AbortSignal, toolchainRetryAttempt = 0, distributionRetryAttempt = 0): Promise<void> {
     await this.prepareGradleMavenFallback(project, signal, distributionRetryAttempt > 0)
-    await this.prepareGradleWrapperDownload(project, 0, signal)
+    if (distributionRetryAttempt === 0) await this.prepareGradleWrapperDownload(project, 0, signal)
     const runtime = await this.gradleRuntime(project, signal)
     const logDirectory = path.join(project.path, projectDataDirectory(project), 'builds')
     const logPath = path.join(logDirectory, 'minecraft-test-build.log')

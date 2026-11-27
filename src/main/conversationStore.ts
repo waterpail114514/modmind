@@ -36,8 +36,8 @@ function mergeStreamText(current: string, incoming: string): string {
   return `${current}${incoming}`
 }
 function summaryOf(document: ConversationDocument): ConversationSummary {
-  const { id, surface, title, createdAt, updatedAt, generation, archived, parent, agentMode, pinned, titleSource } = document
-  return { id, surface, title, createdAt, updatedAt, generation, ...(agentMode ? { agentMode } : {}), ...(pinned ? { pinned } : {}), ...(titleSource ? { titleSource } : {}), ...(archived ? { archived } : {}), ...(parent ? { parent } : {}) }
+  const { id, surface, title, createdAt, updatedAt, generation, archived, archiving, parent, agentMode, pinned, titleSource } = document
+  return { id, surface, title, createdAt, updatedAt, generation, ...(agentMode ? { agentMode } : {}), ...(pinned ? { pinned } : {}), ...(titleSource ? { titleSource } : {}), ...(archived ? { archived } : {}), ...(archiving ? { archiving } : {}), ...(parent ? { parent } : {}) }
 }
 function normalizeSummary(value: unknown): ConversationSummary | null {
   if (!value || typeof value !== 'object') return null
@@ -53,6 +53,7 @@ function normalizeSummary(value: unknown): ConversationSummary | null {
     ...(entry.pinned === true ? { pinned: true } : {}),
     ...(entry.titleSource === 'ai' || entry.titleSource === 'manual' ? { titleSource: entry.titleSource } : {}),
     ...(entry.archived ? { archived: true } : {}),
+    ...(entry.archiving ? { archiving: true } : {}),
     ...(entry.parent && typeof entry.parent === 'object' ? { parent: entry.parent } : {})
   }
 }
@@ -467,8 +468,12 @@ export class ConversationStore {
     return document
   }
 
+  beginArchive(projectPath: string, conversationId: string): Promise<ConversationDocument> {
+    return this.update(projectPath, conversationId, document => document.archived || document.archiving ? document : { ...document, archiving: true })
+  }
+
   archive(projectPath: string, conversationId: string, archived: boolean): Promise<ConversationDocument> {
-    return this.update(projectPath, conversationId, (document) => ({ ...document, archived, updatedAt: new Date().toISOString() }))
+    return this.update(projectPath, conversationId, (document) => ({ ...document, archived, archiving: undefined, updatedAt: new Date().toISOString() }))
   }
   rename(projectPath: string, conversationId: string, title: string): Promise<ConversationDocument> {
     const clean = title.replaceAll(/\s+/gu, ' ').trim()

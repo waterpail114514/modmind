@@ -8,17 +8,13 @@ import Ajv from 'ajv'
 import type { ProjectInfo } from '../../../../src/shared/types'
 import { dataPackKind, dataPackObject, dataPackPath, dataPackVersion, newDataPackContent, type DataPackDocument, type DataPackEntry, type DataPackInfo, type DataPackKind, type DataPackValidation } from '../../../../src/shared/dataPack'
 import { dataPackStarterMetadata } from '../../../../src/shared/dataPackStarter'
+import { checkPackMetadata, minecraftPackFormat } from '../../../../src/shared/minecraftPackFormats'
 import { assertContentTarget, installContentTransaction } from '../../../../src/main/contentInstallTransaction'
 import { withProjectMutation } from '../../../../src/main/projectMutation'
 import { archiveEntries, archiveRead } from '../../../../src/main/archiveInspection'
 
 const FILE_LIMIT = 1024 * 1024, PACK_LIMIT = 64 * 1024 * 1024, ENTRY_LIMIT = 10000
 const hash = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex')
-const metadataVersions = new Set(['1.20.1', '1.20.6', '1.21', '1.21.1', '26.3'])
-function newMetadata(project: ProjectInfo, name: string): string {
-  if (!metadataVersions.has(project.minecraftVersion)) throw new Error('当前版本的数据包元数据尚未适配，可导入已有数据包后编辑与导出')
-  return dataPackStarterMetadata(project.minecraftVersion, name)
-}
 const parents = ['datapacks', 'openloader/data', 'config/openloader/data', 'paxi/datapacks', 'config/paxi/datapacks', 'overrides/datapacks', 'overrides/config/openloader/data', 'overrides/config/paxi/datapacks']
 const ajv = new Ajv({ allErrors: true, strict: false })
 const reference = { type: 'string', pattern: '^#?(?:[a-z0-9_.-]+:)?[a-z0-9_.-]+(?:/[a-z0-9_.-]+)*$' }
@@ -155,7 +151,7 @@ async function pack(project: ProjectInfo, root: string): Promise<DataPackInfo> {
   if (root !== 'kubejs' && !parents.some(parent => root === parent || root.startsWith(parent + '/') && !root.slice(parent.length + 1).includes('/'))) throw new Error('数据包不属于当前项目')
   const target = path.join(project.path, root); await assertContentTarget(project.path, target)
   const stat = await fs.stat(target).catch(() => null)
-  if (!stat || stat.isFile() && !root.endsWith('.zip') || stat.isDirectory() && !await exists(path.join(target, 'data')) && !await exists(path.join(target, 'pack.mcmeta'))) throw new Error('数据包不存在，请刷新列表')
+  if (!stat || stat.isFile() && !root.endsWith('.zip') || stat.isDirectory() && !await exists(path.join(target, 'data')) && !await exists(path.join(target, 'pack.mcmeta'))) throw new Error('这个数据包目录不存在或不是有效数据包，请在列表里重新选择')
   return { root, name: path.posix.basename(root), source: 'pack', archived: stat.isFile(), files: 0 }
 }
 async function readBytes(project: ProjectInfo, info: DataPackInfo, file: string): Promise<Buffer> {
@@ -198,7 +194,7 @@ export async function removeDataPackDocument(project: ProjectInfo, root: string,
   return withProjectMutation(project.path, async () => {
     const info = await pack(project, root); if (info.archived) throw new Error('请先解包编辑')
     const current = await readDataPackDocument(project, root, file)
-    if (current.baseline !== baseline) throw new Error('文件已改变，请刷新后重试')
+    if (current.baseline !== baseline) throw new Error('这个文件在编辑期间被改动，请重新打开后再删除')
     const recoveryPath = await saveHistory(project, root, file, current.content)
     await fs.unlink(path.join(project.path, root, editable(file)))
     return { removed: file, recoveryPath }
@@ -211,8 +207,14 @@ export async function createDataPack(project: ProjectInfo, name: string): Promis
     const root = `datapacks/${name}`, target = path.join(project.path, root)
     await assertContentTarget(project.path, target)
     if (await exists(target)) throw new Error('同名数据包已存在')
-    const metadata = newMetadata(project, name)
-    await fs.mkdir(target, { recursive: true }); await fs.writeFile(path.join(target, 'pack.mcmeta'), metadata); await fs.mkdir(path.join(target, 'data'))
+    const metadata = dataPackStarterMetadata(project.minecraftVersion, name)
+    const staging = path.join(project.path, '.modmind', `data-pack-create-${randomUUID()}`)
+    await assertContentTarget(project.path, staging)
+    try {
+      await fs.mkdir(path.join(staging, 'data'), { recursive: true })
+      await fs.writeFile(path.join(staging, 'pack.mcmeta'), metadata)
+      await installContentTransaction(project.path, [{ source: staging, destination: target }], async () => undefined)
+    } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined) }
     return { root, name, source: 'pack', files: 0 }
   })
 }
@@ -237,7 +239,7 @@ export async function importDataPack(project: ProjectInfo, source: string): Prom
         const target = path.join(staging, file); await assertContentTarget(project.path, target); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes)
       }
       const metadata = JSON.parse((await fs.readFile(path.join(staging, 'pack.mcmeta'), 'utf8')).replace(/^\uFEFF/, ''))
-      if (!Object.hasOwn(dataPackObject(metadata.pack), 'description') || !metadata.pack.pack_format && !metadata.pack.min_format) throw new Error('数据包元数据无效')
+      if (checkPackMetadata(metadata?.pack, 'data') === 'invalid') throw new Error('数据包元数据无效')
       await installContentTransaction(project.path, [{ source: staging, destination: path.join(project.path, root) }], async () => undefined)
       return (await listDataPacks(project)).find(info => info.root === root)!
     } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined) }
@@ -248,9 +250,10 @@ export async function validateDataPack(project: ProjectInfo, root: string): Prom
   const info = await pack(project, root)
   if (info.source === 'pack' && root !== 'kubejs') {
     try {
-      const metadata = JSON.parse((await readBytes(project, info, 'pack.mcmeta')).toString('utf8')).pack
-      if (!metadata || !Object.hasOwn(metadata, 'description') || !(Number.isInteger(metadata.pack_format) && metadata.pack_format > 0 || Array.isArray(metadata.min_format) && metadata.min_format.length >= 1 && metadata.min_format.length <= 2 && metadata.min_format.every((n: unknown) => Number.isInteger(n) && Number(n) >= 0))) errors.push('pack.mcmeta 中的数据包格式无效')
-      else if (metadataVersions.has(project.minecraftVersion)) { const expected = JSON.parse(newMetadata(project, info.name)).pack; if (metadata.pack_format && metadata.pack_format !== expected.pack_format) warnings.push('数据包声明的格式与当前游戏版本不同，请确认兼容范围。') }
+      const metadata = JSON.parse((await readBytes(project, info, 'pack.mcmeta')).toString('utf8').replace(/^\uFEFF/, ''))?.pack
+      const status = checkPackMetadata(metadata, 'data', minecraftPackFormat(project.minecraftVersion, 'data'))
+      if (status === 'invalid') errors.push('pack.mcmeta 中的数据包格式无效')
+      if (status === 'mismatch') warnings.push('数据包声明的格式与当前游戏版本不同，请确认兼容范围。')
     } catch (error) { errors.push(`pack.mcmeta：${String(error)}`) }
   }
   for (const file of files) {
@@ -270,7 +273,7 @@ export async function exportDataPack(project: ProjectInfo, root: string): Promis
       let total = 0
       const files = info.archived ? await archiveEntries(path.join(project.path, root)) : await localFiles(project, root)
       const metadataPath = path.join(project.path, root, 'pack.mcmeta')
-      const metadata = info.archived ? await archiveRead(path.join(project.path, root), 'pack.mcmeta') : info.source !== 'mod' && await exists(metadataPath) ? (await assertContentTarget(project.path, metadataPath), await fs.readFile(metadataPath)) : Buffer.from(newMetadata(project, info.name))
+      const metadata = info.archived ? await archiveRead(path.join(project.path, root), 'pack.mcmeta') : info.source !== 'mod' && await exists(metadataPath) ? (await assertContentTarget(project.path, metadataPath), await fs.readFile(metadataPath)) : Buffer.from(dataPackStarterMetadata(project.minecraftVersion, info.name))
       zip.addBuffer(metadata, 'pack.mcmeta')
       for (const file of files.filter(file => file.startsWith('data/'))) {
         relative(file)

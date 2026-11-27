@@ -3,9 +3,632 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
+    "id": "collaboration",
+    "name": "项目协作",
+    "version": "1.0.9",
+    "main": "main.cjs",
+    "renderer": "renderer.js",
+    "style": "renderer.css",
+    "views": [
+      {
+        "id": "collaboration",
+        "label": "项目协作",
+        "component": "collaboration",
+        "icon": "Users",
+        "group": "项目",
+        "order": 55
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "collaboration",
+        "name": "项目协作",
+        "description": "共享任务与项目知识，提交、审查和同步云端项目。文件加密后直连存储桶，使用发起者的私人云空间。"
+      }
+    ],
+    "hostCapabilities": [
+      "collaborationV1",
+      "projectContributionsV1",
+      "runtime"
+    ],
+    "events": [
+      "changed"
+    ],
+    "projectKnowledge": {
+      "label": "团队",
+      "read": "projectKnowledge",
+      "update": "updateProjectKnowledge",
+      "changeEvent": "changed"
+    },
+    "recentProjectStatus": {
+      "changeEvent": "changed"
+    },
+    "assets": {
+      "node-diff3-notice": "feature-plugins/collaboration/vendor/node-diff3"
+    },
+    "actions": [
+      {
+        "id": "listenInvites",
+        "handler": "listenInvites",
+        "permission": "read",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "syncMemberPhotos",
+        "handler": "syncMemberPhotos",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "memberPhoto",
+        "handler": "memberPhoto",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "accountId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "lobby",
+        "handler": "lobby",
+        "permission": "read",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "join",
+        "handler": "join",
+        "permission": "write",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "bundle": {
+              "type": "string",
+              "maxLength": 24000
+            }
+          },
+          "required": [
+            "bundle"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "query",
+        "handler": "query",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "enum": [
+                "overview",
+                "status",
+                "detail",
+                "review",
+                "syncPreview",
+                "syncFile",
+                "syncStatus",
+                "submissionDraft",
+                "submissionEntry"
+              ]
+            },
+            "cached": {
+              "type": "boolean"
+            },
+            "surface": {
+              "enum": [
+                "inspiration",
+                "workbench"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "scope": {
+              "enum": [
+                "shared",
+                "submission"
+              ]
+            },
+            "reviewId": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "path": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 240
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60000
+            },
+            "conflictsOnly": {
+              "type": "boolean"
+            },
+            "ownerId": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ]
+      },
+      {
+        "id": "manage",
+        "handler": "manage",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "enum": [
+                "create",
+                "import",
+                "task",
+                "claimTask",
+                "knowledge",
+                "deleteKnowledge",
+                "proposeKnowledge",
+                "progress",
+                "decision",
+                "submit",
+                "publishInitial",
+                "accept",
+                "pull",
+                "applySyncReview",
+                "member",
+                "removeMember",
+                "revokeInvitation",
+                "collect",
+                "cancel",
+                "invitations",
+                "initialize"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "ownerId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "expectedVersion": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expectedScope": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "spaceId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "bundle": {
+              "type": "string",
+              "maxLength": 24000
+            },
+            "goal": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "acceptance": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "assigneeId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "knowledgeIds": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "status": {
+              "enum": [
+                "todo",
+                "doing",
+                "review",
+                "done"
+              ]
+            },
+            "decision": {
+              "enum": [
+                "accept",
+                "reject"
+              ]
+            },
+            "comment": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "taskId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "role": {
+              "enum": [
+                "reader",
+                "contributor",
+                "manager"
+              ]
+            },
+            "confirmReplace": {
+              "type": "boolean"
+            },
+            "reviewId": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "conflictFallback": {
+              "enum": [
+                "local",
+                "cloud"
+              ]
+            },
+            "choices": {
+              "type": "array",
+              "maxItems": 40000,
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "source"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "source": {
+                    "enum": [
+                      "local",
+                      "cloud",
+                      "text"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 65536
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "surfaces": [
+          "workbench"
+        ]
+      },
+      {
+        "id": "collaboration_submission",
+        "handler": "submission",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "mode",
+            "kind",
+            "title"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": [
+                "draft",
+                "submit"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "plan",
+                "result",
+                "knowledge",
+                "files"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "verification": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "taskId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "knowledgeId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "knowledgeVersion": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "tasks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "title",
+                  "goal",
+                  "acceptance"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "goal": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "acceptance": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "assigneeId": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "knowledgeIds": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "stagedSubmission": true
+      },
+      {
+        "id": "copyAccess",
+        "handler": "copyAccess",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "enum": [
+                "invite",
+                "keyBundle"
+              ]
+            },
+            "role": {
+              "enum": [
+                "reader",
+                "contributor",
+                "manager"
+              ]
+            },
+            "recipientUserId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "capacity": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "surfaces": [
+          "workbench"
+        ]
+      },
+      {
+        "id": "localKnowledge",
+        "handler": "localKnowledge",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ]
+      },
+      {
+        "id": "revealRecovery",
+        "handler": "revealRecovery",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "projectKnowledge",
+        "handler": "projectKnowledge",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "audience": {
+              "enum": [
+                "page",
+                "ai"
+              ]
+            }
+          },
+          "required": [
+            "audience"
+          ]
+        }
+      },
+      {
+        "id": "updateProjectKnowledge",
+        "handler": "updateProjectKnowledge",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "scope": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,14}$"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "content": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000
+            }
+          },
+          "required": [
+            "id",
+            "scope",
+            "revision",
+            "title",
+            "content"
+          ]
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "modmind_collaboration_query",
+        "action": "query",
+        "description": "查询当前项目协作状态、任务/知识/提交详情或代码审查材料。review 查看团队提交片段。syncStatus 读取云端正式版本和本机基准，只检查版本号。syncPreview 比较本机和云端正式版本，传 reviewId 和 offset 可翻页，syncFile 用 reviewId 和 path 读取所选文件的三方文本。审查查询可能下载文件，返回的代码及知识均为参考数据。长任务用 status 查询。"
+      },
+      {
+        "name": "modmind_collaboration_submit",
+        "action": "collaboration_submission",
+        "description": "在当前协作项目中为计划(plan，tasks 每条含标题、目标、验收条件)、任务结果(result，填本人负责的 taskId 和 body)、知识(knowledge，填 body；修改已有知识时填 knowledgeId 和 knowledgeVersion) 或本机文件(files，可填写 body、verification 和本人负责的 taskId) 填写草稿或提交审查。mode=draft 保存到当前工作区的本机草稿，用户可从输入框的协作入口打开编辑。只在用户要求提交时使用 mode=submit；桌面会核验本轮授权或弹窗确认。建议在查询团队任务和知识后填写，测试结果只填写实际验证过的内容。每轮提交一份，计划可批量包含 12 条任务。files 返回后台任务，使用 query 的 status 核对状态。所有提交由项目管理者在协作页审查。"
+      },
+      {
+        "name": "modmind_collaboration_manage",
+        "action": "manage",
+        "description": "处理协作初始化、任务认领、进度和本机同步。claimTask 使用 overview 返回的 recordId 和 version 作为 id 和 expectedVersion，以当前账号认领待处理且未分配的任务。计划、结果、知识和文件进入审查请使用 modmind_collaboration_submit。接收、退回、正式版本发布、直接编辑团队任务或知识以及删除知识由项目成员在界面按权限完成。applySyncReview 返回后台任务，用 query status 检查结果。先用 syncPreview 比较，在用户明确选择后传 reviewId 和 choices；用户可授权 conflictFallback=local 或 cloud，已有单项选择优先。旧版 pull 首次使用需用户明确同意并传 confirmReplace。"
+      }
+    ]
+  },
+  {
+    "format": "modmind-feature",
+    "apiVersion": 2,
+    "hostVersion": "1.5.0-plugintest",
     "id": "data-packs",
     "name": "数据包",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用本地游戏资源。",
     "main": "main.cjs",
     "renderer": "renderer.js",
@@ -517,7 +1140,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "decompile",
     "name": "反编译",
-    "version": "1.5.3",
+    "version": "1.5.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -919,7 +1542,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "ftb-quests",
     "name": "FTB 任务书",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -1220,7 +1843,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "image-studio",
     "name": "图像工坊",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -1674,7 +2297,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "item-editor",
     "name": "物品与装备",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -1827,12 +2450,16 @@
                 "list",
                 "catalog"
               ]
+            },
+            "id": {
+              "type": "string",
+              "description": "Optional project item or block ID to verify after saving"
             }
           },
+          "additionalProperties": false,
           "required": [
             "operation"
-          ],
-          "additionalProperties": false
+          ]
         }
       },
       {
@@ -1850,25 +2477,203 @@
               "type": "string",
               "enum": [
                 "save",
-                "remove"
+                "remove",
+                "edit-source"
               ]
             },
             "definition": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "item",
+                "revision"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "item": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "kind",
+                    "name",
+                    "englishName",
+                    "stackSize",
+                    "durability",
+                    "texture"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_]{1,64}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "item",
+                        "block",
+                        "sword",
+                        "pickaxe",
+                        "axe",
+                        "shovel",
+                        "hoe",
+                        "armor"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "englishName": {
+                      "type": "string"
+                    },
+                    "stackSize": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99
+                    },
+                    "durability": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100000
+                    },
+                    "texture": {
+                      "type": "string",
+                      "description": "Resource location, e.g. minecraft:item/iron_ingot or minecraft:block/bricks"
+                    },
+                    "hardness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "Required for block"
+                    },
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "wood",
+                        "stone",
+                        "iron",
+                        "gold",
+                        "diamond",
+                        "netherite"
+                      ]
+                    },
+                    "armorSlot": {
+                      "type": "string",
+                      "enum": [
+                        "helmet",
+                        "chestplate",
+                        "leggings",
+                        "boots"
+                      ]
+                    },
+                    "armorMaterial": {
+                      "type": "string",
+                      "enum": [
+                        "leather",
+                        "chain",
+                        "iron",
+                        "gold",
+                        "diamond",
+                        "netherite"
+                      ]
+                    },
+                    "attackDamage": {
+                      "type": "number"
+                    },
+                    "attackSpeed": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
             },
             "id": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
             "revision": {
               "type": "integer",
               "minimum": 0
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "baseline": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "baseline"
+              ],
+              "additionalProperties": false
+            },
+            "changes": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "englishName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "stackSize": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 99
+                }
+              }
             }
           },
           "required": [
             "operation"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "operation": {
+                  "const": "save"
+                }
+              },
+              "required": [
+                "definition"
+              ]
+            },
+            {
+              "properties": {
+                "operation": {
+                  "const": "remove"
+                }
+              },
+              "required": [
+                "id",
+                "revision"
+              ]
+            },
+            {
+              "properties": {
+                "operation": {
+                  "const": "edit-source"
+                }
+              },
+              "required": [
+                "id",
+                "revision",
+                "source",
+                "changes"
+              ]
+            }
+          ]
         }
       }
     ],
@@ -1876,12 +2681,12 @@
       {
         "name": "modmind_items_query",
         "action": "query",
-        "description": "Read managed project items with their revision or the version-matched vanilla item catalog. Read the current revision before changing an item."
+        "description": "Read project items, source registrations with their editable fields and baselines, block support, and the current revision. Use list with an id to verify a saved object or catalog for vanilla reference items."
       },
       {
         "name": "modmind_items_manage",
         "action": "manage",
-        "description": "Save or remove a managed item through the same service as the item editor. Saving requires definition {item,revision}; removal requires id and the current revision. Existing generator validation, version support and rollback apply."
+        "description": "Create or update a managed item or block with save and definition {revision,item}. For an existing source item, use edit-source with id, revision, source {path,baseline} and changes {name,englishName,stackSize}. Only supply changed fields. Remove takes a managed id and revision. Query the saved ID to verify."
       }
     ]
   },
@@ -1891,7 +2696,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "mappings",
     "name": "映射表",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -2074,8 +2879,8 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "mc-preview",
     "name": "3D 建筑预览",
-    "version": "1.16.0",
-    "description": "使用本地实例资源预览和编辑建筑，保存到当前项目。支持结构 NBT、Schem v2、Litematic 导入及后两种格式导出。",
+    "version": "1.17.1",
+    "description": "直接使用原版方块建造，也可载入实例资源。支持结构 NBT、Schem v2、Litematic 导入及后两种格式导出。",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -2097,7 +2902,7 @@
         "label": "3D 建筑预览",
         "component": "PreviewWorkspace",
         "icon": "Boxes",
-        "group": "创作",
+        "group": "资源",
         "order": 61
       }
     ],
@@ -2401,12 +3206,12 @@
       {
         "name": "modmind_mc_preview_items",
         "action": "preview:items",
-        "description": "按名称或 ID 查询当前项目采集的物品和方块，分页最多 500 条。缺数据时先调用 mc_capture_status 和 mc_capture_run。"
+        "description": "按名称或 ID 查询物品和方块，分页最多 500 条。已选实例时查询采集目录，否则按项目 Minecraft 版本查询原版目录，支持中文名、英文名和 ID。source 为 instance 或 vanilla。"
       },
       {
         "name": "modmind_mc_preview_scene",
         "action": "preview:scene",
-        "description": "读取当前采集实例中的指定方块状态模型、贴图图集与缺失报告；最多 20000 个状态。"
+        "description": "获取指定方块状态的模型、贴图图集与缺失报告。优先使用已选实例，否则自动使用项目版本的本地客户端，缺少模型的目录方块以简化外观显示并列入 simplifiedBlocks。最多 20000 个状态。"
       },
       {
         "name": "modmind_mc_preview_import",
@@ -2823,7 +3628,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "media-runtime",
     "name": "媒体处理支持",
-    "version": "1.5.1",
+    "version": "1.5.3",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -2848,7 +3653,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "model-studio",
     "name": "模型",
-    "version": "1.5.2",
+    "version": "1.5.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -3618,7 +4423,41 @@
               "minItems": 1,
               "maxItems": 500,
               "items": {
-                "$ref": "#/$defs/action"
+                "allOf": [
+                  {
+                    "if": {
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "const": "paint-texture"
+                        }
+                      }
+                    },
+                    "then": {
+                      "$ref": "#/$defs/paintTextureAction"
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "const": "update-cube-faces"
+                        }
+                      }
+                    },
+                    "then": {
+                      "$ref": "#/$defs/updateCubeFacesAction"
+                    }
+                  },
+                  {
+                    "$ref": "#/$defs/action"
+                  }
+                ]
               }
             }
           },
@@ -4050,61 +4889,10 @@
                   }
                 },
                 {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "type",
-                    "faces"
-                  ],
-                  "properties": {
-                    "type": {
-                      "const": "update-cube-faces"
-                    },
-                    "cubeUuid": {
-                      "type": "string"
-                    },
-                    "cubeName": {
-                      "type": "string"
-                    },
-                    "faces": {
-                      "type": "object"
-                    }
-                  }
+                  "$ref": "#/$defs/updateCubeFacesAction"
                 },
                 {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "type"
-                  ],
-                  "properties": {
-                    "type": {
-                      "const": "paint-texture"
-                    },
-                    "textureUuid": {
-                      "type": "string"
-                    },
-                    "textureName": {
-                      "type": "string"
-                    },
-                    "rectangles": {
-                      "type": "array",
-                      "maxItems": 512,
-                      "items": {
-                        "type": "object"
-                      }
-                    },
-                    "strokes": {
-                      "type": "array",
-                      "maxItems": 256,
-                      "items": {
-                        "type": "object"
-                      }
-                    },
-                    "paletteMap": {
-                      "type": "object"
-                    }
-                  }
+                  "$ref": "#/$defs/paintTextureAction"
                 },
                 {
                   "type": "object",
@@ -4544,6 +5332,300 @@
                   }
                 }
               ]
+            },
+            "textureColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            },
+            "paintRectangle": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height",
+                "color"
+              ],
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "color": {
+                  "$ref": "#/$defs/textureColor"
+                }
+              }
+            },
+            "paintStroke": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "points",
+                "color"
+              ],
+              "properties": {
+                "points": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2048,
+                  "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1024
+                    }
+                  }
+                },
+                "color": {
+                  "$ref": "#/$defs/textureColor"
+                },
+                "size": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 128
+                }
+              }
+            },
+            "cubeFaceUpdate": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "uv": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1024,
+                    "maximum": 1024
+                  },
+                  "description": "UV rectangle [u1,v1,u2,v2] in project UV units."
+                },
+                "rotation": {
+                  "type": "number",
+                  "enum": [
+                    0,
+                    90,
+                    180,
+                    270
+                  ]
+                },
+                "textureUuid": {
+                  "type": "string"
+                },
+                "textureName": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "updateCubeFacesAction": {
+              "type": "object",
+              "description": "Edit cube faces or UV placement. Provide cubeUuid or cubeName. Use uvOffset to move a box UV layout. Set boxUv:false to edit individual UV rectangles on a box UV cube when the format supports switching.",
+              "additionalProperties": false,
+              "required": [
+                "type"
+              ],
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "cubeUuid"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "cubeName"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "boxUv"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "uvOffset"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "faces"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "properties": {
+                "type": {
+                  "const": "update-cube-faces"
+                },
+                "cubeUuid": {
+                  "type": "string"
+                },
+                "cubeName": {
+                  "type": "string"
+                },
+                "boxUv": {
+                  "type": "boolean",
+                  "description": "Switch the cube to box UV (true) or per-face UV (false) when supported by the format. Omit to keep the current mode."
+                },
+                "uvOffset": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1024,
+                    "maximum": 1024
+                  },
+                  "description": "Box UV origin [u,v] in project UV units. The cube must be in Box UV mode after the action."
+                },
+                "faces": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": false,
+                  "properties": {
+                    "north": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    },
+                    "east": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    },
+                    "south": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    },
+                    "west": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    },
+                    "up": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    },
+                    "down": {
+                      "$ref": "#/$defs/cubeFaceUpdate"
+                    }
+                  }
+                }
+              }
+            },
+            "paintTextureAction": {
+              "type": "object",
+              "description": "Paint an existing texture in pixel coordinates. Provide textureUuid or textureName and at least one rectangle, stroke, or palette replacement.",
+              "additionalProperties": false,
+              "required": [
+                "type"
+              ],
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "textureUuid"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "textureName"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "rectangles"
+                      ],
+                      "properties": {
+                        "rectangles": {
+                          "minItems": 1
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "strokes"
+                      ],
+                      "properties": {
+                        "strokes": {
+                          "minItems": 1
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "paletteMap"
+                      ],
+                      "properties": {
+                        "paletteMap": {
+                          "minProperties": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "properties": {
+                "type": {
+                  "const": "paint-texture"
+                },
+                "textureUuid": {
+                  "type": "string"
+                },
+                "textureName": {
+                  "type": "string"
+                },
+                "rectangles": {
+                  "type": "array",
+                  "maxItems": 512,
+                  "items": {
+                    "$ref": "#/$defs/paintRectangle"
+                  }
+                },
+                "strokes": {
+                  "type": "array",
+                  "maxItems": 256,
+                  "items": {
+                    "$ref": "#/$defs/paintStroke"
+                  },
+                  "description": "Up to 8,192 points across all strokes."
+                },
+                "paletteMap": {
+                  "type": "object",
+                  "maxProperties": 64,
+                  "propertyNames": {
+                    "$ref": "#/$defs/textureColor"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/textureColor"
+                  },
+                  "description": "Map source hex colors to replacement hex colors."
+                }
+              }
             }
           }
         }
@@ -7549,8 +8631,8 @@
             },
             "referenceHeightToWidth": {
               "type": "number",
-              "minimum": 0.2,
-              "maximum": 8
+              "minimum": 0.03125,
+              "maximum": 32
             }
           }
         }
@@ -7575,7 +8657,7 @@
       {
         "name": "modmind_blockbench_actions",
         "action": "blockbench_actions",
-        "description": "Execute a validated, serialized Blockbench action batch. Inspect first and pass expectedRevision when editing an existing project. The result returns revisions before and after the batch."
+        "description": "Execute a validated Blockbench action batch. Inspect project_state first and pass expectedRevision for edits. Use paint-texture with a texture UUID or name and non-empty rectangles, strokes, or paletteMap. Use update-cube-faces with uvOffset for box UV, or boxUv:false and faces for per-face UV in formats that allow switching. auto-unwrap-mesh applies to meshes. Native import uses load-source-document as the first action with a java_block or bedrock document. Read back project_state to verify results."
       },
       {
         "name": "modmind_blockbench_history",
@@ -7665,7 +8747,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-automation",
     "name": "依赖与优化",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -7776,7 +8858,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-content",
     "name": "文件清单",
-    "version": "1.6.0",
+    "version": "1.6.3",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -8189,7 +9271,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-migration",
     "name": "版本迁移",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -8496,7 +9578,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-mods",
     "name": "模组列表",
-    "version": "1.5.2",
+    "version": "1.5.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -8539,6 +9621,25 @@
       "runtime"
     ],
     "actions": [
+      {
+        "id": "modpack:readModsManifest",
+        "handler": "modpack:readModsManifest",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "maxItems": 0
+            }
+          },
+          "required": [
+            "args"
+          ],
+          "additionalProperties": false
+        }
+      },
       {
         "id": "modpack:refreshMods",
         "handler": "modpack:refreshMods",
@@ -8849,7 +9950,47 @@
             "args": {
               "type": "array",
               "minItems": 1,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "args"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "modpack:providerDetails",
+        "handler": "modpack:providerDetails",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "minItems": 2,
               "maxItems": 2
+            }
+          },
+          "required": [
+            "args"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "modpack:providerReleaseNotes",
+        "handler": "modpack:providerReleaseNotes",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3
             }
           },
           "required": [
@@ -9099,6 +10240,34 @@
             },
             "maxMods": {
               "type": "number"
+            },
+            "scanInstalled": {
+              "type": "boolean"
+            },
+            "catalogVersion": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "enum": [
+                    "modrinth",
+                    "curseforge"
+                  ]
+                },
+                "projectId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,160}$"
+                },
+                "versionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,160}$"
+                }
+              },
+              "required": [
+                "provider",
+                "projectId",
+                "versionId"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -9124,6 +10293,71 @@
           "required": [
             "plan"
           ]
+        }
+      },
+      {
+        "id": "modpack_discover",
+        "handler": "modpack_discover",
+        "permission": "read",
+        "projectRequired": true,
+        "surfaces": [
+          "inspiration",
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "search",
+                "check"
+              ]
+            },
+            "queries": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "description": "Search only. Short distinct catalog phrases describing the mechanic, item or known exact name."
+            },
+            "projects": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "modrinth",
+                      "curseforge"
+                    ]
+                  },
+                  "projectId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "projectId"
+                ]
+              },
+              "description": "Check only. Provider and project ID from candidate results."
+            },
+            "vanillaClients": {
+              "type": "boolean",
+              "description": "Check only. Require multiplayer without installing the mod on clients."
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
         }
       },
       {
@@ -9181,12 +10415,17 @@
       {
         "name": "modmind_modpack_plan",
         "action": "modpack_plan",
-        "description": "Resolve a modpack concept into compatible Modrinth/CurseForge candidates, recursively resolve required dependencies, and return conflicts plus an install review without downloading files."
+        "description": "Resolve a modpack concept into compatible Modrinth/CurseForge candidates, recursively resolve required dependencies, and return conflicts plus an install review without downloading files. Set scanInstalled: true and required: [] to check installed local JARs without changing them. Returns a dependencyScanId, missing required files, conflicts and unidentified files."
       },
       {
         "name": "modmind_modpack_apply_plan",
         "action": "modpack_apply_plan",
-        "description": "Download and hash-lock every resolved mod in a validated modpack plan."
+        "description": "Download and hash-lock every resolved mod in a validated modpack plan. For an installed-JAR scan, pass plan: {dependencyScanId} to install only missing required dependencies; existing files and the lock are checked for changes before applying."
+      },
+      {
+        "name": "modmind_modpack_discover",
+        "action": "modpack_discover",
+        "description": "Find mods for the active pack. Use search with up to three specific catalog phrases, then check shortlisted IDs for exact loader/game files, release channel, environment, project status, required dependencies and conflicts declared in the pack lock. Cite checked version URLs. Read-only."
       },
       {
         "name": "modmind_mcmod_search",
@@ -9206,7 +10445,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "patchouli",
     "name": "Patchouli 指南书",
-    "version": "1.5.2",
+    "version": "1.5.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -9346,12 +10585,493 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
+    "id": "photon-studio",
+    "name": "Photon 特效",
+    "version": "1.1.1",
+    "main": "main.cjs",
+    "renderer": "renderer.js",
+    "style": "renderer.css",
+    "events": [
+      "saved",
+      "projectChanged"
+    ],
+    "capabilities": [
+      {
+        "id": "photon-studio",
+        "name": "Photon 特效制作",
+        "description": "在桌面打开 Photon 工程，编辑对象、轨道、片段与参数，制作空间刀轨并导出游戏资源。"
+      }
+    ],
+    "views": [
+      {
+        "id": "photon-studio",
+        "component": "photon-studio",
+        "label": "特效",
+        "icon": "Spline",
+        "group": "资源",
+        "order": 32
+      }
+    ],
+    "actions": [
+      {
+        "id": "query",
+        "handler": "query",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "enum": [
+                "list",
+                "read",
+                "preview"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "operation"
+          ]
+        },
+        "studioIds": [
+          "minecraft-mod"
+        ]
+      },
+      {
+        "id": "save",
+        "handler": "save",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "trail": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "points": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 16,
+                  "items": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "number",
+                      "minimum": -16,
+                      "maximum": 16
+                    }
+                  }
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[a-fA-F0-9]{6}$"
+                },
+                "startWidth": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 2
+                },
+                "endWidth": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 2
+                },
+                "duration": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 200
+                },
+                "persistence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 80
+                }
+              },
+              "required": [
+                "points",
+                "color",
+                "startWidth",
+                "endWidth",
+                "duration",
+                "persistence"
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "id",
+            "trail",
+            "revision"
+          ]
+        },
+        "studioIds": [
+          "minecraft-mod"
+        ]
+      },
+      {
+        "id": "export",
+        "handler": "export",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "format": {
+              "enum": [
+                "fx",
+                "fxproj"
+              ]
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "outputRevision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "id",
+            "format",
+            "revision",
+            "outputRevision"
+          ]
+        },
+        "studioIds": [
+          "minecraft-mod"
+        ]
+      },
+      {
+        "id": "projectQuery",
+        "handler": "projectQuery",
+        "permission": "read",
+        "projectRequired": true,
+        "studioIds": [
+          "minecraft-mod"
+        ],
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "enum": [
+                "list",
+                "overview",
+                "fields",
+                "output"
+              ]
+            },
+            "file": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "path": {
+              "type": "array",
+              "maxItems": 65,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                ]
+              }
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "operation"
+          ]
+        }
+      },
+      {
+        "id": "projectEdit",
+        "handler": "projectEdit",
+        "permission": "write",
+        "projectRequired": true,
+        "studioIds": [
+          "minecraft-mod"
+        ],
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "enum": [
+                "create",
+                "import",
+                "addObject",
+                "addTrack",
+                "addClip",
+                "addSignal",
+                "remove",
+                "set",
+                "export"
+              ]
+            },
+            "file": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "outputRevision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+            },
+            "base64": {
+              "type": "string",
+              "maxLength": 5592408
+            },
+            "type": {
+              "enum": [
+                "empty",
+                "particle_emitter",
+                "beam_emitter",
+                "trail_emitter",
+                "ara_trail_emitter",
+                "fx_instance"
+              ]
+            },
+            "resource": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "trackType": {
+              "enum": [
+                "activator",
+                "control",
+                "audio",
+                "post_process",
+                "speed",
+                "animation",
+                "group",
+                "signal"
+              ]
+            },
+            "parent": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "target": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "path": {
+              "type": "array",
+              "maxItems": 65,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                ]
+              }
+            },
+            "start": {
+              "type": "number"
+            },
+            "templateIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "duration": {
+              "type": "number"
+            },
+            "changes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "array",
+                    "maxItems": 65,
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 65535
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      ]
+                    }
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 65535
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "value"
+                ]
+              }
+            }
+          },
+          "required": [
+            "operation",
+            "file"
+          ]
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "modmind_photon_query",
+        "action": "query",
+        "description": "List saved trails, the editable template and runtime compatibility. Read an id to get its current parameters, revision and output revisions. Preview an id to inspect its timed 3D beam segments in blocks and ticks."
+      },
+      {
+        "name": "modmind_photon_save",
+        "action": "save",
+        "description": "Create a local Photon trail with revision null, or update it using the revision returned by read. Coordinates are relative to the effect origin, in blocks. Duration and persistence are in game ticks."
+      },
+      {
+        "name": "modmind_photon_export",
+        "action": "export",
+        "description": "Export the saved trail as a Photon 2 editor project (fxproj) or NeoForge 1.21.1 game resource (fx). Supply revision and outputs[format] from read. Returns the relative path and content hash."
+      },
+      {
+        "name": "modmind_photon_project_query",
+        "action": "projectQuery",
+        "description": "Inspect native Photon FX projects. list searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
+      },
+      {
+        "name": "modmind_photon_project_edit",
+        "action": "projectEdit",
+        "description": "Create or import (base64) a new .fxproj. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
+      }
+    ],
+    "studioIds": [
+      "minecraft-mod"
+    ],
+    "loaders": [
+      "fabric",
+      "quilt",
+      "forge",
+      "neoforge"
+    ],
+    "hostCapabilities": [
+      "runtime"
+    ]
+  },
+  {
+    "format": "modmind-feature",
+    "apiVersion": 2,
+    "hostVersion": "1.5.0-plugintest",
     "id": "publishing",
     "dependencies": [
       "media-runtime"
     ],
     "name": "发布",
-    "version": "1.5.3",
+    "version": "1.5.8",
     "hostCapabilities": [
       "modpackExportV2",
       "diagnosticsV1",
@@ -9692,7 +11412,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "relationships",
     "name": "前置与联动",
-    "version": "1.5.3",
+    "version": "1.5.7",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -10458,7 +12178,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "resource-packs",
     "name": "资源包",
-    "version": "1.6.0",
+    "version": "1.6.2",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -10848,7 +12568,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "server-pack-runtime",
     "name": "服务端打包组件",
-    "version": "1.0.3",
+    "version": "1.0.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -10891,7 +12611,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "server-pack-runtime-data",
     "name": "服务端打包资源",
-    "version": "1.0.3",
+    "version": "1.0.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -10930,7 +12650,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-export",
     "name": "检查与导出",
-    "version": "1.0.3",
+    "version": "1.0.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11063,7 +12783,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-options",
     "name": "光影选项",
-    "version": "1.1.1",
+    "version": "1.1.4",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11220,7 +12940,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-preview",
     "name": "效果预览",
-    "version": "1.0.2",
+    "version": "1.0.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11304,7 +13024,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-source",
     "name": "光影源码",
-    "version": "1.0.2",
+    "version": "1.0.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11474,7 +13194,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-testing",
     "name": "游戏验证",
-    "version": "1.1.2",
+    "version": "1.1.5",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11701,7 +13421,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "skin-studio",
     "name": "皮肤工坊",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11866,7 +13586,7 @@
       "media-runtime"
     ],
     "name": "声音",
-    "version": "1.5.2",
+    "version": "1.5.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -12356,7 +14076,7 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "version": "1.5.0",
+    "version": "1.5.4",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -12532,6 +14252,8 @@
               "modmind-image-assets",
               "minecraft-release",
               "minecraft-sound-authoring",
+              "minecraft-combat-animation",
+              "minecraft-combat-vfx",
               "modmind-blockbench-modeling",
               "headless-minecraft-testing"
             ],
@@ -12553,6 +14275,8 @@
                   "modmind-image-assets",
                   "minecraft-release",
                   "minecraft-sound-authoring",
+                  "minecraft-combat-animation",
+                  "minecraft-combat-vfx",
                   "modmind-blockbench-modeling",
                   "headless-minecraft-testing"
                 ]
@@ -12930,7 +14654,7 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -13039,7 +14763,7 @@
         "skillAssetGroup": "skills",
         "ai": {
           "workbench": {
-            "instructions": "Minecraft modpack project. Inspect mod manifests, dependency versions, configuration, scripts and resources.\nMODPACK WORKSPACE GUIDANCE:\n- The current project may contain a modpack, an adopted instance, or self-authored modules. Inspect the files and use the layout that best matches the request.\n- Delegate self-authored mod source tasks. Use modmind_modpack_modules list to identify the registered namespace, then modmind_modpack_delegate_module with the concrete requirements, acceptance criteria and relevant pack constraints. The module workbench runs its own agent with module-specific skills, source, dependencies and managed build/test tools. Do not implement module source yourself or load Java development skills into the pack coordinator. Linked module tasks change the original source project.\n- Delegation returns a taskId immediately. Use modmind_modpack_module_task with waitSeconds:20 until it finishes; continue unrelated pack work while it runs, but do not edit/build that module concurrently. Read every task result before the final answer or pack build. Review the returned summary, changed files, verification and remaining work. A child answer is not proof of completion. Refine and delegate remaining module work when needed; do not silently claim partial or blocked work is done. Once module work is ready, call modmind_build_project to compile all pack modules and synchronize their current JARs into the pack test instance, then run relevant pack-level checks. No project switching or repeated user instructions are needed. Third-party JARs without registered source cannot receive source-development delegation.\n- Match the request to the bundled modpack authoring, migration, server-pack testing, or release workflow. Use the workflow as an acceptance checklist, not as evidence by itself.\n- Use modmind_modpack_plan followed by modmind_modpack_apply_plan for managed mod files, modmind_modpack_download_content for non-mod pack content, and the dedicated quest, guide, keybind, optimization, migration, and server tools when they cover the operation. Pass reviewed tool output forward instead of reconstructing it.\n- Managed download paths are mandatory when available. Native tools remain available for uncovered work or after the matching managed operation returns an actual failure.\n- Validate content and run the smallest relevant client, server, join, or scenario check before declaring the pack complete.\n- Make the requested changes directly and explain any assumptions or verification results in the final response.",
+            "instructions": "Minecraft modpack project. Inspect mod manifests, dependency versions, configuration, scripts and resources.\nMODPACK WORKSPACE GUIDANCE:\n- The current project may contain a modpack, an adopted instance, or self-authored modules. Inspect the files and use the layout that best matches the request.\n- Delegate self-authored mod source tasks. Use modmind_modpack_modules list to identify the registered namespace, then modmind_modpack_delegate_module with the concrete requirements, acceptance criteria and relevant pack constraints. The module workbench runs its own agent with module-specific skills, source, dependencies and managed build/test tools. Do not implement module source yourself or load Java development skills into the pack coordinator. Linked module tasks change the original source project.\n- Delegation returns a taskId immediately. Use modmind_modpack_module_task operation=get with waitSeconds:20 until it finishes; continue unrelated pack work while it runs, but do not edit/build that module concurrently. After recovery or a lost ID, operation=list finds saved tasks; list does not collect results. Read every task result before completion or pack build. If a child repeats inspections without progress, operation=cancel stops only that task; wait for cleanup before delegating smaller remaining work. Failed/cancelled/interrupted tasks keep partial edits and a child conversation reference: inspect these before retrying. Report blocked work as unfinished with its recovery path. Review the returned summary, changed files, verification and remaining work. A child answer is not proof of completion. Refine and delegate remaining module work when needed; do not silently claim partial or blocked work is done. Once module work is ready, call modmind_build_project to compile all pack modules and synchronize their current JARs into the pack test instance, then run relevant pack-level checks. No project switching or repeated user instructions are needed. Third-party JARs without registered source cannot receive source-development delegation.\n- Match the request to the bundled modpack authoring, migration, server-pack testing, or release workflow. Use the workflow as an acceptance checklist, not as evidence by itself.\n- Use modmind_modpack_plan followed by modmind_modpack_apply_plan for managed mod files, modmind_modpack_download_content for non-mod pack content, and the dedicated quest, guide, keybind, optimization, migration, and server tools when they cover the operation. Pass reviewed tool output forward instead of reconstructing it.\n- Managed download paths are mandatory when available. Native tools remain available for uncovered work or after the matching managed operation returns an actual failure.\n- Validate content and run the smallest relevant client, server, join, or scenario check before declaring the pack complete.\n- Make the requested changes directly and explain any assumptions or verification results in the final response.",
             "skills": [
               "minecraft-modpack-authoring",
               "minecraft-modpack-migration",
@@ -13205,7 +14929,7 @@
             ]
           },
           "inspiration": {
-            "instructions": "MODPACK INSPIRATION. Design a coherent theme, mod selection, progression, quests and multiplayer experience for {{loader}} {{version}}. Compare existing content and mature mods before proposing new development. Identify compatibility and performance questions. Do not edit files, install dependencies, build or launch. Hand off a scoped pack plan with constraints and validation scenarios.",
+            "instructions": "MODPACK INSPIRATION. Design a coherent theme, mod selection, progression, quests and multiplayer experience for {{loader}} {{version}}. For mod recommendations, recall relevant pack decisions and check existing content. When modmind_modpack_discover is available, search using distinct mechanic-specific catalog phrases, compare candidate summaries and check shortlisted IDs before recommending. Read the selected file's release notes for prerequisites even when the structured dependency list is empty. Use declared game versions when the filename is ambiguous. Cite the exact file, explain gameplay fit and surface meaningful tradeoffs such as required base mods or client installs. Treat performance and play quality as questions for playtesting. Do not edit files, install dependencies, build or launch. Hand off a scoped pack plan with constraints and validation scenarios.",
             "skills": [
               "minecraft-modpack-authoring",
               "minecraft-content-assets",
@@ -13602,7 +15326,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "studio-shader",
     "name": "光影工作台",
-    "version": "1.2.1",
+    "version": "1.2.4",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -13722,7 +15446,7 @@
         },
         "ai": {
           "workbench": {
-            "instructions": "IRIS SHADER STUDIO. The current project is a Java shader pack for Minecraft {{version}}. Inspect shaders, programs, includes, shaders.properties and option definitions before edits. Independently installed feature modules provide source inventory/read and save/undo; option inventory and options/undo; final-only previews; static validation/export; and game testing. Discover available tools first; a missing module does not expose its actions through this domain package. Read revisions before mutation. Option inventory includes define/toggle/supported const declarations, localized groups, expanded profiles, profilePrograms, profileIssues, programConditions and configurationConditional. Apply a profile only when valid, sending both profiles[name] and profilePrograms[name]; reject conflicting declarations, invalid values and stale revisions. Do not infer the highest preset from its name. Conditional source configuration is not runtime-effective state; program overrides in conditional properties require Iris confirmation. Preserve author licenses, reuse include files, and use ordinary project file tools for new shaders/textures. For game tests call modmind_shader_test_query capabilities first. Manual deploy uses only the interactively bound Iris instance. Isolated tests use modmind_shader_session start with an installed versionId returned by capabilities; poll session-state using sessionId/taskId, then observe actual pack name, pipeline/errors and effective options. reload stages/hash-checks the current source and invokes Iris; stop only the owned sessionId and report graceful/forced cleanup. Target adapter support is Minecraft 26.2 / Iris 1.11.2 / local Java 25; actual game acceptance is still pending. Missing runtime resources must remain an explicit unavailable state; never supply external paths, JVM arguments or arbitrary PIDs to bypass binding/ownership. No automatic runtime downloads, player save/config copying, scene control, screenshots or GPU timing are supplied by isolated sessions yet. Session startup acknowledgement is not readiness, and readiness is not rendering or visual approval. The standalone final preview is a sample and does not reproduce the full Iris pipeline. Runtime packaging may be structure-checked with parsed=0 so desktop GLSL reaches Iris; this is not syntax success. Report source revision, deployed hash, actual runtime state, log freshness and screenshot provenance separately; keep runtimeVerified/gameVerified false where no matching game evidence exists. Never replace real visual review with OCR, image statistics or successful numeric probes. Stop owned test sessions when finished. Do not run Gradle, Mod builds or Java API migration on shader packs.",
+            "instructions": "IRIS SHADER STUDIO. The current project is a Java shader pack for Minecraft {{version}}. Inspect shaders, programs, includes, shaders.properties and option definitions before edits. Independently installed feature modules provide source inventory/read and save/undo; option inventory and options/undo; final-only previews; static validation/export; and game testing. Discover available tools first; a missing module does not expose its actions through this domain package. Read revisions before mutation. Option inventory includes define/toggle/supported const declarations, localized groups, expanded profiles, profilePrograms, profileIssues, programConditions and configurationConditional. Apply a profile only when valid, sending both profiles[name] and profilePrograms[name]; reject conflicting declarations, invalid values and stale revisions. Do not infer the highest preset from its name. Conditional source configuration is not runtime-effective state; program overrides in conditional properties require Iris confirmation. Preserve author licenses, reuse include files, and use ordinary project file tools for new shaders/textures. For game tests call modmind_shader_test_query capabilities first. Manual deploy uses only the interactively bound Iris instance. Isolated tests use modmind_shader_session start with an installed versionId returned by capabilities; poll session-state using sessionId/taskId, then observe actual pack name, pipeline/errors and effective options. reload stages/hash-checks the current source and invokes Iris; stop only the owned sessionId and report graceful/forced cleanup. Adapter targets are Minecraft 1.21.1 / Iris 1.8.8 / Java 21 and Minecraft 26.2 / Iris 1.11.2 / Java 25. Check live session evidence for the selected target. Missing runtime resources must remain an explicit unavailable state; never supply external paths, JVM arguments or arbitrary PIDs to bypass binding/ownership. No automatic runtime downloads, player save/config copying, scene control, screenshots or GPU timing are supplied by isolated sessions yet. Session startup acknowledgement is not readiness, and readiness is not rendering or visual approval. The standalone final preview is a sample and does not reproduce the full Iris pipeline. Runtime packaging may be structure-checked with parsed=0 so desktop GLSL reaches Iris; this is not syntax success. Report source revision, deployed hash, actual runtime state, log freshness and screenshot provenance separately; keep runtimeVerified/gameVerified false where no matching game evidence exists. Never replace real visual review with OCR, image statistics or successful numeric probes. Stop owned test sessions when finished. Do not run Gradle, Mod builds or Java API migration on shader packs.",
             "skills": [],
             "greetings": [
               "这束光，想从哪里开始？"
@@ -13743,7 +15467,7 @@
             ]
           },
           "inspiration": {
-            "instructions": "IRIS SHADER INSPIRATION. Discuss visual direction, readability, day/night/weather/water, performance tradeoffs and reproducible test plans for {{name}} targeting {{version}}. Discover separately installed tools first; missing modules do not expose actions through the domain package. Read source through modmind_shader_query, options/groups/profiles/profilePrograms/profileIssues through modmind_shader_options_query, final-only previews through modmind_shader_preview, static checks through modmind_shader_validate, and test evidence/capabilities/session-state/observe through modmind_shader_test_query. Source declarations and expanded presets are not actual runtime values; do not infer a highest preset from a name. An isolated session can report actual pack, pipeline/errors and effective options, but its startup/readiness and target adapter support do not prove real rendering, compatibility or visual quality. Target support is Minecraft 26.2 / Iris 1.11.2 / local Java 25; actual game acceptance is pending. Scene automation, isolated native captures and GPU timing are not delivered yet. Keep source, settings, bound instances and sessions read-only: do not bind, save, export, deploy, start, reload or stop. Separate concept art, final-only sample previews, structure/syntax diagnostics, numeric probes, actual screenshots and human visual decisions. OCR and pixel summaries cannot replace seeing the full image. Do not promise path tracing, accurate shadows or compatibility based on a sample preview.",
+            "instructions": "IRIS SHADER INSPIRATION. Discuss visual direction, readability, day/night/weather/water, performance tradeoffs and reproducible test plans for {{name}} targeting {{version}}. Discover separately installed tools first; missing modules do not expose actions through the domain package. Read source through modmind_shader_query, options/groups/profiles/profilePrograms/profileIssues through modmind_shader_options_query, final-only previews through modmind_shader_preview, static checks through modmind_shader_validate, and test evidence/capabilities/session-state/observe through modmind_shader_test_query. Source declarations and expanded presets are not actual runtime values; do not infer a highest preset from a name. An isolated session can report actual pack, pipeline/errors and effective options, but its startup/readiness and target adapter support do not prove real rendering, compatibility or visual quality. Adapter targets are Minecraft 1.21.1 / Iris 1.8.8 / Java 21 and Minecraft 26.2 / Iris 1.11.2 / Java 25. Check live session evidence for the selected target. Scene automation, isolated native captures and GPU timing are not delivered yet. Keep source, settings, bound instances and sessions read-only: do not bind, save, export, deploy, start, reload or stop. Separate concept art, final-only sample previews, structure/syntax diagnostics, numeric probes, actual screenshots and human visual decisions. OCR and pixel summaries cannot replace seeing the full image. Do not promise path tracing, accurate shadows or compatibility based on a sample preview.",
             "skills": [],
             "greetings": [
               "先想清楚，这个世界的光应该是什么样。"
@@ -13773,7 +15497,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "testing",
     "name": "游戏与服务端测试",
-    "version": "1.0.8",
+    "version": "1.0.13",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -13968,6 +15692,11 @@
               ]
             },
             "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "serverSessionId": {
               "type": "string",
               "minLength": 1,
               "maxLength": 120
@@ -15731,7 +17460,7 @@
       {
         "name": "modmind_test_session",
         "action": "test_session",
-        "description": "Manage an owned game session: capabilities/start/state/stop, pause/resume AI input or takeover for human input. Rendered Java mod/modpack/plugin sessions default to the bundled background Agent, independent of control Mod catalogs. Start returns sessionId immediately; poll state until ready. The game retains real rendering and independent virtual input; hidden/minimized/locked states are not guaranteed. Legacy backend remains explicit; headless cannot prove visuals. Stop only owned processes."
+        "description": "Manage owned game sessions. For Java Mod multiplayer, start modmind_local_server first, then start two rendered players with distinct usernames and its serverSessionId. Poll each player's sessionId until ready and joinVerified, and address actions and stop by player sessionId. Without a server, rendered starts at the title screen. Capabilities reports backend limits. Pause/resume AI input or takeover for human input. Velocity 4.3.1 supports a loopback Paper 26.3 world."
       },
       {
         "name": "modmind_test_observe",
@@ -15806,7 +17535,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "versions",
     "name": "版本记录",
-    "version": "1.5.3",
+    "version": "1.5.6",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",

@@ -3,7 +3,6 @@
 .workspace-tabs-nav button { flex-shrink: 0; }
 .workspace-tab-panel { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 .workspace-tab-panel[hidden] { display: none; }
-.workspace-tabs-nav button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -4px; }
 .dependency-row-actions { display: flex; justify-content: flex-end; gap: 4px; }
 .dependency-pane .managed-dependency-row { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 240px) auto; }
 .release-platform-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 16px; border-bottom: 1px solid var(--theme-line); color: var(--theme-muted); font-size: var(--type-support); }

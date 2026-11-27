@@ -1,0 +1,478 @@
+{
+  "format": "modmind-feature",
+  "apiVersion": 2,
+  "hostVersion": "1.5.0-plugintest",
+  "id": "photon-studio",
+  "name": "Photon 特效",
+  "version": "1.1.1",
+  "main": "main.cjs",
+  "renderer": "renderer.js",
+  "style": "renderer.css",
+  "events": [
+    "saved",
+    "projectChanged"
+  ],
+  "capabilities": [
+    {
+      "id": "photon-studio",
+      "name": "Photon 特效制作",
+      "description": "在桌面打开 Photon 工程，编辑对象、轨道、片段与参数，制作空间刀轨并导出游戏资源。"
+    }
+  ],
+  "views": [
+    {
+      "id": "photon-studio",
+      "component": "photon-studio",
+      "label": "特效",
+      "icon": "Spline",
+      "group": "资源",
+      "order": 32
+    }
+  ],
+  "actions": [
+    {
+      "id": "query",
+      "handler": "query",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "enum": [
+              "list",
+              "read",
+              "preview"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operation"
+        ]
+      },
+      "studioIds": [
+        "minecraft-mod"
+      ]
+    },
+    {
+      "id": "save",
+      "handler": "save",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "trail": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 16,
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -16,
+                    "maximum": 16
+                  }
+                }
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[a-fA-F0-9]{6}$"
+              },
+              "startWidth": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 2
+              },
+              "endWidth": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 2
+              },
+              "duration": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 200
+              },
+              "persistence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 80
+              }
+            },
+            "required": [
+              "points",
+              "color",
+              "startWidth",
+              "endWidth",
+              "duration",
+              "persistence"
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "id",
+          "trail",
+          "revision"
+        ]
+      },
+      "studioIds": [
+        "minecraft-mod"
+      ]
+    },
+    {
+      "id": "export",
+      "handler": "export",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "format": {
+            "enum": [
+              "fx",
+              "fxproj"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "outputRevision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "id",
+          "format",
+          "revision",
+          "outputRevision"
+        ]
+      },
+      "studioIds": [
+        "minecraft-mod"
+      ]
+    },
+    {
+      "id": "projectQuery",
+      "handler": "projectQuery",
+      "permission": "read",
+      "projectRequired": true,
+      "studioIds": [
+        "minecraft-mod"
+      ],
+      "surfaces": [
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "enum": [
+              "list",
+              "overview",
+              "fields",
+              "output"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "path": {
+            "type": "array",
+            "maxItems": 65,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 65535
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operation"
+        ]
+      }
+    },
+    {
+      "id": "projectEdit",
+      "handler": "projectEdit",
+      "permission": "write",
+      "projectRequired": true,
+      "studioIds": [
+        "minecraft-mod"
+      ],
+      "surfaces": [
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "enum": [
+              "create",
+              "import",
+              "addObject",
+              "addTrack",
+              "addClip",
+              "addSignal",
+              "remove",
+              "set",
+              "export"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "outputRevision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "base64": {
+            "type": "string",
+            "maxLength": 5592408
+          },
+          "type": {
+            "enum": [
+              "empty",
+              "particle_emitter",
+              "beam_emitter",
+              "trail_emitter",
+              "ara_trail_emitter",
+              "fx_instance"
+            ]
+          },
+          "resource": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "trackType": {
+            "enum": [
+              "activator",
+              "control",
+              "audio",
+              "post_process",
+              "speed",
+              "animation",
+              "group",
+              "signal"
+            ]
+          },
+          "parent": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "path": {
+            "type": "array",
+            "maxItems": 65,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 65535
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          },
+          "start": {
+            "type": "number"
+          },
+          "templateIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration": {
+            "type": "number"
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "array",
+                  "maxItems": 65,
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 65535
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    ]
+                  }
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 65535
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "value"
+              ]
+            }
+          }
+        },
+        "required": [
+          "operation",
+          "file"
+        ]
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "modmind_photon_query",
+      "action": "query",
+      "description": "List saved trails, the editable template and runtime compatibility. Read an id to get its current parameters, revision and output revisions. Preview an id to inspect its timed 3D beam segments in blocks and ticks."
+    },
+    {
+      "name": "modmind_photon_save",
+      "action": "save",
+      "description": "Create a local Photon trail with revision null, or update it using the revision returned by read. Coordinates are relative to the effect origin, in blocks. Duration and persistence are in game ticks."
+    },
+    {
+      "name": "modmind_photon_export",
+      "action": "export",
+      "description": "Export the saved trail as a Photon 2 editor project (fxproj) or NeoForge 1.21.1 game resource (fx). Supply revision and outputs[format] from read. Returns the relative path and content hash."
+    },
+    {
+      "name": "modmind_photon_project_query",
+      "action": "projectQuery",
+      "description": "Inspect native Photon FX projects. list searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
+    },
+    {
+      "name": "modmind_photon_project_edit",
+      "action": "projectEdit",
+      "description": "Create or import (base64) a new .fxproj. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
+    }
+  ],
+  "studioIds": [
+    "minecraft-mod"
+  ],
+  "loaders": [
+    "fabric",
+    "quilt",
+    "forge",
+    "neoforge"
+  ]
+}

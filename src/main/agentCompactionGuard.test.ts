@@ -56,4 +56,49 @@ describe('compaction without progress', () => {
     const guard = new AgentCompactionGuard()
     for (let i = 0; i < 10; i++) expect(guard.observe(compact(String(i)), i * 180_000)).toBe(false)
   })
+
+  it('pauses a long source-read loop even when compactions are too sparse for the five-minute window', () => {
+    const guard = new AgentCompactionGuard()
+    guard.observe(read('initial'), 0)
+    for (let i = 1; i <= 60; i++) {
+      guard.observe(read(`repeat-${i}`), i * 30_000)
+      if (i % 6 === 0) guard.observe(compact(`compact-${i}`), i * 30_000)
+    }
+    expect(guard.stalled).toBe(true)
+    expect(guard.reason).toBe('repeated-tools')
+    guard.observe({ id: 'actual-edit', type: 'fileChange', status: 'completed', changes: [{ path: 'source', diff: '+fixed' }] }, 1_800_001)
+    expect(guard.stalled).toBe(false)
+  })
+
+  it('does not treat bridge probes, growing log metadata, or transport timestamps as substantive progress', () => {
+    const guard = new AgentCompactionGuard()
+    const tool = (id: string, name: string, text: string) => ({ id, type: 'mcpToolCall', status: 'completed', tool: name, result: { content: [{ text }] } })
+    guard.observe(tool('first', 'modmind_read_project_file', JSON.stringify({ content: 'same source', timestamp: 'first' })), 0)
+    for (let i = 1; i <= 50; i++) {
+      guard.observe(tool(`read-${i}`, 'modmind_read_project_file', JSON.stringify({ content: 'same source', timestamp: String(i) })), i * 30_000)
+      guard.observe(tool(`probe-${i}`, 'modmind_mcp_probe', JSON.stringify({ ok: true, requestId: String(i) })), i * 30_000)
+      guard.observe({ ...read(`logs-${i}`, `same source; journalBytes=${i}`), command: 'read log counters' }, i * 30_000)
+      guard.observe({ ...read(`meta-${i}`, `changing journal size ${i}`), command: 'Get-ChildItem journal' }, i * 30_000)
+      if (i % 6 === 0) guard.observe(compact(`compact-${i}`), i * 30_000)
+    }
+    expect(guard.stalled).toBe(true)
+  })
+
+  it('permits long analysis that keeps discovering new source evidence', () => {
+    const guard = new AgentCompactionGuard()
+    for (let i = 0; i < 180; i++) {
+      guard.observe(read(`new-read-${i}`, `new source ${i}`), i * 30_000)
+      guard.observe(compact(`compact-${i}`), i * 30_000)
+      expect(guard.stalled).toBe(false)
+    }
+  })
+
+  it('does not count asynchronous task polling as a repeated-read loop', () => {
+    const guard = new AgentCompactionGuard()
+    for (let i = 0; i < 180; i++) guard.observe({
+      id: `poll-${i}`, type: 'mcpToolCall', tool: 'modmind_modpack_module_task', status: 'completed',
+      result: { content: [{ text: '{"status":"running"}' }] }
+    }, i * 30_000)
+    expect(guard.stalled).toBe(false)
+  })
 })

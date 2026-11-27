@@ -11,9 +11,53 @@ import { MCP_PROBE_TOOL } from './agentToolReadiness'
 import type { ReasoningEffort } from '../shared/types'
 
 type JsonRecord = Record<string, unknown>
+
+/**
+ * Structured size accounting for an oversized Agent request.
+ *
+ * A bare 413 tells the user nothing they can act on, and the value that matters
+ * — how much over the limit the request is — is known exactly here because the
+ * body was measured, not guessed. Reported like DSH's IMAGE_OFFLOAD_REQUIRED
+ * reports an image count: state the overage, then name the only two remedies
+ * this adapter has (drop large attachments, or start a new conversation).
+ */
+export const MAX_REQUEST_BYTES = 128 * 1024 * 1024
+
+export interface OversizeInfo {
+  /** Bytes the request actually carries, after decompression. */
+  actualBytes: number
+  /** Bytes the adapter accepts. */
+  limitBytes: number
+  /** Bytes that must go away before the same request could be forwarded. */
+  excessBytes: number
+  /** Uncompressed responses are readable; compressed oversize is reported as measured. */
+  encoded: boolean
+}
+
+export function oversizeInfo(actualBytes: number, limitBytes = MAX_REQUEST_BYTES, encoded = false): OversizeInfo {
+  return { actualBytes, limitBytes, excessBytes: Math.max(0, actualBytes - limitBytes), encoded }
+}
+
+const formatMegabytes = (bytes: number): string => {
+  const megabytes = bytes / 1024 / 1024
+  // Whole megabytes read as a limit; a fractional overage must still be visible,
+  // otherwise "drop 0 MB" is the only advice the user gets.
+  return `${megabytes >= 10 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10} MB`
+}
+
+export function oversizeMessage(info: OversizeInfo): string {
+  return `Agent 请求${info.encoded ? '解压后' : ''}超过 ${formatMegabytes(info.limitBytes)} 上限（当前 ${formatMegabytes(info.actualBytes)}，需减少 ${formatMegabytes(info.excessBytes)}）。请移除较大的附件或截图，或新建会话后重试。`
+}
+
+export interface ChatCompletionTranslation {
+  body: JsonRecord
+  tools: Map<string, ChatToolDescriptor>
+}
+
 type UpstreamProtocol = 'unknown' | 'responses' | 'chat-completions'
 
 interface AdapterRoute {
+  compactHistory?: (items: unknown[]) => Promise<unknown[]>
   id: string
   upstreamBaseUrl: string
   protocol: UpstreamProtocol
@@ -31,12 +75,6 @@ interface ChatToolDescriptor {
   namespace?: string
 }
 
-export interface ChatCompletionTranslation {
-  body: JsonRecord
-  tools: Map<string, ChatToolDescriptor>
-}
-
-const MAX_REQUEST_BYTES = 128 * 1024 * 1024
 const gunzipAsync = promisify(gunzip)
 const inflateAsync = promisify(inflate)
 const brotliDecompressAsync = promisify(brotliDecompress)
@@ -56,7 +94,8 @@ export function toolDeclarationSummary(value: unknown): { count: number; probeDe
   const names = value.flatMap(item => {
     if (!isRecord(item)) return []
     if (item.type === 'namespace' && Array.isArray(item.tools)) return item.tools.flatMap(child => isRecord(child) && typeof child.name === 'string' ? [child.name] : [])
-    return typeof item.name === 'string' ? [item.name] : []
+    const declaration = isRecord(item.function) ? item.function : item
+    return typeof declaration.name === 'string' ? [declaration.name] : []
   })
   return {
     count: names.length,
@@ -437,8 +476,8 @@ function requestHeaders(headers: IncomingHttpHeaders): Record<string, string> {
   return result
 }
 
-function decompressedSizeError(maxBytes: number): AdapterRequestError {
-  return new AdapterRequestError(413, `Agent 请求解压后超过 ${Math.floor(maxBytes / 1024 / 1024) || 1} MB 限制`)
+function decompressedSizeError(maxBytes: number, actualBytes: number): AdapterRequestError {
+  return new AdapterRequestError(413, oversizeMessage(oversizeInfo(actualBytes, maxBytes, true)))
 }
 
 function isZlibSizeError(error: unknown): boolean {
@@ -453,7 +492,7 @@ function decompressZstd(body: Buffer, maxBytes: number): Buffer {
   let size = 0
   const stream = new ZstdDecompress((chunk) => {
     size += chunk.byteLength
-    if (size > maxBytes) throw decompressedSizeError(maxBytes)
+    if (size > maxBytes) throw decompressedSizeError(maxBytes, size)
     chunks.push(Buffer.from(chunk))
   })
   stream.push(body, true)
@@ -473,10 +512,12 @@ export async function decompressRequest(body: Buffer, encoding: string | string[
       else if (value === 'br') output = Buffer.from(await brotliDecompressAsync(output, { maxOutputLength: maxBytes }))
       else if (value === 'zstd') output = decompressZstd(output, maxBytes)
       else throw new AdapterRequestError(415, `暂不支持 ${value} 压缩的 Agent 请求`)
-      if (output.length > maxBytes) throw decompressedSizeError(maxBytes)
+      if (output.length > maxBytes) throw decompressedSizeError(maxBytes, output.length)
     } catch (error) {
       if (error instanceof AdapterRequestError) throw error
-      if (isZlibSizeError(error)) throw decompressedSizeError(maxBytes)
+      // A zlib cap trips before the full size is known; reporting the compressed
+      // input is still a usable lower bound and never claims a false exact size.
+      if (isZlibSizeError(error)) throw decompressedSizeError(maxBytes, output.length + body.length)
       throw new AdapterRequestError(415, `Agent 请求解压失败（${value}），内容可能已损坏`)
     }
   }
@@ -489,7 +530,7 @@ async function readBody(request: IncomingMessage): Promise<Buffer> {
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
-    if (size > MAX_REQUEST_BYTES) throw new AdapterRequestError(413, 'Agent 请求超过 128 MB 限制')
+    if (size > MAX_REQUEST_BYTES) throw new AdapterRequestError(413, oversizeMessage(oversizeInfo(size)))
     chunks.push(buffer)
   }
   return Buffer.concat(chunks)
@@ -501,10 +542,36 @@ function sendJson(response: ServerResponse, status: number, value: unknown): voi
   response.end(body)
 }
 
+function cacheFingerprint(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex')
+}
+
+/** Bounded fingerprints let diagnostics compare prefixes without recording user text or routing tokens. */
+function requestCacheSummary(payload: JsonRecord, headers: IncomingHttpHeaders): JsonRecord {
+  const input = Array.isArray(payload.input) ? payload.input : [payload.input]
+  return {
+    promptCacheKeyHash: typeof payload.prompt_cache_key === 'string' ? cacheFingerprint(payload.prompt_cache_key) : undefined,
+    sessionHash: typeof headers['session-id'] === 'string' ? cacheFingerprint(headers['session-id']) : undefined,
+    turnStatePresent: Boolean(headers['x-codex-turn-state']),
+    toolsHash: cacheFingerprint(payload.tools),
+    instructionsHash: cacheFingerprint(payload.instructions),
+    inputItems: input.length,
+    inputPrefixHashes: input.slice(0, 16).map(cacheFingerprint)
+  }
+}
+
+function responseCacheSummary(upstream: Response): JsonRecord {
+  return { turnStatePresent: upstream.headers.has('x-codex-turn-state'), reasoningIncluded: upstream.headers.has('x-reasoning-included'), upstreamRequestId: upstream.headers.get('x-request-id') }
+}
+
 function copyResponseHeaders(upstream: Response, response: ServerResponse): void {
-  for (const name of ['content-type', 'x-request-id', 'openai-model', 'x-ratelimit-limit-requests', 'x-ratelimit-remaining-requests', 'x-ratelimit-reset-requests']) {
+  // Codex learns per-turn routing affinity from this response and replays it on
+  // subsequent requests. Dropping it breaks that handshake even with a stable
+  // prompt_cache_key. Keep these protocol headers scoped to the response; never
+  // store a token on the shared adapter route or carry it into another turn.
+  for (const name of ['content-type', 'x-request-id', 'openai-model', 'x-codex-turn-state', 'x-reasoning-included', 'x-models-etag', 'x-ratelimit-limit-requests', 'x-ratelimit-remaining-requests', 'x-ratelimit-reset-requests']) {
     const value = upstream.headers.get(name)
-    if (value) response.setHeader(name, value)
+    if (value !== null) response.setHeader(name, value)
   }
 }
 
@@ -521,6 +588,20 @@ async function relayResponse(upstream: Response, response: ServerResponse): Prom
   } catch (error) {
     response.destroy(error instanceof Error ? error : new Error(String(error)))
   }
+}
+
+function isToolConfigurationError(status: number, body: string): boolean {
+  // Relays can wrap tool validation failures in server_error (HTTP 500).
+  // Retry only this explicit rejection; authentication, quota and unrelated
+  // server failures retain their original response.
+  if (![400, 422, 500, 502, 503].includes(status)) return false
+  let message = body
+  try {
+    const payload: unknown = JSON.parse(body)
+    if (!isRecord(payload) || !isRecord(payload.error) || typeof payload.error.message !== 'string') return false
+    message = payload.error.message
+  } catch { /* Some relays return the validation message as plain text. */ }
+  return /^\s*invalid tool configuration\b/i.test(message)
 }
 
 function shouldFallbackToChat(status: number, body: string): boolean {
@@ -576,17 +657,26 @@ export class ChatCompletionsAdapter {
   private readonly routesByIdentity = new Map<string, AdapterRoute>()
   private readonly routesById = new Map<string, AdapterRoute>()
 
-  async baseUrl(upstreamBaseUrl: string, providerIdentity = '', signal?: AbortSignal, approvalFallbackModel?: string, executionModel?: string, reasoningEffort?: ReasoningEffort | null): Promise<string> {
+  async baseUrl(upstreamBaseUrl: string, providerIdentity = '', signal?: AbortSignal, approvalFallbackModel?: string, executionModel?: string, reasoningEffort?: ReasoningEffort | null, compactHistory?: AdapterRoute['compactHistory']): Promise<string> {
     const normalized = normalizedBaseUrl(upstreamBaseUrl)
     const port = await this.ensureListening()
     const identity = createHash('sha256').update(`${normalized}\n${providerIdentity}\n${approvalFallbackModel ?? ''}\n${executionModel ?? ''}\n${reasoningEffort === null ? 'auto' : reasoningEffort ?? 'runtime'}`).digest('hex')
     let route = this.routesByIdentity.get(identity)
     if (!route) {
-      route = { id: randomUUID().replaceAll('-', ''), upstreamBaseUrl: normalized, protocol: 'unknown', signal, approvalFallbackModel, executionModel, reasoningEffort }
+      route = { id: randomUUID().replaceAll('-', ''), upstreamBaseUrl: normalized, protocol: 'unknown', signal, approvalFallbackModel, executionModel, reasoningEffort, compactHistory }
       this.routesByIdentity.set(identity, route)
       this.routesById.set(route.id, route)
     }
     return `http://127.0.0.1:${port}/adapter/${route.id}/v1`
+  }
+
+  releaseRoute(id: string): void {
+    const route = this.routesById.get(id)
+    if (!route) return
+    this.routesById.delete(id)
+    for (const [identity, cached] of this.routesByIdentity) {
+      if (cached === route) { this.routesByIdentity.delete(identity); break }
+    }
   }
 
   close(): void {
@@ -652,10 +742,17 @@ export class ChatCompletionsAdapter {
       // provider reject an otherwise valid request.
       const sanitizedBody = normalizeHistoryMessageIds(sanitizeTokenBudgets(body))
       const outgoingPayload = normalizeResponsesTools(JSON.parse(sanitizedBody.toString('utf8')) as JsonRecord)
+      // Record the measured request size while it is still known, so a later
+      // 413 from the upstream can be explained with numbers instead of a guess.
+      if (body.length > MAX_REQUEST_BYTES / 2) {
+        diagnosticJournal.record({ subsystem: 'ai', operation: 'model-request-size', phase: 'request', level: body.length > MAX_REQUEST_BYTES * 0.9 ? 'warning' : 'info',
+          message: 'Large Agent request', data: { routeId: route.id, bytes: body.length, limitBytes: MAX_REQUEST_BYTES, ...toolDeclarationSummary(outgoingPayload.tools) } })
+      }
+      if (route.compactHistory && Array.isArray(outgoingPayload.input) && outgoingPayload.model !== 'codex-auto-review') outgoingPayload.input = await route.compactHistory(outgoingPayload.input)
       const requestId = randomUUID()
       const declarations = toolDeclarationSummary(outgoingPayload.tools)
       diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'request', message: 'Model request tool declarations',
-        data: { routeId: route.id, requestId, protocol: route.protocol, ...declarations } })
+        data: { routeId: route.id, requestId, protocol: route.protocol, ...declarations, cache: requestCacheSummary(outgoingPayload, request.headers) } })
       // Resumed threads can still emit the previous group's model (including
       // internal requests). Bind task requests to this execution's selection.
       // Dedicated approval requests retain their own model and fallback policy.
@@ -709,7 +806,7 @@ export class ChatCompletionsAdapter {
         }
         const upstream = await requestUpstreamResponses()
         diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'upstream', message: 'Responses fallback response',
-          data: { routeId: route.id, requestId, protocol: 'responses', status: upstream.status } })
+          data: { routeId: route.id, requestId, protocol: 'responses', status: upstream.status, cache: responseCacheSummary(upstream) } })
         if (upstream.ok) {
           route.protocol = 'responses'
           return void await relayResponse(upstream, response)
@@ -720,19 +817,23 @@ export class ChatCompletionsAdapter {
 
       const upstreamResponses = await requestUpstreamResponses()
       diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'upstream', message: 'Responses response',
-        data: { routeId: route.id, requestId, protocol: 'responses', status: upstreamResponses.status } })
+        data: { routeId: route.id, requestId, protocol: 'responses', status: upstreamResponses.status, cache: responseCacheSummary(upstreamResponses) } })
       if (upstreamResponses.ok) {
         route.protocol = 'responses'
         return void await relayResponse(upstreamResponses, response)
       }
       const errorBody = await upstreamResponses.text()
-      if (!shouldFallbackToChat(upstreamResponses.status, errorBody)) {
+      const retryToolConfiguration = declarations.count > 0 && isToolConfigurationError(upstreamResponses.status, errorBody)
+      if (!retryToolConfiguration && !shouldFallbackToChat(upstreamResponses.status, errorBody)) {
         response.statusCode = upstreamResponses.status
         copyResponseHeaders(upstreamResponses, response)
         response.end(errorBody)
         return
       }
 
+      if (retryToolConfiguration) diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'fallback',
+        message: 'Retrying rejected tool configuration through Chat Completions',
+        data: { routeId: route.id, requestId, reason: 'invalid-tool-configuration', status: upstreamResponses.status, count: declarations.count } })
       const upstream = await requestUpstreamChat()
       diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'upstream', message: 'Chat Completions fallback response',
         data: { routeId: route.id, requestId, protocol: 'chat-completions', status: upstream.status } })

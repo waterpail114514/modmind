@@ -3,6 +3,8 @@ import { promises as fs } from 'node:fs'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { verifiedDownload } from './downloadService'
+import { pruneDownloadCache } from './downloadCache'
+import { withToolInstallLock } from './managedToolInstall'
 import { retryTransientFileLock } from './fileLockRetry'
 import { extractSevenZipArchive } from './sevenZipArchive'
 import { diagnosticJournal } from './diagnosticLog'
@@ -247,16 +249,14 @@ async function extractCodexArchive(archive: string, destination: string, options
   }
 }
 
-async function downloadCodex(rootDir: string, options: EnsureManagedCodexOptions): Promise<string> {
+async function downloadCodex(rootDir: string, archive: string, options: EnsureManagedCodexOptions): Promise<string> {
   const descriptor = requireCodexRuntimeTarget()
-  const urls = ['https://registry.npmjs.org', 'https://registry.npmmirror.com'].map((origin) => `${origin}/@openai/codex/-/${descriptor.archiveName}`)
+  const urls = ['https://registry.npmmirror.com', 'https://registry.npmjs.org'].map((origin) => `${origin}/@openai/codex/-/${descriptor.archiveName}`)
   const runtimePath = managedCodexRuntimePath(rootDir)
   const executable = managedCodexExecutablePath(rootDir)
-  if (await usableManagedCodex(runtimePath, executable, options.signal)) return executable
   options.signal?.throwIfAborted()
 
   const staging = `${runtimePath}.staging-${randomUUID()}`
-  const archive = path.join(staging, 'codex.tgz')
   const extracted = path.join(staging, 'extracted')
   await fs.mkdir(staging, {recursive: true})
   progress(options, {stage: 'downloading', title: '正在准备开发工具', detail: `正在连接 ${urls.length} 个可用下载源`, status: 'running'})
@@ -265,7 +265,7 @@ async function downloadCodex(rootDir: string, options: EnsureManagedCodexOptions
       sources: urls.map((url, index) => ({ id: `codex-${index + 1}`, label: `Codex 下载源 ${index + 1}`, url })),
       destination: archive,
       maxBytes: 256 * 1024 * 1024,
-      timeoutMs: 120_000,
+      resume: true,
       retriesPerSource: DOWNLOAD_ATTEMPTS_PER_SOURCE,
       signal: options.signal,
       activityLabel: `Codex ${CODEX_RUNTIME_VERSION}`,
@@ -280,17 +280,15 @@ async function downloadCodex(rootDir: string, options: EnsureManagedCodexOptions
     if (process.platform !== 'win32') await fs.chmod(stagedExecutable, 0o755)
     if (await probeCodexExecutable(stagedExecutable, options.signal) !== CODEX_RUNTIME_VERSION) throw new Error('Codex 版本探测不匹配')
     options.signal?.throwIfAborted()
-    await fs.rm(archive, { force: true })
     const backup = `${runtimePath}.previous-${randomUUID()}`
     const hasPrevious = await fs.stat(runtimePath).then(() => true).catch(() => false)
     if (hasPrevious) await fs.rename(runtimePath, backup)
     try { await retryTransientFileLock(() => { options.signal?.throwIfAborted(); return fs.rename(extracted, runtimePath) }) }
     catch (error) { if (hasPrevious) await fs.rename(backup, runtimePath); throw error }
     if (hasPrevious) await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined)
+    await fs.rm(archive, { force: true }).catch(() => undefined)
     return executable
-  } finally {
-    await fs.rm(staging, {recursive: true, force: true}).catch(() => undefined)
-  }
+  } finally { await fs.rm(staging, {recursive: true, force: true}).catch(() => undefined) }
 }
 
 export async function ensureManagedCodexRuntime(options: EnsureManagedCodexOptions): Promise<string> {
@@ -306,7 +304,20 @@ export async function ensureManagedCodexRuntime(options: EnsureManagedCodexOptio
     const controller = new AbortController()
     const listeners = new Set<(progress: CodexSetupProgress) => void>()
     const promise = (async () => {
-      const executable = await downloadCodex(options.rootDir, { ...options, signal: controller.signal, onProgress: value => { for (const listener of listeners) listener(value) } })
+      const archiveRoot = path.join(options.rootDir, 'codex-runtime', 'downloads')
+      const installed = managedCodexExecutablePath(options.rootDir)
+      const executable = await usableManagedCodex(runtimePath, installed, controller.signal) ? installed : await withToolInstallLock(runtimePath, controller.signal, async () => {
+        if (await usableManagedCodex(runtimePath, installed, controller.signal)) return installed
+        const descriptor = requireCodexRuntimeTarget()
+        const archive = path.join(archiveRoot, `${descriptor.sha512}-${descriptor.archiveName}`)
+        await fs.mkdir(archiveRoot, { recursive: true })
+        if (!(await fs.lstat(archiveRoot)).isDirectory()) throw new Error('Codex 下载缓存不是普通目录')
+        try {
+          return await withToolInstallLock(`${archive}.lease`, controller.signal, () => downloadCodex(options.rootDir, archive, { ...options, signal: controller.signal, onProgress: value => { for (const listener of listeners) listener(value) } }))
+        } finally {
+          await pruneDownloadCache(archiveRoot, /^[a-f0-9]{128}-codex-[a-z0-9.-]+\.tgz$/, 768 * 1024 * 1024, 7 * 24 * 60 * 60 * 1000).catch(() => undefined)
+        }
+      })
       controller.signal.throwIfAborted()
       await pruneObsoleteCodexRuntimes(options.rootDir)
       return executable

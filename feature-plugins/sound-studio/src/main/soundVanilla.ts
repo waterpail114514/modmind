@@ -5,7 +5,7 @@ import type { SoundDefinition } from "../../../../src/shared/soundLibrary"
 import { bundledSoundCatalog } from "./soundCatalogBundled"
 import { verifiedDownload } from "../../../../src/main/downloadService"
 import { fetchJsonWithRetry } from "../../../../src/main/networkRequest"
-import { resolveMinecraftVersionFromManifests, BMCLAPI_BASE_URL } from "../../../../src/main/minecraftVersionManifest"
+import { resolveMinecraftVersionFromManifests, BMCLAPI_BASE_URL, minecraftAssetIndexUrls, mirrorVersionJsonUrl } from "../../../../src/main/minecraftVersionManifest"
 import { AUDIO_LIMIT, readSoundBytes, safeSoundPath, soundJson, writeSoundAtomic } from "./soundFiles"
 
 type Asset = { hash: string; size: number }
@@ -64,9 +64,18 @@ export class SoundVanilla {
     const local = await this.localIndex()
     if (local) return local
     const resolved = await resolveMinecraftVersionFromManifests<{ id: string; url: string }>(this.version, source => fetchJsonWithRetry(source.url, { attempts: 1, signal }))
-    const meta = await fetchJsonWithRetry<Metadata>(resolved.version.url, { attempts: 1, signal })
-    if (meta.id !== this.version || !meta.assetIndex || !/^https:\/\//.test(meta.assetIndex.url) || !/^[a-f0-9]{40}$/.test(meta.assetIndex.sha1)) throw new Error('原版资源索引无效')
-    await verifiedDownload.download({ sources: [{ id: 'mojang-index', label: '原版声音索引', url: meta.assetIndex.url }], destination: this.file('index.json'), expectedHash: { algorithm: 'sha1', value: meta.assetIndex.sha1 }, maxBytes: 8 * 1024 * 1024, timeoutMs: 20000, retriesPerSource: 1, signal })
+    const loadMetadata = async (url: string) => {
+      const meta = await fetchJsonWithRetry<Metadata>(url, { attempts: 1, timeoutMs: 10_000, signal })
+      if (meta.id !== this.version || !meta.assetIndex || !/^https:\/\//.test(meta.assetIndex.url) || !/^[a-f0-9]{40}$/.test(meta.assetIndex.sha1)) throw new Error('原版资源索引无效')
+      return { ...meta, assetIndex: meta.assetIndex }
+    }
+    const mirror = mirrorVersionJsonUrl(this.version)
+    const meta = await loadMetadata(mirror).catch(error => {
+      signal.throwIfAborted()
+      if (resolved.version.url === mirror) throw error
+      return loadMetadata(resolved.version.url)
+    })
+    await verifiedDownload.download({ sources: minecraftAssetIndexUrls(meta).map((url, index) => ({ id: `sound-index-${index}`, label: url.startsWith(BMCLAPI_BASE_URL + '/') ? 'BMCLAPI 声音索引' : '原版声音索引', url })), destination: this.file('index.json'), expectedHash: { algorithm: 'sha1', value: meta.assetIndex.sha1 }, maxBytes: 8 * 1024 * 1024, timeoutMs: 20000, retriesPerSource: 1, signal })
     await writeSoundAtomic(this.file('version.json'), JSON.stringify(meta))
     this.metadata = meta
     this.index = await soundJson<Index>(this.file('index.json'))
@@ -118,7 +127,7 @@ export class SoundVanilla {
     const cached = await fs.readFile(target).catch(() => null)
     if (cached && sha1(cached) === entry.hash) { await fs.utimes(target, new Date(), new Date()).catch(() => undefined); return cached }
     if (!download) throw new Error('此音频尚未下载，选择“下载并试听”按需获取')
-    await verifiedDownload.download({ sources: [{ id: 'mojang-sound', label: '原版声音', url: 'https://resources.download.minecraft.net/' + entry.hash.slice(0, 2) + '/' + entry.hash }, { id: 'bmcl-sound', label: '原版声音镜像', url: BMCLAPI_BASE_URL + '/assets/' + entry.hash.slice(0, 2) + '/' + entry.hash }], destination: target, expectedHash: { algorithm: 'sha1', value: entry.hash }, maxBytes: Math.min(AUDIO_LIMIT, entry.size), timeoutMs: 45000, retriesPerSource: 1, signal })
+    await verifiedDownload.download({ sources: [{ id: 'bmcl-sound', label: '原版声音镜像', url: BMCLAPI_BASE_URL + '/assets/' + entry.hash.slice(0, 2) + '/' + entry.hash }, { id: 'mojang-sound', label: '原版声音', url: 'https://resources.download.minecraft.net/' + entry.hash.slice(0, 2) + '/' + entry.hash }], destination: target, expectedHash: { algorithm: 'sha1', value: entry.hash }, maxBytes: Math.min(AUDIO_LIMIT, entry.size), timeoutMs: 45000, retriesPerSource: 1, signal })
     const bytes = await fs.readFile(target)
     await this.prune()
     return bytes

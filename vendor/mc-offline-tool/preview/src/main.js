@@ -137,19 +137,19 @@ export function shutdown() {
   return saved;
 }
 
-/**
- * 视口底色跟随主题。读 `#stageWrap` 的**计算后**背景色（`--mm-canvas` 已被解析成 rgb），
- * 再交给视口当 gl.clearColor —— 这样"宿主浅色 ⇒ 画布浅色"自动成立，不用我们去猜主题。
- * 宿主切主题不一定重发 prefers-color-scheme，所以同时盯 <html>/<body> 上的 class/style/data-theme。
- */
+/** Read the stage's theme surface. Let the browser resolve CSS colors, including color-mix(). */
 function syncBackdrop() {
   if (!state.vp) return;
   try {
     const bg = getComputedStyle($('stageWrap')).backgroundColor;
-    const m = /rgba?\(([^)]+)\)/.exec(bg);
-    if (!m) return;
-    const p = m[1].split(',').map((x) => parseFloat(x) / 255);
-    if (p.length >= 3 && p.slice(0, 3).every((v) => Number.isFinite(v))) state.vp.setBackdrop([p[0], p[1], p[2]]);
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 1;
+    const ctx = probe.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1, 1);
+    const p = ctx.getImageData(0, 0, 1, 1).data;
+    if (p[3] > 0) state.vp.setBackdrop([p[0] / 255, p[1] / 255, p[2] / 255]);
   } catch { /* 取不到就保持默认底色 */ }
 }
 
@@ -558,6 +558,7 @@ async function ensureBlockDefaults(id) {
         state.sceneStates = want;
         state.sceneFlags = scene.flags || null;
         state.vp.setResources(r.resources);
+        reportScene(scene, r);
       }
       state.sceneDefaults = { ...(state.sceneDefaults || {}), ...(scene.defaults || {}) };
     } catch { /* 后端不可用：保持原样（propsForBlock 还有别的兜底） */ }
@@ -608,13 +609,14 @@ async function applyScene(scene, want) {
 }
 function reportScene(scene,resources) {
   const notes=[];
+  if(scene.simplifiedBlocks?.length)notes.push(`${scene.simplifiedBlocks.length} 种方块使用简化外观`);
   if(scene.unknownStates?.length)notes.push(`${scene.unknownStates.length} 种方块状态在当前实例中不存在`);
   if(scene.flags?.noModel?.length)notes.push(`${scene.flags.noModel.length} 种方块没有静态模型`);
   if(scene.stats?.missingTextures)notes.push(`缺少 ${scene.stats.missingTextures} 张贴图`);
   if(scene.stats?.atlasFull)notes.push(`${scene.stats.atlasFull} 张贴图超出图集容量`);
   if(resources?.skipped?.length)notes.push(`${resources.skipped.length} 条模型定义无法解析`);
   const warning=$('resourceStatus');
-  if(warning){warning.hidden=!notes.length;warning.textContent=notes.join('；')+(notes.length?'。可重新选择“方块资源”；建筑数据仍保留。':'');}
+  if(warning){warning.hidden=!notes.length;warning.textContent=notes.join('；');}
   if(rootNode().host){rootNode().host.dataset.renderWarnings=JSON.stringify(notes);rootNode().host.dataset.sceneReady='true';}
 }
 /**
@@ -681,6 +683,7 @@ async function growScene(id) {
     state.sceneDefaults = { ...(state.sceneDefaults || {}), ...(scene.defaults || {}) };
     state.sceneFlags = { ...(state.sceneFlags || {}), ...(scene.flags || {}) };
     state.vp.setResources(r.resources);       // 热换图集：视口对象不变，事件不用重绑
+    reportScene(scene, r);
     ghostSig = '';                            // ★ 资源换了 ⇒ 去重签名作废，否则虚影不重建（拿旧图集 UV 画新图集 = 花）
     refreshGhost();
     setStat({ ...r, onDemand: true });
@@ -1337,11 +1340,15 @@ function freeY(x, z) {
   return -1;
 }
 /** [填充所选方块]：选区内每列在列顶放一个当前方块（整批 = 一步可撤销） */
-function doFill() {
+async function doFill() {
   const cells = selCells(); if (!cells.length) return;
   const row = state.inv?.selectedRow;
   if (!row) { setMsg('先在左侧选一个物品', 'warn'); return; }
   if (row.isBlock === false) { setMsg(`「${row.name}」是物品不是方块，填不到场景里`, 'warn'); return; }
+  const selection = state.selRegion, source = state.source;
+  if (!sceneCovers(row.id) && !(await growScene(row.id))) return;
+  if (source !== state.source || selection !== state.selRegion || row.id !== state.inv?.selected) return;
+  if (state.sceneFlags?.noModel?.includes(row.id)) { setMsg('该方块缺少静态模型，无法填充', 'warn'); return; }
   const props = propsForBlock(row.id);
   const ops = [];
   for (const [x, z] of cells) {
@@ -1456,7 +1463,7 @@ export async function boot() {
     // onSelect 里**预取默认态**（fire-and-forget）：用户点选一个方块时就把它的默认态要到手，
     // 于是真正放置时 `ensureBlockDefaults` 直接命中缓存、actAt 保持全同步
     //（同步性很重要：拖拽是"每个 move 一次 actAt"，见那里的注释）。
-    state.inv = await createInventory({ onSelect: (r) => { updateStatus(); if (r && r.isBlock !== false) void ensureBlockDefaults(r.id); } });
+    state.inv = await createInventory({ onSelect: inventorySelectionChanged });
 
     setStage('载入建筑');
     loadBuild(build, build.source || url);
@@ -1496,10 +1503,18 @@ export async function boot() {
 
 export const currentBuild = () => snapshotOf();
 export const acceptResourceVersion = version => {if(version)state.resourceDataVersion=version;};
+function inventorySelectionChanged(row) {
+  updateStatus();
+  if (!row || row.isBlock === false) return;
+  void ensureBlockDefaults(row.id);
+}
+
 export async function reloadInventory() {
+  const selected = state.inv?.selected;
   state.inv?.dispose?.();
-  state.inv = await createInventory({onSelect:r=>{updateStatus();if(r && r.isBlock!==false)void ensureBlockDefaults(r.id);}});
+  state.inv = await createInventory({onSelect:inventorySelectionChanged});
   await refreshScene(snapshotOf());
+  if (selected) await state.inv.select(selected);
 }
 
 // ---------------------------------------------------------------- 手感实验室（?feel=1）

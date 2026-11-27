@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minecraft 战斗动作"
+  short_description: "设计挥击、格挡与双人处决的关键姿势、接触节奏和操控恢复"
+  default_prompt: "使用 $minecraft-combat-animation 改进这把重剑的挥空、格挡和处决动作。"

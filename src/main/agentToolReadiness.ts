@@ -29,7 +29,7 @@ export function agentReportsMissingTools(answer: string): boolean {
 export class AgentToolsNotReadyError extends Error {
   pendingPrompt?: string
   constructor(detail: string) {
-    super(`工具尚未准备好，本轮对话未开始。这是工具连接故障，不是用户禁用。${detail}${AGENT_TOOL_RECOVERY_GUIDANCE}`)
+    super(`工具尚未准备好，本轮对话未开始。${detail}${AGENT_TOOL_RECOVERY_GUIDANCE}`)
     this.name = 'AgentToolsNotReadyError'
   }
 }
@@ -38,8 +38,8 @@ export class AgentToolsDisconnectedError extends Error {
   readonly reportedByModel: boolean
   constructor(reportedByModel = false) {
     super(reportedByModel
-      ? '模型回复称本轮没有可用的项目工具，且没有发起工具调用；当前任务未完成。已保留会话和项目改动。请重试；若持续出现，请切换模型或线路并导出诊断信息。'
-      : `ModMind 工具连接已中断，当前会话和已完成操作已保留。${AGENT_TOOL_RECOVERY_GUIDANCE}`)
+      ? '模型回复称本轮没有可用的项目工具，也没有发起工具调用；这一轮没做完。再试一次通常就能继续。'
+      : `ModMind 工具连接断了。${AGENT_TOOL_RECOVERY_GUIDANCE}`)
     this.name = 'AgentToolsDisconnectedError'
     this.reportedByModel = reportedByModel
   }

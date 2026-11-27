@@ -37,7 +37,7 @@ export class DeveloperService {
   private get totalLimit(): number { return (this.project?.sourceMode === 'package' ? 128 : 32) * 1024 * 1024 }
 
   assert(session: string): DeveloperProject {
-    if (!this.project || session !== this.project.session) throw new Error('开发工程已切换，请刷新后重试')
+    if (!this.project || session !== this.project.session) throw new Error('开发工程已切换，请在工程列表重新打开')
     return this.project
   }
   private async serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -82,7 +82,7 @@ export class DeveloperService {
   }
   async importPackage(archive: string, parent: string): Promise<DeveloperState> {
     if (this.busy || this.building) throw new Error('请先停止当前开发任务')
-    if (!['.mmfeature', '.mmstudio'].includes(path.extname(archive).toLowerCase())) throw new Error('请选择 .mmfeature 功能包或 .mmstudio 工作台包')
+    if (!['.mmfeature', '.mmstudio', '.zip'].includes(path.extname(archive).toLowerCase())) throw new Error('请选择 .mmfeature、.mmstudio 或经过校验的社区 ZIP 包')
     // Read and verify bytes only; native package code is not activated by import.
     const prepared = await prepareFeaturePlugin(archive).catch(error => { throw new Error('扩展包无法导入，请检查文件是否完整且兼容当前版本。\n' + errorText(error)) })
     const { files: _checksums, ...manifest } = prepared.manifest

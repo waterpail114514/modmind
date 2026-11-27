@@ -14,6 +14,20 @@ interface AdoptiumAsset {
   }
 }
 
+interface JdkPackage {
+  checksum: string
+  link: string
+  name: string
+  size?: number
+}
+
+interface TemurinRelease {
+  tag_name?: string
+  draft?: boolean
+  prerelease?: boolean
+  assets?: Array<{ name?: string; browser_download_url?: string; digest?: string; size?: number }>
+}
+
 const DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
 
 export interface ManagedJdkResult {
@@ -63,25 +77,49 @@ export function jdkDownloadSources(fileName: string, major: number, officialUrl:
   return sources
 }
 
-async function fetchAsset(major: number, signal?: AbortSignal): Promise<Required<AdoptiumAsset>['binary']['package'] & { checksum: string; link: string; name: string }> {
-  const url = adoptiumMetadataUrl(major)
-  const startedAt = Date.now()
-  let assets: AdoptiumAsset[]
+function packageFromTemurinRelease(release: TemurinRelease, major: number): JdkPackage {
+  const os = platformName(process.platform)
+  const architecture = architectureName(process.arch)
+  const extension = os === 'windows' ? 'zip' : 'tar.gz'
+  const namePrefix = `OpenJDK${major}U-jdk_${architecture}_${os}_hotspot_`
+  const tag = release.tag_name
+  if (release.draft !== false || release.prerelease !== false || typeof tag !== 'string' || !new RegExp(`^jdk-?${major}(?:[.+u-][a-zA-Z0-9.+_-]*)?$`).test(tag)) {
+    throw new Error(`Temurin 未提供 Java ${major} 的稳定版本`)
+  }
+  const candidates = (Array.isArray(release.assets) ? release.assets : []).filter(asset =>
+    typeof asset?.name === 'string' && asset.name.startsWith(namePrefix) && asset.name.endsWith(`.${extension}`) && /^[a-zA-Z0-9._+-]+$/.test(asset.name))
+  const [asset] = candidates
+  const digest = typeof asset?.digest === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(asset.digest) : null
+  const link = typeof asset?.browser_download_url === 'string' ? URL.parse(asset.browser_download_url) : null
+  if (candidates.length !== 1 || !asset?.name || !digest || !Number.isSafeInteger(asset.size) || asset.size! <= 0 ||
+    link?.origin !== 'https://github.com' || link.username || link.password ||
+    decodeURIComponent(link.pathname) !== `/adoptium/temurin${major}-binaries/releases/download/${tag}/${asset.name}`) {
+    throw new Error(`Temurin Java ${major} 备用元数据缺少当前平台的归档及 SHA-256`)
+  }
+  return { name: asset.name, link: link.href, checksum: digest[1].toLowerCase(), size: asset.size }
+}
+
+async function fetchAsset(major: number, signal?: AbortSignal): Promise<JdkPackage> {
+  const primaryUrl = adoptiumMetadataUrl(major)
+  const options = () => ({ headers: { 'User-Agent': 'ModMind/1.2 (managed-jdk)' }, attempts: 2, timeoutMs: 8_000,
+    signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]) })
   try {
-    assets = await fetchJsonWithRetry<AdoptiumAsset[]>(url, {
-      headers: { 'User-Agent': 'ModMind/1.2 (managed-jdk)' },
-      attempts: 4,
-      signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
-    })
-  } catch (error) {
-    diagnosticJournal.record({ subsystem: 'jdk-download', operation: 'metadata', phase: 'error', message: `Unable to fetch JDK ${major} metadata`, durationMs: Date.now() - startedAt, data: { url }, error })
-    throw error
+    const assets = await fetchJsonWithRetry<AdoptiumAsset[]>(primaryUrl, options())
+    const value = assets?.[0]?.binary?.package
+    if (!value?.checksum || !value.link || !value.name || !/^[a-f0-9]{64}$/i.test(value.checksum)) throw new Error(`JDK ${major} 元数据不完整`)
+    return { ...value, checksum: value.checksum.toLowerCase(), link: value.link, name: value.name }
+  } catch (primaryError) {
+    signal?.throwIfAborted()
+    const url = `https://api.github.com/repos/adoptium/temurin${major}-binaries/releases/latest`
+    diagnosticJournal.record({ subsystem: 'jdk-download', operation: 'metadata', phase: 'fallback', message: `Trying Temurin release metadata for JDK ${major}`, data: { url }, error: primaryError })
+    try { return packageFromTemurinRelease(await fetchJsonWithRetry<TemurinRelease>(url, options()), major) }
+    catch (fallbackError) {
+      signal?.throwIfAborted()
+      const error = new AggregateError([primaryError, fallbackError], `无法获取 JDK ${major} 的官方版本信息，请检查网络后重试`)
+      diagnosticJournal.record({ subsystem: 'jdk-download', operation: 'metadata', phase: 'error', message: `Unable to fetch JDK ${major} metadata`, data: { url }, error })
+      throw error
+    }
   }
-  const value = assets[0]?.binary?.package
-  if (!value?.checksum || !value.link || !value.name || !/^[a-f0-9]{64}$/i.test(value.checksum)) {
-    throw new Error(`JDK ${major} 元数据不完整`)
-  }
-  return { ...value, checksum: value.checksum.toLowerCase(), link: value.link, name: value.name }
 }
 
 async function downloadVerified(

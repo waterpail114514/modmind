@@ -70,6 +70,12 @@ export function studioFormValues(definition: StudioDefinition, input?: Partial<P
   return values
 }
 
+export function studioAdoptionFormValues(definition: StudioDefinition, analysis: ExistingProjectAnalysis): Record<string, string> {
+  const values = studioFormValues(definition, analysis.inferred)
+  for (const field of definition.creation?.fields ?? []) if (field.bind === 'loader' && !analysis.inferred.loader) values[field.id] = ''
+  return values
+}
+
 export function studioFormInput(definition: StudioDefinition, values: Record<string, string>): ProjectCreateInput {
   const input: ProjectCreateInput = { studioId: definition.id, kind: definition.projectKind, name: '', loader: definition.defaultTarget.loader as ProjectCreateInput['loader'], minecraftVersion: definition.defaultTarget.version, studioValues: { ...values } }
   for (const field of definition.creation?.fields ?? []) if (field.bind && studioFieldVisible(field.when, values)) Object.assign(input, { [field.bind]: values[field.id] })
@@ -114,12 +120,12 @@ export function projectStudioRequirement(records: StudioRecord[], project: Proje
   return { available: Boolean(record?.available), name: record?.definition.name ?? project.studioName ?? legacy[project.kind ?? 'mod'] ?? project.studioId ?? project.kind ?? '未知工作台', pluginId: record?.pluginId }
 }
 
-export function resolveStudio(records: StudioRecord[], project: Pick<ProjectInfo, 'kind' | 'loader' | 'studioId' | 'draft'>): StudioRecord | undefined {
+export function resolveStudio(records: StudioRecord[], project: Partial<Pick<ProjectInfo, 'kind' | 'loader' | 'studioId' | 'draft'>>): StudioRecord | undefined {
   if (project.draft) return undefined
-  if (project.studioId) return records.find(record => record.definition.id === project.studioId && record.definition.projectKind === (project.kind ?? 'mod') && record.definition.loaders.includes(project.loader))
+  if (project.studioId) return records.find(record => record.definition.id === project.studioId && record.definition.projectKind === (project.kind ?? 'mod') && (!project.loader || record.definition.loaders.includes(project.loader)))
   const kind = project.kind ?? 'mod'
   const legacyIds: Record<string, string> = { mod: 'minecraft-mod', modpack: 'minecraft-modpack', 'server-plugin': 'minecraft-server-plugin' }
-  const matches = records.filter(record => record.definition.projectKind === kind && record.definition.loaders.includes(project.loader))
+  const matches = records.filter(record => record.definition.projectKind === kind && project.loader && record.definition.loaders.includes(project.loader))
   if (Object.prototype.hasOwnProperty.call(legacyIds, kind)) return matches.find(record => record.definition.id === legacyIds[kind])
   return matches.length === 1 ? matches[0] : undefined
 }

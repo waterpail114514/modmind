@@ -1,3 +1,4 @@
+import { manageProjectItem, queryProjectItems } from './src/main/itemEditorOperations'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { sameProjectPath } from "../../src/main/projectPath"
@@ -11,13 +12,11 @@ import type { FeaturePluginInvocationContext } from '../../src/shared/featurePlu
 export function activate(options: { host: NativeFeatureHost }) {
 const host = options.host
 const actions: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown> = {}
-actions.query = input => input.operation === 'catalog' ? listVanillaItems(host.requireProject().minecraftVersion, undefined, app.getPath('userData')) : listManagedItems(host.requireProject())
+actions.query = input => queryProjectItems(host.requireProject(), input, () => listVanillaItems(host.requireProject().minecraftVersion, undefined, app.getPath('userData')))
 actions.manage = input => {
   const project = host.requireProject()
   host.assertProjectMutationAllowed(project.path, '编辑物品')
-  if (input.operation === 'save') return saveManagedItem(project, input.definition as unknown as ItemEditorSaveInput)
-  if (input.operation === 'remove') return removeManagedItem(project, String(input.id), Number(input.revision))
-  throw new Error('不支持的物品编辑操作')
+  return manageProjectItem(project, input)
 }
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "item-editor" }, () => handler(host.event(), ...(input.args as any[]))) }
 diagnosticHandle('itemEditor:list', async (_event, projectPath: string) => {
@@ -36,13 +35,13 @@ diagnosticHandle('itemEditor:save', async (_event, projectPath: string, input: I
     const project = host.requireProject();
     if (typeof projectPath !== 'string' || !sameProjectPath(projectPath, project.path))
         throw new Error('项目已经切换，请重新打开物品编辑器');
-    return saveManagedItem(project, input);
+    return manageProjectItem(project, { operation: 'save', definition: input });
 });
 diagnosticHandle('itemEditor:remove', async (_event, projectPath: string, id: string, revision: number) => {
     const project = host.requireProject();
     if (typeof projectPath !== 'string' || !sameProjectPath(projectPath, project.path))
         throw new Error('项目已经切换，请重新打开物品编辑器');
-    return removeManagedItem(project, id, revision);
+    return manageProjectItem(project, { operation: 'remove', id, revision });
 });
 diagnosticHandle('itemEditor:importTexture', async (_event, projectPath: string) => {
     const project = host.requireProject();

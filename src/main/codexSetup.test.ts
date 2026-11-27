@@ -111,9 +111,13 @@ describe('Codex beginner preparation', () => {
       expect(await fs.readFile(first.configPath, 'utf8')).toContain('model_reasoning_effort = "high"')
       expect(await fs.readFile(first.configPath, 'utf8')).toContain('enable_request_compression = false')
       expect(await fs.readFile(path.join(root, 'codex-home', 'skills', 'headless-minecraft-testing', 'SKILL.md'), 'utf8')).toContain('headless-minecraft-testing')
+      const agents = await fs.readFile(path.join(first.environment.CODEX_HOME, 'AGENTS.md'), 'utf8')
+      expect(agents).toContain('- headless-minecraft-testing：')
+      expect(agents).toContain(JSON.stringify(path.join(first.home, 'skills').replaceAll('\\', '/')))
 
       const second = await prepareCodex({rootDir: root, serverConfig: settings, existingExecutable: 'C:\\codex.exe', bundledSkillsDir})
       expect(second.configChanged).toBe(false)
+      expect(await fs.readFile(path.join(second.home, 'AGENTS.md'), 'utf8')).toBe(agents)
     } finally {
       await fs.rm(root, {recursive: true, force: true})
     }

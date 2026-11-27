@@ -1,308 +1,355 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, Search, ShieldCheck } from 'lucide-react'
 import { reportClientFailure } from '../../../src/renderer/src/lib/clientFailure'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Download, ExternalLink, Globe2, LoaderCircle, PackagePlus, RefreshCw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
-import type { McmodCaptchaChallenge, McmodFileInfo, McmodManualRequirement, McmodSearchResult, ModpackFileOption, ModpackProviderInfo, ModpackSearchHit, ProjectInfo } from '../../../src/shared/types'
+import { isJavaLoader } from '../../../src/shared/projectPlatform'
+import type { ModpackDependencyReport } from '../../../src/shared/modpackDependencies'
+import type { McmodManualRequirement, McmodSearchResult, ModpackCatalogCategory, ModpackCatalogSort, ModpackManifest, ModpackSearchHit, ModpackSearchResponse, ProjectInfo } from '../../../src/shared/types'
+import { CatalogIcon, catalogAlias, hitKey, providerLabels, type CatalogHit } from './catalogDisplay'
+import CatalogDetail from './CatalogDetail'
+import './modpack-catalog.css'
 
-type ProviderId = 'all' | 'modrinth' | 'curseforge' | 'mcmod'
-type SearchItem = ModpackSearchHit | (McmodSearchResult & { provider: 'mcmod'; slug: string; projectUrl: string; downloads: number; clientSide: 'unknown'; serverSide: 'unknown' })
-type FileOption = ModpackFileOption | (McmodFileInfo & { provider: 'mcmod' })
+type Provider = ModpackSearchHit['provider']
+type AutomaticProvider = Exclude<Provider, 'mcmod'>
+type Source = { loading: boolean; data?: ModpackSearchResponse; error?: string }
+type Filter = { query: string; provider: 'all' | Provider; category: '' | ModpackCatalogCategory; sort: '' | ModpackCatalogSort; page: number }
+type Installed = { versionId: string; versionName: string; status: 'installed' | 'review' }
+type LockIdentity = { provider: Provider; projectId: string; versionId: string; versionName: string }
+type LockEntry = LockIdentity & { aliases?: LockIdentity[]; fileName: string; sha256: string; size: number }
+export type InstalledMods = Map<string, Installed>
 
-const providerLabels: Record<ProviderId, string> = { all: '全部平台', modrinth: 'Modrinth', curseforge: 'CurseForge', mcmod: 'MC 百科' }
+const PAGE_SIZE = 20
+const initialFilter: Filter = { query: '', provider: 'all', category: '', sort: '', page: 0 }
+const categories: Array<[ModpackCatalogCategory, string]> = [
+  ['optimization', '性能优化'], ['utility', '实用工具'], ['technology', '科技'], ['magic', '魔法'],
+  ['adventure', '冒险'], ['worldgen', '世界生成'], ['decoration', '装饰'], ['library', '前置库']
+]
+const cacheKey = 'modmind.modpack.catalog.pages.v1'
+type CatalogPageCache = Array<{ key: string; time: number; data: ModpackSearchResponse }>
 
-function errorMessage(error: unknown): string { return reportClientFailure(error) }
-function formatBytes(value?: number): string {
-  if (!value) return '大小未知'
-  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
-  return `${Math.ceil(value / 1024)} KB`
-}
-function isAutomatic(item: SearchItem): item is ModpackSearchHit { return item.provider !== 'mcmod' }
-function providerLabel(provider: ProviderId): string { return providerLabels[provider] ?? provider }
-function downloadLabel(item: SearchItem): string {
-  if (!isAutomatic(item) || !Number.isFinite(item.downloads)) return ''
-  return ` · ${item.downloads.toLocaleString()} 次下载`
+function catalogPages(): CatalogPageCache {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(cacheKey) ?? '[]')
+    return Array.isArray(data) ? data.filter(entry => entry && typeof entry.key === 'string' && typeof entry.time === 'number' && Array.isArray(entry.data?.hits)) : []
+  } catch { return [] }
 }
 
-function normalizedName(value: string): string { return value.toLowerCase().replace(/[^a-z0-9]+/g, '') }
-function mcmodEnglishName(item: McmodSearchResult): string {
-  return item.englishName ?? item.name.match(/\(([A-Za-z][A-Za-z0-9 ._':-]{1,100})\)/)?.[1] ?? ''
+function rememberPage(key: string, data: ModpackSearchResponse) {
+  if (data.error) return
+  try {
+    const pages = catalogPages().filter(entry => entry.key !== key).slice(0, 31)
+    localStorage.setItem(cacheKey, JSON.stringify([{ key, time: Date.now(), data }, ...pages]))
+  } catch { /* Local storage can be unavailable; the online catalog still works. */ }
 }
-function mcmodChineseName(item: McmodSearchResult): string {
-  return item.name.replace(/\s*\([^)]*\)\s*$/, '').trim() || item.name
-}
-function localizeAutomaticHits(hits: ModpackSearchHit[], translations: McmodSearchResult[]): ModpackSearchHit[] {
-  return hits.map((hit) => {
-    const names = [hit.name, hit.slug].map(normalizedName).filter(Boolean)
-    const translation = translations.find((item) => {
-      const translatedNames = [mcmodEnglishName(item), item.name].map(normalizedName).filter(Boolean)
-      return translatedNames.some((name) => names.includes(name))
-    })
-    return translation ? { ...hit, name: mcmodChineseName(translation), summary: translation.summary || hit.summary, ...(translation.iconUrl ? { iconUrl: translation.iconUrl } : {}) } : hit
-  })
-}
-function toMcmodSearchItem(item: McmodSearchResult): SearchItem {
+
+const count = new Intl.NumberFormat('zh-CN', { notation: 'compact' })
+const errorText = (error: unknown) => reportClientFailure(error)
+const normalize = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+function fromMcmod(item: McmodSearchResult): CatalogHit {
   return { ...item, provider: 'mcmod', slug: item.projectId, projectUrl: item.pageUrl, downloads: 0, clientSide: 'unknown', serverSide: 'unknown' }
 }
-function compatibleMcmodFile(file: McmodFileInfo, project: ProjectInfo): boolean {
-  const version = file.minecraftVersion.split('/').map((value) => value.trim())
-  const loader = project.loader.toLowerCase()
-  return (!version.length || version.includes(project.minecraftVersion)) && (!file.loaders.length || file.loaders.some((value) => value.toLowerCase().replaceAll(' ', '').includes(loader)))
+
+function localize(hit: ModpackSearchHit, translations: McmodSearchResult[]): CatalogHit {
+  if (hit.provider === 'mcmod') return hit
+  const curated = catalogAlias(hit.slug, hit.name)
+  const keys = new Set([normalize(hit.slug), normalize(hit.name)])
+  const matches = translations.filter(item => item.englishName && keys.has(normalize(item.englishName)))
+  const translated = matches.length === 1 ? matches[0].name.replace(/\s*\([^)]*\)\s*$/, '').trim() : undefined
+  const localized = curated?.title ?? translated
+  return localized && localized !== hit.name ? { ...hit, localized, original: hit.name } : hit
 }
-function fileKey(file: FileOption): string { return file.provider === 'mcmod' ? file.fileKey : file.versionId }
-function ModIcon({ item }: { item: SearchItem }): React.JSX.Element {
-  return <span className={`third-party-result-icon ${item.provider}`}>
-    {item.iconUrl ? <img src={item.iconUrl} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} /> : <PackagePlus size={16} />}
-  </span>
+
+
+function installedIndex(manifest: ModpackManifest | undefined, entries: LockEntry[]): InstalledMods {
+  const files = new Map(manifest?.mods.map(file => [file.fileName.toLowerCase(), file]))
+  const indexed: InstalledMods = new Map()
+  for (const entry of entries) {
+    const local = files.get(entry.fileName.toLowerCase())
+    const status = local?.sha256 === entry.sha256 && local.size === entry.size ? 'installed' : 'review'
+    for (const identity of [entry, ...(entry.aliases ?? [])]) indexed.set(hitKey(identity), { versionId: identity.versionId, versionName: identity.versionName, status })
+  }
+  return indexed
 }
 
 export default function ThirdPartyModsWorkspace({ project, visible }: { project: ProjectInfo; visible: boolean }): React.JSX.Element {
-  const [provider, setProvider] = useState<ProviderId>('all')
-  const [query, setQuery] = useState('')
-  const [searchedQuery, setSearchedQuery] = useState('')
-  const [results, setResults] = useState<SearchItem[]>([])
-  const [providerErrors, setProviderErrors] = useState<Array<{ provider: string; message: string }>>([])
-  const [recommended, setRecommended] = useState<SearchItem[]>([])
-  const [selected, setSelected] = useState<SearchItem | null>(null)
-  const [files, setFiles] = useState<FileOption[]>([])
-  const [requirements, setRequirements] = useState<McmodManualRequirement[]>([])
-  const [providers, setProviders] = useState<ModpackProviderInfo[]>([])
-  const [busy, setBusy] = useState('')
-  const [notice, setNotice] = useState('')
-  const [challenge, setChallenge] = useState<McmodCaptchaChallenge | null>(null)
-  const [captcha, setCaptcha] = useState('')
-  const captchaInputRef = useRef<HTMLInputElement>(null)
-  const providerTabRefs = useRef<Partial<Record<ProviderId, HTMLButtonElement | null>>>({})
-  const requestGenerationRef = useRef(0)
-  const activatedRef = useRef(false)
-  const visibleRef = useRef(visible)
-  const providerPanelId = useId().replaceAll(':', '')
-  visibleRef.current = visible
+  if (!isJavaLoader(project.loader)) return <div className="catalog-empty">在线模组下载适用于 Java 整合包</div>
+  return <ModCatalog project={project} visible={visible} />
+}
 
-  const isCurrentRequest = (generation: number): boolean => generation === requestGenerationRef.current
+function ModCatalog({ project, visible }: { project: ProjectInfo; visible: boolean }): React.JSX.Element {
+  const [draft, setDraft] = useState('')
+  const [filter, setFilter] = useState(initialFilter)
+  const [providers, setProviders] = useState<AutomaticProvider[]>(['modrinth'])
+  const [sources, setSources] = useState<Partial<Record<Provider, Source>>>({})
+  const [translations, setTranslations] = useState<McmodSearchResult[]>([])
+  const [manifest, setManifest] = useState<ModpackManifest>()
+  const [lock, setLock] = useState<LockEntry[]>([])
+  const [inventoryError, setInventoryError] = useState('')
+  const [manual, setManual] = useState<McmodManualRequirement[]>([])
+  const [scanned, setScanned] = useState<ModpackDependencyReport>()
+  const [scanning, setScanning] = useState(false)
+  const [scanError, setScanError] = useState('')
+  const [selected, setSelected] = useState<CatalogHit>()
+  const [transferring, setTransferring] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  const started = useRef(false)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
+  const searches = useRef(0)
+  const previousFilter = useRef<Filter | undefined>(undefined)
+  const sourceRequests = useRef<Partial<Record<AutomaticProvider, number>>>({})
+  const onlineAlias = useRef<{ original: string; translated: string } | undefined>(undefined)
+  const inventoryRequest = useRef(0)
+  const scanRequest = useRef(0)
+  const detailTitle = useRef<HTMLHeadingElement>(null)
+  const installed = useMemo(() => installedIndex(manifest, lock), [manifest, lock])
 
-  const automaticProviders = useMemo(() => providers.map((entry) => entry.id).filter((id): id is 'modrinth' | 'curseforge' => id === 'modrinth' || id === 'curseforge'), [providers])
-  const providerTabs = useMemo(() => (['all', ...providers.map((entry) => entry.id), 'mcmod'].filter((value, index, values) => values.indexOf(value) === index) as ProviderId[]), [providers])
-  const visibleResults = useMemo(() => provider === 'all' ? results : results.filter((item) => item.provider === provider), [provider, results])
-  const compatibleFiles = useMemo(() => files.filter((file) => file.provider === 'mcmod' ? compatibleMcmodFile(file, project) : true), [files, project])
-  const pendingResults = useMemo(() => requirements.flatMap((entry) => entry.matches.map((match) => ({ ...match, provider: 'mcmod' as const, slug: match.projectId, projectUrl: match.pageUrl, downloads: 0, clientSide: 'unknown' as const, serverSide: 'unknown' as const }))), [requirements])
-  const displayResults = useMemo(() => searchedQuery ? visibleResults : results.length ? visibleResults : provider === 'mcmod' || provider === 'all' ? pendingResults : [], [pendingResults, provider, results.length, searchedQuery, visibleResults])
-  const noCompatibleResults = Boolean(searchedQuery) && !busy && !visibleResults.length
-
-  const refresh = async (): Promise<void> => {
-    const generation = requestGenerationRef.current
-    if (!isCurrentRequest(generation)) return
-    const [providerList, manual, recommendations, mcmodRecommendations] = await Promise.all([
-      window.modmind.modpack.providers().catch(() => []),
-      window.modmind.modpack.listManualMods().catch(() => []),
-      window.modmind.modpack.recommendProviders().catch(() => []),
-      window.modmind.modpack.recommendMcmod().catch(() => [])
-    ])
-    if (!isCurrentRequest(generation)) return
-    setProviders(Array.isArray(providerList) ? providerList : [])
-    setRequirements(Array.isArray(manual) ? manual : [])
-    const automaticRecommendations = Array.isArray(recommendations) ? recommendations.flatMap((entry) => Array.isArray(entry.hits) ? entry.hits : []) : []
-    const mcmodItems = Array.isArray(mcmodRecommendations) ? mcmodRecommendations : []
-    const localizedAutomatic = localizeAutomaticHits(automaticRecommendations, mcmodItems)
-    const automaticNames = new Set(localizedAutomatic.flatMap((entry) => [entry.name, entry.slug].map(normalizedName)))
-    const manualRecommendations = mcmodItems.filter((entry) => !automaticNames.has(normalizedName(mcmodEnglishName(entry)))).map(toMcmodSearchItem)
-    setRecommended([...localizedAutomatic, ...manualRecommendations])
+  async function readInventory(scan: boolean) {
+    const request = ++inventoryRequest.current
+    setInventoryError('')
+    const inventory = await Promise.allSettled([window.modmind.modpack.readModsManifest(), window.modmind.modpack.readLock(), window.modmind.modpack.listManualMods()])
+    if (request !== inventoryRequest.current) return
+    const [saved, locked, requirements] = inventory
+    if (saved.status === 'fulfilled') setManifest(saved.value)
+    if (locked.status === 'fulfilled') {
+      const value = locked.value as { mods?: LockEntry[] } | null
+      setLock(value?.mods ?? [])
+    }
+    if (requirements.status === 'fulfilled') setManual(requirements.value)
+    const errors = inventory.flatMap(result => result.status === 'rejected' ? [errorText(result.reason)] : [])
+    if (errors.length) setInventoryError([...new Set(errors)].join('。'))
+    if (!scan) return
+    try {
+      const refreshed = await window.modmind.modpack.refreshMods()
+      if (request === inventoryRequest.current) setManifest(refreshed)
+    } catch (error) {
+      if (request === inventoryRequest.current) setInventoryError(errorText(error))
+    }
   }
 
   useEffect(() => {
-    if (!visible || activatedRef.current) return
-    activatedRef.current = true
-    requestGenerationRef.current += 1
-    setProvider('all')
-    setQuery('')
-    setSearchedQuery('')
-    setResults([])
-    setProviderErrors([])
-    setRecommended([])
-    setSelected(null)
-    setFiles([])
-    setChallenge(null)
-    setNotice('')
-    const generation = requestGenerationRef.current
-    void refresh().catch((error) => {
-      if (generation === requestGenerationRef.current) setNotice(errorMessage(error))
-    })
+    if (!visible || started.current) return
+    started.current = true
+    void readInventory(true)
+    void window.modmind.modpack.providers().then(result => {
+      if (result.length) setProviders(result.map(provider => provider.id))
+    }).catch(errorText)
   }, [visible])
 
+  useEffect(() => window.modmind.modpack.onModsChanged(path => {
+    if (path !== project.path || !started.current) return
+    setScanned(undefined)
+    setScanError('')
+    void readInventory(false)
+  }), [project.path])
+
+  const automatic = filter.provider === 'mcmod' ? [] : filter.provider === 'all' ? providers : [filter.provider]
+  const activeSources: Provider[] = [...automatic, ...(filter.provider === 'mcmod' || filter.provider === 'all' && filter.query && !filter.category && filter.page === 0 ? ['mcmod' as const] : [])]
+  const alias = catalogAlias(filter.query)
+  const upstreamQuery = alias?.original ?? (onlineAlias.current?.original === filter.query ? onlineAlias.current.translated : filter.query)
+  const sourceList = activeSources.join(',')
+
+  async function loadAutomatic(provider: AutomaticProvider, request: number, query: string, refresh: boolean) {
+    if (request !== searches.current) return
+    const sourceRequest = (sourceRequests.current[provider] ?? 0) + 1
+    sourceRequests.current[provider] = sourceRequest
+    const currentRequest = () => request === searches.current && sourceRequests.current[provider] === sourceRequest
+    const key = JSON.stringify([project.minecraftVersion, project.loader, provider, query, filter.page, filter.category, filter.sort])
+    const saved = catalogPages().find(entry => entry.key === key && Date.now() - entry.time < 7 * 24 * 60 * 60 * 1_000)?.data
+    setSources(current => ({ ...current, [provider]: { data: saved ? { ...saved, stale: true } : current[provider]?.data, loading: true } }))
+    try {
+      const [data] = await window.modmind.modpack.searchProviders(query, [provider], {
+        offset: filter.page * PAGE_SIZE, category: filter.category || undefined, sort: filter.sort || undefined, refresh
+      })
+      if (!currentRequest()) return
+      if (data && !data.error) rememberPage(key, data)
+      const failed = !data || Boolean(data.error && !data.hits.length)
+      const shown = failed && saved ? { ...saved, stale: true } : data
+      setSources(current => ({ ...current, [provider]: { loading: false, data: shown, error: data?.error ?? (!data ? '来源暂不可用' : undefined) } }))
+    } catch (error) {
+      if (currentRequest()) setSources(current => ({ ...current, [provider]: { ...current[provider], loading: false, error: errorText(error) } }))
+    }
+  }
+
+  async function loadMcmod(request: number) {
+    setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: true, error: undefined } }))
+    try {
+      const hits = filter.query ? await window.modmind.modpack.searchMcmod(filter.query) : await window.modmind.modpack.recommendMcmod()
+      if (request !== searches.current) return
+      setTranslations(hits)
+      setSources(current => ({ ...current, mcmod: { loading: false, data: { provider: 'mcmod', total: hits.length, hits: hits.map(fromMcmod) } } }))
+      if (filter.provider === 'mcmod' || alias || onlineAlias.current?.original === filter.query || !/\p{Script=Han}/u.test(filter.query)) return
+      const aliases = [...new Set(hits.filter(hit => normalize(hit.name.split('(')[0]) === normalize(filter.query)).flatMap(hit => hit.englishName ? [hit.englishName] : []))]
+      if (aliases.length === 1) {
+        onlineAlias.current = { original: filter.query, translated: aliases[0] }
+        for (const provider of automatic) void loadAutomatic(provider, request, aliases[0], false)
+      }
+    } catch (error) {
+      if (request === searches.current) setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: false, error: errorText(error) } }))
+    }
+  }
+
   useEffect(() => {
-    if (!challenge) return
-    const frame = requestAnimationFrame(() => captchaInputRef.current?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [challenge?.sessionId])
-
-  const search = async (nextQuery = query): Promise<void> => {
-    const value = nextQuery.trim()
-    if (!value || busy || !visibleRef.current) return
-    const generation = requestGenerationRef.current
-    setBusy('search')
-    setNotice('')
-    try {
-      const selectedAutomatic = provider === 'mcmod' ? [] : provider === 'all' ? automaticProviders : [provider]
-      const mcmod = provider === 'mcmod' || provider === 'all' ? await window.modmind.modpack.searchMcmod(value).catch(() => []) : []
-      const aliases = [...new Set([value, ...mcmod.map(mcmodEnglishName).filter(Boolean)])]
-      const automatic = selectedAutomatic.length
-        ? (await Promise.all(aliases.map((alias) => window.modmind.modpack.searchProviders(alias, selectedAutomatic)))).flat()
-        : []
-      const automaticHits = automatic.flatMap((entry) => entry.error ? [] : entry.hits)
-      const nextProviderErrors = [...new Map(automatic.filter((entry) => entry.error).map((entry) => [entry.provider, { provider: entry.provider, message: entry.error ?? '' }])).values()]
-      const localizedAutomatic = localizeAutomaticHits(automaticHits, mcmod)
-      const automaticNames = new Set(localizedAutomatic.flatMap((entry) => [entry.name, entry.slug].map(normalizedName)))
-      const mcmodHits = mcmod.filter((entry) => !automaticNames.has(normalizedName(mcmodEnglishName(entry)))).map(toMcmodSearchItem)
-      const next = [...localizedAutomatic, ...mcmodHits]
-      if (!isCurrentRequest(generation)) return
-      setResults(next)
-      setProviderErrors(nextProviderErrors)
-      setSearchedQuery(value)
-      setSelected(null)
-      setFiles([])
-    } catch (error) {
-      if (isCurrentRequest(generation)) setNotice(errorMessage(error))
-    } finally {
-      if (isCurrentRequest(generation)) setBusy('')
+    if (!visible) return
+    const request = ++searches.current
+    if (previousFilter.current !== filter) {
+      previousFilter.current = filter
+      setSources({})
+      setTranslations([])
     }
-  }
+    for (const provider of automatic) void loadAutomatic(provider, request, upstreamQuery, false)
+    if (activeSources.includes('mcmod')) void loadMcmod(request)
+    return () => { searches.current++ }
+  }, [visible, filter, sourceList])
 
-  const selectProject = async (item: SearchItem): Promise<void> => {
-    if (busy || !visibleRef.current) return
-    const generation = requestGenerationRef.current
-    setSelected(item)
-    setFiles([])
-    setNotice('')
-    setBusy('files')
+  async function scanDependencies() {
+    const request = ++scanRequest.current
+    setScanning(true)
+    setScanError('')
     try {
-      const nextFiles = item.provider === 'mcmod' ? (await window.modmind.modpack.listMcmodFiles(item.projectId)).map((file) => ({ ...file, provider: 'mcmod' as const })) : await window.modmind.modpack.listProviderFiles(item.provider, item.projectId)
-      if (!isCurrentRequest(generation)) return
-      setFiles(nextFiles)
+      const result = await window.modmind.modpack.plan({ required: [], scanInstalled: true }) as ModpackDependencyReport
+      if (request === scanRequest.current) setScanned(result)
     } catch (error) {
-      if (isCurrentRequest(generation)) setNotice(errorMessage(error))
-    } finally {
-      if (isCurrentRequest(generation)) setBusy('')
-    }
+      if (request === scanRequest.current) setScanError(errorText(error))
+    } finally { if (request === scanRequest.current) setScanning(false) }
   }
 
-  const beginDownload = async (file: FileOption): Promise<void> => {
-    if (busy || !visibleRef.current) return
-    const generation = requestGenerationRef.current
-    setBusy(`download:${fileKey(file)}`)
-    setNotice('Downloading: ' + file.filename)
+  async function fillDependencies() {
+    if (!scanned?.canInstall || scanning) return
+    const request = ++scanRequest.current
+    setScanning(true)
+    setScanError('')
     try {
-      if (file.provider === 'mcmod') {
-        setCaptcha('')
-        setNotice('正在准备验证码：' + file.filename)
-        const nextChallenge = await window.modmind.modpack.beginMcmodDownload(file.projectId, file.fileKey)
-        if (!isCurrentRequest(generation)) return
-        setChallenge(nextChallenge)
-      } else {
-        await window.modmind.modpack.installProviderFile(file.provider, file.projectId, file.versionId)
-        if (!isCurrentRequest(generation)) return
-        setNotice('下载完成：' + file.filename)
-        void refresh().catch(() => undefined)
-      }
-    } catch (error) {
-      if (isCurrentRequest(generation)) setNotice(errorMessage(error))
-    } finally {
-      if (isCurrentRequest(generation)) setBusy('')
-    }
+      const result = await window.modmind.modpack.applyPlan({ dependencyScanId: scanned.dependencyScanId }) as ModpackDependencyReport
+      setFeedback('已补齐 ' + result.installed.length + ' 个前置')
+      if (request === scanRequest.current) setScanned(result)
+      void readInventory(false)
+    } catch (error) { setScanError(errorText(error)) }
+    finally { setScanning(false) }
   }
 
-  const refreshCaptcha = async (): Promise<void> => {
-    if (!challenge || busy || !visibleRef.current) return
-    const generation = requestGenerationRef.current
-    setBusy('captcha-refresh')
-    try {
-      setCaptcha('')
-      const nextChallenge = await window.modmind.modpack.refreshMcmodCaptcha(challenge.sessionId)
-      if (!isCurrentRequest(generation)) return
-      setChallenge(nextChallenge)
-    } catch (error) {
-      if (isCurrentRequest(generation)) {
-        setNotice(errorMessage(error))
-        setChallenge(null)
-      }
-    } finally {
-      if (isCurrentRequest(generation)) setBusy('')
-    }
+  const selectedKey = selected ? hitKey(selected) : undefined
+  useLayoutEffect(() => {
+    if (selectedKey) returnFocus.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [selectedKey])
+
+  function open(hit: CatalogHit, trigger: HTMLButtonElement) {
+    if (transferring || hitKey(hit) === selectedKey) return
+    returnFocus.current = trigger
+    setSelected(hit)
+  }
+  function close() {
+    setSelected(undefined)
+    requestAnimationFrame(() => {
+      const previous = returnFocus.current
+      const target = previous?.isConnected && previous.getClientRects().length ? previous : searchInput.current
+      target?.focus({ preventScroll: true })
+      if (target === previous) previous?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
   }
 
-  const submitCaptcha = async (): Promise<void> => {
-    if (!challenge || busy || !captcha.trim() || !visibleRef.current) return
-    const generation = requestGenerationRef.current
-    setBusy('captcha-submit')
-    try {
-      const result = await window.modmind.modpack.submitMcmodCaptcha(challenge.sessionId, captcha)
-      if (!isCurrentRequest(generation)) return
-      if (result.success) {
-        setNotice(result.message)
-        setChallenge(null)
-        setCaptcha('')
-        void refresh().catch(() => undefined)
-      } else if (result.captchaDataUrl) {
-        setChallenge({ ...challenge, captchaDataUrl: result.captchaDataUrl, attemptsRemaining: result.attemptsRemaining })
-        setCaptcha('')
-        setNotice(result.message)
-      } else {
-        setChallenge(null)
-        setNotice(result.message)
-      }
-    } catch (error) {
-      if (isCurrentRequest(generation)) setNotice(errorMessage(error))
-    } finally {
-      if (isCurrentRequest(generation)) setBusy('')
-    }
-  }
+  const sourceRows = activeSources.flatMap(source => sources[source]?.data?.hits ?? [])
+  const automaticNames = new Set(sourceRows.filter(hit => hit.provider !== 'mcmod').flatMap(hit => [normalize(hit.name), normalize(hit.slug)]))
+  const rows = sourceRows.filter(hit => {
+    if (filter.provider !== 'all' || hit.provider !== 'mcmod') return true
+    const translation = translations.find(item => item.projectId === hit.projectId)
+    return !translation?.englishName || !automaticNames.has(normalize(translation.englishName))
+  }).map(hit => localize(hit, translations))
+  const sort = filter.sort || (filter.query ? '' : 'downloads')
+  if (sort) rows.sort((left, right) => {
+    if (left.provider === 'mcmod' || right.provider === 'mcmod') return Number(left.provider === 'mcmod') - Number(right.provider === 'mcmod')
+    if (sort === 'downloads') return right.downloads - left.downloads
+    const date = sort === 'newest' ? 'createdAt' : 'updatedAt'
+    return (right[date] ?? '').localeCompare(left[date] ?? '')
+  })
+  const browseRows = filter.query || filter.page ? rows
+    : rows.filter(hit => hitKey(hit) === selectedKey || installed.get(hitKey(hit))?.status !== 'installed')
+  const hasMore = automatic.some(source => (sources[source]?.data?.total ?? 0) > (filter.page + 1) * PAGE_SIZE)
+  const loading = activeSources.some(source => !sources[source] || sources[source]?.loading)
+  const failed = activeSources.filter(source => sources[source]?.error)
+  const showChecks = !filter.query && filter.provider === 'all' && !filter.page && !filter.category
+  const manualRows = [...new Map(manual.flatMap(entry => entry.matches.map(match => [match.projectId, { match, request: entry.request }] as const))).values()]
 
-  const selectProvider = (nextProvider: ProviderId): void => {
-    setProvider(nextProvider)
-    setSelected(null)
-    setFiles([])
-    setProviderErrors([])
-  }
-
-  const moveProviderFocus = (event: React.KeyboardEvent<HTMLButtonElement>, current: ProviderId): void => {
-    const currentIndex = providerTabs.indexOf(current)
-    if (currentIndex < 0) return
-    const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? providerTabs.length - 1 : direction ? (currentIndex + direction + providerTabs.length) % providerTabs.length : -1
-    if (nextIndex < 0) return
-    event.preventDefault()
-    const nextProvider = providerTabs[nextIndex]
-    selectProvider(nextProvider)
-    providerTabRefs.current[nextProvider]?.focus()
-  }
-
-  return <div className="third-party-mods-page">
-    <h1 className="visually-hidden">模组下载</h1>
-    <div className="third-party-layout">
-      <aside className="third-party-browser">
-        <div className="third-party-provider-tabs" role="tablist" aria-label="Mod 平台">
-          {providerTabs.map((value) => <button ref={(element) => { providerTabRefs.current[value] = element }} id={`${providerPanelId}-${value}-tab`} key={value} type="button" role="tab" aria-selected={provider === value} aria-controls={`${providerPanelId}-panel`} tabIndex={provider === value ? 0 : -1} className={provider === value ? 'active' : ''} onClick={() => selectProvider(value)} onKeyDown={(event) => moveProviderFocus(event, value)}>{value === 'all' ? <Globe2 size={14} /> : value === 'mcmod' ? <PackagePlus size={14} /> : <Sparkles size={14} />}{providerLabel(value)}</button>)}
+  return <div className="modpack-catalog">
+    <header className="catalog-toolbar">
+      <form className="catalog-search" onSubmit={event => {
+        event.preventDefault()
+        setFilter(current => ({ ...current, query: draft.trim(), page: 0 }))
+        scroll.current?.scrollTo({ top: 0 })
+      }}>
+        <Search size={16} /><input ref={searchInput} aria-label="搜索模组" type="search" value={draft} onChange={event => setDraft(event.target.value)} placeholder="搜索模组、原名或缩写" maxLength={120} />
+        <button type="submit" className="secondary-button compact">搜索</button>
+      </form>
+      <span className="catalog-target">{project.minecraftVersion} · {project.loader}</span>
+    </header>
+    <div className="catalog-filters" aria-label="模组筛选">
+      <label>平台<select value={filter.provider} onChange={event => {
+        const provider = event.target.value as Filter['provider']
+        setFilter(current => ({ ...current, provider, page: 0, ...(provider === 'mcmod' ? { category: '', sort: '' } : {}) }))
+      }}>{(['all', ...providers, 'mcmod'] as const).map(provider => <option key={provider} value={provider}>{providerLabels[provider]}</option>)}</select></label>
+      {filter.provider !== 'mcmod' && <>
+        <label>分类<select value={filter.category} onChange={event => setFilter(current => ({ ...current, category: event.target.value as Filter['category'], page: 0 }))}><option value="">全部分类</option>{categories.map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
+        <label><ArrowDownUp size={13} />排序<select value={filter.sort} onChange={event => setFilter(current => ({ ...current, sort: event.target.value as Filter['sort'], page: 0 }))}>
+          <option value="">{filter.query ? '最相关' : '下载最多'}</option>
+          {filter.query && <option value="downloads">下载最多</option>}
+          <option value="updated">最近更新</option><option value="newest">最新发布</option>
+        </select></label>
+      </>}
+      <button className="secondary-button compact catalog-scan" type="button" disabled={scanning} onClick={() => void scanDependencies()}><ShieldCheck size={15} />{scanning ? '正在检查前置…' : '检查整包前置'}</button>
+    </div>
+    <div className="catalog-panes" data-split={Boolean(selected)}>
+      <div ref={scroll} className="catalog-scroll" aria-label="模组列表">
+        {inventoryError && <p className="catalog-message" role="alert">项目清单读取失败 · {inventoryError} <button onClick={() => void readInventory(true)}>重试</button></p>}
+        {feedback && <p className="catalog-message" role="status">{feedback}</p>}
+        {scanError && <p className="catalog-message" role="alert">{scanError} <button onClick={() => void scanDependencies()}>重新检查</button></p>}
+        {(scanned || showChecks && manualRows.length) ? <section className="catalog-dependencies">
+          <header><h2>{scanned?.missing.length || manualRows.length ? '缺失前置' : '前置检查'}</h2>
+            {scanned?.canInstall && <button className="secondary-button compact" disabled={scanning} onClick={() => void fillDependencies()}>补齐 {scanned.missing.length} 项</button>}
+          </header>
+          {scanned && <p>已识别 {scanned.identified} / {scanned.scanned} 个模组{scanned.status === 'complete' ? ' · 必需前置已齐全' : ''}</p>}
+          {scanned?.missing.map(entry => <p key={entry.provider + entry.fileName}><strong>{entry.fileName}</strong>{entry.parent ? ' · ' + entry.parent + ' 的前置' : ''}</p>)}
+          {scanned?.conflicts.map(note => <p key={note} role="alert">{note}</p>)}
+          {scanned?.unresolved.length ? <details><summary>{scanned.unresolved.length} 项待核对</summary>{scanned.unresolved.map((entry, index) => <p key={index}>{entry.fileName} · {entry.reason}</p>)}</details> : null}
+          {showChecks && manualRows.map(({ match, request }) => <button type="button" className="catalog-manual" key={match.projectId} disabled={transferring} aria-pressed={selected?.provider === 'mcmod' && selected.projectId === match.projectId} onClick={event => open(fromMcmod(match), event.currentTarget)}>{match.name}<span>{request} · MC 百科手动下载</span><ChevronRight size={16} /></button>)}
+        </section> : null}
+        <header className="catalog-list-header">
+          <h2>{filter.query ? '搜索结果' : filter.category || filter.sort ? '浏览模组' : filter.provider === 'mcmod' ? 'MC 百科热门' : '当前版本热门'}</h2>
+          <span role="status">{browseRows.length ? '本页 ' + browseRows.length + ' 项' + (loading ? ' · 正在读取其他来源' : '') : loading ? '正在读取在线目录…' : ''}</span>
+        </header>
+        {failed.map(source => <p key={source} className="catalog-message" role="alert">
+          {providerLabels[source]} {sources[source]?.data?.stale ? '显示上次结果' : '读取失败'} · {sources[source]?.error}
+          <button onClick={() => { if (source === 'mcmod') void loadMcmod(searches.current); else void loadAutomatic(source, searches.current, onlineAlias.current?.original === filter.query ? onlineAlias.current.translated : upstreamQuery, true) }}>重试</button>
+        </p>)}
+        <div className="catalog-rows">
+          {browseRows.map(hit => {
+            const key = hitKey(hit)
+            const record = installed.get(key)
+            return <button type="button" className="catalog-row" key={key} aria-pressed={selectedKey === key} disabled={transferring} onClick={event => open(hit, event.currentTarget)}>
+              <CatalogIcon hit={hit} />
+              <span className="catalog-row-text"><strong title={hit.localized ?? hit.name}>{hit.localized ?? hit.name}</strong>{hit.original && <small className="catalog-original" title={hit.original}>{hit.original}</small>}{hit.summary && <span className="catalog-summary">{hit.summary}</span>}
+                <small className="catalog-row-meta">{providerLabels[hit.provider]}{[hit.author, hit.downloads > 0 ? count.format(hit.downloads) + ' 次下载' : ''].filter(Boolean).map(value => <span className="catalog-row-extra" key={value}> · {value}</span>)}</small>
+              </span>
+              {record && <span className="catalog-row-state">{record.status === 'installed' ? '已安装' : '待核对'}</span>}
+              <ChevronRight size={16} />
+            </button>
+          })}
         </div>
-        <div id={`${providerPanelId}-panel`} role="tabpanel" aria-labelledby={`${providerPanelId}-${provider}-tab`} tabIndex={0}>
-          <form className="third-party-search" onSubmit={(event) => { event.preventDefault(); void search() }}>
-            <Search size={15} /><input value={query} disabled={busy === 'search'} onChange={(event) => { const nextQuery = event.target.value; setQuery(nextQuery); if (nextQuery.trim() !== searchedQuery) { setSearchedQuery(''); setResults([]); setSelected(null); setFiles([]) } }} placeholder="搜索 Mod 名称或功能" maxLength={120} /><button className="icon-button" type="submit" title="搜索" disabled={Boolean(busy) || !query.trim()}>{busy === 'search' ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />}</button>
-          </form>
-          {!query.trim() && !results.length ? <section className="third-party-recommendations"><div className="third-party-list-heading"><span>下载前置模组</span><small>适配 {project.minecraftVersion}</small></div>{recommended.filter((item) => provider === 'all' || item.provider === provider).map((item) => <button type="button" key={`${item.provider}:${item.projectId}`} onClick={() => void selectProject(item)}><ModIcon item={item} /><span><strong>{item.name}</strong><small>{item.provider === 'mcmod' ? 'MC百科' : providerLabel(item.provider)}</small></span><Download size={14} /></button>)}{!recommended.length ? <div className="third-party-empty"><LoaderCircle className="spin" size={18} /><span>正在读取推荐</span></div> : null}</section> : null}
-          {displayResults.length ? <div className="third-party-list-heading"><span>{searchedQuery ? '搜索结果' : results.length ? '搜索结果' : '待处理依赖'}</span><small>{displayResults.length}</small></div> : null}
-          <div className="third-party-results">{displayResults.map((item) => <button type="button" key={`${item.provider}:${item.projectId}`} className={selected?.provider === item.provider && selected.projectId === item.projectId ? 'selected' : ''} onClick={() => void selectProject(item)}><ModIcon item={item} /><span><strong>{item.name}</strong><small>{item.provider === 'mcmod' ? 'MC百科' : providerLabel(item.provider)}{downloadLabel(item)}</small></span></button>)}</div>
-          {noCompatibleResults ? <div className="third-party-empty"><PackagePlus size={22} /><span>没有找到适配 {project.minecraftVersion} / {project.loader} 的 Mod</span></div> : null}
-          {providerErrors.length ? <div className="third-party-provider-errors" role="alert">{providerErrors.map((entry) => <p key={entry.provider}><strong>{providerLabels[entry.provider as ProviderId] ?? entry.provider} 搜索失败</strong>{entry.message ? `：${entry.message}` : ''}。可在 设置 → 网络 配置代理后重试</p>)}</div> : null}
-          {!searchedQuery && !results.length && !pendingResults.length && query.trim() ? <div className="third-party-empty"><PackagePlus size={22} /><span>输入关键词开始搜索</span></div> : null}
-        </div>
-      </aside>
-      <main className="third-party-files">
-        {notice ? <div className="third-party-feedback" role="status" aria-live="polite">{notice}</div> : null}
-        {challenge ? <section className="captcha-dialog third-party-captcha-panel" role="dialog" aria-labelledby="captcha-title"><header><div><span>MC 百科</span><h2 id="captcha-title">完成验证码后下载</h2></div><button className="icon-button" type="button" title="关闭" disabled={Boolean(busy)} onClick={() => setChallenge(null)}><X size={16} /></button></header><div className="captcha-file"><strong>{challenge.file.filename}</strong><small>{challenge.file.minecraftVersion} · {challenge.file.loaders.join(' / ') || 'Loader 未知'}</small></div><div className="captcha-image-row"><img src={challenge.captchaDataUrl} alt="验证码" /><button className="icon-button" type="button" title="刷新验证码" disabled={Boolean(busy)} onClick={() => void refreshCaptcha()}>{busy === 'captcha-refresh' ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}</button></div><label className="captcha-input"><span>验证码</span><input ref={captchaInputRef} value={captcha} onChange={(event) => setCaptcha(event.target.value.slice(0, 8))} onKeyDown={(event) => { if (event.key === 'Enter') void submitCaptcha() }} autoComplete="off" maxLength={8} /></label><footer><span>还可尝试 {challenge.attemptsRemaining} 次</span><button className="primary-button" type="button" disabled={Boolean(busy) || !captcha.trim()} onClick={() => void submitCaptcha()}>{busy === 'captcha-submit' ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}下载</button></footer></section> : <>
-          {!selected ? <div className="third-party-welcome"><div className="third-party-welcome-icon"><Globe2 size={28} /></div><h2>选择一个 Mod</h2></div> : <>
-          <div className="third-party-files-head"><div className="third-party-selected-heading"><ModIcon item={selected} /><div><span>{providerLabel(selected.provider)} · 兼容版本</span><h2>{selected.name}</h2><p>{selected.summary || '查看当前项目可以安装的版本'}</p></div></div><a className="secondary-button compact" href={selected.projectUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />打开平台页面</a></div>
-          {busy === 'files' ? <div className="third-party-loading"><LoaderCircle className="spin" size={18} />正在读取版本</div> : null}
-          {!busy && !compatibleFiles.length ? <div className="third-party-empty large"><PackagePlus size={26} /><span>没有找到适配 {project.minecraftVersion} / {project.loader} 的文件</span></div> : null}
-          {compatibleFiles.length ? <div className="third-party-file-table" role="table" aria-label="兼容文件"><div className="third-party-file-row header" role="row"><span>文件与版本</span><span>运行侧</span><span>大小</span><span /></div>{compatibleFiles.map((file) => <div className="third-party-file-row" role="row" key={fileKey(file)}><span><strong>{file.filename}</strong><small>{file.provider === 'mcmod' ? `${file.minecraftVersion} · ${file.loaders.join(' / ') || 'Loader 未知'}` : file.versionName}</small></span><span>{file.provider === 'mcmod' ? '未知' : file.side}</span><span>{formatBytes(file.size)}</span><button className="icon-button" type="button" title="下载并加入整合包" disabled={Boolean(busy)} onClick={() => void beginDownload(file)}>{busy === `download:${fileKey(file)}` ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}</button></div>)}</div> : null}
-          </>}
-        </>}
-      </main>
+        {!loading && !browseRows.length && failed.length < activeSources.length && <p className="catalog-empty">{filter.query ? '没有找到匹配的模组' : '本页没有待添加的模组'}</p>}
+        {filter.provider !== 'mcmod' && (filter.page > 0 || hasMore) && <nav className="catalog-pages" aria-label="搜索结果分页">
+          <button className="secondary-button compact" disabled={!filter.page} onClick={() => {
+            setFilter(current => ({ ...current, page: current.page - 1 }))
+            scroll.current?.scrollTo({ top: 0 })
+          }}><ChevronLeft size={15} />上一页</button>
+          <span>第 {filter.page + 1} 页</span>
+          <button className="secondary-button compact" disabled={!hasMore || filter.page >= 499} onClick={() => {
+            setFilter(current => ({ ...current, page: current.page + 1 }))
+            scroll.current?.scrollTo({ top: 0 })
+          }}>下一页<ChevronRight size={15} /></button>
+        </nav>}
+      </div>
+      {selected && <CatalogDetail key={selectedKey} hit={selected} project={project} visible={visible} installed={installed} headingRef={detailTitle}
+        close={close} transferring={transferring} setTransferring={setTransferring} onInstalled={() => void readInventory(false)} />}
     </div>
   </div>
 }

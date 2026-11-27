@@ -91,7 +91,7 @@ try {
     console.log(`Detected ${inspected.loader}, ${inspected.classCount} classes, ${inspected.plugin.file}`)
     // The launcher opens this same adoption dialog for mods and server plugins.
     const takeover = page.getByRole('button').filter({ hasText: '接管模组或插件' })
-    if (!await takeover.isVisible()) await page.getByRole('button', { name: /^切换项目：/ }).click()
+    if (!await takeover.isVisible()) await page.locator('.tool-rail').getByRole('button', { name: '主页', exact: true }).click()
     await takeover.click()
     const dialog = page.locator('.mod-jar-adopt-dialog')
     await dialog.waitFor()

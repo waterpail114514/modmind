@@ -55,7 +55,11 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   /** 视口底色（0–1 的 RGB）。默认深色：独立网页/宿主没给 --theme-canvas 时的兜底。 */
   let backdrop = [0.055, 0.067, 0.086];
   function setBackdrop(rgb) {
-    if (Array.isArray(rgb) && rgb.length === 3 && rgb.every((v) => Number.isFinite(v))) backdrop = rgb;
+    if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every((v) => Number.isFinite(v))) return;
+    const next = rgb.map(value => Math.max(0, Math.min(1, value)));
+    if (next.every((value, index) => value === backdrop[index])) return;
+    backdrop = next;
+    rebuildGridMesh();
   }
 
   // ★ 尺寸缓存：改成持续帧循环后，如果每帧都调 getBoundingClientRect()，会**每帧强制一次布局**
@@ -808,7 +812,8 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     if (!mesh || typeof mesh.addLine !== 'function' || typeof mesh.rebuild !== 'function' || !current) return;
     const [sx, sy, sz] = current.getSize();
     const ox = gridOrigin[0], oy = gridOrigin[1], oz = gridOrigin[2];
-    const g = [0.8, 0.8, 0.8];
+    const ink = backdrop[0] * .2126 + backdrop[1] * .7152 + backdrop[2] * .0722 > .5 ? 0 : 1;
+    const g = backdrop.map(value => value + (ink - value) * .3);
     // ★ 间距按相机距离自适应（见 gridDistBucket）：太远画粗格线 —— 1 格线被抗锯齿吃掉就是这个问题的根。
     //   世界盒子棱不受影响（那几根大线多远都看得见）。
     const step = gridDistBucket === 2 ? 8 : (gridDistBucket === 1 ? 2 : 1);

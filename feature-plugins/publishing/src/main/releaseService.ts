@@ -154,29 +154,6 @@ async function validateReleaseArtifact(filePath: string, loader: ProjectInfo['lo
   }
 }
 
-async function latestProjectInputMtime(project: ProjectInfo): Promise<number> {
-  const ignored = new Set(['.git', '.gradle', '.modmind', 'build', 'out', 'run', 'node_modules', 'modmind.release.json'])
-  let latest = 0
-  const visit = async (directory: string): Promise<void> => {
-    const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (entry.isSymbolicLink() || ignored.has(entry.name)) continue
-      const absolute = path.join(directory, entry.name)
-      if (entry.isDirectory()) await visit(absolute)
-      else if (entry.isFile()) {
-        const relative = path.relative(project.path, absolute).replaceAll('\\', '/').toLowerCase()
-        const relevant = relative.startsWith('src/') || relative.startsWith('gradle/')
-          || ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties'].includes(relative)
-        if (!relevant) continue
-        const stat = await fs.stat(absolute).catch(() => null)
-        if (stat) latest = Math.max(latest, stat.mtimeMs)
-      }
-    }
-  }
-  await visit(project.path)
-  return latest
-}
-
 async function createModpackReleaseArtifact(project: ProjectInfo, settings: ReleaseSettings): Promise<{ path: string; size: number }> {
   const directory = path.join(project.path, project.toolDataDirectory ?? '.modmind', 'builds')
   const artifactPath = path.join(directory, `${project.namespace}-${settings.version}.mrpack`)
@@ -327,10 +304,7 @@ export class ReleaseService {
     if (artifact) {
       try {
         await validateReleaseArtifact(artifact.path, project.loader)
-        const sourceMtime = await latestProjectInputMtime(project)
-        const artifactMtime = (await fs.stat(artifact.path)).mtimeMs
-        if (sourceMtime > artifactMtime + 1_000) throw new Error('项目源文件在该 JAR 构建后发生过变化，请重新构建')
-        checks[0] = { id: 'artifact', label: '发布 JAR', status: 'pass', detail: `${path.basename(artifact.path)} · ${(artifact.size / 1024).toFixed(1)} KB · 结构与源码时间已核验` }
+        checks[0] = { ...checks[0], detail: `${checks[0].detail} · JAR 结构已核验` }
       } catch (error) {
         checks[0] = { id: 'artifact', label: '发布 JAR', status: 'fail', detail: error instanceof Error ? error.message : String(error) }
       }

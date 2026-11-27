@@ -1,0 +1,70 @@
+/* Structured host confirmation. Shares the interaction dialog surface and only
+   adds the submission list, which needs its own rhythm to stay scannable. */
+.interaction-dialog.app-dialog {
+  width: min(520px, calc(100vw - 32px));
+  gap: 16px;
+}
+
+.app-dialog .interaction-dialog-heading h2 { font-size: 16px; }
+.app-dialog .interaction-dialog-heading p { font-size: 12px; }
+
+.app-dialog-subject-label {
+  margin: 0;
+  color: var(--theme-subtle);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+
+.app-dialog-subject {
+  margin: -8px 0 0;
+  color: var(--theme-text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.app-dialog-items {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: min(320px, 42dvh);
+  overflow: auto;
+  display: grid;
+  gap: 2px;
+  list-style: none;
+  border: 1px solid var(--theme-line);
+  border-radius: 10px;
+  background: var(--theme-panel);
+}
+
+.app-dialog-items li {
+  display: grid;
+  grid-template-columns: 2.1em minmax(0, 1fr);
+  align-items: baseline;
+  padding: 5px 4px;
+  border-radius: 6px;
+  color: var(--theme-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.app-dialog-items li:nth-child(odd) { background: color-mix(in srgb, var(--theme-surface) 62%, transparent); }
+.app-dialog-item-index { color: var(--theme-subtle); font: 11px/1.55 var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+
+.app-dialog-note, .app-dialog-more {
+  margin: -6px 0 0;
+  color: var(--theme-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.app-dialog .interaction-dialog-detail { margin: 0; }
+.app-dialog .interaction-dialog-footer { margin-top: 0; }
+.app-dialog .interaction-dialog-footer .secondary-button { min-width: 84px; }
+
+@media (max-width: 480px) {
+  .interaction-dialog.app-dialog { padding: 18px; gap: 13px; }
+  .app-dialog-items { max-height: 38dvh; padding: 8px 9px; }
+}

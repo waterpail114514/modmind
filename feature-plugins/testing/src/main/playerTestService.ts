@@ -58,6 +58,8 @@ export class PlayerTestService {
     this.session = undefined
   }
   execute(project: ProjectInfo, category: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    if (category === 'session' && input.operation === 'start' && input.serverSessionId !== undefined && (input.backend === 'legacy' || input.mode !== 'rendered')) return Promise.reject(new Error('连接本机 Mod 测试服请使用后台 rendered 模式'))
+    if (category === 'session' && input.operation === 'start' && input.mode === 'headless' && (project.kind ?? 'mod') === 'mod' && this.dependencies.background) return Promise.reject(new Error('Java Mod 双人交互请用 rendered，分别指定两个 username 和同一个本机测试服 serverSessionId'))
     if (category === 'session' && input.operation === 'start' && input.backend === 'legacy' && this.dependencies.background?.isBusy()) return Promise.reject(new Error('请先停止后台会话后更换后端'))
     if (this.dependencies.background && input.backend !== 'legacy') {
       const background = this.dependencies.background
@@ -72,7 +74,8 @@ export class PlayerTestService {
     if (category === 'session' && ['start', 'state'].includes(String(input.operation))) {
       if (input.operation === 'start') {
         if (this.stopping) return Promise.reject(new Error('测试正在停止，请等待完成'))
-        if (!['server-plugin', 'modpack'].includes(project.kind ?? '') || project.loader === 'velocity') return Promise.reject(new Error('当前项目不支持自动测试服拓扑'))
+        if (project.loader === 'velocity') return Promise.reject(new Error('Velocity 联测请使用 rendered 模式和后台 Agent'))
+        if (!['server-plugin', 'modpack'].includes(project.kind ?? '')) return Promise.reject(new Error('当前项目不支持自动测试服拓扑'))
         if (!['rendered', 'headless'].includes(String(input.mode))) return Promise.reject(new Error('mode 必须是 headless 或 rendered'))
         if (input.hidden === true) return Promise.reject(new Error('当前尚未验证后台真实渲染'))
         if (input.readyTimeoutMs !== undefined && (typeof input.readyTimeoutMs !== 'number' || !Number.isInteger(input.readyTimeoutMs) || input.readyTimeoutMs < 30000 || input.readyTimeoutMs > 900000)) return Promise.reject(new Error('readyTimeoutMs 需要在 30000–900000 之间'))
@@ -156,7 +159,7 @@ export class PlayerTestService {
     signal?.throwIfAborted()
     if (this.session) throw new Error(`测试会话 ${this.session.id} 尚未结束，请先停止；不会重复启动`)
     if (!['server-plugin', 'modpack'].includes(project.kind ?? '')) throw new Error('玩家测试需要服务端插件或整合包测试服')
-    if (project.loader === 'velocity') throw new Error('Velocity 需要配置后端世界服，暂不自动创建代理拓扑')
+    if (project.loader === 'velocity') throw new Error('Velocity 联测请使用 rendered 模式和后台 Agent')
     if (input.mode !== 'headless' && input.mode !== 'rendered') throw new Error('mode 必须是 headless 或 rendered')
     if (input.hidden === true) throw new Error('当前尚未验证后台真实渲染；请使用 headless 逻辑测试或 rendered 可见客户端')
     const id = taskId ?? randomUUID(); const username = input.offline === true ? `ModMind_${id.slice(0, 6)}` : String(input.username ?? '')
@@ -186,6 +189,7 @@ export class PlayerTestService {
       }
       await installTestSpecifics(entry, mods, combined)
       const prior = server.getState()
+      if (prior.projectPath && !sameProjectPath(project.path, prior.projectPath) && server.isBusy()) throw new Error('本机服务端正在为其他项目运行')
       combined.throwIfAborted()
       const cancelServerStart = (): void => { if (this.session?.serverOwned) void server.stop().catch(() => undefined) }
       combined.addEventListener('abort', cancelServerStart, { once: true })

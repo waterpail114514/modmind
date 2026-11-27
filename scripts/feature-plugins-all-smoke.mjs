@@ -1,3 +1,4 @@
+import { navigateRail, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -35,10 +36,7 @@ async function openProject(kind, loader = 'fabric') {
   return target
 }
 async function select(label) {
-  const button = page.locator('#main-sidebar').getByRole('button', { name: label, exact: true, includeHidden: true })
-  const caption = button.locator('..').locator('..').locator('.nav-caption')
-  if (await caption.count() && await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-  await button.click()
+  await navigateRail(page, label)
   await page.waitForTimeout(150)
 }
 try {
@@ -109,7 +107,7 @@ try {
   assert.equal(music.exported, true)
   results.push({ plugin: 'sound-studio', backgroundMusicExport: 'passed' })
   for (const label of ['物品与装备', '资源包', '声音', '图像工坊', '模型', '前置与联动', 'Mappings', '反编译', '版本记录', '发布']) {
-    const button = page.locator('#main-sidebar').getByRole('button', { name: label, exact: true, includeHidden: true })
+    const button = (await openRailTools(page)).getByRole('button', { name: label, exact: true })
     if (!await button.count()) continue
     await select(label)
     if (label === '声音') {
@@ -149,7 +147,8 @@ try {
         assert.equal((await page.evaluate(() => window.modmind.blockbench.projectState())).revision, original.revision)
       }
       await page.setViewportSize({ width: 1280, height: 800 })
-      await page.locator('.hosted-titlebar-button').click()
+      await page.getByRole('button', { name: '账户', exact: true }).press('Enter')
+      await page.getByRole('dialog', { name: '账户菜单' }).getByRole('button', { name: '账号与设备', exact: true }).click()
       const accountDialog = page.getByRole('dialog', { name: 'ModMind 设备连接', exact: true })
       await accountDialog.waitFor()
       await page.waitForFunction(async () => !(await window.modmind.blockbench.getState()).visible)
@@ -185,7 +184,7 @@ try {
   const pack = await openProject('modpack')
   await page.evaluate(() => window.modmind.modpack.get())
   for (const label of catalog.filter(feature => feature.id.startsWith('modpack-') || ['ftb-quests', 'patchouli'].includes(feature.id)).flatMap(feature => feature.views ?? []).map(view => view.label)) {
-    const button = page.locator('#main-sidebar').getByRole('button', { name: label, exact: true, includeHidden: true })
+    const button = (await openRailTools(page)).getByRole('button', { name: label, exact: true })
     if (!await button.count()) continue
     await select(label)
     assert.ok(!(await page.locator('.main-content').innerText()).includes('插件界面加载失败'))

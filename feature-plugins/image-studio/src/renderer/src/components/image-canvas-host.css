@@ -55,7 +55,64 @@
 .image-canvas-scope [role="dialog"], .image-canvas-scope [role="menu"], .image-canvas-scope [role="listbox"] { color: var(--theme-text); background-color: var(--theme-raised); }
 .image-canvas-scope .oc-button { background: var(--theme-surface); border-color: var(--theme-line); color: var(--theme-text); border-radius: 6px; }
 .image-canvas-scope .oc-button:hover { background: var(--theme-selected); }
-.image-canvas-scope :focus-visible { outline-color: var(--theme-focus); }
 @media(max-width: 1100px) { .image-canvas-host .image-process-layout { grid-template-columns: 160px minmax(0,1fr) 230px; } .image-canvas-scope .oc-dock { gap: 1px; padding: 5px; } }
 @container(max-width:1000px) { .image-canvas-scope .oc-bottom-tools { bottom: 68px; left: 12px; } .image-canvas-scope .oc-minimap { margin-bottom: 110px !important; } }
 @media(prefers-reduced-motion:reduce) { .image-canvas-scope *, .oc-popover * { animation-duration: 0s !important; transition-duration: 0s !important; } }
+
+/* Keep the workspace legible when the app uses a translucent background. */
+.image-canvas-host { background: var(--appearance-base, var(--theme-canvas)); }
+.image-canvas-host .image-studio-header { padding: 0 12px; min-height: 48px; background: var(--theme-surface); }
+.image-canvas-host .image-studio-tabs { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.image-canvas-host .image-studio-tabs button { min-width: 78px; min-height: 32px; font-size: 13px; font-weight: 500; box-shadow: none; }
+.image-canvas-scope, .oc-popover, .open-canvas-modal {
+  --oc-edge: var(--theme-strong-line);
+  --oc-edge-active: var(--theme-accent);
+}
+.image-canvas-scope[data-oc-theme="light"] { --oc-color-scheme: light; }
+.image-canvas-scope[data-oc-theme="dark"] { --oc-color-scheme: dark; }
+.image-canvas-scope .oc-studio-header { top: 12px; left: 12px; height: 36px; gap: 10px; font-size: 13px; }
+.image-canvas-scope .oc-workspace-bar { top: 12px; right: 12px; }
+.image-canvas-scope .oc-workspace-bar .oc-button { height: 36px; font-size: 12px; }
+.image-canvas-scope .oc-queue { top: 60px; bottom: auto; left: 12px; transform: none; max-width: min(560px, calc(100% - 24px)); padding: 8px 12px; border: 1px solid var(--theme-line); }
+.image-canvas-scope .oc-queue > span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+
+/* Node titles belong to their card, including at overview zoom levels. */
+.image-canvas-scope .oc-node-card { border: 1px solid var(--theme-strong-line); border-radius: 10px !important; }
+.image-canvas-scope[data-oc-theme] .oc-node-card[data-selected=true] { border-color: var(--theme-accent) !important; box-shadow: 0 0 0 2px var(--theme-accent) !important; }
+.image-canvas-scope .oc-node-card[data-status=error] { border-color: var(--theme-danger); }
+.image-canvas-scope .oc-node-heading { position: relative; top: auto; left: auto; height: 44px; padding: 0 14px; gap: 8px !important; border-bottom: 1px solid var(--theme-line); border-radius: 9px 9px 0 0; background: var(--theme-surface); }
+.image-canvas-scope .oc-node-heading > div:first-child { width: 18px !important; height: 18px !important; }
+.image-canvas-scope .oc-node-heading > div:first-child svg { width: 17px; height: 17px; }
+.image-canvas-scope .oc-node-heading button, .image-canvas-scope .oc-node-heading input { font-size: 15px; line-height: 24px; }
+.image-canvas-scope .oc-node-heading button span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.image-canvas-scope .oc-node-media, .image-canvas-scope .oc-node-media > div { border-radius: 0 0 9px 9px !important; }
+.image-canvas-scope .oc-text-preview { margin: 0; font-family: inherit; font-size: 16px; line-height: 1.65; color: var(--theme-text); }
+.image-canvas-scope .oc-node-card[data-node-kind=text] > button > div { padding: 16px 18px; font-size: 16px; border: 0; border-radius: 0 0 9px 9px; }
+.image-canvas-scope .oc-node-card[data-node-kind=text] textarea { font-size: 16px; line-height: 1.65; padding: 16px 18px; }
+.image-canvas-scope .canvas-node-handle { border-color: var(--theme-strong-line) !important; }
+.image-canvas-scope .oc-media-resize.handle { width: 9px; height: 9px; border-color: var(--theme-accent); }
+.image-canvas-scope .oc-error { background: var(--theme-danger-bg); color: var(--theme-danger); }
+
+/* Creation on the left, view controls on the right; both keep stable space. */
+.image-canvas-scope .oc-dock { left: 12px; bottom: 12px; transform: none; gap: 3px; padding: 5px; }
+.image-canvas-scope .oc-dock > button { flex: none; height: 34px; width: 32px; border-radius: 5px; font-size: 12px; }
+.image-canvas-scope .oc-dock > button.oc-dock-add, .image-canvas-scope .oc-dock > button.oc-dock-library { width: auto; padding: 0 10px; }
+.image-canvas-scope .oc-dock > button.oc-dock-add { border-radius: 5px; }
+.image-canvas-scope .oc-asset-count { min-width: 14px; color: var(--theme-muted); font-variant-numeric: tabular-nums; }
+.image-canvas-scope .oc-bottom-tools { left: auto; right: 12px; bottom: 12px; gap: 2px; padding: 5px; border: 1px solid var(--theme-line); border-radius: 8px; background: var(--theme-raised); font-size: 12px; box-shadow: 0 2px 8px color-mix(in srgb,var(--theme-shadow) 8%,transparent); }
+.image-canvas-scope .oc-bottom-tools > button { width: 34px; height: 34px; }
+.image-canvas-scope .oc-bottom-tools > button:first-child { width: 34px; padding: 0; margin: 0; }
+.image-canvas-scope .oc-bottom-tools > button.oc-arrange { width: auto; padding: 0 8px; }
+.image-canvas-scope .oc-bottom-tools > button:last-of-type { width: 52px; }
+.image-canvas-scope .oc-minimap { margin: 0 0 70px 12px !important; }
+.image-canvas-scope .oc-composer-controls { flex-wrap: wrap; }
+.image-canvas-scope .oc-image-composer > textarea { font-size: 14px; }
+.image-canvas-scope .oc-image-composer > textarea::placeholder { color: var(--theme-muted); }
+.image-canvas-scope .oc-result-actions { flex-wrap: wrap; }
+.image-canvas-host > .image-studio-message { bottom: 70px; z-index: 35; max-width: min(480px, calc(100% - 32px)); background: var(--theme-raised); }
+.image-canvas-host .image-canvas-scope[data-sonner-toaster] { position: absolute; left: 12px; bottom: 76px; width: min(356px, calc(100% - 24px)); }
+@container(max-width:760px) {
+  .image-canvas-scope .oc-dock { gap: 1px; }
+  .image-canvas-scope .oc-dock > button { width: 30px; }
+  .image-canvas-scope .oc-dock > button.oc-dock-library { padding: 0 6px; }
+}

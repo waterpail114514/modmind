@@ -5,6 +5,11 @@ import { diagnosticContext, diagnosticValue } from './diagnosticContext'
 import type { Readable } from 'node:stream'
 
 let installed = false
+export function diagnosticRequestTarget(request: { method: string; origin: string; path: string }): { method: string; url: unknown; proxyUrl?: unknown } {
+  const tunnel = request.method === 'CONNECT'
+  const url = tunnel ? `https://${request.path}/` : new URL(request.path, String(request.origin)).toString()
+  return { method: request.method, url: diagnosticValue(url, 'url'), ...(tunnel ? { proxyUrl: diagnosticValue(String(request.origin), 'url') } : {}) }
+}
 export function installNetworkDiagnostics(): void {
   if (installed) return
   installed = true
@@ -14,7 +19,7 @@ export function installNetworkDiagnostics(): void {
   })
   observe('undici:request:create', ({ request }) => {
     const context = diagnosticContext.getStore()
-    const entry = { requestId: randomUUID(), startedAt: Date.now(), context, projectPath: context?.projectPath, target: { method: request.method, url: diagnosticValue(`${request.origin}${request.path}`, 'url') } }
+    const entry = { requestId: randomUUID(), startedAt: Date.now(), context, projectPath: context?.projectPath, target: diagnosticRequestTarget(request) }
     requests.set(request, entry)
     diagnosticJournal.record({ subsystem: 'network', operation: 'request', phase: 'start', message: 'HTTP request started', data: entry })
   })

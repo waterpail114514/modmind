@@ -1,5 +1,6 @@
 import { spawnManaged, terminateProcessTree } from "../../../../src/main/processTree"
 import { StringDecoder } from 'node:string_decoder'
+import { stripVTControlCharacters } from 'node:util'
 import { managedJavaEnvironment } from "../../../../src/main/javaEnvironment"
 import { throwIfAborted, waitForCondition } from "../../../../src/main/asyncControl"
 import { createWriteStream, promises as fs } from 'node:fs'
@@ -121,6 +122,11 @@ export class ServerProcess {
   get transcriptPath(): string { return this.logPath }
   get pid(): number | undefined { return this.child?.pid ?? undefined }
   get recentOutput(): string[] { return [...this.outputLines] }
+  get outputCursor(): number { return this.sequence }
+  hasPlayerJoinAfter(username: string, cursor: number): boolean {
+    return this.entries.some(({ sequence, line }) => sequence > cursor &&
+      stripVTControlCharacters(line).trim().match(/^(?:\[[^\]\r\n]+\]\s*)?\[Server thread\/INFO\](?:\s*\[[^\]]+\])?: (\w+) joined the game$/)?.[1] === username)
+  }
 
   sendCommand(command: string): void {
     const value = command.trim()

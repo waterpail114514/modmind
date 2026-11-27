@@ -23,7 +23,7 @@ async function fixture(version = '1.14.2') {
     capture: vi.fn(async () => ({ ...state, frameId: ++frameId, capturedAt: Date.now(), image })), release: vi.fn(async () => {}), settle: vi.fn(async () => ({ settled: true, frameId: ++frameId })), ownership: vi.fn(async owner => ({ ...state, ownership: owner })) }
   const runtime = { getState: () => ({ running }), launch: vi.fn(async () => { running = true; return { running } }), stop: vi.fn(async () => { running = false }), getBackgroundGameControl: () => transport } as unknown as MinecraftRuntimeManager
   const build = vi.fn(async () => ({ name: 'test.jar', path: path.join(root, '.modmind/minecraft/mods/test.jar'), size: 2, modifiedAt: '', projectArtifact: true }))
-  const service = new BackgroundMinecraftTestService({ currentProject: () => project, build, createRuntime: () => runtime }); services.push(service)
+  const service = new BackgroundMinecraftTestService({ currentProject: () => project, build, modpackInstanceDirectory: () => path.join(root, '.modmind/minecraft'), createRuntime: () => runtime }); services.push(service)
   return { project, service, transport, runtime, build, ready, setProject: (value: ProjectInfo) => { project = value } }
 }
 
@@ -45,6 +45,11 @@ it('cancels preparation, deduplicates concurrent starts, and prevents stale proj
   const f = await fixture(), input = { operation: 'start', mode: 'rendered', withoutProjectMod: true }, owner = new AbortController()
   const start = await f.service.execute(f.project, 'session', input, owner.signal) as { sessionId: string }
   expect(await f.service.execute(f.project, 'session', input, owner.signal)).toMatchObject({ sessionId: start.sessionId })
+  const other = new AbortController()
+  await expect(f.service.execute(f.project, 'session', { ...input, username: 'PlayerB' }, other.signal)).rejects.toThrow('其他会话')
+  await expect(f.service.execute(f.project, 'session', { operation: 'stop', sessionId: start.sessionId }, other.signal)).rejects.toThrow('其他任务')
+  await f.service.stopForSignal(other.signal)
+  expect(f.runtime.stop).not.toHaveBeenCalled()
   await expect(f.service.execute(f.project, 'session', { ...input, width: 900 }, owner.signal)).rejects.toThrow('不同输入')
   await f.service.execute(f.project, 'session', { operation: 'stop', sessionId: start.sessionId }); await f.service.stop()
   expect(f.runtime.stop).toHaveBeenCalledOnce()

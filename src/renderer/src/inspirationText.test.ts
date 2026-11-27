@@ -12,8 +12,41 @@ const event = (sequence: number, kind: AiOutputEvent['kind'], content: string, s
   sequence, kind, content, streamId, itemId: streamId, time: '2026-10-28T00:00:00Z', turnId: 'turn', sessionId: 'session'
 })
 const paragraphs = (messages: InspirationChatMessage[]) => messages.filter(m => m.role === 'assistant' && !m.kind).map(m => ({ content: m.content, phase: m.phase, final: m.isFinal }))
+const journalOf = (events: AiOutputEvent[]): ConversationEventRecord[] => events.map(e => ({
+  eventId: e.eventId ?? `event-${e.sequence}`, sequence: e.sequence!, time: e.time, kind: 'output',
+  payload: e, turnId: 'turn', conversationId: 'conversation', generation: 0
+}))
 
 describe('inspiration native text boundaries', () => {
+  it('keeps interleaved text streams independent in the live timeline and the journal', () => {
+    const events = [event(1, 'delta', '段落 A', 'a'), event(2, 'delta', '段落 B', 'b'), event(3, 'response', '段落 A 定稿', 'a')]
+    const live = events.reduce(reduceInspirationText, base())
+    expect(live.find(m => m.streamId === 'b')).toMatchObject({ content: '段落 B', status: 'streaming' })
+    expect(replayInspirationEvents(base(), journalOf(events))).toEqual(live)
+    const answer = event(4, 'answer', '段落 B 最终', 'b')
+    const complete = reduceInspirationText(live, answer)
+    expect(paragraphs(complete)).toEqual([
+      { content: '段落 A 定稿', phase: 'commentary', final: false },
+      { content: '段落 B 最终', phase: 'final_answer', final: true }
+    ])
+    expect(replayInspirationEvents(base(), journalOf([...events, answer]))).toEqual(complete)
+    expect(new Set(complete.map(message => message.id)).size).toBe(complete.length)
+  })
+
+  it('merges an early finalized artifact into the answer and backfills an older projection', () => {
+    const workflow = { version: 1 as const, reply: '完成', questions: [], suggestions: [], knowledgeCandidates: [], prompt: { state: 'ready' as const, text: '提示词', blockingQuestionIds: [] } }
+    const artifact = { ...event(1, 'tool', ''), inspirationArtifact: { workflow, finalized: true } }
+    const answer = event(2, 'answer', '最终正文', 'final')
+    const live = reduceInspirationText(applyInspirationArtifact(base(), artifact), answer)
+    expect(live).toHaveLength(2)
+    expect(live.at(-1)).toMatchObject({ content: '最终正文', inspirationArtifact: artifact.inspirationArtifact, phase: 'final_answer' })
+    expect(replayInspirationEvents(base(), journalOf([artifact, answer]))).toEqual(live)
+    const legacy = [live[0], { ...live[1], inspirationArtifact: undefined, promptEdit: '用户编辑过的提示词' }]
+    expect(replayInspirationEvents(legacy, journalOf([artifact, answer]))).toEqual([
+      live[0], { ...live[1], promptEdit: '用户编辑过的提示词' }
+    ])
+  })
+
   it('retains both real captured model commentaries through final output, reload and journal replay', () => {
     const events = capture.events as unknown as AiOutputEvent[]
     let live = base()

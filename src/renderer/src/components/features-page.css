@@ -1,6 +1,4 @@
 .main-content:has(.features-page) { height:100%; min-height:0; overflow:hidden; }
-.feature-update-badge { display:inline-grid; place-items:center; min-width:18px; height:18px; margin-left:auto; padding:0 4px; border-radius:4px; color:var(--theme-warning); background:var(--theme-warning-bg); font-size:10px; }
-.sidebar.collapsed .feature-update-badge { position:absolute; right:3px; top:2px; }
 .features-page { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; max-width:100%; overflow:hidden; background:var(--theme-canvas); color:var(--theme-text); }
 .feature-store-toolbar { display:flex; align-items:center; gap:12px; min-height:72px; flex:none; padding:14px 24px; border-bottom:1px solid var(--theme-line); background:var(--theme-surface); }
 .feature-store-filters { display:flex; align-items:center; gap:4px; }
@@ -91,16 +89,6 @@
 /* The feature browser keeps a usable content width even when the saved main
    sidebar preference is expanded. This responsive rail is local to this page. */
 @media(max-width:680px) {
-  .app-shell:has(.features-page) .sidebar { width:64px; flex-basis:64px; padding:14px 8px 12px; }
-  .app-shell:has(.features-page) .sidebar .nav-caption { display:none; }
-  .app-shell:has(.features-page) .sidebar .sidebar-group-items[hidden] { display:block; }
-  .app-shell:has(.features-page) .sidebar .sidebar-nav { padding:0; scrollbar-gutter:auto; }
-  .app-shell:has(.features-page) .sidebar .sidebar-nav-group { padding:0 0 10px; }
-  .app-shell:has(.features-page) .sidebar .sidebar-nav button { position:relative; width:40px; height:40px; min-height:40px; margin:0; padding:0; justify-content:center; }
-  .app-shell:has(.features-page) .sidebar .sidebar-nav button > span { display:none; }
-  .app-shell:has(.features-page) .sidebar .feature-update-badge { position:absolute; top:0; right:0; }
-  .app-shell:has(.features-page) .sidebar .new-project-side,.app-shell:has(.features-page) .sidebar .project-switcher { width:40px; height:40px; min-height:40px; padding:0; justify-content:center; }
-  .app-shell:has(.features-page) .sidebar .new-project-side > span,.app-shell:has(.features-page) .sidebar .project-switcher > span:nth-child(2),.app-shell:has(.features-page) .sidebar .project-switcher > svg { display:none; }
   .feature-store-filters { min-width:0; flex-wrap:wrap; }
   .feature-store-toolbar { gap:6px; }
   .feature-store-filters button { padding-inline:5px; }
@@ -123,7 +111,6 @@
 .feature-store-categories .feature-support-category { margin-top:auto; border-top:1px solid var(--theme-line); border-radius:0; padding-top:14px; }
 .feature-store-list { padding:20px 24px; }
 .feature-list-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; min-height:40px; margin-bottom:12px; }
-.feature-scope-select { max-width:100%; padding:6px 8px; border:1px solid var(--theme-line); border-radius:5px; background:var(--theme-surface); color:var(--theme-muted); font:inherit; font-size:12px; }
 .feature-bundle-band { padding:0 0 18px; margin-bottom:16px; border-bottom:1px solid var(--theme-line); }
 .feature-bundle-heading { display:flex; align-items:center; gap:8px; font-size:14px; }
 .feature-bundle-heading svg { color:var(--theme-accent); }

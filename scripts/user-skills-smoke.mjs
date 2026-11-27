@@ -113,12 +113,11 @@ try {
   await surface.getByText('已移除，下次发送生效', { exact: true }).waitFor()
   assert.equal(await fs.readFile(path.join(source, 'SKILL.md'), 'utf8'), content)
   await surface.getByRole('button', { name: '关闭 Skills', exact: true }).click()
-  await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'beginner'))
   await page.reload()
   await open()
   await surface.getByRole('navigation', { name: '用户 Skill 列表' }).getByRole('button', { name: /my-release/ }).click()
   assert.match(await editor.inputValue(), /Unsaved change/)
-  await page.screenshot({ path: path.join(output, 'beginner-narrow-dark.png') })
+  await page.screenshot({ path: path.join(output, 'reload-narrow-dark.png') })
   await surface.getByRole('button', { name: '关闭 Skills', exact: true }).click()
   await page.evaluate(async () => {
     for (let index = 0; index < 30; index++) await window.modmind.skills.save({ content: `---\nname: sample-${index}\ndescription: A sample workflow for search.\n---\n\nSample instructions.\n` })

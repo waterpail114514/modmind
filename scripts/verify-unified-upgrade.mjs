@@ -24,8 +24,6 @@ try {
   await writeFile(path.join(output, 'project.json'), JSON.stringify(project, null, 2))
   await page.reload()
   await page.waitForFunction(() => Boolean(window.modmind))
-  if (!await page.getByRole('checkbox', { name: '专业模式' }).isChecked()) await page.locator('.expert-mode-toggle').click()
-  await page.waitForFunction(() => document.querySelector('.app-shell')?.classList.contains('mode-advanced'))
   await page.getByText(project.name, { exact: true }).first().click()
   await page.waitForTimeout(500)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:openView', 'modpack-resourcepacks'))

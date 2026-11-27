@@ -110,7 +110,7 @@ try {
       await page.keyboard.press('Enter')
       await frame.waitForFunction(() => document.getElementById('status').dataset.state === 'error')
       assert.equal(await frame.locator('#status').getAttribute('role'), 'alert')
-      assert.match(await frame.locator('#status').textContent(), /重试/)
+      assert.equal(await frame.locator('#status').textContent(), '测试连接中断')
       await page.evaluate(() => { window.fixture.mode = 'success' })
       await frame.locator('#run').focus()
       await page.keyboard.press('Enter')
@@ -152,9 +152,9 @@ try {
       if (!fixture.overlay) {
         await frame.locator('#run').focus()
         await page.keyboard.press('Tab')
-        const focus = await frame.evaluate(() => ({ tag: document.activeElement.tagName, width: getComputedStyle(document.activeElement).outlineWidth }))
+        const focus = await frame.evaluate(() => ({ tag: document.activeElement.tagName, outline: getComputedStyle(document.activeElement).outlineStyle }))
         assert.ok(['SUMMARY', 'INPUT'].includes(focus.tag))
-        assert.equal(focus.width, '2px')
+        assert.equal(focus.outline, 'none')
       }
       if (fixture.overlay) assert.ok(await frame.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'Pet fits its minimum height')
       await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))

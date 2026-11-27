@@ -139,7 +139,7 @@ it('independently installs optional shader modules and verifies their actual MCP
     } else if (module.id === 'shader-testing') {
       expect((await call('modmind_shader_test', { operation: 'bind' })).isError).toBe(true)
       expect((await call('modmind_shader_test', { operation: 'bind-runtime' })).isError).toBe(true)
-      expect(readResult(await call(module.query, { operation: 'capabilities' }))).toMatchObject({ supported: false, ready: false, runtimeVerified: false })
+      expect(readResult(await call(module.query, { operation: 'capabilities' }))).toMatchObject({ supported: true, ready: false, runtimeVerified: false })
       expect(readResult(await call(module.query, { operation: 'session-state' }))).toBeNull()
       expect((await call('modmind_shader_session', { operation: 'start', versionId: '../escape' })).isError).toBe(true)
       const deployed = readResult<ShaderTestState>(await call('modmind_shader_test', { operation: 'deploy' }))

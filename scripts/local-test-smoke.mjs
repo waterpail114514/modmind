@@ -47,7 +47,6 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.localTestSmokeOptions), { username: 'ModMindDev', maxMemoryMb: 4096 })
   await quickTest.getByRole('button', { name: '停止测试', exact: true }).click()
   await quickTest.getByRole('button', { name: '返回创作', exact: true }).last().click()
-  await page.locator('.expert-mode-toggle').click()
   await page.getByRole('button', { name: '测试', exact: true }).first().click()
   const panel = page.locator('.modpack-tool-workspace[data-section="server"]')
   await panel.getByRole('button', { name: '开始测试', exact: true }).click()

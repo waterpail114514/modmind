@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { promises as fs } from 'node:fs'
 import { createServer } from 'node:http'
@@ -30,10 +31,10 @@ try{
   page=await app.firstWindow();page.setDefaultTimeout(30000);page.on('pageerror',error=>errors.push(error.message))
   await page.locator('.app-shell').waitFor();await page.locator('#app-loading').waitFor({state:'hidden'})
   await page.evaluate(()=>{localStorage.setItem('modmind-ui-mode','advanced');localStorage.setItem('modmind-appearance:v1',JSON.stringify({themePreset:'modmind',darkMode:false}))});await page.reload();await page.locator('.app-shell').waitFor()
-  await page.locator('#main-sidebar').getByRole('button',{name:'功能',exact:true}).click();await page.locator('.features-page').waitFor()
+  await navigateRail(page, '功能');await page.locator('.features-page').waitFor()
   await until(()=>page.evaluate(async()=>Boolean((await window.modmind.featurePlugins.store()).checkedAt)))
-  assert.equal(await page.locator('.feature-store-row').count(),17)
-  await page.getByRole('navigation',{name:'功能分类'}).getByRole('button',{name:/^资源/}).click();assert.equal(await page.locator('.feature-store-row').count(),5)
+  assert.equal(await page.locator('.feature-store-row').count(),26)
+  await page.getByRole('navigation',{name:'功能分类'}).getByRole('button',{name:/^资源/}).click();assert.equal(await page.locator('.feature-store-row').count(),7)
   const row=()=>page.locator('.feature-store-row').filter({has:page.getByRole('button',{name:'查看图像工坊',exact:true})})
   await row().getByRole('button',{name:'安装',exact:true}).click()
   await until(()=>page.evaluate(async()=>Boolean((await window.modmind.featurePlugins.list()).find(entry=>entry.id==='image-studio'&&entry.enabled))))
@@ -58,8 +59,8 @@ try{
   await page.locator('.feature-store-maintenance').getByRole('button',{name:'卸载',exact:true}).click();await page.getByRole('button',{name:'卸载功能',exact:true}).click()
   await until(()=>page.evaluate(async()=>!(await window.modmind.featurePlugins.list()).some(entry=>entry.id==='image-studio')))
   assert.equal(await fs.readFile(path.join(profile,'saved-project-sentinel.txt'),'utf8'),'preserved')
-  offline=true;await page.waitForTimeout(5100);await page.getByRole('button',{name:'检查更新',exact:true}).click();await page.locator('.feature-store-notice').getByText(/未开放/).waitFor();assert.equal(await page.locator('.feature-store-row').count(),5)
+  offline=true;await page.waitForTimeout(5100);await page.getByRole('button',{name:'检查更新',exact:true}).click();await page.locator('.feature-store-notice').getByText(/未开放/).waitFor();assert.equal(await page.locator('.feature-store-row').count(),7)
   assert.ok(requests.length>0&&requests.every(request=>request.method==='GET'));assert.deepEqual(errors,[])
-  await fs.writeFile(path.join(work,'result.json'),JSON.stringify({pass:true,requests,errors,checks:['17 official entries','matching sidebar categories','download and load image feature','version update detection','same-id update without uninstall','light/dark at 1440/1080','narrow details and back','uninstall preserves user files','403 preserves cached catalogue','GET requests only']},null,2))
+  await fs.writeFile(path.join(work,'result.json'),JSON.stringify({pass:true,requests,errors,checks:['26 feature entries across every workbench','matching sidebar categories','download and load image feature','version update detection','same-id update without uninstall','light/dark at 1440/1080','narrow details and back','uninstall preserves user files','403 preserves cached catalogue','GET requests only']},null,2))
   console.log(work)
 }finally{if(app)await app.close().catch(()=>undefined);server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}

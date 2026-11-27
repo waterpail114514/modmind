@@ -20,23 +20,34 @@
   ],
   "ai:cancelCode": [
     "sessionId",
-    "projectPath"
+    "projectPath",
+    "conversationId",
+    "expectedRunId"
   ],
   "ai:createCode": [
     "prompt",
     "sessionId",
     "backend",
-    "executionProfile",
+    "profile",
     "options"
   ],
   "ai:dismissQuestion": [
     "context"
   ],
+  "ai:followups": [
+    "projectPath",
+    "id",
+    "generation",
+    "action",
+    "value"
+  ],
   "ai:getProjectTaskState": [
-    "projectPath"
+    "projectPath",
+    "conversationId"
   ],
   "ai:getRecovery": [
-    "projectPath"
+    "projectPath",
+    "conversationId"
   ],
   "ai:importAttachments": [
     "sources",
@@ -50,16 +61,26 @@
     "id",
     "decision"
   ],
+  "ai:restoreRecovery": [
+    "conversationId",
+    "projectPath"
+  ],
   "ai:resumeRecovery": [
     "projectPath",
     "conversationId",
-    "features"
+    "features",
+    "requestedSelection"
   ],
   "ai:switchBackend": [
     "requestedBackend",
     "projectPath",
     "sessionScope",
-    "switchId"
+    "switchId",
+    "requestedSelection"
+  ],
+  "ai:updateModelSelection": [
+    "selection",
+    "target"
   ],
   "ai:validateAttachments": [
     "attachments",
@@ -292,11 +313,17 @@
     "force",
     "cached"
   ],
+  "device:getProfile": [
+    "force"
+  ],
   "device:listModels": [
     "force"
   ],
   "device:openSite": [
     "relativePath"
+  ],
+  "device:prepareModelForSend": [
+    "selection"
   ],
   "device:refreshUsage": [
     "options"
@@ -309,7 +336,8 @@
   ],
   "device:selectModel": [
     "model",
-    "selection"
+    "selection",
+    "target"
   ],
   "diagnostics:exportLogs": [
     "input",
@@ -317,6 +345,9 @@
   ],
   "diagnostics:readState": [
     "limit"
+  ],
+  "diagnostics:savePageSnapshot": [
+    "page"
   ],
   "downloads:cancel": [
     "id"
@@ -367,7 +398,8 @@
   "feature-plugins:invoke": [
     "id",
     "action",
-    "input"
+    "input",
+    "expectedProjectPath"
   ],
   "feature-plugins:setEnabled": [
     "id",
@@ -580,6 +612,15 @@
   "modpack:previewMigration": [
     "input"
   ],
+  "modpack:providerDetails": [
+    "rawProvider",
+    "rawProjectId"
+  ],
+  "modpack:providerReleaseNotes": [
+    "rawProvider",
+    "rawProjectId",
+    "versionId"
+  ],
   "modpack:readFtbQuestBook": [
     "projectPath"
   ],
@@ -625,7 +666,8 @@
   ],
   "modpack:searchProviders": [
     "rawQuery",
-    "rawProviders"
+    "rawProviders",
+    "rawOptions"
   ],
   "modpack:selectMigrationJar": [
     "input"
@@ -729,6 +771,9 @@
     "prompt",
     "projectPath"
   ],
+  "project:checkLocation": [
+    "projectPath"
+  ],
   "project:create": [
     "input"
   ],
@@ -762,6 +807,15 @@
     "relativePath",
     "projectPath"
   ],
+  "project:duplicate": [
+    "projectPath"
+  ],
+  "project:exportArtifact": [
+    "input"
+  ],
+  "project:exportBackup": [
+    "projectPath"
+  ],
   "project:hasExportArtifact": [
     "projectPath"
   ],
@@ -782,8 +836,15 @@
   "project:migrate": [
     "input"
   ],
+  "project:openIde": [
+    "projectPath"
+  ],
   "project:openRecent": [
     "projectPath"
+  ],
+  "project:pinRecent": [
+    "projectPath",
+    "pinned"
   ],
   "project:previewMigration": [
     "input"
@@ -806,6 +867,15 @@
   ],
   "project:recordDraftMessage": [
     "message",
+    "projectPath"
+  ],
+  "project:relink": [
+    "projectPath"
+  ],
+  "project:relocate": [
+    "projectPath"
+  ],
+  "project:relocateTo": [
     "projectPath"
   ],
   "project:removeRecent": [
@@ -901,6 +971,12 @@
   "remote-build:gitee:validate": [
     "settings"
   ],
+  "remote:overview": [
+    "refresh"
+  ],
+  "remote:register": [
+    "reauthorize"
+  ],
   "server-plugin:builds": [
     "core",
     "version"
@@ -969,6 +1045,12 @@
   ],
   "snapshots:storage": [
     "projectPath"
+  ],
+  "specialists:session": [
+    "projectPath",
+    "taskId",
+    "offset",
+    "limit"
   ],
   "studios:context": [
     "surface",

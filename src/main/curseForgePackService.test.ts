@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -113,6 +114,36 @@ describe('CurseForge pack imports', () => {
     expect(result.warnings[0]).toContain('已保留原文件')
     expect(download).not.toHaveBeenCalled()
     await expect(fs.readFile(path.join(content, 'mods/a.jar'))).resolves.toEqual(bytes)
+  })
+
+  it.each([206, 403, 404])('only retries recoverable single-source failures (expected response %i)', async status => {
+    const { project, cacheDirectory } = await setup()
+    const content = path.join(project.path, 'overrides')
+    const bytes = Buffer.alloc(2048, 5)
+    const ranges: Array<string | undefined> = []
+    const server = createServer((request, response) => {
+      ranges.push(request.headers.range)
+      if (status !== 206) { response.writeHead(status); response.end(); return }
+      if (ranges.length === 1) {
+        response.writeHead(200, { 'Content-Length': bytes.length, ETag: '"v1"' }); response.write(bytes.subarray(0, 1024))
+        const timer = setTimeout(() => response.destroy(), 100)
+        response.once('close', () => clearTimeout(timer))
+      } else {
+        response.writeHead(206, { 'Content-Range': 'bytes 1024-2047/2048', ETag: '"v1"' }); response.end(bytes.subarray(1024))
+      }
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const transport = network.httpTransport.request
+    const local = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    vi.spyOn(network.httpTransport, 'request').mockImplementation((_url, options) => transport(local, options))
+    try {
+      const result = await installCurseForgePack(project.path, content, [{ projectID: 1, fileID: 2, required: true }], { cacheDirectory, resolve: async () => file('mods/a.jar', bytes) })
+      expect(result.unresolvedDependencyCount).toBe(status === 206 ? 0 : 1)
+      expect(ranges).toEqual(status === 206 ? [undefined, 'bytes=1024-'] : [undefined])
+      if (status === 206) await expect(fs.readFile(path.join(content, 'mods/a.jar'))).resolves.toEqual(bytes)
+    } finally {
+      server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
+    }
   })
 
   it('discovers nested author content under the appropriate editing categories', async () => {

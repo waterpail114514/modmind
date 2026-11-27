@@ -4,8 +4,8 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "mc-preview",
   "name": "3D 建筑预览",
-  "version": "1.16.0",
-  "description": "使用本地实例资源预览和编辑建筑，保存到当前项目。支持结构 NBT、Schem v2、Litematic 导入及后两种格式导出。",
+  "version": "1.17.1",
+  "description": "直接使用原版方块建造，也可载入实例资源。支持结构 NBT、Schem v2、Litematic 导入及后两种格式导出。",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",
@@ -27,7 +27,7 @@
       "label": "3D 建筑预览",
       "component": "PreviewWorkspace",
       "icon": "Boxes",
-      "group": "创作",
+      "group": "资源",
       "order": 61
     }
   ],
@@ -335,12 +335,12 @@
     {
       "name": "modmind_mc_preview_items",
       "action": "preview:items",
-      "description": "按名称或 ID 查询当前项目采集的物品和方块，分页最多 500 条。缺数据时先调用 mc_capture_status 和 mc_capture_run。"
+      "description": "按名称或 ID 查询物品和方块，分页最多 500 条。已选实例时查询采集目录，否则按项目 Minecraft 版本查询原版目录，支持中文名、英文名和 ID。source 为 instance 或 vanilla。"
     },
     {
       "name": "modmind_mc_preview_scene",
       "action": "preview:scene",
-      "description": "读取当前采集实例中的指定方块状态模型、贴图图集与缺失报告；最多 20000 个状态。"
+      "description": "获取指定方块状态的模型、贴图图集与缺失报告。优先使用已选实例，否则自动使用项目版本的本地客户端，缺少模型的目录方块以简化外观显示并列入 simplifiedBlocks。最多 20000 个状态。"
     },
     {
       "name": "modmind_mc_preview_import",

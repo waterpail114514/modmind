@@ -20,7 +20,7 @@ export default function ShaderSources(context: FeaturePageContext): React.JSX.El
     setDocument(next); setText(next.content)
   })
   const save = () => run('save', async () => {
-    if (!document) return
+    if (locked || !document || !dirty) return
     setDocument(await invoke<ShaderDocument>('edit', { operation: 'save', path: document.path, content: text, revision: document.revision }))
     await readInventory(); context.filesChanged(); setNotice('文件已保存')
   })
@@ -34,8 +34,8 @@ export default function ShaderSources(context: FeaturePageContext): React.JSX.El
     <button className="primary-button compact" disabled={locked || !dirty} onClick={() => void save()}><Save size={15} />保存</button>
   </>}>
     <div className="shader-source-layout"><aside className="shader-files"><label className="shader-search"><Search size={14} /><input aria-label="搜索光影文件" placeholder="搜索文件" value={query} onChange={event => setQuery(event.target.value)} /></label>
-      <div className="shader-file-list">{inventory?.files.filter(file => file.path.toLowerCase().includes(query.toLowerCase())).map(file => <button key={file.path} className={document?.path === file.path ? 'active' : ''} disabled={locked} title={file.path} onClick={() => !file.path.startsWith('shaders/') || file.kind === 'image' || file.kind === 'binary' ? context.openFile(file.path) : void selectFile(file.path)}><FileCode2 size={14} /><span>{file.path.replace(/^shaders\//, '')}</span></button>)}</div>
-    </aside><div className="shader-editor">{document ? <><div className="shader-file-heading"><code>{document.path}</code><button className="icon-button" title="重新读取文件" disabled={locked} onClick={() => void selectFile(document.path)}><RefreshCw size={14} /></button></div><Suspense fallback={<div className="shader-empty">正在加载编辑器</div>}><MonacoCodeEditor path={`${context.project?.path}/${document.path}`} language={/\.(vsh|fsh|gsh|csh|glsl)$/.test(document.path) ? 'cpp' : 'plaintext'} value={text} darkMode={context.darkMode} readOnly={locked} onChange={setText} onSave={() => void save()} /></Suspense></> : <div className="shader-empty"><FileCode2 size={26} /><span>{feature.busy ? '正在读取工程' : '选择一个文件'}</span><button className="secondary-button compact" onClick={() => context.openFile()}>打开项目编辑器</button></div>}</div></div>
+      <div className="shader-file-list">{inventory?.files.filter(file => file.path.toLowerCase().includes(query.toLowerCase())).map(file => <button key={file.path} className={document?.path === file.path ? 'active' : ''} disabled={Boolean(feature.busy)} title={file.path} onClick={() => !file.path.startsWith('shaders/') || file.kind === 'image' || file.kind === 'binary' ? context.openFile(file.path) : void selectFile(file.path)}><FileCode2 size={14} /><span>{file.path.replace(/^shaders\//, '')}</span></button>)}</div>
+    </aside><div className="shader-editor">{document ? <><div className="shader-file-heading"><code>{document.path}</code><button className="icon-button" title="重新读取文件" disabled={Boolean(feature.busy)} onClick={() => void selectFile(document.path)}><RefreshCw size={14} /></button></div><Suspense fallback={<div className="shader-empty">正在加载编辑器</div>}><MonacoCodeEditor path={`${context.project?.path}/${document.path}`} language={/\.(vsh|fsh|gsh|csh|glsl)$/.test(document.path) ? 'cpp' : 'plaintext'} value={text} darkMode={context.darkMode} readOnly={Boolean(feature.busy)} onChange={setText} onSave={() => void save()} /></Suspense></> : <div className="shader-empty"><FileCode2 size={26} /><span>{feature.busy ? '正在读取工程' : '选择一个文件'}</span><button className="secondary-button compact" onClick={() => context.openFile()}>打开项目编辑器</button></div>}</div></div>
     {dialog}
   </ShaderFrame>
 }

@@ -4,10 +4,11 @@ import * as jsxRuntime from 'react/jsx-runtime'
 import * as dialogs from './components/InteractionDialogs'
 import MiniPaintEditor from './components/MiniPaintEditor'
 import * as theme from './theme'
-import type { FeaturePluginRecord, FeaturePluginCatalogEntry } from '../../shared/featurePlugins'
+import type { FeaturePluginRecord, FeaturePluginCatalogEntry, FeaturePluginSurface } from '../../shared/featurePlugins'
 import { featurePageApplies } from '../../shared/featureApplicability'
 import { resolveFeatureModule } from './featurePluginDefinitions'
-import type { FeaturePageContext, FeatureRendererModule, FeaturePageDefinition, FeatureSettingsDefinition } from './featurePluginTypes'
+import type { FeatureFileSnapshot, FeaturePageContext, FeatureRendererModule, FeaturePageDefinition, FeatureSettingsDefinition } from './featurePluginTypes'
+import type { UiMode } from '../../shared/types'
 
 type Snapshot = { ready: boolean; records: FeaturePluginRecord[]; catalog: FeaturePluginCatalogEntry[]; modules: Record<string, FeatureRendererModule>; error?: string }
 let snapshot: Snapshot = { ready: false, records: [], catalog: [], modules: {} }
@@ -16,7 +17,7 @@ const registered: Record<string, Record<string, unknown>> = {}
 const assets = new Map<string, { script: HTMLScriptElement; style: HTMLLinkElement; version: string }>()
 const hostWindow = window as unknown as { __modmindFeatureHost: unknown; __modmindRegisterFeature: (id: string, module: Record<string, unknown>) => void }
 const MonacoCodeEditor = React.lazy(() => import('./components/MonacoCodeEditor'))
-hostWindow.__modmindFeatureHost = { React, ReactDOM, jsxRuntime, dialogs, MiniPaintEditor, MonacoCodeEditor, theme }
+hostWindow.__modmindFeatureHost = { React, ReactDOM, jsxRuntime, dialogs, MiniPaintEditor, MonacoCodeEditor, theme, FeatureFilePreview }
 hostWindow.__modmindRegisterFeature = (id, module) => {
   if (assets.has(id) && module && typeof module === 'object') registered[id] = module
 }
@@ -70,7 +71,7 @@ export function useFeaturePlugins(): Snapshot {
 }
 
 export function featurePages(modules: Record<string, FeatureRendererModule>): FeaturePageDefinition[] {
-  const ids = new Set(['workspace', 'inspiration', 'code', 'build', 'settings', 'plugins', 'features'])
+  const ids = new Set(['workspace', 'inspiration', 'project-knowledge', 'code', 'build', 'settings', 'plugins', 'features'])
   return Object.values(modules).flatMap(module => module.pages).filter(page => {
     if (ids.has(page.id)) return false
     ids.add(page.id)
@@ -106,17 +107,58 @@ export function FeaturePluginBackgrounds({ modules, context }: { modules: Record
     .flatMap(([id, module]) => (module.backgroundComponents ?? []).map((Component, index) => <FeaturePluginBoundary key={`${id}:${index}:${context.project?.path ?? 'application'}`}><Component {...context} /></FeaturePluginBoundary>))}</>
 }
 
+export function FeatureComposerActions({ modules, context, surface }: { modules: Record<string, FeatureRendererModule>; context: FeaturePageContext; surface: FeaturePluginSurface }): React.JSX.Element | null {
+  if (!context.project || context.project.draft || !context.visible) return null
+  return <>{Object.entries(modules).filter(([, module]) => featurePageApplies(module, context.project, context.uiMode))
+    .flatMap(([id, module]) => (module.composerActions ?? []).map((Action, index) => <FeaturePluginBoundary compact key={`${id}:${index}:${context.project!.path}`}><Action {...context} surface={surface} /></FeaturePluginBoundary>))}</>
+}
+
+export function FeatureFilePreview({ file, uiMode, navigate }: { file: FeatureFileSnapshot; uiMode: UiMode; navigate?: FeaturePageContext['navigate'] }): React.JSX.Element | null {
+  const { modules } = useFeaturePlugins()
+  const [opened, setOpened] = React.useState(false)
+  const [selection, setSelection] = React.useState('')
+  const path = file.path.replaceAll('\\', '/')
+  if (!path || path.startsWith('/') || path.includes(':') || path.includes('\0') || path.split('/').some(part => !part || part === '.' || part === '..')
+    || file.project.draft || (file.origin === 'review' && file.content === undefined)) return null
+  const item = { ...file, path }
+  const providers = Object.entries(modules).flatMap(([id, module]) => {
+    if (!featurePageApplies(module, file.project, uiMode)) return []
+    return (module.filePreviews ?? []).flatMap(provider => {
+      try {
+        const canOpen = Boolean(file.origin === 'project' && navigate && provider.openView)
+        return (provider.component || canOpen) && provider.matches(item) ? [{ key: `${id}:${provider.id}`, provider, canOpen }] : []
+      } catch { return [] }
+    })
+  })
+  if (!providers.length) return null
+  const previews = providers.filter(entry => entry.provider.component)
+  const current = previews.find(entry => entry.key === selection) ?? previews[0]
+  const Preview = current?.provider.component
+  return <div className="feature-file-tools">
+    {Preview && <button className="secondary-button compact" type="button" aria-expanded={opened} onClick={() => setOpened(value => !value)}>文件预览</button>}
+    {providers.filter(entry => entry.canOpen).map(({ key, provider }) => <button key={key} className="secondary-button compact" type="button" onClick={() => {
+      const target = provider.openView?.(item)
+      if (target && featurePages(modules).some(page => page.id === target.view && featurePageApplies(page, file.project, uiMode))) navigate?.(target.view, target.routeData)
+    }}>用{provider.label}打开</button>)}
+    {opened && Preview && <div className="feature-file-preview" aria-label="文件预览">
+      {previews.length > 1 && <select aria-label="预览方式" value={current.key} onChange={event => setSelection(event.target.value)}>{previews.map(({ key, provider }) => <option key={key} value={key}>{provider.label}</option>)}</select>}
+      <FeaturePluginBoundary key={current.key}><React.Suspense fallback={<span role="status">正在载入预览…</span>}><Preview {...item} /></React.Suspense></FeaturePluginBoundary>
+    </div>}
+  </div>
+}
+
 export function FeatureSettingsSection({ definition, context }: { id?: string; definition: FeatureSettingsDefinition; context: FeaturePageContext }): React.JSX.Element | null {
   if (!featurePageApplies(definition, context.project, context.uiMode)) return null
   const Settings = definition.component
   return <section id={definition.id} className={`settings-section ${definition.className ?? ''}`}><FeaturePluginBoundary><Settings {...context} /></FeaturePluginBoundary></section>
 }
 
-export class FeaturePluginBoundary extends React.Component<{ children: React.ReactNode }, { error: string }> {
+export class FeaturePluginBoundary extends React.Component<{ children: React.ReactNode; compact?: boolean }, { error: string }> {
   state = { error: '' }
   static getDerivedStateFromError(error: Error): { error: string } { return { error: error.message } }
   render(): React.ReactNode {
     if (!this.state.error) return this.props.children
+    if (this.props.compact) return null
     return <div role="alert" className="settings-section"><p>插件界面加载失败：{this.state.error}</p><button className="secondary-button" onClick={() => this.setState({ error: '' })}>重试</button></div>
   }
 }

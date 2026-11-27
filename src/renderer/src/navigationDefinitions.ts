@@ -1,8 +1,6 @@
 import { Code2, FileOutput, FolderOpen, Hammer, LayoutGrid, Lightbulb, MessageSquareText, Puzzle, Settings, type LucideIcon } from 'lucide-react'
 import type { ProjectInfo, SidebarViewId, UiMode } from '../../shared/types'
 import type { PluginRecord } from '../../shared/plugins'
-import { isJavaLoader } from '../../shared/projectPlatform'
-import type { SidebarGroup } from './sidebarLayout'
 import type { FeaturePageDefinition } from './featurePluginTypes'
 import type { StudioDefinition } from '../../shared/studios'
 
@@ -16,12 +14,10 @@ export function buildNavigationDefinitions({ project, uiMode, plugins, featurePa
   studio?: StudioDefinition
   imageStudioEnabled?: boolean
 }): {
-  baseVisibleNavGroups: SidebarGroup<NavigationEntry>[]
+  entries: NavigationEntry[]
   navLabelMap: Partial<Record<SidebarViewId, string>>
-  navOrderStorageKey: string
-  sidebarLayoutStorageKey: string
 } {
-  const groups: Array<Omit<SidebarGroup<NavigationEntry>, 'groupKey'>> = project ? [
+  const groups: Array<{ label: string; items: NavigationEntry[] }> = project ? [
     { label: '创作', items: [{ id: 'workspace', label: '工作台', icon: MessageSquareText }, { id: 'inspiration', label: '灵感台', icon: Lightbulb }] },
     { label: '开发', items: [{ id: 'code', label: '代码', icon: Code2 }] },
     { label: '测试与构建', items: [
@@ -34,10 +30,13 @@ export function buildNavigationDefinitions({ project, uiMode, plugins, featurePa
   ]
   for (const group of groups) group.items = group.items.filter(item => !studio?.navigation?.hideCoreViews.includes(item.id as 'build'))
   for (const page of [...featurePages].sort((a, b) => (a.order ?? 50) - (b.order ?? 50))) {
+    if (!project && page.sidebarWithoutProject === false) continue
     if (page.supports && !page.supports(project, uiMode)) continue
-    let group = groups.find(entry => entry.label === page.group)
+    // Keep creation focused on the two AI surfaces, including with older installed manifests.
+    const groupLabel = page.group === '创作' ? '资源' : page.group
+    let group = groups.find(entry => entry.label === groupLabel)
     if (!group) {
-      group = { label: page.group, items: [] }
+      group = { label: groupLabel, items: [] }
       groups.splice(Math.max(1, groups.length - 1), 0, group)
     }
     const localExport = page.id === 'production' && project?.kind === 'modpack'
@@ -47,12 +46,7 @@ export function buildNavigationDefinitions({ project, uiMode, plugins, featurePa
     ...plugins.filter(plugin => plugin.enabled && !plugin.error && plugin.manifest.panel).map(plugin => ({ id: `plugin:${plugin.manifest.id}` as SidebarViewId, label: plugin.manifest.name, icon: Puzzle })),
     { id: 'plugins', label: '管理插件', icon: Puzzle }
   ] })
-  const navLabelMap = Object.fromEntries(groups.flatMap(group => group.items.map(item => [item.id, item.label]))) as Partial<Record<SidebarViewId, string>>
-  const navOrderStorageKey = `modmind-sidebar-order:feature-v1:${uiMode}:${project?.kind ?? 'launcher'}:${project && isJavaLoader(project.loader) ? 'java' : 'addon'}`
-  return {
-    baseVisibleNavGroups: groups.map((group, index) => ({ ...group, groupKey: String(index) })).filter(group => group.items.length),
-    navLabelMap,
-    navOrderStorageKey,
-    sidebarLayoutStorageKey: navOrderStorageKey.replace('modmind-sidebar-order:', 'modmind-sidebar-layout:v1:')
-  }
+  const entries = groups.flatMap(group => group.items)
+  const navLabelMap = Object.fromEntries(entries.map(item => [item.id, item.label])) as Partial<Record<SidebarViewId, string>>
+  return { entries, navLabelMap }
 }

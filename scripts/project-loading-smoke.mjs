@@ -118,10 +118,11 @@ try {
     })
     window.returnSplashObserver.observe(document.getElementById('app-loading'), { attributes: true })
   })
-  await page.locator('.minimal-project-trigger').click()
-  await page.locator('.minimal-project-dropdown').getByRole('button', { name: '新建作品', exact: true }).click()
-  await page.locator('.minimal-project-trigger').click()
-  await page.locator('.minimal-project-dropdown').getByRole('button', { name: 'loading_fixture_switch', exact: true }).click()
+  // The simplified launcher menu is gone; switch projects through the library the
+  // same way the titlebar "更多操作 → 打开项目目录" flow does, then return to the
+  // active project to confirm no splash is shown.
+  await page.evaluate(async target => { await window.modmind.project.openRecent(target) }, switchedProject)
+  await page.evaluate(async target => { await window.modmind.project.openRecent(target) }, projectPath)
   await page.locator('.agent-workbench').waitFor({ state: 'visible' })
   assert.equal(await page.evaluate(() => { window.returnSplashObserver.disconnect(); return window.returnSplashCount }), 0, 'returning to the current project does not show the splash')
   await page.emulateMedia({ reducedMotion: 'reduce' })

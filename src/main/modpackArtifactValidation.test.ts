@@ -34,14 +34,34 @@ describe('launcher-compatible modpack JAR validation', () => {
   const forgeLocator = 'META-INF/services/net.minecraftforge.forgespi.locating.IModLocator'
   it.each([
     'net.minecraftforge.forgespi.locating.IModLocator',
-    'net.minecraftforge.forgespi.locating.IDependencyLocator',
-    'cpw.mods.modlauncher.api.ITransformationService'
+    'net.minecraftforge.forgespi.locating.IDependencyLocator'
   ])('accepts Forge service entrypoints without a top-level mod descriptor: %s', async service => {
     const target = await jar({ [`META-INF/services/${service}`]: '# provider\nexample.Bootstrap # comment\n', 'example/Bootstrap.class': Buffer.alloc(2048) })
     await expect(validateRuntimeModArtifact(target, 'forge')).resolves.toEqual([])
     await expect(validateRuntimeModArtifact(target, 'forge', target, true)).resolves.toEqual([])
     await expect(validateRuntimeModArtifact(target, 'neoforge')).rejects.toThrow('neoforge descriptor')
   })
+  const transformationService = 'META-INF/services/cpw.mods.modlauncher.api.ITransformationService'
+  it.each(['forge', 'neoforge'] as const)('recognizes a universal JAR with a %s transformation service and Fabric metadata', async loader => {
+    const target = await jar({
+      'fabric.mod.json': '{"id":"example"}',
+      [transformationService]: '# provider\r\nexample.Bootstrap # comment\r\n',
+      'example/Bootstrap.class': Buffer.alloc(2048)
+    })
+    await expect(validateRuntimeModArtifact(target, loader)).resolves.toEqual([])
+    await expect(inspectImportedModArtifact(target, loader)).resolves.toEqual([])
+    expect(await hasConnectorBridge([target], loader)).toBe(false)
+  })
+  it.each(['# no provider', 'missing.Class', '../Provider', 'example.Bootstrap\nmissing.Class'])
+    ('keeps invalid transformation services from suppressing the NeoForge compatibility warning: %j', async service => {
+      const target = await jar({
+        'fabric.mod.json': '{"id":"example"}',
+        [transformationService]: service,
+        'example/Bootstrap.class': Buffer.alloc(2048)
+      })
+      await expect(validateRuntimeModArtifact(target, 'neoforge')).rejects.toThrow('neoforge descriptor')
+      await expect(inspectImportedModArtifact(target, 'neoforge')).resolves.toEqual([expect.stringContaining('尚未检测到 Connector')])
+    })
   it.each(['', '# no provider', 'missing.Class', '../Locator', 'example.Bootstrap\nmissing.Class'])('rejects invalid Forge service providers: %j', async service => {
     const target = await jar({ [forgeLocator]: service, 'example/Bootstrap.class': Buffer.alloc(2048) })
     await expect(validateRuntimeModArtifact(target, 'forge', target, true)).rejects.toThrow('forge descriptor')
@@ -78,6 +98,18 @@ describe('launcher-compatible modpack JAR validation', () => {
     const nested = createStoredZip([{ name: 'example/Class.class', data: Buffer.alloc(2048) }])
     const target = await jar({ 'META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\r\nFMLModType: LIBRARY\r\n', 'META-INF/jarjar/lib.jar': nested })
     await expect(validateRuntimeModArtifact(target, 'forge')).resolves.toEqual([])
+  })
+  it.each(['forge', 'neoforge'] as const)('accepts %s GAMELIBRARY wrappers such as MezzConfig without changing the archive', async loader => {
+    const nested = createStoredZip([{ name: 'example/Class.class', data: Buffer.alloc(2048) }])
+    const target = await jar({ 'META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\r\nFMLModType: GAMELIBRARY\r\n', 'META-INF/jarjar/mezz-config.jar': nested })
+    const original = await fs.readFile(target)
+    await expect(validateRuntimeModArtifact(target, loader)).resolves.toEqual([])
+    expect(await fs.readFile(target)).toEqual(original)
+    await expect(validateRuntimeModArtifact(target, 'fabric')).rejects.toThrow('fabric descriptor')
+  })
+  it('still rejects a GAMELIBRARY with no readable compiled code', async () => {
+    const target = await jar({ 'META-INF/MANIFEST.MF': 'FMLModType: GAMELIBRARY\r\n', 'META-INF/jarjar/broken.jar': Buffer.alloc(2048) })
+    await expect(validateRuntimeModArtifact(target, 'neoforge')).rejects.toThrow('compiled class')
   })
   it('recognizes Forge/Fabric bootstrap wrappers', async () => {
     const target = await jar({ 'META-INF/MANIFEST.MF': 'MixinConfigs: bootstrap.json\r\n', 'META-INF/core/forge1.20.jar': Buffer.alloc(2048), 'Bootstrap.class': Buffer.alloc(2048), 'fabric.mod.json': '{}' })

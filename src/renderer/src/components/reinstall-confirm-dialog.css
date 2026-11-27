@@ -31,7 +31,6 @@
   border-color: var(--theme-danger-action);
   color: var(--theme-on-action);
 }
-.reinstall-confirm-dialog button:focus-visible { outline: 2px solid var(--theme-danger); outline-offset: 3px; }
 @media (max-width: 420px) {
   .reinstall-confirm-dialog { padding: 20px; }
 }

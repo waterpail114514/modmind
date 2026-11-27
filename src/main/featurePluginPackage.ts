@@ -28,6 +28,8 @@ function validateScope(scope: { studioIds?: string[]; loaders?: string[] }): voi
 }
 function validateContributions(manifest: FeaturePluginManifest): void {
   validateScope(manifest)
+  if (manifest.recentProjectStatus !== undefined && (!object(manifest.recentProjectStatus)
+    || (manifest.recentProjectStatus.changeEvent !== undefined && !manifest.events?.includes(manifest.recentProjectStatus.changeEvent)))) throw new Error('插件最近项目状态声明无效')
   if (manifest.events !== undefined && (!Array.isArray(manifest.events) || manifest.events.length > 64 || manifest.events.some(name => typeof name !== 'string' || !/^[a-zA-Z][a-zA-Z0-9:_-]{0,79}$/.test(name)) || new Set(manifest.events).size !== manifest.events.length)) throw new Error('插件事件声明无效')
   for (const name of ['capabilities', 'views', 'settings', 'actions', 'tools', 'studios'] as const) {
     const entries = manifest[name]
@@ -43,10 +45,18 @@ function validateContributions(manifest: FeaturePluginManifest): void {
   for (const action of manifest.actions ?? []) {
     if (action.studioIds && (!Array.isArray(action.studioIds) || !action.studioIds.length || action.studioIds.length > 32 || action.studioIds.some(id => !idPattern.test(id)) || !action.projectRequired)) throw new Error('插件动作的工作台范围无效')
     if (action.inspirationOutput !== undefined && typeof action.inspirationOutput !== 'boolean') throw new Error('插件灵感台产物声明无效')
+    if (action.stagedSubmission !== undefined && (action.stagedSubmission !== true || action.permission !== 'write' || !action.projectRequired || action.inspirationOutput)) throw new Error('插件提交授权声明无效')
     if (!text(action.handler, 80) || !/^[A-Za-z][A-Za-z0-9:._-]*$/.test(action.handler) || !object(action.inputSchema) || action.inputSchema.type !== 'object' || !['read', 'write', 'network', 'process'].includes(action.permission) || (action.projectRequired !== undefined && typeof action.projectRequired !== 'boolean') || (action.surfaces !== undefined && (!Array.isArray(action.surfaces) || !action.surfaces.length || action.surfaces.some(surface => !['workbench', 'inspiration'].includes(surface))))) throw new Error('插件动作声明无效')
     validateSchema(action.inputSchema)
   }
   for (const tool of manifest.tools ?? []) if (!text(tool.description, 3000) || !/^modmind_[a-z0-9_]+$/.test(tool.name) || !manifest.actions?.some(action => action.id === tool.action)) throw new Error('插件工具声明无效')
+  if (manifest.projectKnowledge !== undefined) {
+    const source = manifest.projectKnowledge
+    const definesAction = (id: string, permission: 'read' | 'write') => manifest.actions?.some(action => action.id === id && action.permission === permission && action.projectRequired)
+    if (!object(source) || ['all', 'local'].includes(manifest.id) || !text(source.label, 40) || !definesAction(source.read, 'read')
+      || (source.update !== undefined && !definesAction(source.update, 'write'))
+      || (source.changeEvent !== undefined && !manifest.events?.includes(source.changeEvent))) throw new Error('插件知识来源声明无效')
+  }
   for (const studio of manifest.studios ?? []) {
     validateFeaturePluginInput(studio, STUDIO_DEFINITION_SCHEMA)
     if (!studio.loaders.includes(studio.defaultTarget.loader)) throw new Error('工作台默认平台不在支持范围内')

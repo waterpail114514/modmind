@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto'
 
+/** Device sync links and the registered account-login callback share one serial queue. */
+const DEVICE_SYNC_SCHEME = 'mcdev://'
+const LINK_CALLBACK_PREFIX = 'top.ether-studio.modmind:'
+
+export const isDeviceDeepLink = (url: string): boolean => url.startsWith(DEVICE_SYNC_SCHEME) || url.startsWith(LINK_CALLBACK_PREFIX)
+
 /** Bounded, serial queue; retain cold-start links until IPC and the window are ready. */
 export class DeviceDeepLinkQueue {
   private pending: string[] = []
@@ -8,7 +14,7 @@ export class DeviceDeepLinkQueue {
   private draining = false
   constructor(private readonly handle: (url: string) => Promise<void>) {}
   enqueue(url: string): void {
-    if (!url.startsWith('mcdev://') || url.length > 16384) return
+    if (!isDeviceDeepLink(url) || url.length > 16384) return
     const now = Date.now()
     for (const [key, time] of this.recent) if (now - time > 60_000) this.recent.delete(key)
     const digest = createHash('sha256').update(url).digest('hex')

@@ -2,7 +2,7 @@
   "format": "modmind-feature",
   "apiVersion": 2,
   "hostVersion": "1.5.0-plugintest",
-  "version": "1.5.0",
+  "version": "1.5.4",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",
@@ -177,6 +177,8 @@
             "modmind-image-assets",
             "minecraft-release",
             "minecraft-sound-authoring",
+            "minecraft-combat-animation",
+            "minecraft-combat-vfx",
             "modmind-blockbench-modeling",
             "headless-minecraft-testing"
           ],
@@ -198,6 +200,8 @@
                 "modmind-image-assets",
                 "minecraft-release",
                 "minecraft-sound-authoring",
+                "minecraft-combat-animation",
+                "minecraft-combat-vfx",
                 "modmind-blockbench-modeling",
                 "headless-minecraft-testing"
               ]

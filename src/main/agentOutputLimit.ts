@@ -38,7 +38,7 @@ export class AgentOutputLimitRecovery {
     const text = error.partialAnswer.trim()
     const fingerprint = text ? createHash('sha256').update(text).digest('hex') : undefined
     if (this.continuations >= MAX_OUTPUT_LIMIT_CONTINUATIONS || fingerprint && this.seen.has(fingerprint)) {
-      throw Object.assign(new Error('模型连续达到输出上限，自动继续未能完成任务。已保留当前修改和会话，请检查后继续或切换模型。'), { name: 'ExternalAgentOutputLimitExhaustedError' })
+      throw Object.assign(new Error('模型连续达到输出上限，自动继续也没能完成任务。把要求拆小一点再继续，或换个模型。'), { name: 'ExternalAgentOutputLimitExhaustedError' })
     }
     if (fingerprint) this.seen.add(fingerprint)
     return ++this.continuations

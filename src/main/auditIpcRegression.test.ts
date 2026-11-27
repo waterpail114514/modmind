@@ -1,3 +1,4 @@
+import { normalizeAiModelSelection } from '../shared/aiSelection'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { synchronizeCodexProfiles } from './codexProfiles'
 import { readFileSync, promises as fs } from 'node:fs'
@@ -11,6 +12,10 @@ import { awaitWithAbort } from './asyncControl'
 import { BackendSwitchCoordinator } from './backendSwitchCoordinator'
 import { restoreManagedPathsFromSnapshot } from './agentCore'
 import { scopedFilePath } from './scopedFilePath'
+import { saveGeneratedImages } from './saveGeneratedImages'
+import { TaskRouteChangedError } from './providerSync'
+import { WorkbenchTaskPausedError } from './workbenchCompletion'
+import { QuotaChargeAnomalyError } from './quotaChargeGuard'
 
 // Extract the actual declaration/callback without importing Electron's startup
 // module. Only its external collaborators are replaced; its control flow stays
@@ -36,6 +41,9 @@ function original(name: string, dependencies: Record<string, unknown>, channel: 
   if (name === 'imageGenerate') {
     state.host = { requireProject: () => dependencies.project }
     state.service = { generate: dependencies.generateStudioImage }
+    // Persisting generated images moved into its own module; the entry still calls it.
+    state.saveGeneratedImages = saveGeneratedImages
+    state.options = { userDataDir: dependencies.userDataDir }
     for (const helper of ['decode', 'safeName']) {
       let initializer: ts.Expression | undefined
       const find = (node: ts.Node): void => { if (ts.isVariableDeclaration(node) && node.name.getText(source) === helper) initializer = node.initializer; ts.forEachChild(node, find) }
@@ -159,12 +167,13 @@ describe('production IPC audit regressions', () => {
       requireProject: () => ({ path: '/isolated/project' }), activeWorkspaceRun: () => null, aiProjectKey: (value: string) => value,
       aiBackendSwitchCoordinator: new BackendSwitchCoordinator(), activeAiBackendSwitches: new Map(), AI_BACKEND_START_TIMEOUT_MS: 60_000,
       readSettings: async () => structuredClone(settings), assertBackendSwitchTargetReady: async () => { entered.resolve(); await ready.promise },
-      abortWorkspaceRuns: vi.fn(), waitForWorkspaceRunsToStop: async () => {},
+      normalizeAiModelSelection, runsForProject: () => [], abortWorkspaceRuns: vi.fn(), waitForWorkspaceRunsToStop: async () => {},
       readActiveAiTask: async () => recovery ? { taskId: 'task', sessionScope: 'scope', prompt: 'continue', startedAt: 'now' } : null,
       saveAgentSettings: vi.fn(async (input: any) => { settings = typeof input === 'function' ? input(settings) : input; return settings }),
       aiRunId: () => 'run', withAiRun: async (_run: unknown, _controller: unknown, run: () => Promise<unknown>) => run(),
       runExternalCodingAgent: async () => { settings = { ...settings, notificationsEnabled: true, marker: 'concurrent' }; throw new Error('fixture startup failure') },
-      writeActiveAiTask: vi.fn(), describeAgentRunError: (error: Error) => error.message, isRecoverableAgentRunError: () => true, sendAiOutput: vi.fn()
+      writeActiveAiTask: vi.fn(), describeAgentRunError: (error: Error) => error.message, isRecoverableAgentRunError: () => true, sendAiOutput: vi.fn(),
+      QuotaChargeAnomalyError, TaskRouteChangedError, WorkbenchTaskPausedError
     }
     const { call } = original('ai:switchBackend', deps, true)
     return { call, ready, entered, settings: () => settings, edit: () => { settings = { ...settings, notificationsEnabled: true, marker: 'concurrent' } } }
@@ -186,10 +195,10 @@ describe('production IPC audit regressions', () => {
     expect(fixture.settings()).toMatchObject({ codingBackend: 'quota', notificationsEnabled: true, marker: 'concurrent' })
   })
 
-  it.each(['app-setting', 'remote-agent', 'remote-model'])('AUD034 preserves queued concurrent changes at the %s entry', async entry => {
+  it.each(['app-setting', 'workbench-model-mode', 'workbench-tier'])('AUD034 preserves queued concurrent changes at the %s entry', async entry => {
     let settings: any = { codingBackend: 'codex', notificationsEnabled: false, darkMode: false, marker: 'old', externalAgents: { codex: { model: 'old', apiKey: 'old' } } }
     const deps = {
-      activeAiRuns: new Map(), readSettings: async () => structuredClone(settings), APP_SETTING_KEYS: ['darkMode', 'notificationsEnabled'],
+      activeAiRuns: new Map(), readSettings: async () => structuredClone(settings), APP_SETTING_KEYS: ['darkMode', 'notificationsEnabled', 'workbenchModelMode', 'workbenchTier'],
       saveAgentSettings: async (input: any) => {
         // Another accepted write finishes while this operation is queued.
         settings = { ...settings, marker: 'new', externalAgents: { codex: { model: 'old', apiKey: 'new' } } }
@@ -197,11 +206,20 @@ describe('production IPC audit regressions', () => {
         return settings
       }
     }
-    if (entry === 'app-setting') await original('applyAppSettingWrite', deps).call({ key: 'darkMode', value: true })
-    else await original('executeRemoteAppAction', deps).call(entry === 'remote-agent' ? { type: 'set_workbench_agent', agent: 'quota' } : { type: 'set_workbench_model', model: 'chosen' })
+    const input = entry === 'app-setting' ? { key: 'darkMode', value: true }
+      : entry === 'workbench-model-mode' ? { key: 'workbenchModelMode', value: 'manual' }
+        : { key: 'workbenchTier', value: 'craft' }
+    await original('applyAppSettingWrite', deps).call(input)
     expect(settings.marker).toBe('new')
     expect(settings.externalAgents.codex.apiKey).toBe('new')
-    if (entry === 'remote-model') expect(settings.externalAgents.codex.model).toBe('chosen')
+    if (entry === 'workbench-model-mode') expect(settings.workbenchModelMode).toBe('manual')
+    if (entry === 'workbench-tier') expect(settings.workbenchTier).toBe('craft')
+  })
+
+  it('keeps direct-remote control wiring out of the app-setting test surface', () => {
+    // The remote app-action host was removed with the phone control link; the
+    // setting entries it used to share now run through applyAppSettingWrite only.
+    expect(() => original('executeRemoteAppAction', {})).toThrow('Missing production entry: executeRemoteAppAction')
   })
 
   it.each(['missing', 'hash'] as const)('AUD017 leaves current files and the AI checkpoint intact when backup validation fails: %s', async fault => {
@@ -247,7 +265,7 @@ describe('production IPC audit regressions', () => {
       DECOMPILE_TERMS_VERSION: 'fixture', isJavaLoader: () => true, isServerPluginPlatform: () => false,
       readDecompileProvenanceForExport: async () => ({ sourceFileName: 'fixture.jar', sourceSha256: 'a'.repeat(64) }), decompileCacheRoot: () => path.join(destination, 'cache'),
       validateDecompiledProjectTarget: () => {}, validateProjectNameInput: (name: string) => name, requireLoaderCatalog: () => ({ resolve: async () => ({ javaVersion: 21 }) }),
-      dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [destination] }) }, mainWindow: {}, slugify: () => 'created-project', pathExists: async () => false,
+      slugify: () => 'created-project', allocateProjectDirectory: async () => { await fs.mkdir(projectPath); return projectPath },
       CURRENT_PROJECT_VERSION: '1.4.19', fs, currentProject: { path: 'previous-project' }, writeProjectTemplate: async () => { await fs.mkdir(projectPath, { recursive: true }); await fs.writeFile(path.join(projectPath, 'partial.txt'), 'partial') },
       seedProjectFromDecompiledSources: async () => { throw new Error('fixture seed failure') }, rememberRecentProject: vi.fn(), refreshExternalAgentContext: async () => {}, emitProjectChanged: vi.fn()
     }, true)
@@ -304,7 +322,10 @@ describe('production IPC audit regressions', () => {
     })
     const { call } = original('imageGenerate', { project: { path: root }, signal: controller.signal, generateStudioImage, fs, scopedFilePath }, 'property')
     const result = await call({ count: 2 })
-    expect(result).toMatchObject({ success: false, cancelled: true, credits: 1, error: 'second image cancelled', files: ['.modmind/image-studio/generated/paid-job-1.png'] })
+    // The provider's own failure stays first; the host appends why the batch ended.
+    expect(result).toMatchObject({ success: false, cancelled: true, credits: 1, files: ['.modmind/image-studio/generated/paid-job-1.png'] })
+    expect(result.error).toContain('second image cancelled')
+    expect(result.error).toContain('生成已停止')
     expect(await fs.readFile(path.join(root, result.files[0]))).toEqual(data)
     expect(generateStudioImage).toHaveBeenCalledTimes(1)
   })
@@ -327,12 +348,19 @@ describe('production IPC audit regressions', () => {
 
   it('image result preserves a linked output leaf without writing its outside target', async () => {
     const root = await temporary(), projectRoot = path.join(root, 'project'), outside = path.join(root, 'outside.png')
-    const directory = path.join(projectRoot, '.modmind/image-studio/generated')
+    const recoveryRoot = path.join(root, 'userdata'), directory = path.join(projectRoot, '.modmind/image-studio/generated')
     await fs.mkdir(directory, { recursive: true }); await fs.writeFile(outside, 'retained outside')
     await fs.link(outside, path.join(directory, 'paid-job-1.png'))
     const generateStudioImage = async () => ({ jobId: 'paid-job', assets: [{ dataUrl: 'data:image/png;base64,bmV3' }] })
-    const { call } = original('imageGenerate', { project: { path: projectRoot }, signal: undefined, generateStudioImage, fs, scopedFilePath }, 'property')
-    await expect(call({})).rejects.toThrow('Scoped path crosses a link')
+    const { call } = original('imageGenerate', { project: { path: projectRoot }, userDataDir: recoveryRoot, signal: undefined, generateStudioImage, fs, scopedFilePath }, 'property')
+    // A refused destination no longer discards the whole paid batch: the link is
+    // reported, the outside target is untouched, and the bytes go to recovery.
+    const result = await call({})
+    expect(result).toMatchObject({ success: false, cancelled: false, files: [] })
+    expect(result.error).toContain('写入项目失败')
+    const recovery = result.assets[0].recoveryPath as string
+    expect(recovery.startsWith(path.join(recoveryRoot, 'image-studio-recovery'))).toBe(true)
+    expect(await fs.readFile(recovery)).toEqual(Buffer.from('new'))
     expect(await fs.readFile(outside, 'utf8')).toBe('retained outside')
   })
 })

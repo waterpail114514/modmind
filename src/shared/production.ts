@@ -192,6 +192,7 @@ export interface AddonImportSelection {
   role: AddonRelationshipRole
   match?: Pick<AddonImportMatch, 'provider' | 'projectId' | 'versionId' | 'name' | 'versionName'>
   privateMod?: boolean
+  skip?: boolean
 }
 
 export interface AddonRelationshipAudit {

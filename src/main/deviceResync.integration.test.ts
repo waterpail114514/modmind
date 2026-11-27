@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { accountAppearance } from '../shared/accountProfile'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DeviceApiError } from './deviceIntegration'
@@ -27,7 +28,7 @@ function harness() {
   const session = { owner: providerOwnerKey(current), token: 'saved-routing-session', pending: undefined }
   const sessions = { read: vi.fn(async () => session), clear: vi.fn(async () => {}) }
   const sandbox = {
-    Date, Map, Promise, AbortController, controller, DeviceApiError, providerOwnerKey, reconcileProviderSync, normalizeQuotaModelPreferences,
+    Date, Map, Promise, AbortController, controller, DeviceApiError, providerOwnerKey, reconcileProviderSync, normalizeQuotaModelPreferences, accountAppearance,
     deviceAuthorizationController: controller as AbortController | null, providerCatalogRevision: 0,
     waitForDevicePoll: vi.fn(async (_ms: number, signal: AbortSignal) => signal.throwIfAborted()),
     pollDeviceCode: vi.fn(async (_site: string, _code: string, _signal: AbortSignal, _fetcher?: unknown, _customLocal?: boolean) => ({ status: 'ok', sync: next, username: 'alice', balanceCents: '10', apiKey: next.connections[0].apiKey, baseUrl: next.connections[0].inferenceBaseUrl, account: next.defaultAccount, group: next.connections[0].group })),
@@ -51,6 +52,8 @@ function harness() {
     publicDeviceState: (value: typeof current) => ({ status: 'connected', username: value.username }),
     deviceAuthorizationFailure: vi.fn(async () => {}),
     remoteClient: null, readRemoteEnabled: async () => false, stopRemoteClient: vi.fn(async () => {}),
+    desktopLink: () => ({ disconnect: vi.fn(async () => {}), register: vi.fn(async () => {}) }),
+    os: { hostname: () => 'fixture-computer' }, shell: { openExternal: vi.fn(async () => {}) },
     startRemoteClientIfPossible: vi.fn(), console,
     fetch: vi.fn(), networkFetch: vi.fn(), startDevicePolling: undefined as unknown as (site: string, code: string, expires: number, controller: AbortController) => void
   }

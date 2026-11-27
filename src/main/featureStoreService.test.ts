@@ -19,8 +19,16 @@ const cleanup:Array<()=>Promise<void>>=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const dispose of cleanup.splice(0).reverse())await dispose()})
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex')
 async function bundle(id='test-feature',version='1.0.0',dependencies:string[]=[],code?:string){
-  const definition:FeaturePluginDefinition={format:'modmind-feature',apiVersion:2,hostVersion:'1.5.0-plugintest',id,name:id,version,main:'main.cjs',renderer:'renderer.js',style:'renderer.css',dependencies,views:[],actions:[{id:'hello',handler:'hello',permission:'read',inputSchema:{type:'object',additionalProperties:false}}],tools:[{name:`modmind_${id.replaceAll('-','_')}_hello`,action:'hello',description:'Read installed version'}]}
-  const files=new Map([['main.cjs',Buffer.from(code??`exports.activate=()=>({actions:{hello:()=>({version:${JSON.stringify(version)}})}})`)],['renderer.js',Buffer.from('')],['renderer.css',Buffer.from('')]])
+  const toolPrefix = `modmind_${id.replaceAll('-','_')}`
+  const inputSchema = {type:'object',additionalProperties:false}
+  const definition:FeaturePluginDefinition={format:'modmind-feature',apiVersion:2,hostVersion:'1.5.0-plugintest',id,name:id,version,main:'main.cjs',renderer:'renderer.js',style:'renderer.css',dependencies,views:[],actions:[
+    {id:'hello',handler:'hello',permission:'read',inputSchema},
+    {id:'write',handler:'write',permission:'write',inputSchema}
+  ],tools:[
+    {name:`${toolPrefix}_hello`,action:'hello',description:'Read installed version'},
+    {name:`${toolPrefix}_write`,action:'write',description:'Write to the project'}
+  ]}
+  const files=new Map([['main.cjs',Buffer.from(code??`exports.activate=()=>({actions:{hello:()=>({version:${JSON.stringify(version)}}),write:()=>({written:true})}})`)],['renderer.js',Buffer.from('')],['renderer.css',Buffer.from('')]])
   const manifest:FeaturePluginManifest={...definition,files:Object.fromEntries([...files].map(([key,value])=>[key,digest(value)]))};files.set('manifest.json',Buffer.from(JSON.stringify(manifest)))
   const zip=archiver('zip'),chunks:Buffer[]=[]
   const bytes=await new Promise<Buffer>((resolve,reject)=>{zip.on('data',(chunk:Buffer)=>chunks.push(chunk));zip.on('end',()=>resolve(Buffer.concat(chunks)));zip.on('error',reject);for(const[name,value]of files)zip.append(value,{name});void zip.finalize()})
@@ -32,12 +40,16 @@ async function harness(bundles:Awaited<ReturnType<typeof bundle>>[]){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'modmind-feature-store-'))
   cleanup.push(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}))
   let index:OfficialFeatureIndex={format:'modmind-feature-catalog',schemaVersion:1,generatedAt:'2026-10-01T00:00:00.000Z',features:bundles.map(value=>value.release)},offline=false,busy=false,slow=false
-  const files=new Map(bundles.map(value=>['/'+value.release.path,value.bytes])),requests:Array<{method:string|undefined;path:string;authorization:string|undefined}>=[]
+  let catalogGate: Promise<void> | undefined
+  const files=new Map(bundles.map(value=>['/'+value.release.path,value.bytes])),requests:Array<{method:string|undefined;path:string;authorization:string|undefined;range?:string}>=[]
   const server=createServer((request,response)=>{
-    requests.push({method:request.method,path:request.url??'',authorization:request.headers.authorization})
+    requests.push({method:request.method,path:request.url??'',authorization:request.headers.authorization,range:request.headers.range})
     if(offline){response.writeHead(403);response.end('Forbidden');return}
-    if(request.url==='/'+OFFICIAL_FEATURE_INDEX){response.setHeader('content-type','application/json');response.end(JSON.stringify(index));return}
+    if(request.url==='/'+OFFICIAL_FEATURE_INDEX){response.setHeader('content-type','application/json');void Promise.resolve(catalogGate).then(()=>response.end(JSON.stringify(index)));return}
     const bytes=files.get(request.url??'');if(!bytes){response.writeHead(404);response.end();return}
+    if(request.headers.range==='bytes=20-'){
+      response.writeHead(206,{'content-range':`bytes 20-${bytes.length-1}/${bytes.length}`});response.end(bytes.subarray(20));return
+    }
     response.setHeader('content-length',bytes.length)
     if(slow){response.write(bytes.subarray(0,20));const timer=setTimeout(()=>response.end(bytes.subarray(20)),2000);response.on('close',()=>clearTimeout(timer))}else response.end(bytes)
   })
@@ -49,7 +61,7 @@ async function harness(bundles:Awaited<ReturnType<typeof bundle>>[]){
   const manager=new FeaturePluginService(path.join(root,'plugins'),{requireFrom:path.resolve('package.json'),catalog:bundles.map(value=>value.definition),capabilities:{},options:()=>({}),changed:()=>undefined,busy:()=>busy})
   await manager.initialize()
   const store=new FeatureStoreService(path.join(root,'cache'),manager,()=>undefined);await store.initialize()
-  return{root,manager,store,files,requests,setBusy:(value:boolean)=>{busy=value},setSlow:()=>{slow=true},setOffline:()=>{offline=true},setIndex:(value:OfficialFeatureIndex)=>{index=value},publish:async(next:Awaited<ReturnType<typeof bundle>>)=>{files.set('/'+next.release.path,next.bytes);index.features=index.features.filter(item=>item.id!==next.release.id).concat(next.release);now+=6000;await store.refresh(true)},refresh:()=>{now+=6000;return store.refresh(true)}}
+  return{root,manager,store,files,requests,setBusy:(value:boolean)=>{busy=value},setSlow:()=>{slow=true},setCatalogGate:(gate:Promise<void>)=>{catalogGate=gate},setOffline:()=>{offline=true},setIndex:(value:OfficialFeatureIndex)=>{index=value},publish:async(next:Awaited<ReturnType<typeof bundle>>)=>{files.set('/'+next.release.path,next.bytes);index.features=index.features.filter(item=>item.id!==next.release.id).concat(next.release);now+=6000;await store.refresh(true)},refresh:()=>{now+=6000;return store.refresh(true)}}
 }
 describe('official feature downloads',()=>{
   it('prompts on a withdrawn official installation without disabling or removing it, including after restart',async()=>{
@@ -90,15 +102,32 @@ describe('official feature downloads',()=>{
     h.setOffline();await h.refresh();expect(h.store.snapshot()).toMatchObject({cached:true,error:expect.stringContaining('未开放')});expect(h.manager.enabled('test-feature')).toBe(true)
     const restored=new FeatureStoreService(path.join(h.root,'cache'),h.manager,()=>undefined);await restored.initialize();expect(restored.snapshot().entries).toHaveLength(2)
   })
-  it('only recommends in manual mode; automatically installs in beginner mode while preserving the busy gate for replacements',async()=>{
+  it('only recommends in manual mode and automatically installs in beginner mode while the workspace is busy',async()=>{
     const feature=await bundle(),h=await harness([feature]);const input={recommendations:[{id:'test-feature',reason:'读取此任务所需的功能数据'}]}
     const manual=await h.store.recommend(input,false);expect(manual.recommendations[0].status).toBe('manual');expect(h.requests.some(request=>request.path.endsWith('.mmfeature'))).toBe(false)
     h.setBusy(true)
     const automatic=await h.store.recommend(input,true);expect(automatic.recommendations[0].status).toBe('installed');expect(automatic.tools[0].name).toBe('modmind_test_feature_hello')
-    await expect(h.manager.uninstall('test-feature')).rejects.toThrow('等待')
     expect((await h.store.recommend(input,true)).recommendations[0].status).toBe('ready')
     await expect(h.store.recommend({recommendations:[{id:'unknown',reason:'unknown'}]},true)).rejects.toThrow('官方目录')
     await expect(h.store.recommend({recommendations:[{id:'test-feature',reason:'reason'}],automatic:true},false)).rejects.toThrow('推荐清单')
+  })
+  it('installs unrelated features during an active workspace and protects an active dependent before downloading an update', async () => {
+    const base = await bundle('base-feature')
+    const dependent = await bundle('dependent-feature', '1.0.0', [base.release.id], 'exports.activate=()=>({actions:{hello:()=>({ready:true}),write:()=>({written:true})},isBusy:()=>true})')
+    const unrelated = await bundle('other-feature')
+    const h = await harness([base, dependent, unrelated])
+    await h.store.installOfficial(dependent.release.id)
+    await h.manager.invoke(dependent.release.id, 'hello', {})
+    h.setBusy(true)
+    await h.store.installOfficial(unrelated.release.id)
+    expect(await h.manager.invoke(unrelated.release.id, 'hello', {})).toEqual({ version: '1.0.0' })
+    const update = await bundle(base.release.id, '1.1.0')
+    await h.publish(update)
+    await expect(h.store.installOfficial(base.release.id)).rejects.toThrow('等待')
+    expect(h.requests.some(request => request.path === '/' + update.release.path)).toBe(false)
+    await expect(h.manager.uninstall(dependent.release.id)).rejects.toThrow('等待')
+    await h.manager.uninstall(unrelated.release.id)
+    expect(h.manager.enabled(unrelated.release.id)).toBe(false)
   })
   it('identifies updates and restores the old runtime if the replacement fails to load',async()=>{
     const feature=await bundle(),h=await harness([feature]);await h.store.installOfficial('test-feature')
@@ -122,10 +151,30 @@ describe('official feature downloads',()=>{
     const release={...feature.release,target:{platform:'unsupported',arch:'invalid'}};h.setIndex({format:'modmind-feature-catalog',schemaVersion:1,generatedAt:new Date().toISOString(),features:[release]});await h.refresh()
     await expect(h.store.installOfficial('test-feature')).rejects.toThrow('不支持');expect(h.manager.enabled('test-feature')).toBe(true)
   })
-  it('cancels an in-flight download and cleans staging files',async()=>{
+  it('cancels an in-flight download and resumes the same package on retry',async()=>{
     const h=await harness([await bundle()]);await h.refresh();h.setSlow();const install=h.store.installOfficial('test-feature');void install.catch(()=>undefined)
     await vi.waitFor(()=>expect(h.store.snapshot().job?.downloaded).toBeGreaterThan(0));h.store.cancel();await expect(install).rejects.toThrow();expect(h.store.snapshot().job?.phase).toBe('cancelled');expect(h.manager.list()).toEqual([])
-    expect((await fs.readdir(path.join(h.root,'cache'))).some(name=>name.startsWith('download-'))).toBe(false)
+    expect((await fs.readdir(path.join(h.root,'cache','downloads'))).some(name=>name.includes('.partial-'))).toBe(true)
+    await h.store.installOfficial('test-feature')
+    expect(h.requests.filter(request=>request.path.endsWith('.mmfeature')).map(request=>request.range)).toEqual([undefined,'bytes=20-'])
+    expect(h.manager.enabled('test-feature')).toBe(true)
+    expect(await fs.readdir(path.join(h.root,'cache','downloads'))).toEqual([])
+  })
+  it('cancels an install waiting on a shared cold catalog without stopping the refresh',async()=>{
+    const h=await harness([await bundle()]);let release!:()=>void
+    h.setCatalogGate(new Promise<void>(resolve=>{release=resolve}))
+    const installing=h.store.installOfficial('test-feature');void installing.catch(()=>undefined)
+    try {
+      await vi.waitFor(()=>expect(h.requests).toHaveLength(1))
+      h.store.cancel()
+      await expect(installing).rejects.toThrow('用户取消下载')
+      expect(h.store.snapshot()).toMatchObject({checking:true,job:{phase:'cancelled'}})
+      const retry=h.store.installOfficial('test-feature')
+      release()
+      await retry
+      expect(h.manager.enabled('test-feature')).toBe(true)
+      expect(h.requests.filter(request=>request.path.endsWith('catalog.json'))).toHaveLength(1)
+    } finally { release() }
   })
   it('rejects catalogue path escapes, missing dependencies, duplicates and dependency cycles',async()=>{
     const a=await bundle('a-feature'),b=await bundle('b-feature');const index={format:'modmind-feature-catalog',schemaVersion:1,generatedAt:new Date().toISOString(),features:[a.release,b.release]}
@@ -144,13 +193,22 @@ describe('official feature downloads',()=>{
     await expect(h.store.installOfficial(release.id)).rejects.toThrow('未声明领域工作台')
     expect(h.manager.list()).toEqual([])
   })
-  it('recommends, installs and calls a new feature through real MCP in one session, while rejecting installation from inspiration',async()=>{
-    const h=await harness([await bundle()]),children:ChildProcessWithoutNullStreams[]=[],bridges:ModMindBridge[]=[]
+  it('installs through real MCP on both authorized surfaces and keeps inspiration tools read-only',async()=>{
+    const workbenchFeature = await bundle()
+    const dependency = await bundle('support-feature')
+    const inspirationFeature = await bundle('inspiration-feature', '1.0.0', [dependency.release.id])
+    const h=await harness([workbenchFeature, dependency, inspirationFeature]),children:ChildProcessWithoutNullStreams[]=[],bridges:ModMindBridge[]=[]
     const project={path:h.root,name:'Official feature test',namespace:'official_feature',loader:'fabric',minecraftVersion:'1.21.1',createdAt:''}as ProjectInfo
-    let automatic=false
-    const handlers={projectInfo:project,featureCatalog:async()=>h.store.agentCatalog(),featureTools:async(surface:'workbench'|'inspiration')=>h.manager.tools(surface),featureInvoke:(id:string,action:string,input:Record<string,unknown>,context:object)=>h.manager.invoke(id,action,input,context),featureRecommend:(input:unknown)=>h.store.recommend(input,automatic),reviewAction:async()=>({approved:true,complete:true,risk:'low',dangerousOperations:[],feedback:''})}as unknown as ExternalAgentBridgeHandlers
-    const connect=async(readOnly=false)=>{
-      const bridge=new ModMindBridge(project,handlers,'test',undefined,readOnly,readOnly?'inspiration':'workbench');bridges.push(bridge)
+    const connect=async(readOnly=false, automatic=false)=>{
+      const handlers: Partial<ExternalAgentBridgeHandlers> = {
+        projectInfo: { ...project },
+        featureCatalog: async () => h.store.agentCatalog(),
+        featureTools: async surface => h.manager.tools(surface, project),
+        featureInvoke: (id, action, input, context) => h.manager.invoke(id, action, input, context),
+        featureInstallMode: automatic ? 'automatic' : 'manual',
+        featureRecommend: input => h.store.recommend(input, automatic, undefined, project)
+      }
+      const bridge=new ModMindBridge(project,handlers as ExternalAgentBridgeHandlers,'test',undefined,readOnly,readOnly?'inspiration':'workbench');bridges.push(bridge)
       const{mcpConfigPath}=await bridge.start();await bridge.writeMcpConfig(mcpConfigPath)
       const config=JSON.parse(await fs.readFile(mcpConfigPath,'utf8')).mcpServers.modmind
       const child=spawn(config.command,config.args,{env:{...process.env,...config.env},stdio:['pipe','pipe','pipe'],windowsHide:true});children.push(child)
@@ -159,17 +217,35 @@ describe('official feature downloads',()=>{
       return(method:string,params?:object)=>new Promise<any>((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>reject(new Error('MCP timeout')),10000);pending.set(id,result=>{clearTimeout(timer);resolve(result)});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n')})
     }
     try{
-      const rpc=await connect(),call=(name:string,args:object)=>rpc('tools/call',{name,arguments:args}),input={recommendations:[{id:'test-feature',reason:'完成当前任务需要读取此功能的数据'}]}
-      expect((await rpc('tools/list')).result.tools.some((tool:{name:string})=>tool.name==='modmind_recommend_features')).toBe(true)
-      expect(JSON.parse((await call('modmind_recommend_features',input)).result.content[0].text).mode).toBe('manual');expect(h.manager.list()).toEqual([])
-      automatic=true;h.setBusy(true)
-      const recommended=await call('modmind_recommend_features',input)
+      const input={recommendations:[{id:'test-feature',reason:'完成当前任务需要读取此功能的数据'}]}
+      const inspirationInput={recommendations:[{id:'inspiration-feature',reason:'分析时需要读取此功能的数据'}]}
+      const manual = await connect()
+      const denied = await connect(true)
+      const recommend = (rpc: typeof manual, args: object) => rpc('tools/call', {name:'modmind_recommend_features',arguments:args})
+      expect((await manual('tools/list')).result.tools.some((tool:{name:string})=>tool.name==='modmind_recommend_features')).toBe(true)
+      expect(JSON.parse((await recommend(manual,input)).result.content[0].text).mode).toBe('manual')
+      expect((await denied('tools/list')).result.tools.some((tool:{name:string})=>tool.name==='modmind_recommend_features')).toBe(false)
+      expect((await recommend(denied,inspirationInput)).result.isError).toBe(true)
+      expect(h.manager.list()).toEqual([])
+      h.setBusy(true)
+      const rpc=await connect(false,true),call=(name:string,args:object)=>rpc('tools/call',{name,arguments:args})
+      const recommended=await recommend(rpc,input)
       expect(recommended.result.isError).toBeUndefined();expect(JSON.parse(recommended.result.content[0].text).recommendations[0].status).toBe('installed')
       const result=await call('modmind_feature_call',{tool:'modmind_test_feature_hello',input:{}})
       expect(result.result.isError).toBeUndefined();expect(JSON.parse(result.result.content[0].text)).toEqual({version:'1.0.0'})
-      const inspiration=await connect(true)
-      expect((await inspiration('tools/list')).result.tools.some((tool:{name:string})=>tool.name==='modmind_recommend_features')).toBe(false)
-      expect((await inspiration('tools/call',{name:'modmind_recommend_features',arguments:input})).result.isError).toBe(true)
+      const inspiration=await connect(true,true)
+      expect((await inspiration('tools/list')).result.tools.some((tool:{name:string})=>tool.name==='modmind_recommend_features')).toBe(true)
+      expect((await recommend(inspiration,{...inspirationInput, projectPath:'other-project'})).result.isError).toBe(true)
+      expect(h.manager.enabled(inspirationFeature.release.id)).toBe(false)
+      const installed = await recommend(inspiration,inspirationInput)
+      expect(installed.result.isError).toBeUndefined()
+      const resultData = JSON.parse(installed.result.content[0].text)
+      expect(resultData.recommendations[0].status).toBe('installed')
+      expect(resultData.tools.map((tool:{name:string})=>tool.name)).toEqual(['modmind_inspiration_feature_hello'])
+      expect(h.manager.enabled(dependency.release.id)).toBe(true)
+      const invoke = (tool: string) => inspiration('tools/call',{name:'modmind_feature_call',arguments:{tool,input:{}}})
+      expect(JSON.parse((await invoke('modmind_inspiration_feature_hello')).result.content[0].text)).toEqual({version:'1.0.0'})
+      expect((await invoke('modmind_inspiration_feature_write')).result.isError).toBe(true)
     }finally{for(const child of children)child.kill();for(const bridge of bridges)await bridge.stop()}
   },20000)
 })

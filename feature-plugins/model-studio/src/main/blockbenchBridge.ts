@@ -41,6 +41,7 @@ export interface BlockbenchBridgeOptions {
   entryPath: string
   getProjectRoot: () => string | null
   partition?: string
+  checkpointPreview?: (serialize: () => Promise<string | undefined>) => Promise<void>
 }
 
 type StatusListener = (status: BlockbenchBridgeStatus) => void
@@ -692,23 +693,41 @@ const PAGE_DISPATCHER = String.raw`async function dispatchBlockbenchAction(actio
   if (action.type === 'update-cube-faces') {
     const cube = findNode(action.cubeUuid, action.cubeName, 'cube');
     if (!cube || !cube.faces) throw new Error('Cube not found: ' + (action.cubeUuid || action.cubeName));
-    if (UndoApi && typeof UndoApi.initEdit === 'function') UndoApi.initEdit({elements: [cube], uv_only: true});
-    for (const faceName in action.faces) {
-      const update = action.faces[faceName];
+    const boxUv = action.boxUv ?? cube.box_uv;
+    const switchMode = boxUv !== Boolean(cube.box_uv);
+    if (switchMode) {
+      const project = typeof Project !== 'undefined' ? Project : root.Project;
+      const format = project?.format || (typeof Format !== 'undefined' ? Format : root.Format);
+      if (!format?.optional_box_uv || typeof cube.setUVMode !== 'function') {
+        throw new Error('This model format does not allow switching cube UV modes');
+      }
+    }
+    if (action.uvOffset && !boxUv) throw new Error('uvOffset requires Box UV; set boxUv:true if the model format supports it');
+    const faceUpdates = Object.entries(action.faces || {}).map(([faceName, update]) => {
+      if (boxUv && update.uv) {
+        throw new Error('Box UV derives face coordinates; use uvOffset or set boxUv:false if the model format supports it');
+      }
       const face = cube.faces[faceName];
-      if (!face || !update) continue;
+      if (!face) throw new Error('Cube face not found: ' + faceName);
+      const texture = update.textureUuid || update.textureName ? findTexture(update.textureUuid, update.textureName) : null;
+      if ((update.textureUuid || update.textureName) && !texture) {
+        throw new Error('Face texture not found: ' + (update.textureUuid || update.textureName));
+      }
+      return {face, update, texture};
+    });
+    const undo = {elements: [cube], uv_only: true};
+    if (UndoApi && typeof UndoApi.initEdit === 'function') UndoApi.initEdit(undo);
+    if (switchMode) cube.setUVMode(boxUv);
+    if (action.uvOffset) cube.uv_offset.replace(action.uvOffset);
+    for (const {face, update, texture} of faceUpdates) {
       if (update.uv) face.uv.replace(update.uv);
       if (typeof update.rotation === 'number') face.rotation = update.rotation;
       if (typeof update.enabled === 'boolean') face.enabled = update.enabled;
-      if (update.textureUuid || update.textureName) {
-        const texture = findTexture(update.textureUuid, update.textureName);
-        if (!texture) throw new Error('Face texture not found: ' + (update.textureUuid || update.textureName));
-        face.texture = texture.uuid;
-      }
+      if (texture) face.texture = texture.uuid;
     }
-    if (UndoApi && typeof UndoApi.finishEdit === 'function') UndoApi.finishEdit('Update cube faces', {elements: [cube], uv_only: true});
     updateCanvas([cube]);
-    return {message: 'Cube faces updated', data: {uuid: String(cube.uuid)}};
+    if (UndoApi && typeof UndoApi.finishEdit === 'function') UndoApi.finishEdit('Update cube UV and faces', undo);
+    return {message: 'Cube updated', data: {uuid: String(cube.uuid), boxUv: Boolean(cube.box_uv)}};
   }
 
   if (action.type === 'paint-texture') {
@@ -1067,7 +1086,9 @@ export class BlockbenchBridge {
   private readonly checkpoints: StoredBlockbenchCheckpoint[] = []
   private readonly diagnosticOperations = new DiagnosticOperations(diagnosticJournal)
 
+  private readonly checkpointPreview?: BlockbenchBridgeOptions['checkpointPreview']
   constructor(options: BlockbenchBridgeOptions) {
+    this.checkpointPreview = options.checkpointPreview
     this.window = options.window
     this.entryPath = path.resolve(options.entryPath)
     this.getProjectRoot = options.getProjectRoot
@@ -1242,6 +1263,9 @@ export class BlockbenchBridge {
         if (signal?.aborted) throw Object.assign(new Error('Blockbench operation was cancelled'), { name: 'AbortError' })
         const state = await this.readProjectState()
         const validation = validateProjectState(state)
+        if (this.checkpointPreview && (state.counts.cubes || state.counts.meshes)) {
+          await this.checkpointPreview(async () => (await this.invokePage({ type: 'serialize-project' })).content)
+        }
         const capture = await this.captureValidatedViews(normalizedCapture, state.revision)
         return { execution: session.execution, validation, capture }
       } finally {
@@ -2299,20 +2323,26 @@ export function validateAction(input: BlockbenchAction): BlockbenchAction {
   }
 
   if (input.type === 'update-cube-faces') {
-    assertOnlyKeys(input, ['type', 'cubeUuid', 'cubeName', 'faces'])
+    assertOnlyKeys(input, ['type', 'cubeUuid', 'cubeName', 'boxUv', 'uvOffset', 'faces'])
     if (input.cubeUuid === undefined && input.cubeName === undefined) throw new Error('update-cube-faces requires cubeUuid or cubeName')
     if (input.cubeUuid !== undefined) assertIdentifier(input.cubeUuid, 'cube UUID')
     if (input.cubeName !== undefined) assertName(input.cubeName, 'cube name')
-    if (!isRecord(input.faces) || Object.keys(input.faces).length < 1) throw new Error('update-cube-faces requires at least one face')
+    if (input.boxUv !== undefined && typeof input.boxUv !== 'boolean') throw new Error('boxUv must be a boolean')
+    if (input.uvOffset !== undefined) {
+      assertVector2(input.uvOffset, 'Box UV offset', -1024, 1024)
+      if (input.boxUv === false) throw new Error('uvOffset requires Box UV')
+    }
+    if (input.faces !== undefined && (!isRecord(input.faces) || Object.keys(input.faces).length < 1)) throw new Error('faces must contain at least one cube face')
+    if (input.boxUv === undefined && input.uvOffset === undefined && input.faces === undefined) throw new Error('update-cube-faces requires faces, boxUv, or uvOffset')
     const faceNames = new Set<BlockbenchFace>(['north', 'east', 'south', 'west', 'up', 'down'])
-    for (const [faceName, update] of Object.entries(input.faces)) {
+    for (const [faceName, update] of Object.entries(input.faces ?? {})) {
       if (!faceNames.has(faceName as BlockbenchFace) || !isRecord(update)) throw new Error('Cube face update is invalid')
       assertOnlyKeys(update, ['uv', 'rotation', 'textureUuid', 'textureName', 'enabled'])
       if (update.uv !== undefined) {
         if (!Array.isArray(update.uv) || update.uv.length !== 4) throw new Error('Cube face UV must have four coordinates')
         update.uv.forEach((coordinate) => assertNumber(coordinate, 'cube face UV', -1024, 1024))
       }
-      if (update.rotation !== undefined && ![0, 90, 180, 270].includes(Number(update.rotation))) throw new Error('Cube face rotation is invalid')
+      if (update.rotation !== undefined && (typeof update.rotation !== 'number' || ![0, 90, 180, 270].includes(update.rotation))) throw new Error('Cube face rotation is invalid')
       if (update.textureUuid !== undefined) assertIdentifier(update.textureUuid, 'face texture UUID')
       if (update.textureName !== undefined) assertName(update.textureName, 'face texture name')
       if (update.enabled !== undefined && typeof update.enabled !== 'boolean') throw new Error('Cube face enabled must be boolean')
@@ -2323,7 +2353,7 @@ export function validateAction(input: BlockbenchAction): BlockbenchAction {
 
   if (input.type === 'paint-texture') {
     assertOnlyKeys(input, ['type', 'textureUuid', 'textureName', 'rectangles', 'strokes', 'paletteMap'])
-    if (input.textureUuid === undefined && input.textureName === undefined) throw new Error('paint-texture requires textureUuid or textureName')
+    if (input.textureUuid === undefined && input.textureName === undefined) throw new Error('paint-texture requires textureUuid or textureName from project_state')
     if (input.textureUuid !== undefined) assertIdentifier(input.textureUuid, 'texture UUID')
     if (input.textureName !== undefined) assertName(input.textureName, 'texture name')
     if (input.rectangles !== undefined) validateTextureRectangles(input.rectangles, undefined, undefined, 512)
@@ -2349,7 +2379,7 @@ export function validateAction(input: BlockbenchAction): BlockbenchAction {
       }
     }
     const changeCount = (input.rectangles?.length ?? 0) + (input.strokes?.length ?? 0) + Object.keys(input.paletteMap ?? {}).length
-    if (changeCount < 1) throw new Error('paint-texture has no changes')
+    if (changeCount < 1) throw new Error('paint-texture has no changes; provide non-empty rectangles, strokes, or paletteMap')
     return input as unknown as BlockbenchAction
   }
 

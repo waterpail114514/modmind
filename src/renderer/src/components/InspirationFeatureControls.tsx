@@ -44,7 +44,7 @@ export default function InspirationFeatureControls({ value, disabled, onChange }
     }
   }, [open])
   return <div ref={root} className="workbench-feature-controls inspiration-feature-controls">
-    <button ref={trigger} type="button" className={`agent-icon-button workbench-feature-trigger inspiration-feature-trigger${open ? ' active' : ''}`} title={`分析功能（已选 ${selected}/${availableFeatures.length}）`} aria-label="分析功能" aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled} onClick={() => setOpen(current => !current)}><SlidersHorizontal size={15} /><span>分析功能{selected ? ` · ${selected}` : ''}</span><ChevronDown size={12} /></button>
+    <button ref={trigger} type="button" className={`agent-icon-button workbench-feature-trigger inspiration-feature-trigger${open ? ' active' : ''}`} title={`分析功能（已选 ${selected}/${availableFeatures.length}）`} aria-label="分析功能" aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled} onClick={() => setOpen(current => !current)}><SlidersHorizontal size={15} /><ChevronDown size={10} /></button>
     {open ? <div ref={panel} id={panelId} className="agent-picker-menu workbench-feature-menu inspiration-feature-menu" role="group" aria-label="分析功能">
 
 

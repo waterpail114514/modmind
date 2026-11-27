@@ -189,7 +189,7 @@ export class SoundLibraryService {
   private async resolveAudio(id: string, download: boolean, signal?: AbortSignal): Promise<{ bytes: Buffer; name: string }> {
     await this.list()
     const location = this.locations.get(id)
-    if (!location) throw new Error('声音已变化，请刷新声音库')
+    if (!location) throw new Error('声音库已更新，请重新选择这个声音')
     const bytes = location.vanilla ? await (await this.vanillaService()).bytes(location.file, download, signal) : location.archive ? await archiveRead(location.root, location.file) : await readSoundBytes(location.root, location.file)
     if (bytes.length > AUDIO_LIMIT) throw new Error('声音文件超过 64 MiB')
     return { bytes, name: location.file }
@@ -297,7 +297,7 @@ export class SoundLibraryService {
       const location = existing ? this.eventFiles.get(existing.key)! : null
       const file = location ? await safeSoundPath(location.source.root, location.file) : await safeSoundPath(this.project.path, 'src/main/resources/assets/' + input.namespace + '/sounds.json')
       const old = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
-      if (existing && digestSound(old ?? '') !== input.revision) throw new Error('声音文件已被其他操作修改；草稿已保留，请刷新后重新打开')
+      if (existing && digestSound(old ?? '') !== input.revision) throw new Error('声音文件已被其他操作修改；草稿已保留，请重新打开这个声音')
       const definitions: Record<string, SoundDefinition> = old ? JSON.parse(old.toString()) : {}
       if (!existing || input.id !== existing.id) {
         if (Object.hasOwn(definitions, input.id)) throw new Error('声音事件已存在，请打开已有事件或使用其他 ID')

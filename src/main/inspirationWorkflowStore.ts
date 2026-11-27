@@ -3,9 +3,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { InspirationFeatures } from '../shared/inspirationFeatures'
 import type { InspirationNote, InspirationWorkflowRecord } from '../shared/inspirationKnowledge'
+import { knowledgeInConversation } from '../shared/inspirationKnowledge'
 import { parseInspirationWorkflow, type InspirationWorkflow } from '../shared/inspirationWorkflow'
 import { normalizeInspirationSubmission } from '../shared/inspirationSubmission'
 import { InspirationKnowledgeStore } from './inspirationKnowledgeStore'
+import { copyProjectData, projectDataPath, type ProjectDataEndpoint } from './projectStorage'
 
 export interface InspirationWorkflowIdentity { conversationId: string; turnId: string; generation: number }
 interface StoredRecord extends InspirationWorkflowRecord { response: string; features: InspirationFeatures; workflow?: InspirationWorkflow }
@@ -21,6 +23,11 @@ export class InspirationWorkflowStore {
   private file(projectPath: string, identity: InspirationWorkflowIdentity): string {
     const id = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
     return path.join(this.directory(projectPath), `${id}.json`)
+  }
+  async copyProject(source: ProjectDataEndpoint, target: ProjectDataEndpoint, rollback: string[]): Promise<void> {
+    if (typeof source === 'string') await Promise.all([...this.queues].filter(([file]) => path.dirname(file) === this.directory(source)).map(([, task]) => task))
+    const local = (projectPath: string) => this.directory(projectPath)
+    await copyProjectData(projectDataPath(source, 'inspiration-workflows', local), projectDataPath(target, 'inspiration-workflows', local), rollback)
   }
   private async persist(file: string, record: StoredRecord): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true })
@@ -73,13 +80,16 @@ export class InspirationWorkflowStore {
           if (candidate.sourceMessageIds.length !== 1 || candidate.sourceMessageIds[0] !== sourceId || !question.includes(candidate.sourceQuote)) {
             throw new Error('知识来源无法核对，请重新整理或手动编辑项目知识')
           }
-          const matches = candidate.id ? baseline.filter(n => n.id === candidate.id) : baseline.filter(n => n.title === candidate.title && (n.scope ?? 'task') === candidate.scope)
+          const matches = baseline.filter(n => knowledgeInConversation(n, identity.conversationId) && (candidate.id
+            ? n.id === candidate.id : n.title === candidate.title && (!n.scope || n.scope === candidate.scope)))
           if (!features.projectKnowledge && matches.length) throw new Error('已有同名知识，请启用引用项目知识后重新整理，避免覆盖原内容')
           if (matches.length > 1 || candidate.id && !matches.length) throw new Error('知识条目不明确，请重新整理')
           const before = matches[0]
+          if (before && (before.scope ?? 'project') === 'project' && candidate.scope === 'task') throw new Error('临时决定请另建任务条目，保留项目约定')
           if (candidate.expectedUpdatedAt && before?.updatedAt !== candidate.expectedUpdatedAt) throw new Error('知识版本已变化，请重新整理')
           record.changes.push({ id: before?.id ?? `inspiration-${record.id}-${index}`, title: candidate.title, content: candidate.content,
-            scope: candidate.scope, sourceMessageIds: candidate.sourceMessageIds, ...(before ? { before } : {}) })
+            scope: candidate.scope, ...(candidate.scope === 'task' && { taskConversationId: identity.conversationId }),
+            sourceMessageIds: candidate.sourceMessageIds, ...(before ? { before } : {}) })
         }
         if (new Set(record.changes.map(c => c.id)).size !== record.changes.length
           || new Set(record.changes.map(c => `${c.scope}:${c.title}`)).size !== record.changes.length) throw new Error('知识候选重复，请重新整理')

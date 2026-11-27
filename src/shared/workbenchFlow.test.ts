@@ -3,7 +3,7 @@ import { discussionPrompt, engineeringHandoffPrompt, isWorkbenchDiscussion, uses
 import { splitDiscussionChoices } from './discussionChoices'
 
 describe('minimal workbench phases', () => {
-  it('uses one capable runner for beginner setup, options, discussion and execution', () => {
+  it('uses one capable runner for legacy beginner threads, options, discussion and execution', () => {
     for (const project of [{}, { draft: { target: {} } }]) {
       for (const phase of [undefined, 'discussion', 'engineering'] as const) {
         expect(isWorkbenchDiscussion(project, phase, true)).toBe(false)
@@ -47,10 +47,10 @@ describe('minimal workbench phases', () => {
     expect(usesInspirationWorkflow(workbenchFlowOptions(false))).toBe(false)
   })
 
-  it('uses quota for beginner discussion and an explicit handoff even after a UI switch', () => {
-    expect(workbenchFlowBackend('beginner', 'codex', false)).toBe('quota')
-    expect(workbenchFlowBackend('advanced', 'codex', true)).toBe('quota')
-    expect(workbenchFlowBackend('advanced', 'codex', false)).toBe('codex')
+  it('uses quota for an explicit handoff and keeps the configured engine otherwise', () => {
+    expect(workbenchFlowBackend('codex', true)).toBe('quota')
+    expect(workbenchFlowBackend('codex', false)).toBe('codex')
+    expect(workbenchFlowBackend('quota', false)).toBe('quota')
   })
 
   it('hands off the conversation and actual project context without claiming discussion made changes', () => {
@@ -59,7 +59,7 @@ describe('minimal workbench phases', () => {
     expect(discussion).toContain('Minecraft 1.20.1')
     expect(discussion).toContain('加载器 forge')
     expect(discussion).toContain(history)
-    expect(discussion).toContain('不要写文件')
+    expect(discussion).toContain('不要写项目文件、安装项目依赖')
     const handoff = engineeringHandoffPrompt(history)
     expect(handoff).toContain(history)
     expect(handoff).toContain('用户已选择执行此请求')

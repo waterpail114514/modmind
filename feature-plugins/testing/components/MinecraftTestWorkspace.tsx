@@ -47,7 +47,7 @@ function sameProject(left: string, right: string): boolean {
   return left.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase() === right.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 }
 
-export default function MinecraftTestWorkspace({ projectPath, beginner = false, modpack = false, onManageRelationships }: { projectPath: string; beginner?: boolean; modpack?: boolean; onManageRelationships?: () => void }): React.JSX.Element {
+export default function MinecraftTestWorkspace({ projectPath, modpack = false, onManageRelationships }: { projectPath: string; modpack?: boolean; onManageRelationships?: () => void }): React.JSX.Element {
   const [state, setState] = useState<MinecraftRuntimeState>(initialState)
   const [events, setEvents] = useState<MinecraftRuntimeEvent[]>([])
   const [username, setUsername] = useState(() => localStorage.getItem('modmind.minecraft.username') || 'ModMindDev')
@@ -208,21 +208,15 @@ export default function MinecraftTestWorkspace({ projectPath, beginner = false, 
       repairCancelledRef.current = false
       for (let round = 1; round <= 3; round += 1) {
         if (repairCancelledRef.current) return
-        setRepairOutput(beginner ? 'Codex 正在持续修复并验收运行期问题…' : `正在进行运行期修复 ${round}/3…`)
-        if (beginner) await window.modmind.beginnerCodex.prepare(projectPath)
-        const result = await window.modmind.ai.createCode(
+        setRepairOutput(`正在进行运行期修复 ${round}/3…`)
+        await window.modmind.ai.createCode(
           `Minecraft launched successfully but the current mod crashed during runtime initialization. Fix the runtime crash while preserving the requested behavior. Use APIs valid for this exact Minecraft version. This is an iterative agent session: inspect the previous applied-change memory and do not repeat an approach that already produced the same crash.\n\nCRASH SUMMARY\n${failure}`,
           sessionId,
-          beginner ? 'quota' : undefined,
-          beginner ? 'beginner-unlimited' : 'standard',
+          undefined,
+          'standard',
           {surface: 'workspace', projectPath}
         )
         if (repairCancelledRef.current) return
-        if (beginner) {
-          applyProjectState(await window.modmind.minecraft.getState())
-          setRepairOutput(`Codex 已完成运行期修复、构建和验收。\n\n${result.summary}`)
-          return
-        }
         try {
           await window.modmind.minecraft.buildProject(projectPath)
         } catch (error) {

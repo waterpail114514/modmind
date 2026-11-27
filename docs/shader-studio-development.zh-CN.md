@@ -28,7 +28,7 @@
 
 新建默认版本与隔离测试目标是两件事。默认 `1.21.1` 项目可编辑、检查、导出和手动部署；隔离会话能力检测会报告版本不支持。适配器目标表示实现范围，实际 Minecraft / Iris 运行验收仍待完成。
 
-功能页按当前领域筛选。包级和贡献级 `studioIds` / `loaders` 共同限定页面、设置与动作；只有当前 Iris 光影项目能执行这些业务。两个 AI 页面和代码编辑器始终保留，通用构建页由领域声明隐藏。安装、停用、卸载和项目恢复复用 [mmfeature](mmfeature-development.zh-CN.md) 与 [mmstudio](mmstudio-development.zh-CN.md) 协议。
+功能页列出全部功能，不按当前领域隐藏条目。包级和贡献级 `studioIds` / `loaders` 仍共同限定页面、设置与动作的适用范围：不适用的条目标注「其他工作台」，只有当前 Iris 光影项目能执行这些业务。两个 AI 页面和代码编辑器始终保留，通用构建页由领域声明隐藏。安装、停用、卸载和项目恢复复用 [mmfeature](mmfeature-development.zh-CN.md) 与 [mmstudio](mmstudio-development.zh-CN.md) 协议。
 
 ## 2 安装、新建与接管
 

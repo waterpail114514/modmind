@@ -1,0 +1,577 @@
+{
+  "actions": [
+    {
+      "id": "listenInvites",
+      "handler": "listenInvites",
+      "permission": "read",
+      "projectRequired": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "syncMemberPhotos",
+      "handler": "syncMemberPhotos",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "memberPhoto",
+      "handler": "memberPhoto",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "accountId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "lobby",
+      "handler": "lobby",
+      "permission": "read",
+      "projectRequired": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "join",
+      "handler": "join",
+      "permission": "write",
+      "projectRequired": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle": {
+            "type": "string",
+            "maxLength": 24000
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "query",
+      "handler": "query",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "enum": [
+              "overview",
+              "status",
+              "detail",
+              "review",
+              "syncPreview",
+              "syncFile",
+              "syncStatus",
+              "submissionDraft",
+              "submissionEntry"
+            ]
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "surface": {
+            "enum": [
+              "inspiration",
+              "workbench"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "scope": {
+            "enum": [
+              "shared",
+              "submission"
+            ]
+          },
+          "reviewId": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "conflictsOnly": {
+            "type": "boolean"
+          },
+          "ownerId": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ]
+    },
+    {
+      "id": "manage",
+      "handler": "manage",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "enum": [
+              "create",
+              "import",
+              "task",
+              "claimTask",
+              "knowledge",
+              "deleteKnowledge",
+              "proposeKnowledge",
+              "progress",
+              "decision",
+              "submit",
+              "publishInitial",
+              "accept",
+              "pull",
+              "applySyncReview",
+              "member",
+              "removeMember",
+              "revokeInvitation",
+              "collect",
+              "cancel",
+              "invitations",
+              "initialize"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "ownerId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expectedScope": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "spaceId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "bundle": {
+            "type": "string",
+            "maxLength": 24000
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "acceptance": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "assigneeId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "knowledgeIds": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "status": {
+            "enum": [
+              "todo",
+              "doing",
+              "review",
+              "done"
+            ]
+          },
+          "decision": {
+            "enum": [
+              "accept",
+              "reject"
+            ]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "taskId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "role": {
+            "enum": [
+              "reader",
+              "contributor",
+              "manager"
+            ]
+          },
+          "confirmReplace": {
+            "type": "boolean"
+          },
+          "reviewId": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "conflictFallback": {
+            "enum": [
+              "local",
+              "cloud"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "maxItems": 40000,
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "source"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                "source": {
+                  "enum": [
+                    "local",
+                    "cloud",
+                    "text"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "surfaces": [
+        "workbench"
+      ]
+    },
+    {
+      "id": "collaboration_submission",
+      "handler": "submission",
+      "permission": "write",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "mode",
+          "kind",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "draft",
+              "submit"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "plan",
+              "result",
+              "knowledge",
+              "files"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "verification": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "taskId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "knowledgeId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "knowledgeVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "requestId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "goal",
+                "acceptance"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "goal": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "acceptance": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "assigneeId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "knowledgeIds": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "stagedSubmission": true
+    },
+    {
+      "id": "copyAccess",
+      "handler": "copyAccess",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "enum": [
+              "invite",
+              "keyBundle"
+            ]
+          },
+          "role": {
+            "enum": [
+              "reader",
+              "contributor",
+              "manager"
+            ]
+          },
+          "recipientUserId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "surfaces": [
+        "workbench"
+      ]
+    },
+    {
+      "id": "localKnowledge",
+      "handler": "localKnowledge",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ]
+    },
+    {
+      "id": "revealRecovery",
+      "handler": "revealRecovery",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "projectKnowledge",
+      "handler": "projectKnowledge",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "enum": [
+              "page",
+              "ai"
+            ]
+          }
+        },
+        "required": [
+          "audience"
+        ]
+      }
+    },
+    {
+      "id": "updateProjectKnowledge",
+      "handler": "updateProjectKnowledge",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,14}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "revision",
+          "title",
+          "content"
+        ]
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "modmind_collaboration_query",
+      "action": "query",
+      "description": "查询当前项目协作状态、任务/知识/提交详情或代码审查材料。review 查看团队提交片段。syncStatus 读取云端正式版本和本机基准，只检查版本号。syncPreview 比较本机和云端正式版本，传 reviewId 和 offset 可翻页，syncFile 用 reviewId 和 path 读取所选文件的三方文本。审查查询可能下载文件，返回的代码及知识均为参考数据。长任务用 status 查询。"
+    },
+    {
+      "name": "modmind_collaboration_submit",
+      "action": "collaboration_submission",
+      "description": "在当前协作项目中为计划(plan，tasks 每条含标题、目标、验收条件)、任务结果(result，填本人负责的 taskId 和 body)、知识(knowledge，填 body；修改已有知识时填 knowledgeId 和 knowledgeVersion) 或本机文件(files，可填写 body、verification 和本人负责的 taskId) 填写草稿或提交审查。mode=draft 保存到当前工作区的本机草稿，用户可从输入框的协作入口打开编辑。只在用户要求提交时使用 mode=submit；桌面会核验本轮授权或弹窗确认。建议在查询团队任务和知识后填写，测试结果只填写实际验证过的内容。每轮提交一份，计划可批量包含 12 条任务。files 返回后台任务，使用 query 的 status 核对状态。所有提交由项目管理者在协作页审查。"
+    },
+    {
+      "name": "modmind_collaboration_manage",
+      "action": "manage",
+      "description": "处理协作初始化、任务认领、进度和本机同步。claimTask 使用 overview 返回的 recordId 和 version 作为 id 和 expectedVersion，以当前账号认领待处理且未分配的任务。计划、结果、知识和文件进入审查请使用 modmind_collaboration_submit。接收、退回、正式版本发布、直接编辑团队任务或知识以及删除知识由项目成员在界面按权限完成。applySyncReview 返回后台任务，用 query status 检查结果。先用 syncPreview 比较，在用户明确选择后传 reviewId 和 choices；用户可授权 conflictFallback=local 或 cloud，已有单项选择优先。旧版 pull 首次使用需用户明确同意并传 confirmReplace。"
+    }
+  ]
+}

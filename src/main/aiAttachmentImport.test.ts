@@ -54,9 +54,23 @@ describe('AI attachment imports', () => {
     expect(await fs.readdir(directory)).toEqual([])
   })
 
-  it('enforces count and clipboard size limits while allowing empty files', async () => {
+  it('persists more than eight attachments in one batch and in subsequent batches', async () => {
     const { project } = await fixture()
-    await expect(importAiAttachmentSources(project, Array.from({ length: 9 }, () => ({ name: 'a.txt', bytes: new Uint8Array() })))).rejects.toThrow('8')
+    const sources = Array.from({ length: 24 }, (_, index) => ({ name: `reference-${index}.txt`, bytes: new Uint8Array([index]) }))
+    const first = await importAiAttachmentSources(project, sources)
+    const second = await importAiAttachmentSources(project, sources)
+    expect(first).toHaveLength(sources.length)
+    expect(second).toHaveLength(sources.length)
+    expect(new Set([...first, ...second].map(item => item.path)).size).toBe(sources.length * 2)
+    for (const attachments of [first, second]) {
+      for (const [index, attachment] of attachments.entries()) {
+        expect(await fs.readFile(path.join(project, attachment.path))).toEqual(Buffer.from([index]))
+      }
+    }
+  }, 20_000)
+
+  it('enforces clipboard size limits while allowing empty files', async () => {
+    const { project } = await fixture()
     await expect(importAiAttachmentSources(project, [{ name: 'huge.png', bytes: new Uint8Array(MAX_INLINE_ATTACHMENT_BYTES + 1) }])).rejects.toThrow('32 MB')
     const [empty] = await importAiAttachmentSources(project, [{ name: 'empty.txt', bytes: new Uint8Array() }])
     expect((await fs.stat(path.join(project, empty.path))).size).toBe(0)

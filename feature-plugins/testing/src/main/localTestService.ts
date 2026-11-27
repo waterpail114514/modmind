@@ -36,8 +36,8 @@ export class LocalTestService {
       return Promise.reject(new Error('玩家名需要 3-16 个字母、数字或下划线，内存需要在 1024-16384 MB 之间'))
     }
     const project = this.dependencies.project()
-    if (!['modpack', 'server-plugin'].includes(project.kind ?? '') || project.loader === 'velocity') {
-      return Promise.reject(new Error('一键测试需要整合包或世界服插件项目；Velocity 请使用单独启动服务端并配置后端世界服'))
+    if (!['modpack', 'server-plugin'].includes(project.kind ?? '')) {
+      return Promise.reject(new Error('一键测试需要整合包或服务端插件项目'))
     }
     this.controller = new AbortController()
     this.update({ projectPath: project.path, active: true, stage: 'preparing', message: '正在准备服务端与客户端', client: undefined, recentLogs: [] })
@@ -54,7 +54,7 @@ export class LocalTestService {
         if (this.controller?.signal !== signal) return
         this.update({ client: state })
         if (!signal.aborted && state.stage === 'error') this.update({ stage: 'error', message: state.message })
-        else if (!signal.aborted && state.running) this.update({ stage: 'running', message: '客户端运行中' })
+        else if (!signal.aborted && state.running && project.loader !== 'velocity') this.update({ stage: 'running', message: '客户端运行中' })
         else if (!signal.aborted && state.stage === 'stopped') this.update({ stage: 'stopped', message: '客户端已退出，服务端仍在运行' })
       }, event => {
         if (this.controller?.signal === signal) this.update({ recentLogs: [...this.state.recentLogs, { time: event.time, message: event.message, level: event.level }].slice(-300) })
@@ -79,6 +79,11 @@ export class LocalTestService {
       const launched = await this.client.launch({ ...options, width: 1280, height: 720, server: { ip: '127.0.0.1', port: ready.port } }, signal)
       signal.throwIfAborted()
       if (launched.stage === 'error') throw new Error(launched.message)
+      if (project.loader === 'velocity') {
+        this.update({ stage: 'launching-client', message: '正在确认玩家进入 Paper 测试世界' })
+        await server.waitForTestPlayer(options.username, this.serverId, signal)
+        this.update({ stage: 'running', message: '玩家已通过 Velocity 进入 Paper 测试世界' })
+      }
       return this.getState()
     } catch (error) {
       try { await this.cleanup() }

@@ -1,0 +1,8 @@
+{
+  "product": "modmind-desktop",
+  "series": "2.0",
+  "channel": "snapshot",
+  "publicBase": "https://etherup.cn-nb1.rains3.com/",
+  "indexPath": "releases/latest.json",
+  "publicKey": "MCowBQYDK2VwAyEAqt4yKkkenELlkxLx5YTJAJ76r+cy/H3/GpU67G5+QJM="
+}

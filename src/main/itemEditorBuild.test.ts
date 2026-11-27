@@ -41,7 +41,9 @@ describe('generated item real Gradle builds', () => {
           await fs.copyFile(path.join(process.cwd(), 'vendor/gradle-wrapper', source), file)
         }
         let revision = 0
-        for (const next of [item, { ...item, id: 'generated_pickaxe', kind: 'pickaxe' as const },
+        const blocks: ManagedItem[] = matrix.loader === 'fabric' && ['1.20.1', '1.21.1'].includes(matrix.minecraftVersion)
+          ? [{ ...item, id: 'test_bricks', kind: 'block', hardness: 2, durability: 0, texture: 'minecraft:block/bricks' }] : []
+        for (const next of [item, ...blocks, { ...item, id: 'generated_pickaxe', kind: 'pickaxe' as const },
           { ...item, id: 'generated_helmet', kind: 'armor' as const, armorSlot: 'helmet' as const, armorMaterial: 'iron' as const }]) {
           revision = (await saveManagedItem(project, { revision, item: next })).revision
         }

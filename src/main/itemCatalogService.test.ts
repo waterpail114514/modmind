@@ -69,6 +69,10 @@ it('opens every supported catalog with no network or prior cache', async () => {
   expect(current.some(item => item.id === 'grass')).toBe(false)
   expect(current.find(item => item.id === 'tuff_slab')?.name).toBe('凝灰岩台阶')
   expect(current.find(item => item.id === 'tuff_slab')?.kind).toBe('block')
+  expect(await listVanillaItems('1.18.2', getJson)).toHaveLength(1100)
+  expect(await listVanillaItems('26.2', getJson)).toHaveLength(1536)
+  expect(await listVanillaItems('26.3', getJson)).toHaveLength(1657)
+  expect((await listVanillaItems('26.3', getJson)).find(item => item.id === 'iron_sword')).toMatchObject({ kind: 'sword', stackSize: 1, maxDurability: 250 })
   expect(getJson).not.toHaveBeenCalled()
 })
 

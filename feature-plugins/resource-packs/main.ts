@@ -11,7 +11,7 @@ export function activate(options: { host: NativeFeatureHost }) {
   const { actions, handle } = nativeActions(host)
   registerResourcePackIpc({
     project: host.requireProject, window: () => host.mainWindow!,
-    busy: () => Boolean(host.runsForProject(host.requireProject().path).length),
+    busy: () => Boolean(host.hasProjectWritingRun(host.requireProject().path)),
     blockbench: () => host.featurePluginService.service<ReturnType<typeof import('../model-studio/main').activate>>('model-studio').requireBlockbench(),
     handle
   })

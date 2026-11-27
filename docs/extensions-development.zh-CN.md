@@ -40,7 +40,17 @@ ModMind 的原生扩展分为功能包 `.mmfeature` 和领域工作台包 `.mmst
 
 三个基础工作台 `studio-mod`、`studio-modpack`、`studio-server-plugin` 随软件内置，只随主程序更新，不能停用、卸载或作为商店包替换。自定义工作台和其他功能包按需安装。
 
-## 仓库内功能的本地实时加载
+## npm run dev 自动加载已打包功能
+
+在仓库根目录执行 `npm run dev`，会自动扫描 `feature-plugin-dist/` 顶层的 `.mmfeature` 与 `.mmstudio`，校验后通过现有插件服务安装或更新到当前开发配置，并启用功能。继续使用原有登录、设置与项目记录。只读取已导出的包，忽略功能源码、解包目录、临时文件和其他 ZIP；缺少包时可正常启动。
+
+启动时先处理包依赖，运行期间每 750 ms 检查一次；未变化的包只检查文件状态。手动重新打包到这个目录后自动更新，版本号相同也会生效。运行中的工作台、游戏或插件任务会让更新等待；包尚未写完、损坏或激活失败时保留当前版本，终端显示具体原因，重新打包后继续加载。缺少依赖时等待对应的本地包，不主动下载。三个内置工作台继续由原有 `predev` 流程准备，扫描时跳过其同名导出包。
+
+同一 ID 只保留一个包，文件名使用 `<id>.mmfeature` 或 `<id>.mmstudio`。移走导出包会停止跟踪该包；已装入当前配置的副本可在功能页停用或卸载。正式打包应用、`npm run preview` 与开发工作台预览宿主保持原有加载流程。临时关闭自动加载可在启动前设置环境变量 `MODMIND_LOAD_PACKAGED_FEATURES=0`。
+
+该流程复用 `FeatureDevelopmentLoader` 与 `FeaturePluginService` 的校验、依赖、原子替换、回退、页面通知和 MCP 工具发现，只新增本地目录扫描，无额外运行依赖。
+
+## 仓库内功能的源码实时构建与加载
 
 在源码仓库根目录执行：
 
@@ -56,7 +66,7 @@ npm run dev:features -- --only=image-studio
 
 更新沿用原有 schema、文件哈希、权限、项目范围和原子替换流程。插件调用、游戏测试或工作台任务运行时等待结束后加载；构建失败、包损坏或激活失败保留上一版并在终端显示原因，修复后继续保存即可重试。新界面会重新挂载，已经写盘的项目与画布保留；未保存的页面局部状态不承诺保留。修改主程序接口时，electron-vite 的主进程监听会重启桌面进程。
 
-开发加载只对非打包宿主生效。`npm run dev` 与正式发行版仍沿用现有功能安装流程，开发命令不会替换正式配置中的插件。退出开发应用或在终端按 Ctrl+C 会结束监听与开发子进程。
+源码实时构建只对非打包宿主生效，并优先使用所选功能的就绪索引；此模式使用上述独立开发配置。退出开发应用或在终端按 Ctrl+C 会结束监听与开发子进程。
 
 实现复用现有插件构建器、FeaturePluginService、回退和 `feature-plugins:changed` 通知，使用 Node 内置文件监听与已有 esbuild；不引入新的插件框架或运行依赖。每个功能保留至多三个完整开发包。这个能力是仓库开发基础设施，不新增工作台业务 MCP 工具；已有工具通过同一服务更新后继续使用。
 
@@ -67,9 +77,10 @@ node --test scripts/dev-features.test.mjs
 node node_modules/vitest/vitest.mjs run src/main/featureDevelopment.test.ts src/main/featureDevelopmentEnvironment.test.ts src/main/featurePluginService.test.ts
 node scripts/feature-development-watch-smoke.mjs
 node scripts/feature-development-smoke.mjs
+node scripts/feature-development-smoke.mjs --archives
 ```
 
-监听验收使用临时源码功能，覆盖保存重建、同版本更新、编译失败不发布和修复恢复；Electron 验收通过真实插件服务与前端加载器验证 JS、CSS、后端动作共同切换，以及激活失败回退。结果位于 `test-results/feature-development/`。
+监听验收使用临时源码功能，覆盖保存重建、同版本更新、编译失败不发布和修复恢复；Electron 验收通过真实插件服务与前端加载器验证 JS、CSS、后端动作共同切换，以及激活失败回退。`--archives` 直接使用打包目录，默认使用源码构建就绪索引。结果位于 `test-results/feature-development/`。
 
 ## 源码与维护文档
 

@@ -1,14 +1,38 @@
 {
   "actions": [
     {
+      "id": "modpack:readModsManifest",
+      "handler": "modpack:readModsManifest",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "args": {
+            "type": "array",
+            "maxItems": 0
+          }
+        },
+        "required": ["args"],
+        "additionalProperties": false
+      }
+    },
+    {
       "id": "modpack:refreshMods",
       "handler": "modpack:refreshMods",
       "permission": "write",
       "projectRequired": true,
-      "surfaces": ["workbench"],
+      "surfaces": [
+        "workbench"
+      ],
       "inputSchema": {
         "type": "object",
-        "properties": { "args": { "type": "array", "maxItems": 0 } },
+        "properties": {
+          "args": {
+            "type": "array",
+            "maxItems": 0
+          }
+        },
         "additionalProperties": false
       }
     },
@@ -303,7 +327,47 @@
           "args": {
             "type": "array",
             "minItems": 1,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "args"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "modpack:providerDetails",
+      "handler": "modpack:providerDetails",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "args": {
+            "type": "array",
+            "minItems": 2,
             "maxItems": 2
+          }
+        },
+        "required": [
+          "args"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "modpack:providerReleaseNotes",
+      "handler": "modpack:providerReleaseNotes",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "args": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3
           }
         },
         "required": [
@@ -553,6 +617,34 @@
           },
           "maxMods": {
             "type": "number"
+          },
+          "scanInstalled": {
+            "type": "boolean"
+          },
+          "catalogVersion": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "enum": [
+                  "modrinth",
+                  "curseforge"
+                ]
+              },
+              "projectId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,160}$"
+              },
+              "versionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,160}$"
+              }
+            },
+            "required": [
+              "provider",
+              "projectId",
+              "versionId"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -578,6 +670,71 @@
         "required": [
           "plan"
         ]
+      }
+    },
+    {
+      "id": "modpack_discover",
+      "handler": "modpack_discover",
+      "permission": "read",
+      "projectRequired": true,
+      "surfaces": [
+        "inspiration",
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "search",
+              "check"
+            ]
+          },
+          "queries": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Search only. Short distinct catalog phrases describing the mechanic, item or known exact name."
+          },
+          "projects": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "modrinth",
+                    "curseforge"
+                  ]
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "projectId"
+              ]
+            },
+            "description": "Check only. Provider and project ID from candidate results."
+          },
+          "vanillaClients": {
+            "type": "boolean",
+            "description": "Check only. Require multiplayer without installing the mod on clients."
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false
       }
     },
     {
@@ -635,12 +792,17 @@
     {
       "name": "modmind_modpack_plan",
       "action": "modpack_plan",
-      "description": "Resolve a modpack concept into compatible Modrinth/CurseForge candidates, recursively resolve required dependencies, and return conflicts plus an install review without downloading files."
+      "description": "Resolve a modpack concept into compatible Modrinth/CurseForge candidates, recursively resolve required dependencies, and return conflicts plus an install review without downloading files. Set scanInstalled: true and required: [] to check installed local JARs without changing them. Returns a dependencyScanId, missing required files, conflicts and unidentified files."
     },
     {
       "name": "modmind_modpack_apply_plan",
       "action": "modpack_apply_plan",
-      "description": "Download and hash-lock every resolved mod in a validated modpack plan."
+      "description": "Download and hash-lock every resolved mod in a validated modpack plan. For an installed-JAR scan, pass plan: {dependencyScanId} to install only missing required dependencies; existing files and the lock are checked for changes before applying."
+    },
+    {
+      "name": "modmind_modpack_discover",
+      "action": "modpack_discover",
+      "description": "Find mods for the active pack. Use search with up to three specific catalog phrases, then check shortlisted IDs for exact loader/game files, release channel, environment, project status, required dependencies and conflicts declared in the pack lock. Cite checked version URLs. Read-only."
     },
     {
       "name": "modmind_mcmod_search",

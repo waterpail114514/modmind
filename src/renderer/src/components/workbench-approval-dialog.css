@@ -20,8 +20,7 @@
 .workbench-approval-footer .workbench-approval-deny { margin-right: auto; }
 .workbench-approval-footer button { min-height: 32px; font-size: 12px; transition: transform 120ms ease-out, background-color 120ms ease; }
 .workbench-approval-footer button:active:not(:disabled) { transform: scale(.98); }
-.agent-workbench .workbench-approval-dialog :focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
-.agent-composer-stack:has(> .workbench-approval-dialog) > .agent-processing-bar { display: none; }
+.agent-composer-stack:has(> .workbench-approval-dialog) .agent-processing-bar { display: none; }
 .workbench-approval-body .workbench-approval-error { color: var(--theme-danger); }
 @keyframes workbench-approval-enter { from { opacity: 0; transform: translateY(5px) scale(.985); } to { opacity: 1; transform: none; } }
 @media (max-width: 480px) { .workbench-approval-header { padding: 11px 12px 8px; gap: 9px; } .workbench-approval-header h2 { font-size: 14px; } .workbench-approval-body { padding: 0 12px 10px; } .workbench-approval-footer { padding: 8px 12px; gap: 5px; flex-wrap: wrap; } .workbench-approval-footer button { padding-inline: 9px; } .workbench-approval-footer .primary-button > svg:last-child { display: none; } }

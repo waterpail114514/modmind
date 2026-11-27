@@ -28,7 +28,7 @@ For an online test player, GUI/inventory interaction, permissions, or screenshot
 
 - Use `modmind_test_matrix` when selecting explicit build, client, server, or GameTest targets.
 - Use `modmind_test_minecraft` for the managed isolated startup workflow.
-- Use `modmind_test_rendered` only when 真实界面测试 is checked. Supported Java Mod versions use the pinned Minecraft Mod MCP integration, return a fresh native screenshot and GUI/player/world observations, then stop the owned client. Inspect the returned image before claiming visual correctness. Unsupported versions and modpacks retain the bounded startup-only check. Use `modmind_test_session` with `mode: rendered` for continued interaction, including native Java Mod projects; probe capabilities first and stop when done.
+- Use `modmind_test_rendered` only when 真实界面测试 is checked. For continued interaction, query `modmind_test_session` capabilities and start a rendered session. For a two-player Java Mod test with `localModServer` support, start `modmind_local_server`, then start PlayerA and PlayerB with the same `serverSessionId`. Poll each player session for `ready` and `joinVerified`, use its ID for input and capture, and verify both names with the server's `list` command. Stop the owned players and server when done.
 - Read `modmind_runtime_state` after launch, timeout, cancellation, or failure to capture current events and avoid stale conclusions.
 - Invoke `$minecraft-server-pack-testing` for modpack server construction, actual HeadlessMC join verification, or bounded console scenarios. Those tools provide stronger evidence than a generic mod smoke test.
 

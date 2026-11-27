@@ -2,6 +2,10 @@ import type { ProjectInfo } from '../shared/types'
 
 const reserved = new Set(['abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'final', 'finally', 'float', 'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native', 'new', 'package', 'private', 'protected', 'public', 'return', 'short', 'static', 'strictfp', 'super', 'switch', 'synchronized', 'this', 'throw', 'throws', 'transient', 'try', 'void', 'volatile', 'while', 'true', 'false', 'null', 'record', 'var', 'yield'])
 
+export function isExplicitProjectNamespace(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z][a-z0-9_]{1,47}$/.test(value) && !reserved.has(value)
+}
+
 export function hasDefaultProjectNamespace(project: ProjectInfo): boolean {
   if (project.namespaceSource === 'manual' || project.namespaceSource === 'ai') return false
   if (project.draft && /^mod_[a-f0-9]{12}$/.test(project.namespace)) return true

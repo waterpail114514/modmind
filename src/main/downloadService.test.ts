@@ -6,6 +6,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DownloadManager } from './downloadService'
+import { httpTransport } from './networkRequest'
 import { createStoredZip } from './bedrockAddon'
 import { validateJavaArchive } from './javaArchive'
 
@@ -27,6 +28,27 @@ function server(handler: http.RequestListener): Promise<{ url: string; close: ()
 }
 
 describe('verified download manager', () => {
+  it('recovers from incorrect MCIM file bytes using the original CDN and manifest checksum', async () => {
+    const expected = Buffer.from('original mod bytes')
+    const fixture = await server((req, res) => res.end(req.url === '/original' ? expected : Buffer.from('wrong file')))
+    const request = httpTransport.request
+    const calls: string[] = []
+    vi.spyOn(httpTransport, 'request').mockImplementation((url, options) => {
+      const host = new URL(url).host
+      calls.push(host)
+      return request(fixture.url + (host === 'mod.mcimirror.top' ? '/mirror' : '/original'), options)
+    })
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-file-mirror-'))
+    roots.push(root)
+    const source = { id: 'mr', label: 'Modrinth', url: 'https://cdn.modrinth.com/data/p/versions/v/a.jar' }
+    const destination = path.join(root, 'a.jar')
+    const result = await new DownloadManager().download({ sources: [source], destination, retriesPerSource: 1,
+      expectedHash: { algorithm: 'sha512', value: createHash('sha512').update(expected).digest('hex') }, trackActivity: false })
+    expect(calls).toEqual(['mod.mcimirror.top', 'cdn.modrinth.com'])
+    expect(result.source).toEqual(source)
+    expect(await fs.readFile(destination)).toEqual(expected)
+  })
+
   it('cancels a competing resumable request while the first owner keeps downloading', async () => {
     const bytes = Buffer.alloc(8192, 72); let hits = 0; let finish!: () => void
     let receiving!: () => void; const progress = new Promise<void>(resolve => { receiving = resolve })
@@ -58,18 +80,29 @@ describe('verified download manager', () => {
 
   it('resumes interrupted content using Range and If-Range, verifies it, and reuses the finished cache', async () => {
     const bytes = Buffer.alloc(8192, 42); let hits = 0; const ranges: Array<string | undefined> = []; const validators: Array<string | undefined> = []
+    let disconnect: (() => void) | undefined
     const source = await server((request, response) => {
       hits++; ranges.push(request.headers.range); validators.push(request.headers['if-range'] as string | undefined)
       response.setHeader('ETag', '"fixture-v1"')
       const offset = Number(request.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0)
       response.setHeader('Content-Length', bytes.length - offset)
       if (offset) { response.statusCode = 206; response.setHeader('Content-Range', `bytes ${offset}-${bytes.length - 1}/${bytes.length}`); response.end(bytes.subarray(offset)) }
-      else { response.write(bytes.subarray(0, 4096)); setTimeout(() => response.destroy(), 70) }
+      else if (hits === 1) { response.write(bytes.subarray(0, 4096)); disconnect = () => response.destroy() }
+      else response.end(bytes)
     })
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-resume-')); roots.push(root)
     const request = { sources: [{ id: 'source', label: 'source', url: source.url }], destination: path.join(root, 'file'), resume: true, expectedHash: { algorithm: 'sha256' as const, value: createHash('sha256').update(bytes).digest('hex') }, retriesPerSource: 2 }
     const manager = new DownloadManager()
-    expect(await manager.download(request)).toMatchObject({ bytes: bytes.length, attempts: 2 })
+    const operation = manager.download(request)
+    void operation.catch(() => undefined)
+    try {
+      await vi.waitFor(async () => {
+        const partial = (await fs.readdir(root)).find(name => /\.partial-[a-f0-9]{24}$/.test(name))
+        expect(partial).toBeDefined()
+        expect((await fs.stat(path.join(root, partial!))).size).toBe(4096)
+      })
+    } finally { disconnect?.() }
+    expect(await operation).toMatchObject({ bytes: bytes.length, attempts: 2 })
     expect(ranges).toEqual([undefined, 'bytes=4096-']); expect(validators[1]).toBe('"fixture-v1"')
     expect(await fs.readFile(request.destination)).toEqual(bytes)
     expect(await manager.download(request)).toMatchObject({ attempts: 0 }); expect(hits).toBe(2)
@@ -265,5 +298,20 @@ describe('verified download manager', () => {
       expectedHash: { algorithm: 'sha256', value: '0'.repeat(64) }
     })).rejects.toThrow(/all download sources failed/)
     await expect(fs.access(destination)).rejects.toThrow()
+  })
+
+  it.each(['conflicting length header', 'short chunked body', 'long chunked body'])('rejects a 206 with %s without replacing the destination', async (kind) => {
+    const source = await server((_request, response) => {
+      response.statusCode = 206
+      response.setHeader('Content-Range', 'bytes 0-5/6')
+      if (kind === 'conflicting length header') response.setHeader('Content-Length', 3)
+      else response.setHeader('Transfer-Encoding', 'chunked')
+      response.end(kind === 'long chunked body' ? '123456789' : '123')
+    })
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-range-length-')); roots.push(root)
+    const destination = path.join(root, 'artifact'); await fs.writeFile(destination, 'previous bytes')
+    await expect(new DownloadManager().download({ sources: [{ id: 'fixture', label: 'fixture', url: source.url }], destination, retriesPerSource: 1 })).rejects.toThrow(/content range|content length mismatch/)
+    expect(await fs.readFile(destination, 'utf8')).toBe('previous bytes')
+    expect(await fs.readdir(root)).toEqual(['artifact'])
   })
 })

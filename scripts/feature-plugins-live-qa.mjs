@@ -55,7 +55,8 @@ export async function sanitizedAccount(page) {
 }
 
 export async function connectAccount(page) {
-  await page.locator('.hosted-titlebar-button').click()
+  await page.getByRole('button', { name: '账户', exact: true }).press('Enter')
+  await page.getByRole('dialog', { name: '账户菜单' }).getByRole('button', { name: '账号与设备', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'ModMind 设备连接', exact: true })
   await dialog.waitFor()
   if (await dialog.getByRole('button', { name: '打开浏览器连接', exact: true }).count()) {

@@ -9,6 +9,7 @@ import { assignDefaultProjectNamespace } from './projectNamespace'
 import { studios } from './studioRegistry'
 import { studioFormValues } from '../shared/studios'
 import { scopedFilePath } from './scopedFilePath'
+import { reserveProjectDirectory } from './projectStorage'
 
 const manifest = 'modmind.project.json'
 const pending = new Map<string, Promise<unknown>>()
@@ -34,14 +35,11 @@ async function readProject(root: string): Promise<ProjectInfo> {
   return { ...project, path: root }
 }
 
-export async function createDraftProject(documentsDirectory: string, message: string): Promise<ProjectInfo> {
-  const parent = path.join(documentsDirectory, 'modmindproject')
-  await fs.mkdir(parent, { recursive: true })
+export async function createDraftProject(parent: string, message: string): Promise<ProjectInfo> {
   const id = randomUUID().replaceAll('-', '').slice(0, 12)
-  const root = path.join(parent, `project-${id}`)
+  const root = await reserveProjectDirectory(parent, `project-${id}`)
   const name = message.trim().split(/\r?\n/)[0].replace(/[\x00-\x1f]/g, '').slice(0, 32) || '新作品'
   const project: ProjectInfo = { name, path: root, namespace: `mod_${id}`, namespaceSource: 'generated', createdAt: new Date().toISOString(), loader: 'fabric', minecraftVersion: '', draft: { target: draftTargetFromMessage({}, message) }, projectVersion: CURRENT_PROJECT_VERSION, toolDataDirectory: '.modmind' }
-  await fs.mkdir(root)
   try {
     await fs.mkdir(path.join(root, '.modmind'))
     await writeManifest(project)
@@ -75,7 +73,7 @@ async function templateFiles(root: string, relative = '', directories: string[] 
 }
 
 export async function initializeDraftProject(root: string, services: {
-  resolve: (loader: ProjectCreateInput['loader'], version: string) => Promise<LoaderVersionOption>
+  resolve: (loader: ProjectCreateInput['loader'], version: string, kind?: string) => Promise<LoaderVersionOption>
   scaffold: (project: ProjectInfo) => Promise<void>
   suggestNamespace?: (project: ProjectInfo) => Promise<string>
 }, selection?: Pick<Required<ProjectCreateInput>, 'kind' | 'loader' | 'minecraftVersion'> & Pick<ProjectCreateInput, 'studioId' | 'studioValues'>): Promise<ProjectInfo> {
@@ -95,10 +93,10 @@ export async function initializeDraftProject(root: string, services: {
     if (missing.length) throw new Error(`请先在对话中补充：${missing.join('、')}`)
     const target = original.draft.target as ProjectCreateInput
     const selectedStudio = studios().select({ ...target, name: original.name })
-    const compatibility: Partial<LoaderVersionOption> = (PROJECT_PLATFORMS as readonly string[]).includes(target.loader) ? await services.resolve(target.loader, target.minecraftVersion) : {}
+    const compatibility: Partial<LoaderVersionOption> = (PROJECT_PLATFORMS as readonly string[]).includes(target.loader) ? await services.resolve(target.loader, target.minecraftVersion, target.kind) : {}
     const named = services.suggestNamespace ? await assignDefaultProjectNamespace(original, services.suggestNamespace) : original
     if (JSON.stringify(await readProject(root)) !== initialManifest) throw new Error('项目信息已变化，请重试创建工程')
-    const project: ProjectInfo = { ...named, studioId: selectedStudio.definition.id, studioName: selectedStudio.definition.name, studioValues: selectedStudio.definition.creation ? studioFormValues(selectedStudio.definition, { ...target, name: named.name }) : target.studioValues, kind: target.kind, loader: target.loader, minecraftVersion: target.minecraftVersion, loaderVersion: compatibility.loaderVersion, apiVersion: compatibility.apiVersion, qslVersion: compatibility.qslVersion, javaVersion: compatibility.javaVersion }
+    const project: ProjectInfo = { ...named, studioId: selectedStudio.definition.id, studioName: selectedStudio.definition.name, studioValues: selectedStudio.definition.creation ? studioFormValues(selectedStudio.definition, { ...target, name: named.name }) : target.studioValues, kind: target.kind, loader: target.loader, minecraftVersion: target.minecraftVersion, loaderVersion: compatibility.loaderVersion, loaderDistribution: compatibility.loaderDistribution, apiVersion: compatibility.apiVersion, qslVersion: compatibility.qslVersion, javaVersion: compatibility.javaVersion }
     delete project.draft
     // Generate away from the live conversation; publish new files exclusively and commit metadata last.
     const stage = await fs.mkdtemp(path.join(path.dirname(root), '.modmind-init-'))

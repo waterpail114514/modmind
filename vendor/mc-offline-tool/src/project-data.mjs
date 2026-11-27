@@ -22,13 +22,19 @@ export function projectDataPath(project, relative = '') {
   return current
 }
 
-export function selectedData(project) {
+export function optionalSelectedData(project) {
   const active = projectDataPath(project, 'active.txt')
   let key
   try { key = fs.readFileSync(active, 'utf8').trim() } catch (error) {
     if (error.code !== 'ENOENT') throw error
-    throw new Error('当前项目尚未选择本地方块资源，请在预览中的「方块资源」或物品选择器的「资源来源」中选择游戏实例')
+    return null
   }
   packKey(key)
   return projectDataPath(project, `packs/${key}`)
+}
+
+export function selectedData(project) {
+  const dir = optionalSelectedData(project)
+  if (!dir) throw new Error('请在「方块资源」中选择游戏实例，以载入方块模型和贴图')
+  return dir
 }

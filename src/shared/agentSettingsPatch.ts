@@ -25,8 +25,8 @@ function merge(current: unknown, patch: unknown): unknown {
 /** Undefined deletes a field; arrays and null replace it; objects update only named entries. */
 export function mergeAgentSettingsPatch(current: AgentSettings, patch: AgentSettingsPatch): AgentSettings {
   if (!record(patch)) throw new Error('配置修改需要对象值')
-  const allowed = new Set(['codingBackend', 'allowLongerContext', 'codexApprovalMode', 'externalAgents',
-    'codexProfiles', 'activeCodexProfileId',
+  const allowed = new Set(['codingBackend', 'allowLongerContext', 'codexApprovalMode', 'allowAutomaticFeatureInstall', 'externalAgents',
+    'codexProfiles', 'activeCodexProfileId', 'smartWorkflow', 'workbenchTier', 'workbenchModelMode',
     'allowBuildScriptChanges', 'preferLocalGradle', 'gradleExecutable', 'gradleDownloadSource', 'networkProxyUrl',
     'javaPreferences', 'darkMode', 'themePreset', 'fontScale', 'customThemeColors', 'background', 'closeBehavior', 'notificationsEnabled'])
   for (const key of Object.keys(patch)) if (!allowed.has(key)) throw new Error(`不支持的配置字段：${key}`)

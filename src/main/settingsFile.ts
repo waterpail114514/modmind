@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { diagnosticJournal } from './diagnosticLog'
 import { diagnosticValue } from './diagnosticContext'
+import { retryTransientFileLock } from './fileLockRetry'
 
 /** A failed replacement must leave the previous file in place. Never unlink it to retry. */
 export async function writeSettingsFile(target: string, value: unknown): Promise<void> {
@@ -12,7 +13,7 @@ export async function writeSettingsFile(target: string, value: unknown): Promise
     const content = JSON.stringify(value, null, 2)
     const expected = Buffer.from(content, 'utf8')
     await fs.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    await fs.rename(temporary, target)
+    await retryTransientFileLock(() => fs.rename(temporary, target))
     const handle = await fs.open(target, 'r')
     try {
       const actual = Buffer.alloc(expected.length)

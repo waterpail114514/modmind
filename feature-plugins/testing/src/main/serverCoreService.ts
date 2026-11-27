@@ -1,6 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { ProjectInfo } from "../../../../src/shared/types"
 import type { ServerCore, ServerCoreBuild, ServerProfile } from "../../../../src/shared/serverPlugin"
 import { isServerPluginPlatform } from "../../../../src/shared/projectPlatform"
@@ -12,7 +15,7 @@ import { findPluginArtifact, inspectPluginJar, listPluginDependencies } from "..
 import { configureLocalServer, deployServerInstance } from "./serverInstance"
 import type { ServerPackResult, ServerRuntimeResult } from "./serverPackService"
 import { throwIfAborted } from "../../../../src/main/asyncControl"
-import { pluginJavaVersion } from "../../../../src/shared/serverPluginCompatibility"
+import { pluginJavaVersion, velocityTestGame } from "../../../../src/shared/serverPluginCompatibility"
 
 export const SERVER_CORE_HEADERS = { 'User-Agent': 'ModMind/1.4.6-preview0912-2 (https://github.com/waterpail114514/modmind)' }
 const cores: ServerCore[] = ['paper', 'purpur', 'spigot', 'folia', 'velocity', 'custom']
@@ -80,7 +83,7 @@ export async function serverCoreBuilds(core: ServerCore, version: string, signal
 
 export function defaultServerProfile(project: ProjectInfo): ServerProfile {
   const core = isServerPluginPlatform(project.loader) ? project.loader : 'paper'
-  return { core, version: project.minecraftVersion.replace(/-SNAPSHOT$/, ''), javaVersion: javaFor(core, project.minecraftVersion), memoryMb: 2048, port: core === 'velocity' ? 25577 : 25565, onlineMode: false, eulaAccepted: true }
+  return { core, version: project.minecraftVersion, javaVersion: javaFor(core, project.minecraftVersion), memoryMb: 2048, port: core === 'velocity' ? 25577 : 25565, onlineMode: false, eulaAccepted: true }
 }
 
 export function validateServerProfile(project: ProjectInfo, input: ServerProfile): ServerProfile {
@@ -106,6 +109,15 @@ export async function readServerProfile(project: ProjectInfo): Promise<ServerPro
   return value === null ? defaultServerProfile(project) : validateServerProfile(project, JSON.parse(value))
 }
 
+export async function serverTestClientProject(project: ProjectInfo): Promise<ProjectInfo> {
+  if (project.kind !== 'server-plugin') return project
+  const profile = await readServerProfile(project)
+  if (project.loader !== 'velocity') return { ...project, minecraftVersion: profile.version }
+  const minecraftVersion = profile.core === 'velocity' ? velocityTestGame(profile.version) : undefined
+  if (!minecraftVersion) throw new Error('自动联测需要 Velocity 4.3.1 核心，请在核心与运行配置中选择该版本')
+  return { ...project, minecraftVersion }
+}
+
 export async function saveServerProfile(project: ProjectInfo, input: ServerProfile): Promise<ServerProfile> {
   const profile = validateServerProfile(project, input)
   const file = path.join(project.path, '.modmind/server/profile.json')
@@ -128,15 +140,71 @@ export async function importLocalServerCore(project: ProjectInfo, file: string):
   return saveServerProfile(project, { ...previous, core: previous.core === 'spigot' ? 'spigot' : 'custom', localJar: relative, build: undefined })
 }
 
-export async function preparePluginServer(project: ProjectInfo, options: {
+interface PluginServerPreparation {
   javaPath: (major: number) => Promise<string>
   cacheDirectory: string
   signal: AbortSignal
   onlineMode?: boolean
+  velocityTest?: boolean
   onProgress: (message: string, fraction?: number) => void
   onDownloadProgress?: (progress: { source: DownloadSource; downloaded: number; total?: number }) => void
-}): Promise<{ pack: ServerPackResult; runtime: ServerRuntimeResult; profile: ServerProfile }> {
+}
+
+async function cachedCore(build: ServerCoreBuild, options: PluginServerPreparation): Promise<string> {
+  await fs.mkdir(options.cacheDirectory, { recursive: true })
+  const jar = path.join(options.cacheDirectory, `${build.core}-${build.version}-${build.build}.jar`)
+  const expected = build.checksum
+  if (!expected) throw new Error('核心构建缺少上游校验值，拒绝下载')
+  const valid = await fileHash(jar, expected.algorithm).then(hash => hash === expected.value.toLowerCase()).catch(() => false)
+  if (!valid) await verifiedDownload.download({ sources: [{ id: build.core, label: `${build.core} 官方`, url: build.url, headers: SERVER_CORE_HEADERS }], destination: jar, expectedHash: expected, signal: options.signal, onProgress: options.onDownloadProgress })
+  return jar
+}
+
+function loopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = createServer()
+    socket.once('error', reject)
+    socket.listen(0, '127.0.0.1', () => {
+      const address = socket.address()
+      socket.close(error => error ? reject(error) : typeof address === 'object' && address ? resolve(address.port) : reject(new Error('无法分配本机后端端口')))
+    })
+  })
+}
+
+async function prepareVelocityBackend(instance: string, proxyPort: number, game: string, options: PluginServerPreparation): Promise<{ pack: ServerPackResult; runtime: ServerRuntimeResult; port: number }> {
+  options.onProgress('正在准备 Velocity 的 Paper 测试世界', 0.7)
+  const build = (await serverCoreBuilds('paper', game, options.signal)).find(item => item.channel === 'STABLE' && item.build === '244')
+  if (!build) throw new Error(`Paper ${game} 构建 244 暂不可用，请稍后重试`)
+  const serverJar = await cachedCore(build, options)
+  const java = await options.javaPath(build.javaVersion)
+  let port = await loopbackPort()
+  if (port === proxyPort) port = await loopbackPort()
+  if (port === proxyPort) throw new Error('未能为 Paper 测试世界分配独立端口，请重试')
+  const root = `${instance}-paper`
+  await fs.mkdir(path.join(root, 'config'), { recursive: true })
+  await configureLocalServer(root, port, false, true)
+  const propertiesPath = path.join(root, 'server.properties')
+  const properties = (await fs.readFile(propertiesPath, 'utf8')).split(/\r?\n/).filter(line => !/^(?:enforce-secure-profile|white-list|enforce-whitelist|enable-query|enable-rcon|view-distance|simulation-distance)=/.test(line))
+  await fs.writeFile(propertiesPath, [...properties, 'enforce-secure-profile=false', 'white-list=false', 'enforce-whitelist=false', 'enable-query=false', 'enable-rcon=false', 'view-distance=4', 'simulation-distance=4', ''].join('\n'))
+  const secret = randomBytes(32).toString('hex')
+  const configPath = path.join(root, 'config', 'paper-global.yml')
+  const existing = await fs.readFile(configPath, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })
+  const config = parseYaml(existing) ?? { _version: 31 }
+  config.proxies ??= {}
+  config.proxies.velocity = { enabled: true, 'online-mode': false, secret }
+  await fs.writeFile(configPath, stringifyYaml(config))
+  await fs.writeFile(path.join(instance, 'forwarding.secret'), secret)
+  await fs.writeFile(path.join(instance, 'velocity.toml'), stringifyToml({ 'config-version': '2.9', bind: `127.0.0.1:${proxyPort}`, 'online-mode': false,
+    'force-key-authentication': false, 'player-info-forwarding-mode': 'modern', 'forwarding-secret-file': 'forwarding.secret',
+    servers: { lobby: `127.0.0.1:${port}`, try: ['lobby'] }, 'forced-hosts': {}, query: { enabled: false } }))
+  return { port, pack: { root, manifestPath: propertiesPath, copiedMods: [], skippedClientMods: [], warnings: [] },
+    runtime: { serverJar, launchCommand: [java, '-Xms512M', '-Xmx1024M', '-jar', serverJar, 'nogui'], loader: 'paper', loaderVersion: build.build } }
+}
+
+export async function preparePluginServer(project: ProjectInfo, options: PluginServerPreparation): Promise<{ pack: ServerPackResult; runtime: ServerRuntimeResult; profile: ServerProfile; backend?: Awaited<ReturnType<typeof prepareVelocityBackend>> }> {
   let profile = await readServerProfile(project)
+  const velocityGame = options.velocityTest && project.loader === 'velocity' && profile.core === 'velocity' ? velocityTestGame(profile.version) : undefined
+  if (options.velocityTest && project.loader === 'velocity' && !velocityGame) throw new Error('自动联测需要 Velocity 4.3.1 核心，请在核心与运行配置中选择该版本')
   const artifact = await findPluginArtifact(project)
   const descriptor = await inspectPluginJar(artifact.path)
   if (profile.core === 'folia' && !descriptor.foliaSupported) throw new Error('插件未声明 Folia 支持，请先完成线程调度适配与验证')
@@ -156,19 +224,14 @@ export async function preparePluginServer(project: ProjectInfo, options: {
   } else {
     const builds = await serverCoreBuilds(profile.core, profile.version, options.signal)
     const build = profile.build ? builds.find(item => item.build === profile.build) : builds.find(item => item.channel === 'STABLE')
-    if (!build) throw new Error(profile.build ? `固定构建 ${profile.build} 已不可用；请在服务端设置刷新目录并明确选择替代构建，不会自动升级` : '没有稳定构建；请刷新目录并明确选择可用构建')
+    if (!build) throw new Error(profile.build ? `固定构建 ${profile.build} 已不可用；请在服务端设置里另选一个构建（不会自动升级）` : '这个版本暂时没有稳定构建；请在服务端设置里另选一个可用构建')
     profile = await saveServerProfile(project, { ...profile, build: build.build, javaVersion: Math.max(profile.javaVersion, build.javaVersion) })
-    await fs.mkdir(options.cacheDirectory, { recursive: true })
-    jar = path.join(options.cacheDirectory, `${profile.core}-${profile.version}-${profile.build}.jar`)
-    const expected = build.checksum
-    if (!expected) throw new Error('核心构建缺少上游校验值，拒绝下载')
-    const valid = await fileHash(jar, expected.algorithm).then(hash => hash === expected.value.toLowerCase()).catch(() => false)
-    if (!valid) await verifiedDownload.download({ sources: [{ id: profile.core, label: `${profile.core} 官方`, url: build.url, headers: SERVER_CORE_HEADERS }], destination: jar, expectedHash: expected, signal: options.signal, onProgress: options.onDownloadProgress })
+    jar = await cachedCore(build, options)
   }
   throwIfAborted(options.signal)
   options.onProgress('正在准备插件与运行依赖', 0.65)
   const staged = path.join(project.path, '.modmind/server', `build-${randomUUID()}`)
-  const instance = path.join(project.path, '.modmind/server/instances', `${profile.core}-${profile.version}`)
+  const instance = path.join(project.path, '.modmind/server/instances', `${profile.core}-${profile.version}${velocityGame ? '-local-test' : ''}`)
   await fs.mkdir(path.join(staged, 'plugins'), { recursive: true })
   try {
     await fs.copyFile(jar, path.join(staged, 'server.jar'))
@@ -179,16 +242,16 @@ export async function preparePluginServer(project: ProjectInfo, options: {
   } finally { await fs.rm(staged, { recursive: true, force: true }) }
   // Local test sessions can override legacy profile settings without rewriting the saved profile.
   const onlineMode = options.onlineMode ?? profile.onlineMode
+  const backend = velocityGame ? await prepareVelocityBackend(instance, profile.port, velocityGame, options) : undefined
   if (profile.core !== 'velocity') await configureLocalServer(instance, profile.port, onlineMode, profile.eulaAccepted)
-  else {
+  else if (!backend) {
     const target = path.join(instance, 'velocity.toml')
-    const { parse, stringify } = await import('smol-toml')
-    const config = parse(await fs.readFile(target, 'utf8').catch(() => ''))
+    const config = parseToml(await fs.readFile(target, 'utf8').catch(() => ''))
     config.bind = `127.0.0.1:${profile.port}`
     config['online-mode'] = onlineMode
-    await fs.writeFile(target, stringify(config))
+    await fs.writeFile(target, stringifyToml(config))
   }
   const javaPath = await options.javaPath(profile.javaVersion)
   throwIfAborted(options.signal)
-  return { profile: { ...profile, onlineMode }, pack: { root: instance, manifestPath: path.join(instance, '.modmind-deployment.json'), copiedMods: [], skippedClientMods: [], warnings: [] }, runtime: { serverJar: path.join(instance, 'server.jar'), launchCommand: [javaPath, '-Xms512M', `-Xmx${profile.memoryMb}M`, '-jar', 'server.jar', ...(profile.core === 'velocity' ? [] : ['nogui'])], loader: project.loader, loaderVersion: profile.build ?? 'local' } }
+  return { profile: { ...profile, onlineMode }, backend, pack: { root: instance, manifestPath: path.join(instance, '.modmind-deployment.json'), copiedMods: [], skippedClientMods: [], warnings: [] }, runtime: { serverJar: path.join(instance, 'server.jar'), launchCommand: [javaPath, '-Xms512M', `-Xmx${profile.memoryMb}M`, '-jar', 'server.jar', ...(profile.core === 'velocity' ? [] : ['nogui'])], loader: project.loader, loaderVersion: profile.build ?? 'local' } }
 }

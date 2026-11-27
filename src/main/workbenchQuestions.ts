@@ -21,13 +21,14 @@ export class WorkbenchQuestions {
     if (signal.aborted || !questions.length) return false
     const request: WorkbenchQuestionRequest = { ...context, questions, id: randomUUID(),
       ...(interaction.reply && !interaction.waiting?.aborted ? { replyBy: Date.now() + WORKBENCH_QUESTION_WAIT_MS } : {}) }
+    const currentOwner = (): number => this.pending.get(request.id)?.owner ?? this.ended.get(request.id)?.owner ?? owner
     let timer: ReturnType<typeof setTimeout> | undefined
     const continued = (): void => {
       if (timer) clearTimeout(timer)
       interaction.waiting?.removeEventListener('abort', continued)
       if (request.replyBy === undefined) return
       delete request.replyBy
-      this.changed(owner)
+      this.changed(currentOwner())
     }
     const continueWithoutAnswer = (): void => {
       if (request.replyBy !== undefined) interaction.reply?.({})
@@ -36,16 +37,18 @@ export class WorkbenchQuestions {
     const remove = (): void => {
       signal.removeEventListener('abort', end)
       continueWithoutAnswer()
+      const destination = currentOwner()
       const removed = this.pending.delete(request.id)
       const removedSnapshot = this.ended.delete(request.id)
-      if (removed || removedSnapshot) this.changed(owner)
+      if (removed || removedSnapshot) this.changed(destination)
     }
     const end = (): void => {
+      const destination = currentOwner()
       remove()
-      const snapshots = [...this.ended.values()].filter(entry => entry.owner === owner)
+      const snapshots = [...this.ended.values()].filter(entry => entry.owner === destination)
       if (snapshots.length >= 16) this.ended.delete(snapshots[0].request.id)
-      this.ended.set(request.id, { owner, request: { ...request, replyBy: undefined, ended: true } })
-      this.changed(owner)
+      this.ended.set(request.id, { owner: destination, request: { ...request, replyBy: undefined, ended: true } })
+      this.changed(currentOwner())
     }
     // A misbehaving provider cannot keep an unbounded queue alive.
     const queue = [...this.pending.values()].filter(entry => entry.owner === owner && entry.request.runId === context.runId)
@@ -57,7 +60,7 @@ export class WorkbenchQuestions {
       timer = setTimeout(continueWithoutAnswer, WORKBENCH_QUESTION_WAIT_MS)
       timer.unref?.()
     }
-    this.changed(owner)
+    this.changed(currentOwner())
     return true
   }
 
@@ -76,7 +79,7 @@ export class WorkbenchQuestions {
     entry.submitting = true
     try {
       if (entry.request.replyBy !== undefined && Date.now() >= entry.request.replyBy) entry.continue()
-      if (entry.request.replyBy === undefined || !entry.interaction.reply?.(normalized)) await entry.interaction.steer(questionAnswerText(entry.request.questions, normalized))
+      if (entry.request.replyBy === undefined || !entry.interaction.reply?.(normalized)) await entry.interaction.steer(questionAnswerText(entry.request.questions, normalized, entry.request.surface))
       entry.remove()
       return true
     }
@@ -97,6 +100,13 @@ export class WorkbenchQuestions {
     if (entry.submitting) return false
     entry.remove()
     return true
+  }
+
+  transferRun(owner: number, successor: number, runId: string): void {
+    for (const entry of [...this.pending.values(), ...this.ended.values()]) {
+      if (entry.owner === owner && entry.request.runId === runId) entry.owner = successor
+    }
+    this.changed(successor)
   }
 
   cancelOwner(owner: number): void {

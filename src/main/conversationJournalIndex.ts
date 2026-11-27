@@ -11,7 +11,8 @@ const MAX_CACHE_BYTES = 64 * 1024 * 1024
 const MAX_SIDECAR_BYTES = 8 * 1024 * 1024
 type Block = { start: number; end: number; lines: number; min: number; max: number; generation: number | null; conversationId: string | null }
 type Recency = { sequence: number; time: string }
-type Entry = { signature: string; size: number; contentChecksum?: string; blocks: Block[]; tails: Record<string, number>; recencies: Record<string, Recency>; bytes: number; versions: Buffer; versionChecksum: string; overlay: Map<string, number> }
+type Offsets = { signature: string; size: number; contentChecksum?: string; blocks: Block[]; tails: Record<string, number>; recencies: Record<string, Recency>; bytes: number; versionChecksum: string; overlay: Map<string, number> }
+type Entry = Offsets & { versions: Buffer }
 
 export function journalSignature(stat: Stats): string {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
@@ -83,29 +84,55 @@ function lookupVersionKey(entry: Entry, key: string, buffered: Buffer, includeTa
 
 export class ConversationJournalIndex {
   private readonly entries = new Map<string, Entry>()
+  private readonly offsets = new Map<string, Offsets>()
   private readonly versionBuffers = new Map<string, { buffer: Buffer; references: number }>()
   private readonly tableBuilds = new Map<string, Promise<{ versions: Buffer; versionChecksum: string }>>()
   private readonly contentVersions = new Map<string, string>()
   private readonly coldBuilds = new Map<number, Promise<Entry>>()
   private bytes = 0
+  private offsetBytes = 0
 
   clear(target?: string): void {
     if (target) {
-      const prior = this.entries.get(target)
-      if (prior) {
-        this.bytes -= prior.bytes
-        const version = this.versionBuffers.get(prior.versionChecksum)
-        if (version && --version.references === 0) {
-          this.bytes -= version.buffer.length; this.versionBuffers.delete(prior.versionChecksum)
-        }
-      }
-      this.entries.delete(target)
-    } else { this.entries.clear(); this.versionBuffers.clear(); this.bytes = 0 }
+      this.forgetEntry(target)
+      this.forgetOffsets(target)
+    } else {
+      this.entries.clear(); this.versionBuffers.clear(); this.bytes = 0
+      this.offsets.clear(); this.offsetBytes = 0
+    }
   }
 
-  private remember(target: string, entry: Entry): Entry {
-    this.clear(target)
-    if (entry.bytes <= MAX_CACHE_BYTES) {
+  private forgetEntry(target: string): void {
+    const prior = this.entries.get(target)
+    if (!prior) return
+    this.bytes -= prior.bytes
+    const version = this.versionBuffers.get(prior.versionChecksum)
+    if (version && --version.references === 0) {
+      this.bytes -= version.buffer.length; this.versionBuffers.delete(prior.versionChecksum)
+    }
+    this.entries.delete(target)
+  }
+
+  private forgetOffsets(target: string): void {
+    const prior = this.offsets.get(target)
+    if (!prior) return
+    this.offsetBytes -= prior.bytes
+    this.offsets.delete(target)
+  }
+
+  private rememberOffsets(target: string, offsets: Offsets): void {
+    this.forgetOffsets(target)
+    if (offsets.bytes > MAX_SIDECAR_BYTES) return
+    this.offsets.set(target, offsets)
+    this.offsetBytes += offsets.bytes
+    while (this.offsetBytes > MAX_SIDECAR_BYTES) this.forgetOffsets(this.offsets.keys().next().value!)
+  }
+
+  private remember(target: string, offsets: Offsets, versions: Buffer): Entry {
+    this.rememberOffsets(target, offsets)
+    this.forgetEntry(target)
+    let entry: Entry = { ...offsets, versions }
+    if (entry.bytes + entry.versions.length <= MAX_CACHE_BYTES) {
       // Replicas normally have identical event versions. Charge their shared
       // checksummed table once, so a large active journal does not thrash its
       // own three replicas out of the bounded cache.
@@ -115,14 +142,14 @@ export class ConversationJournalIndex {
         this.bytes += version.buffer.length
       }
       version.references += 1
-      entry = { ...entry, versions: version.buffer, bytes: entry.bytes - entry.versions.length }
+      entry = { ...entry, versions: version.buffer }
       this.entries.set(target, entry); this.bytes += entry.bytes
-      while (this.bytes > MAX_CACHE_BYTES && this.entries.size) this.clear(this.entries.keys().next().value!)
+      while (this.bytes > MAX_CACHE_BYTES && this.entries.size) this.forgetEntry(this.entries.keys().next().value!)
     }
     return entry
   }
 
-  private async persist(target: string, entry: Entry): Promise<void> {
+  private async persist(target: string, entry: Offsets): Promise<void> {
     const payload = JSON.stringify({ schemaVersion: 4, signature: entry.signature, size: entry.size, contentChecksum: entry.contentChecksum, blocks: entry.blocks, tails: entry.tails, recencies: entry.recencies, versionChecksum: entry.versionChecksum, overlay: [...entry.overlay] })
     if (Buffer.byteLength(payload) > MAX_SIDECAR_BYTES) return
     const temporary = `${target}.offsets.${process.pid}.${randomUUID()}.tmp`
@@ -136,19 +163,53 @@ export class ConversationJournalIndex {
   // Caller holds the same file lock as append/delete. In-memory fingerprints are
   // never reused after an unobserved external append, truncate, or replacement.
   async get(target: string): Promise<Entry | null> {
-    let stat: Stats
-    try { stat = await fs.stat(target) } catch (error) { if (isMissingFileError(error)) { this.clear(target); return null }; throw error }
+    const stat = await this.stat(target)
+    if (!stat) return null
     const signature = journalSignature(stat)
     const cached = this.entries.get(target)
     if (cached?.signature === signature) { this.entries.delete(target); this.entries.set(target, cached); return cached }
+    const offsets = await this.readOffsets(target, stat)
+    if (offsets) {
+      const versions = await this.readVersions(target, offsets)
+      if (versions) return this.remember(target, offsets, versions)
+    }
+    return this.buildShared(target, stat, signature)
+  }
+
+  private async stat(target: string): Promise<Stats | null> {
+    try { return await fs.stat(target) } catch (error) {
+      if (!isMissingFileError(error)) throw error
+      this.clear(target)
+      return null
+    }
+  }
+
+  private async getOffsets(target: string): Promise<Offsets | null> {
+    const stat = await this.stat(target)
+    if (!stat) return null
+    return await this.readOffsets(target, stat) ?? this.buildShared(target, stat, journalSignature(stat))
+  }
+
+  // The offsets carry their own checksum and file fingerprint. State queries
+  // and incremental appends can validate them without reading event versions.
+  private async readOffsets(target: string, stat: Stats): Promise<Offsets | null> {
+    const signature = journalSignature(stat)
+    const full = this.entries.get(target)
+    if (full?.signature === signature) return full
+    const cached = this.offsets.get(target)
+    if (cached?.signature === signature) {
+      this.offsets.delete(target); this.offsets.set(target, cached)
+      return cached
+    }
     try {
       const sidecar = `${target}.offsets.json`
       if ((await fs.stat(sidecar)).size <= MAX_SIDECAR_BYTES * 2) {
         const stored = JSON.parse(await fs.readFile(sidecar, 'utf8')) as { checksum?: string; payload?: string }
         if (typeof stored.payload === 'string' && stored.checksum === checksum(stored.payload)) {
-          const parsed = JSON.parse(stored.payload) as Omit<Entry, 'overlay'> & { schemaVersion?: number; overlay: Array<[string, number]> }
+          const parsed = JSON.parse(stored.payload) as Omit<Offsets, 'overlay'> & { schemaVersion?: number; overlay: Array<[string, number]> }
           let end = 0
           if (parsed.schemaVersion === 4 && parsed.signature === signature && parsed.size === stat.size
+            && typeof parsed.versionChecksum === 'string' && /^[a-f0-9]{64}$/u.test(parsed.versionChecksum)
             && Array.isArray(parsed.blocks) && parsed.tails && typeof parsed.tails === 'object'
             && parsed.recencies && typeof parsed.recencies === 'object'
             && Object.values(parsed.recencies).every(value => Number.isSafeInteger(value.sequence) && typeof value.time === 'string')
@@ -163,19 +224,27 @@ export class ConversationJournalIndex {
                 && (block.conversationId === null || typeof block.conversationId === 'string')
               end = block.end; return valid
             }) && (end === stat.size || (!parsed.blocks.length && !stat.size))) {
-            const versionsPath = `${target}.offsets.bin`
-            const versionStat = await fs.stat(versionsPath)
-            if (versionStat.size <= 64 * 1024 * 1024 && versionStat.size % VERSION_BYTES === 0) {
-              const versions = await fs.readFile(versionsPath)
-              if (createHash('sha256').update(versions).digest('hex') === parsed.versionChecksum) {
-                return this.remember(target, { ...parsed, versions, overlay: new Map(parsed.overlay), bytes: Buffer.byteLength(stored.payload) * 2 + versions.length })
-              }
-            }
+            const offsets = { ...parsed, overlay: new Map(parsed.overlay), bytes: Buffer.byteLength(stored.payload) * 2 }
+            this.rememberOffsets(target, offsets)
+            return offsets
           }
         }
       }
     } catch { /* A missing, torn, old, or malformed sidecar is disposable. */ }
-    return this.buildShared(target, stat, signature)
+    return null
+  }
+
+  private async readVersions(target: string, offsets: Offsets): Promise<Buffer | null> {
+    const shared = this.versionBuffers.get(offsets.versionChecksum)
+    if (shared) return shared.buffer
+    const versionsPath = `${target}.offsets.bin`
+    try {
+      const { size } = await fs.stat(versionsPath)
+      const maxVersions = offsets.blocks.reduce((lines, block) => lines + block.lines, 0)
+      if (size % VERSION_BYTES !== 0 || size / VERSION_BYTES > maxVersions) return null
+      const versions = await fs.readFile(versionsPath)
+      return createHash('sha256').update(versions).digest('hex') === offsets.versionChecksum ? versions : null
+    } catch { return null }
   }
 
   private async buildShared(target: string, stat: Stats, signature: string): Promise<Entry> {
@@ -189,13 +258,14 @@ export class ConversationJournalIndex {
         for await (const chunk of createReadStream(target)) hash.update(chunk as Buffer)
         if (journalSignature(await fs.stat(target)) !== signature) throw new Error('Conversation journal changed during index validation')
         if (hash.digest('hex') === shared.contentChecksum) {
-          const entry: Entry = { ...shared, signature, bytes: shared.blocks.length * 160 + Object.keys(shared.tails).length * 320 + shared.versions.length + shared.overlay.size * 160 }
+          const { versions, ...sharedOffsets } = shared
+          const offsets = { ...sharedOffsets, signature }
           const temporary = `${target}.offsets.${process.pid}.${randomUUID()}.tmp`
-          try { await fs.writeFile(temporary, entry.versions); await fs.rename(temporary, `${target}.offsets.bin`) }
+          try { await fs.writeFile(temporary, versions); await fs.rename(temporary, `${target}.offsets.bin`) }
           catch { /* A missing derived file is rebuilt on the next read. */ }
           finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
-          await this.persist(target, entry)
-          return this.remember(target, entry)
+          await this.persist(target, offsets)
+          return this.remember(target, offsets, versions)
         }
       }
     }
@@ -252,13 +322,13 @@ export class ConversationJournalIndex {
       this.tableBuilds.set(contentChecksum, build)
     }
     const { versions, versionChecksum } = shared ? { versions: shared.buffer, versionChecksum: priorChecksum! } : await build!
-    const entry: Entry = { signature, size: stat.size, contentChecksum, blocks, tails, recencies, versions, versionChecksum, overlay: new Map(), bytes: blocks.length * 160 + Object.keys(tails).length * 320 + versions.length }
+    const offsets: Offsets = { signature, size: stat.size, contentChecksum, blocks, tails, recencies, versionChecksum, overlay: new Map(), bytes: blocks.length * 160 + Object.keys(tails).length * 320 }
     const temporary = `${target}.offsets.${process.pid}.${randomUUID()}.tmp`
     try { await fs.writeFile(temporary, versions); await fs.rename(temporary, `${target}.offsets.bin`) }
     catch { /* Derived version tables can always be rebuilt. */ }
     finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
-    await this.persist(target, entry)
-    const remembered = this.remember(target, entry)
+    await this.persist(target, offsets)
+    const remembered = this.remember(target, offsets, versions)
     this.contentVersions.set(contentChecksum, versionChecksum)
     while (this.contentVersions.size > 256) this.contentVersions.delete(this.contentVersions.keys().next().value!)
     if (ownsBuild) this.tableBuilds.delete(contentChecksum)
@@ -266,23 +336,25 @@ export class ConversationJournalIndex {
   }
 
   async tail(target: string, conversationId: string, generation: number): Promise<number> {
-    return (await this.get(target))?.tails[streamKey(conversationId, generation)] ?? 0
+    return (await this.getOffsets(target))?.tails[streamKey(conversationId, generation)] ?? 0
   }
 
   async state(target: string, conversationId: string, generation: number): Promise<{ lastSequence: number; recency?: Recency }> {
-    const entry = await this.get(target), key = streamKey(conversationId, generation)
+    const entry = await this.getOffsets(target), key = streamKey(conversationId, generation)
     return { lastSequence: entry?.tails[key] ?? 0, recency: entry?.recencies[key] }
   }
 
-  async versions(target: string, _conversationId: string, _generation: number): Promise<JournalVersionReader | null> {
+  async versions(target: string, conversationId: string, generation: number, afterSequence: number): Promise<JournalVersionReader | null> {
+    // Versions at or below the requested boundary cannot supersede a page record.
+    if (await this.tail(target, conversationId, generation) <= afterSequence) return null
     const entry = await this.get(target)
     return entry && (entry.versions.length || entry.overlay.size)
       ? { table: entry.versions, lookup: (key, buffered, includeTable) => lookupVersionKey(entry, key, buffered, includeTable) } : null
   }
 
   async appended(target: string, content: string, before: Stats, after: Stats): Promise<void> {
-    const entry = this.entries.get(target)
-    if (!entry || entry.signature !== journalSignature(before)) { this.clear(target); return }
+    const entry = await this.readOffsets(target, before)
+    if (!entry) { this.clear(target); return }
     // Reuse full blocks and rebuild at most the final 255 lines. A stream of
     // one-event batches must not produce one offset block per token forever.
     const blocks = [...entry.blocks], tails = { ...entry.tails }, recencies = { ...entry.recencies }, overlay = new Map(entry.overlay)
@@ -318,8 +390,10 @@ export class ConversationJournalIndex {
     }
     if (block) { if (block.min === Number.MAX_SAFE_INTEGER) block.min = block.max = 0; blocks.push(block) }
     // Bound overlay cost. A derived-table merge is occasional, never per token.
-    let versions = entry.versions, versionChecksum = entry.versionChecksum
+    let versions = this.versionBuffers.get(entry.versionChecksum)?.buffer, versionChecksum = entry.versionChecksum
     if (overlay.size >= 2_048) {
+      versions ??= await this.readVersions(target, entry) ?? undefined
+      if (!versions) { this.clear(target); return }
       for (let offset = 0; offset < versions.length; offset += VERSION_BYTES) {
         const hash = versions.subarray(offset, offset + 32).toString('hex')
         overlay.set(hash, Math.max(overlay.get(hash) ?? 0, versions.readDoubleBE(offset + 32)))
@@ -332,13 +406,23 @@ export class ConversationJournalIndex {
       catch { /* An old table/sidecar pair will fail validation and be rebuilt. */ }
       finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
     }
-    const next = this.remember(target, { signature: journalSignature(after), size: after.size, blocks, tails, recencies, versions, versionChecksum, overlay, bytes: blocks.length * 160 + Object.keys(tails).length * 320 + versions.length + overlay.size * 160 })
+    const next: Offsets = { signature: journalSignature(after), size: after.size, blocks, tails, recencies, versionChecksum, overlay, bytes: blocks.length * 160 + Object.keys(tails).length * 320 + overlay.size * 160 }
+    if (versions) this.remember(target, next, versions)
+    else {
+      this.forgetEntry(target)
+      this.rememberOffsets(target, next)
+    }
     await this.persist(target, next)
   }
 
   async page(target: string, conversationId: string, generation: number, afterSequence: number, limit: number, latest?: (eventId: string) => number): Promise<ConversationEventRecord[]> {
-    const entry = await this.get(target)
+    const versions = latest ? null : await this.get(target)
+    const entry = latest ? await this.getOffsets(target) : versions
     if (!entry) return []
+    const latestVersion = latest ?? ((eventId: string) => {
+      const key = eventKey(eventId, conversationId, generation)
+      return versions ? lookupVersionKey(versions, key, Buffer.from(key, 'hex')) : 0
+    })
     const blocks = entry.blocks.filter(block => block.max > afterSequence
       && (block.generation === null || block.generation === generation)
       && (block.conversationId === null || block.conversationId === conversationId))
@@ -364,10 +448,7 @@ export class ConversationJournalIndex {
         for (const line of buffer.toString('utf8').split('\n')) {
           const event = journalEvent(line)
           if (!event || event.conversationId !== conversationId || event.generation !== generation || event.sequence <= afterSequence) continue
-          let version: number
-          if (latest) version = latest(event.eventId)
-          else { const key = eventKey(event.eventId, conversationId, generation); version = lookupVersionKey(entry, key, Buffer.from(key, 'hex')) }
-          if (event.sequence < version) continue
+          if (event.sequence < latestVersion(event.eventId)) continue
           const prior = records.get(event.eventId)
           if (!prior || event.sequence >= prior.sequence) records.set(event.eventId, event)
         }

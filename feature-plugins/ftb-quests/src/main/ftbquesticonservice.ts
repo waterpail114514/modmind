@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { ftbIconDescriptor, ftbIconKey, type FtbIconDescriptor } from '../../../../src/shared/ftbIcon'
 import type { FtbQuestIconInspection, FtbQuestIconResult, FtbQuestShapeSet, ProjectInfo } from '../../../../src/shared/types'
 import { archiveEntries, archiveRead } from '../../../../src/main/archiveInspection'
+import { findVanillaClient } from '../../../../src/main/vanillaClientAssets'
 import { constantSpawnEggColors } from './ftbSpawnEggColors'
 import { disposeResponseBody, proxiedUndiciRequest } from '../../../../src/main/networkRequest'
 import { referenceDownloadSources } from '../../../../src/main/referenceDownloadSources'
@@ -41,16 +42,8 @@ async function resourceSources(project: ProjectInfo): Promise<{ sources: string[
   const root = (await Promise.all(roots.map(async candidate => (await stat(path.join(candidate, 'mods')))?.isDirectory() ? candidate : null))).find(Boolean) ?? project.path
   const sources: string[] = []
   const warnings: string[] = []
-  const version = project.minecraftVersion
-  if (/^[a-z0-9_.-]+$/i.test(version)) {
-    for (const candidate of [path.join(root, 'versions', version, `${version}.jar`), path.join(project.path, 'versions', version, `${version}.jar`), path.join(root, 'client.jar'), ...(process.env.APPDATA ? [path.join(process.env.APPDATA, 'modmind/minecraft-runtime/game/versions', version, `${version}.jar`), path.join(process.env.APPDATA, '.minecraft/versions', version, `${version}.jar`)] : [])]) {
-      if (!(await stat(candidate))?.isFile()) continue
-      try {
-        const metadata = JSON.parse((await archiveRead(candidate, 'version.json')).toString('utf8'))
-        if (metadata.id === version) { sources.push(candidate); break }
-      } catch { warnings.push(`Client jar version could not be verified: ${candidate}`) }
-    }
-  }
+  const client = await findVanillaClient(project.path, project.minecraftVersion, root, undefined, warnings)
+  if (client) sources.push(client.file)
   const mods = path.join(root, 'mods')
   for (const entry of (await fs.readdir(mods, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.isFile() && entry.name.endsWith('.jar')) sources.push(path.join(mods, entry.name))

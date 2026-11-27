@@ -21,6 +21,10 @@ const css = postcss.parse(result.css)
 css.walkRules(rule => {
   let parent = rule.parent
   while(parent && parent.type !== 'root') { if(parent.type === 'rule' || /keyframes$/.test(parent.name ?? '')) return; parent=parent.parent }
+  if (rule.selectors.every(selector => /focus(?:-visible)?\\:(?:ring-|border-ring|outline-hidden)/.test(selector))) {
+    rule.remove()
+    return
+  }
   rule.selectors = rule.selectors.map(selector => {
     if(selector === ':root' || selector === ':host') return '.image-canvas-scope'
     const tag = selector.match(/^[a-z][\w-]*/i)?.[0] ?? ''

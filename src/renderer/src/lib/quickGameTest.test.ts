@@ -36,8 +36,8 @@ describe('one-click game testing', () => {
     await start()
     expect(calls).toEqual(['sync', 'launch'])
   })
-  it('starts a plugin server and connected client through the existing service', async () => {
-    const { api, calls, start } = fixture({ ...project, kind: 'server-plugin', loader: 'paper' })
+  it.each(['paper', 'velocity'] as const)('starts %s and a connected client through the existing service', async loader => {
+    const { api, calls, start } = fixture({ ...project, kind: 'server-plugin', loader })
     await start()
     expect(calls).toEqual(['server-and-client'])
     expect(api.localTest.start).toHaveBeenCalledWith(options)
@@ -77,7 +77,7 @@ describe('one-click game testing', () => {
     expect(running.calls).toEqual([])
   })
   it('explains unsupported platforms before starting any process', async () => {
-    for (const loader of ['bedrock', 'netease-pc', 'netease-mobile', 'velocity'] as const) {
+    for (const loader of ['bedrock', 'netease-pc', 'netease-mobile'] as const) {
       const target = { ...project, loader }
       const { calls, start } = fixture(target)
       expect(quickTestUnavailable(target)).toBeTruthy()

@@ -1,0 +1,39 @@
+/* One material for application overlays, including portals and native top-layer dialogs.
+   Raised stays opaque when wallpaper makes regular panels translucent. */
+:root {
+  --mm-floating-surface:var(--theme-raised);
+  --mm-floating-filter:none;
+  --mm-floating-scrim-filter:none;
+}
+@supports (backdrop-filter:blur(1px)) {
+  :root {
+    --mm-floating-surface:color-mix(in srgb,var(--theme-raised) 90%,transparent);
+    --mm-floating-filter:blur(24px) saturate(130%);
+    --mm-floating-scrim-filter:blur(10px);
+  }
+}
+/* Match the shared palette's specificity so lazy component CSS cannot replace the material. */
+:root :is(body,.app-shell) :is(
+  dialog,.dialog,[role='dialog'],[role='menu'],[popover],
+  .agent-picker-menu,.agent-settings-popover,.agent-context-popover,
+  .titlebar-menu,.project-context-menu,.backend-switch-menu,.minimal-project-dropdown,
+  .more-actions-panel,.global-download-popover,.composer-ai-panel,.model-provider-menu,
+  .image-workflow-menu-panel,.image-workflow-picker-popover,
+  .ftb-ctx-menu,.info-tooltip-content,.ftb-quest-node-tooltip,
+  .contribution-dialog,.plugin-developer-drawer,.modmind-tutorial-popover
+) {
+  background:var(--mm-floating-surface);
+  -webkit-backdrop-filter:var(--mm-floating-filter);
+  backdrop-filter:var(--mm-floating-filter);
+}
+:root body dialog::backdrop {
+  -webkit-backdrop-filter:var(--mm-floating-scrim-filter);
+  backdrop-filter:var(--mm-floating-scrim-filter);
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  :root {
+    --mm-floating-surface:var(--theme-raised);
+    --mm-floating-filter:none;
+    --mm-floating-scrim-filter:none;
+  }
+}

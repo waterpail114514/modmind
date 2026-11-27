@@ -1,3 +1,5 @@
+import { manualImageRequest } from '../../src/main/manualImageRequest'
+import { saveGeneratedImages } from '../../src/main/saveGeneratedImages'
 import { scopedFilePath } from '../../src/main/scopedFilePath'
 import { ImageStudioService, type ImageStudioServiceOptions } from './src/main/imageStudioService'
 import type { FeaturePluginInvocationContext, FeaturePluginRuntime } from '../../src/shared/featurePlugins'
@@ -34,24 +36,7 @@ export function activate(options: ImageStudioServiceOptions & { host?: NativeFea
         await scopedFilePath(project.path, outputRelative)
       }
       const generated = await service.generate(input, 'agent', context.signal)
-      const files: string[] = []
-      const assets: Array<{ path?: string; dataUrl?: string; handoffAvailable: boolean }> = []
-      for (const [index, asset] of generated.assets.entries()) {
-        let relative: string | undefined
-        if (project) {
-          const decoded = decode(asset.dataUrl)
-          relative = path.posix.join(outputRelative, `${safeName(generated.jobId)}-${index + 1}.${decoded.extension}`)
-          const output = await scopedFilePath(project.path, relative)
-          await fs.mkdir(path.dirname(output), { recursive: true })
-          await fs.writeFile(output, decoded.bytes)
-          files.push(relative)
-        }
-        const handoffAvailable = asset.dataUrl.startsWith('data:image/') && asset.dataUrl.length <= 8 * 1024 * 1024
-        assets.push({ ...(relative ? { path: relative } : {}), ...(handoffAvailable ? { dataUrl: asset.dataUrl } : {}), handoffAvailable })
-      }
-      const cancelled = context.signal?.aborted === true
-      const error = generated.error ?? (cancelled ? '生成已停止，已完成的图片已保存' : undefined)
-      return { success: !error, cancelled, jobId: generated.jobId, files, assets, credits: generated.credits, hosted: generated.hosted, revisedPrompt: generated.revisedPrompt, ...(error ? { error } : {}) }
+      return saveGeneratedImages(generated, project?.path, outputRelative, options.userDataDir, context.signal?.aborted === true)
     },
     perfectPixel: (input: Record<string, unknown>) => service.process('perfect-pixel', String(input.dataUrl), { perfectPixel: input.perfectPixel } as ImageProcessingOptions),
     removeBackground: (input: Record<string, unknown>) => service.process('remove-background', String(input.dataUrl))
@@ -60,7 +45,7 @@ export function activate(options: ImageStudioServiceOptions & { host?: NativeFea
   native.handle('image-studio:getSettings', () => service.getSettings())
   native.handle('image-studio:saveSettings', (_, input) => service.saveSettings(input))
   native.handle('image-studio:capabilities', () => service.capabilities())
-  native.handle('image-studio:generate', (_, input) => service.generate(input, 'manual'))
+  native.handle('image-studio:generate', (event, request) => manualImageRequest(event.sender, request, (input, signal) => service.generate(input, 'manual', signal)))
   native.handle('image-studio:process', (_, operation, dataUrl, input) => service.process(operation, dataUrl, input))
   native.handle('image-studio:history', () => service.history())
   native.handle('image-studio:revealApiKey', () => service.revealApiKey())

@@ -1,10 +1,12 @@
 import MoreActions from '../../../src/renderer/src/components/MoreActions'
 import ImportModpackModule from './ImportModpackModule'
 import { reportClientFailure } from '../../../src/renderer/src/lib/clientFailure'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownAZ, ArrowUpAZ, Binary, Box, CheckCircle2, CircleAlert, Download, ExternalLink, FileArchive, FolderOpen, HardDriveDownload, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2, Upload, Wrench } from 'lucide-react'
 import type { ModpackManifest, ModpackModuleSide, ModpackImportStatus, ProjectInfo } from '../../../src/shared/types'
 import { useConfirmDialog } from '../../../src/renderer/src/components/InteractionDialogs'
+
+import type { ModpackDependencyReport } from '../../../src/shared/modpackDependencies'
 
 type SortMode = 'name' | 'size' | 'added'
 type AuditState = { success: boolean; checked: number; errors: string[] } | null
@@ -34,6 +36,8 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
   const [audit, setAudit] = useState<AuditState>(null)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  const [dependencies, setDependencies] = useState<ModpackDependencyReport | null>(null)
+  const dependencyRequest = useRef(0)
   const [moduleName, setModuleName] = useState('')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortMode>('name')
@@ -52,7 +56,7 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
   }
 
   const load = async (): Promise<void> => {
-    setBusy('refresh'); setNotice('')
+    setBusy('refresh'); setNotice(''); setDependencies(null)
     try {
       showState(await readListState())
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
@@ -77,12 +81,41 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
       else if (result) setNotice('发现 ' + result.errors.length + ' 个文件问题，请检查列表中的异常项')
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }
+  const checkDependencies = async (): Promise<void> => {
+    if (busy) return
+    const request = ++dependencyRequest.current
+    setBusy('dependencies'); setNotice(''); setDependencies(null)
+    try {
+      const result = await window.modmind.modpack.plan({ required: [], scanInstalled: true }) as ModpackDependencyReport
+      if (request === dependencyRequest.current) setDependencies(result)
+    } catch (error) { if (request === dependencyRequest.current) setNotice(errorMessage(error)) }
+    finally { if (request === dependencyRequest.current) setBusy('') }
+  }
+  const fillDependencies = async (): Promise<void> => {
+    if (busy || !dependencies?.canInstall) return
+    const request = ++dependencyRequest.current
+    setBusy('fill-dependencies'); setNotice('')
+    try {
+      const result = await window.modmind.modpack.applyPlan({ dependencyScanId: dependencies.dependencyScanId }) as ModpackDependencyReport
+      if (request !== dependencyRequest.current) return
+      showState(await readListState()); setDependencies(result)
+      setNotice('已补齐 ' + result.installed.length + ' 个必需前置')
+    } catch (error) { if (request === dependencyRequest.current) { setNotice(errorMessage(error)); setDependencies(current => current ? { ...current, canInstall: false } : null) } }
+    finally { if (request === dependencyRequest.current) setBusy('') }
+  }
   const importMods = async (): Promise<void> => {
     if (busy) return
-    setBusy('import'); setNotice('')
+    const request = ++dependencyRequest.current
+    setBusy('import'); setNotice(''); setDependencies(null)
     try {
-      setManifest(await window.modmind.modpack.importMods()); setLock(await window.modmind.modpack.readLock() as LockState); setAudit(null); setNotice('已导入选中的 Mod')
-    } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
+      const imported = await window.modmind.modpack.importMods()
+      if (request !== dependencyRequest.current) return
+      if (JSON.stringify(imported.mods) === JSON.stringify(manifest?.mods)) return
+      setManifest(imported); setLock(await window.modmind.modpack.readLock() as LockState); setAudit(null)
+      setBusy('dependencies'); setNotice('导入已完成，正在检查前置…')
+      const result = await window.modmind.modpack.plan({ required: [], scanInstalled: true }) as ModpackDependencyReport
+      if (request === dependencyRequest.current) { setDependencies(result); setNotice('') }
+    } catch (error) { if (request === dependencyRequest.current) setNotice(errorMessage(error)) } finally { if (request === dependencyRequest.current) setBusy('') }
   }
   const resumeImport = async (): Promise<void> => {
     if (busy) return
@@ -98,7 +131,7 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
     if (busy || !fileNames.length) return
     const label = fileNames.length === 1 ? fileNames[0] : fileNames.length + ' 个 Mod'
     if (!await requestConfirm({ title: '移除整合包模组？', message: '此操作会删除本地 JAR，并同步更新锁定清单', detail: label, confirmLabel: '移除模组', cancelLabel: '保留模组', tone: 'danger' })) return
-    setBusy('remove'); setNotice('')
+    setBusy('remove'); setNotice(''); setDependencies(null)
     try {
       let next = manifest
       for (const fileName of fileNames) next = await window.modmind.modpack.removeMod(fileName)
@@ -136,12 +169,13 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
   useEffect(() => {
     let active = true
     setBusy('initial')
-    setManifest(null); setLock(null); setImportStatus(null); setNotice('')
+    setManifest(null); setLock(null); setImportStatus(null); setNotice(''); setDependencies(null)
+    dependencyRequest.current++
     void readListState().then((result) => {
       if (!active) return
       showState(result)
     }).catch((error) => { if (active) setNotice(errorMessage(error)) }).finally(() => { if (active) setBusy('') })
-    return () => { active = false }
+    return () => { active = false; dependencyRequest.current++ }
   }, [project.path])
 
   const modsDirectory = manifest?.source?.layout === 'archive' ? 'overrides/mods' : 'mods'
@@ -173,8 +207,9 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
     {importStatus?.compatibilityWarnings.length ? <details className="modpack-mod-list-notice"><summary>原包兼容性提示（{importStatus.compatibilityWarnings.length}）</summary>{importStatus.compatibilityWarnings.map(message => <p key={message}>{message}</p>)}</details> : null}
     {importStatus ? <details className="modpack-mod-list-notice"><summary>原清单文件：已安装 {importStatus.installed} / {importStatus.total} · 必需待安装 {importStatus.requiredPending}</summary>{importStatus.failures.map(file => <p key={`${file.projectId}:${file.fileId}`}>{file.path ?? `${file.projectId}/${file.fileId}`} · {file.required ? '必需' : '可选'} · {file.error ?? '待安装'}</p>)}</details> : null}
     {manifest?.source?.format === 'curseforge' ? <div className="modpack-mod-list-notice" role="status"><span>{manifest.source.unresolvedDependencies ? `依赖未完成：${manifest.source.unresolvedDependencies} 个必需文件待安装，补齐后才能测试或导出。` : 'CurseForge 原清单已安装，可重新核对文件。'}</span><button className="secondary-button compact" disabled={Boolean(busy)} onClick={() => void resumeImport()}>{busy === 'resume' ? '正在安装…' : manifest.source.unresolvedDependencies ? '继续安装 / 核对手工补入文件' : '核对原清单'}</button>{busy === 'resume' ? <button className="secondary-button compact" onClick={() => void window.modmind.modpack.cancelImport()}>停止下载</button> : null}</div> : null}
-    <header className="content-toolbar modpack-mod-list-toolbar"><h1 className="visually-hidden">模组列表</h1><div className="modpack-mod-list-actions"><MoreActions label="模组列表更多操作"><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void runAudit()}>{busy === 'audit' ? <LoaderCircle className="spin" size={15} /> : <ShieldCheck size={15} />}审计锁定</button><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void repairLock()}>{busy === 'repair' ? <LoaderCircle className="spin" size={15} /> : <Wrench size={15} />}修复模组锁</button><button className="icon-button" type="button" title="刷新模组列表" aria-label="刷新模组列表" disabled={Boolean(busy)} onClick={() => void load()}>{busy === 'refresh' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button></MoreActions><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void importMods()}>{busy === 'import' ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入 Mod</button></div></header>
+    <header className="content-toolbar modpack-mod-list-toolbar"><h1 className="visually-hidden">模组列表</h1><div className="modpack-mod-list-actions"><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void checkDependencies()}>{busy === 'dependencies' ? <LoaderCircle className="spin" size={15} /> : <ShieldCheck size={15} />}检查前置</button><MoreActions label="模组列表更多操作"><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void runAudit()}>{busy === 'audit' ? <LoaderCircle className="spin" size={15} /> : <ShieldCheck size={15} />}审计锁定</button><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void repairLock()}>{busy === 'repair' ? <LoaderCircle className="spin" size={15} /> : <Wrench size={15} />}修复模组锁</button><button className="icon-button" type="button" title="刷新模组列表" aria-label="刷新模组列表" disabled={Boolean(busy)} onClick={() => void load()}>{busy === 'refresh' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}</button></MoreActions><button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void importMods()}>{busy === 'import' ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入 Mod</button></div></header>
     <div className="modpack-mod-list-summary" aria-label="模组统计"><div><HardDriveDownload size={16} /><span>第三方模组</span><strong>{mods.length}</strong></div><div><Download size={16} /><span>占用空间</span><strong>{formatBytes(totalSize)}</strong></div><div className={audit?.success ? 'is-ok' : audit ? 'is-warning' : ''}><ShieldCheck size={16} /><span>锁定状态</span><strong>{audit?.success ? '已通过' : audit ? '需检查' : lockFiles.size + ' 项'}</strong></div><div><Box size={16} /><span>自制模组</span><strong>{modules.length}</strong></div></div>
+    {dependencies ? <section className="modpack-dependency-report" aria-label="前置检查结果"><div className="modpack-dependency-summary" role="status"><span>{dependencies.missing.length ? '发现 ' + dependencies.missing.length + ' 个必需前置' : dependencies.unresolved.length || dependencies.conflicts.length ? '部分前置待核对' : '必需前置已齐全'} · 已识别 {dependencies.identified} / {dependencies.scanned} 个 Mod</span>{dependencies.canInstall ? <button className="primary-button compact" disabled={Boolean(busy)} onClick={() => void fillDependencies()}>{busy === 'fill-dependencies' ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}一键补齐 {dependencies.missing.length} 项</button> : null}</div>{dependencies.missing.map(entry => <p key={entry.provider + ':' + entry.fileName}>{entry.parent ? entry.parent + ' → ' : ''}{entry.fileName}</p>)}{dependencies.conflicts.map(message => <p className="modpack-dependency-error" key={message}>{message}</p>)}{dependencies.unresolved.length || dependencies.warnings.length ? <details><summary>待核对与提示（{dependencies.unresolved.length + dependencies.warnings.length}）</summary>{dependencies.unresolved.map((entry, index) => <p key={index}>{entry.fileName}：{entry.reason}</p>)}{dependencies.warnings.map((message, index) => <p key={index}>{message}</p>)}</details> : null}</section> : null}
     <div className="modpack-mod-list-groups"><section className="modpack-mod-list-section modpack-third-party-section"><div className="modpack-mod-list-heading"><div><HardDriveDownload size={17} /><div><h2>第三方模组</h2></div></div><span>{filteredMods.length}{query ? ' / ' + mods.length : ''}</span></div>
       <div className="modpack-list-tools"><label className="modpack-list-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索文件名" aria-label="搜索第三方模组" /></label><label className="modpack-sort"><span>排序</span><select value={sort} onChange={(event) => setSort(event.target.value as SortMode)}><option value="name">名称</option><option value="size">大小</option><option value="added">添加时间</option></select></label><button className="icon-button" type="button" title={descending ? '改为升序' : '改为降序'} aria-label={descending ? '改为升序' : '改为降序'} onClick={() => setDescending((value) => !value)}>{descending ? <ArrowDownAZ size={15} /> : <ArrowUpAZ size={15} />}</button></div>
       {filteredMods.length ? <div className="modpack-bulk-bar"><label><input type="checkbox" checked={Boolean(filteredMods.length) && filteredMods.every((mod) => selected.has(mod.fileName))} onChange={toggleAll} />全选当前结果</label><span>{selected.size ? '已选择 ' + selected.size + ' 项' : '选择后可批量移除'}</span><button className="secondary-button compact danger" type="button" disabled={!selectedVisible.length || Boolean(busy)} onClick={() => void removeMods(selectedVisible.map((mod) => mod.fileName))}><Trash2 size={14} />移除所选</button></div> : null}

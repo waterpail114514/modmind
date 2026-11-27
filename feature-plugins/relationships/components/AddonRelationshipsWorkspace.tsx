@@ -1,7 +1,7 @@
 import WorkspaceTabs from '../../../src/renderer/src/components/WorkspaceTabs'
 import DevelopmentDependenciesPane from './DevelopmentDependenciesPane'
 import { reportClientFailure } from '../../../src/renderer/src/lib/clientFailure'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Binary,
@@ -63,7 +63,7 @@ function AddonSearchSkeleton(): React.JSX.Element {
   </div>
 }
 
-type RelationshipsProps = { project: ProjectInfo; beginner: boolean; onFilesChanged?: () => void; onDecompile?: (jarPath: string) => void }
+type RelationshipsProps = { project: ProjectInfo; onFilesChanged?: () => void; onDecompile?: (jarPath: string) => void }
 
 export default function AddonRelationshipsWorkspace(props: RelationshipsProps): React.JSX.Element {
   return <WorkspaceTabs key={props.project.path} label="前置与联动" sections={[
@@ -72,7 +72,7 @@ export default function AddonRelationshipsWorkspace(props: RelationshipsProps): 
   ]} />
 }
 
-function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }: RelationshipsProps): React.JSX.Element {
+function ModRelationshipsPane({ project, onFilesChanged, onDecompile }: RelationshipsProps): React.JSX.Element {
   const { confirm, dialog } = useConfirmDialog()
   const [manifest, setManifest] = useState<AddonRelationshipManifest | null>(null)
   const [providers, setProviders] = useState<Array<{ id: AddonSearchProvider; label: string }>>([])
@@ -86,13 +86,17 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
   const [role, setRole] = useState<AddonRelationshipRole>('required')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  const [queryNotice, setQueryNotice] = useState('')
+  const [queryBusy, setQueryBusy] = useState<'search' | 'versions' | ''>('')
+  const queryRequest = useRef(0)
   const [review, setReview] = useState<AddonImportReview | null>(null)
+  const [importError, setImportError] = useState('')
   const [choices, setChoices] = useState<Record<string, ImportChoice>>({})
-  const [mcmodCaptcha, setMcmodCaptcha] = useState<{ sessionId: string; captchaDataUrl: string; attemptsRemaining: number } | null>(null)
+  const [mcmodCaptcha, setMcmodCaptcha] = useState<{ sessionId: string; captchaDataUrl: string; attemptsRemaining: number; role: AddonRelationshipRole } | null>(null)
   const [mcmodCaptchaInput, setMcmodCaptchaInput] = useState('')
 
-  const refresh = async (): Promise<void> => {
-    setResultsLoading(true)
+  const refresh = async (initial = false): Promise<void> => {
+    const request = queryRequest.current
     try {
       const [nextManifest, nextProviders] = await Promise.all([
         window.modmind.production.relationships.list(),
@@ -100,17 +104,20 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
       ])
       setManifest(nextManifest)
       setProviders(nextProviders)
-      const recommended = await window.modmind.production.relationships.recommendations().catch(() => [])
-      setRecommendations(recommended)
-      setHits(recommended)
+      if (initial) {
+        const recommended = await window.modmind.production.relationships.recommendations().catch(() => [])
+        setRecommendations(recommended)
+        if (queryRequest.current === request) setHits(recommended)
+      }
     } finally {
-      setResultsLoading(false)
+      if (initial && queryRequest.current === request) setResultsLoading(false)
     }
   }
 
   useEffect(() => {
     setManifest(null); setHits([]); setRecommendations([]); setSelected(null); setVersions([]); setNotice(''); setResultsLoading(true)
-    void refresh().catch((error) => setNotice(errorMessage(error)))
+    void refresh(true).catch((error) => setNotice(errorMessage(error)))
+    return () => { queryRequest.current++ }
   }, [project.path])
 
   const direct = useMemo(() => manifest?.relationships.filter((entry) => !entry.automatic) ?? [], [manifest])
@@ -123,24 +130,34 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
   }
 
   const search = async (): Promise<void> => {
-    if (!query.trim() || busy) return
-    setBusy('search'); setNotice(''); setSelected(null); setVersions([]); setResultsLoading(true)
+    if (!query.trim() || queryBusy === 'search') return
+    const request = ++queryRequest.current
+    setQueryBusy('search'); setQueryNotice(''); setSelected(null); setVersions([]); setResultsLoading(true)
     try {
       const result = await window.modmind.production.relationships.search(query, providers.map((entry) => entry.id))
+      if (queryRequest.current !== request) return
       setHits(result)
-      if (!result.length) setNotice(`没有找到适配 ${project.minecraftVersion} / ${project.loader} 的模组`)
-    } catch (error) { setNotice(errorMessage(error)) } finally { setBusy(''); setResultsLoading(false) }
+      if (!result.length) setQueryNotice(`没有找到适配 ${project.minecraftVersion} / ${project.loader} 的模组`)
+    } catch (error) {
+      if (queryRequest.current === request) { setHits([]); setQueryNotice(errorMessage(error)) }
+    } finally {
+      if (queryRequest.current === request) { setQueryBusy(''); setResultsLoading(false) }
+    }
   }
 
   const chooseHit = async (hit: AddonSearchHit): Promise<void> => {
-    if (busy) return
-    setSelected(hit); setVersions([]); setVersionId(''); setBusy(`versions:${hit.provider}:${hit.projectId}`); setNotice('')
+    const request = ++queryRequest.current
+    setSelected(hit); setVersions([]); setVersionId(''); setQueryBusy('versions'); setQueryNotice('')
     try {
       const result = await window.modmind.production.relationships.versions(hit.provider, hit.projectId)
+      if (queryRequest.current !== request) return
       setVersions(result)
       setVersionId(result[0]?.versionId ?? '')
-      if (!result.length) setNotice('没有可用的兼容版本')
-    } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
+    } catch (error) {
+      if (queryRequest.current === request) setQueryNotice(errorMessage(error))
+    } finally {
+      if (queryRequest.current === request) setQueryBusy('')
+    }
   }
 
   const installSelected = async (): Promise<void> => {
@@ -150,35 +167,37 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
       if (selected.provider === 'mcmod') {
         const version = versions.find((entry) => entry.versionId === versionId)
         if (!version?.fileKey) throw new Error('MC百科版本文件无效')
-        setMcmodCaptcha(await window.modmind.production.relationships.beginMcmodDownload(selected.projectId, version.fileKey))
+        setMcmodCaptcha({ ...await window.modmind.production.relationships.beginMcmodDownload(selected.projectId, version.fileKey), role })
         setMcmodCaptchaInput('')
         return
       }
       const next = await window.modmind.production.relationships.installPlatform({ provider: selected.provider, projectId: selected.projectId, versionId: versionId || undefined, name: selected.name, role })
       await changed(next, `${selected.name} 及所需前置已经准备完成`)
-      setHits([]); setSelected(null); setVersions([]); setQuery('')
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }
 
   const submitMcmodCaptcha = async (): Promise<void> => {
-    if (!mcmodCaptcha || !selected || busy) return
+    if (!mcmodCaptcha || busy) return
     setBusy('mcmod-captcha')
     try {
-      const result = await window.modmind.production.relationships.submitMcmodCaptcha(mcmodCaptcha.sessionId, mcmodCaptchaInput, role)
+      const result = await window.modmind.production.relationships.submitMcmodCaptcha(mcmodCaptcha.sessionId, mcmodCaptchaInput, mcmodCaptcha.role)
       if (!result.success) { setNotice(result.message); if (result.captchaDataUrl) setMcmodCaptcha({ ...mcmodCaptcha, captchaDataUrl: result.captchaDataUrl, attemptsRemaining: result.attemptsRemaining }); return }
-      setMcmodCaptcha(null); setSelected(null); setVersions([]); setHits([]); setQuery(''); await refresh(); setNotice(result.message)
+      setMcmodCaptcha(null)
+      await refresh()
+      onFilesChanged?.()
+      setNotice(result.message)
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }
 
   const refreshMcmodCaptcha = async (): Promise<void> => {
     if (!mcmodCaptcha || busy) return
     setBusy('mcmod-refresh')
-    try { setMcmodCaptcha(await window.modmind.production.relationships.refreshMcmodCaptcha(mcmodCaptcha.sessionId)) } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
+    try { setMcmodCaptcha({ ...await window.modmind.production.relationships.refreshMcmodCaptcha(mcmodCaptcha.sessionId), role: mcmodCaptcha.role }) } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }
 
   const beginImport = async (): Promise<void> => {
     if (busy) return
-    setBusy('import'); setNotice('')
+    setBusy('import'); setNotice(''); setImportError('')
     try {
       const next = await window.modmind.production.relationships.beginImport()
       if (!next) return
@@ -189,24 +208,26 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
 
   const cancelImport = async (): Promise<void> => {
     if (review) await window.modmind.production.relationships.cancelImport(review.batchId).catch(() => undefined)
-    setReview(null); setChoices({})
+    setReview(null); setChoices({}); setImportError('')
   }
 
   const confirmImport = async (): Promise<void> => {
     if (!review || busy) return
     const selections: AddonImportSelection[] = review.items.map((item) => {
       const choice = choices[item.id]
+      if (choice?.value === 'skip') return { itemId: item.id, role: choice.role, skip: true }
       if (choice?.value === 'private') return { itemId: item.id, role: choice.role, privateMod: true }
       const match = importMatches(review, item.id).find((entry) => matchValue(entry) === choice?.value)
       return { itemId: item.id, role: choice?.role ?? 'required', ...(match ? { match } : {}) }
     })
-    if (selections.some((entry) => !entry.match && !entry.privateMod)) { setNotice('请处理列表中的每个 JAR'); return }
-    setBusy('confirm-import'); setNotice('')
+    if (selections.some((entry) => !entry.match && !entry.privateMod && !entry.skip)) { setImportError('请处理列表中的每个 JAR'); return }
+    if (selections.every(entry => entry.skip)) { setImportError('请至少选择一个要加入的模组'); return }
+    setBusy('confirm-import'); setNotice(''); setImportError('')
     try {
       const next = await window.modmind.production.relationships.confirmImport(review.batchId, selections)
       setReview(null); setChoices({})
-      await changed(next, `已识别并加入 ${selections.length} 个目标模组`)
-    } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
+      await changed(next, `已识别并加入 ${selections.filter(entry => !entry.skip).length} 个目标模组`)
+    } catch (error) { setImportError(errorMessage(error)) } finally { setBusy('') }
   }
 
   const linkProject = async (): Promise<void> => {
@@ -247,11 +268,11 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }
 
-  return <div className={`addon-relationships-page ${beginner ? 'beginner' : 'advanced'}`}>
+  return <div className="addon-relationships-page advanced">
     <header className="content-toolbar addon-relationships-toolbar">
-      <h1 className="visually-hidden">{beginner ? '联动模组' : '前置与联动'}</h1>
+      <h1 className="visually-hidden">前置与联动</h1>
       <div className="addon-toolbar-actions">
-        {!beginner ? <button className="secondary-button compact" disabled={Boolean(busy)} onClick={() => void audit()}>{busy === 'audit' ? <LoaderCircle className="spin" size={14} /> : <ShieldCheck size={14} />}检查</button> : null}
+        <button className="secondary-button compact" disabled={Boolean(busy)} onClick={() => void audit()}>{busy === 'audit' ? <LoaderCircle className="spin" size={14} /> : <ShieldCheck size={14} />}检查</button>
         <button className="secondary-button compact" disabled={Boolean(busy)} onClick={() => void beginImport()}>{busy === 'import' ? <LoaderCircle className="spin" size={14} /> : <FileArchive size={14} />}导入 JAR</button>
         <button className="secondary-button compact" disabled={Boolean(busy)} onClick={() => void linkProject()}>{busy === 'link' ? <LoaderCircle className="spin" size={14} /> : <FolderGit2 size={14} />}关联项目</button>
       </div>
@@ -260,15 +281,15 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
     {notice ? <div className="addon-relationship-notice" role="status"><CircleAlert size={15} /><span>{notice}</span></div> : null}
 
     <section className="addon-targets-section">
-      <div className="addon-section-heading"><div><h2>{beginner ? '当前联动' : '目标模组'}</h2><p>{direct.length ? `${direct.length} 个直接目标` : '尚未添加目标模组'}</p></div><span>{manifest ? `${manifest.relationships.length} 个文件` : '读取中'}</span></div>
+      <div className="addon-section-heading"><div><h2>目标模组</h2><p>{direct.length ? `${direct.length} 个直接目标` : '尚未添加目标模组'}</p></div><span>{manifest ? `${manifest.relationships.length} 个文件` : '读取中'}</span></div>
       <div className="addon-target-list">
         {direct.map((relationship) => <article className="addon-target-row" key={relationship.id}>
           <span className={`addon-target-status ${relationship.api.sourceKind}`}><Check size={15} /></span>
           <div className="addon-target-main"><strong>{relationship.name}</strong><small>{providerLabel(relationship.provider)} · {relationship.version} · {relationship.primaryModId}</small></div>
-          {!beginner ? <div className="addon-api-state"><span>{relationship.api.sourceKind === 'project' ? '项目源码' : relationship.api.sourceKind === 'sources' ? relationship.api.sourceMatched ? '同版本源码' : '参考源码' : '读取 JAR'}</span><small>{relationship.api.classCount} 个类</small></div> : <span className="addon-simple-ready">已准备</span>}
+          <div className="addon-api-state"><span>{relationship.api.sourceKind === 'project' ? '项目源码' : relationship.api.sourceKind === 'sources' ? relationship.api.sourceMatched ? '同版本源码' : '参考源码' : '读取 JAR'}</span><small>{relationship.api.classCount} 个类</small></div>
           <select aria-label={`${relationship.name} 的关系`} disabled={Boolean(busy)} value={relationship.role} onChange={(event) => void updateRole(relationship, event.target.value as AddonRelationshipRole)}><option value="required">必须安装</option><option value="optional">可选联动</option><option value="test">仅测试</option></select>
-          {!beginner ? <div className="addon-row-actions"><button className="icon-button" title="反编译查看源码" disabled={Boolean(busy) || !onDecompile} onClick={() => { if (onDecompile) onDecompile(`${project.path}/${relationship.relativePath}`.replaceAll('\\', '/')) }}><Binary size={14} /></button><button className="icon-button" title="导入源码归档" disabled={Boolean(busy)} onClick={() => void importSource(relationship, 'archive')}><FileArchive size={14} /></button><button className="icon-button" title="关联源码目录" disabled={Boolean(busy)} onClick={() => void importSource(relationship, 'folder')}><FolderGit2 size={14} /></button><button className="icon-button danger" title="移除目标" disabled={Boolean(busy)} onClick={() => void remove(relationship)}>{busy === `remove:${relationship.id}` ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}</button></div> : <button className="icon-button danger" title="移除目标" disabled={Boolean(busy)} onClick={() => void remove(relationship)}><Trash2 size={14} /></button>}
-          {!beginner && relationship.api.packages.length ? <details className="addon-package-details"><summary>可用代码范围</summary><div>{relationship.api.packages.slice(0, 24).map((packageName) => <code key={packageName}>{packageName}</code>)}</div></details> : null}
+          <div className="addon-row-actions"><button className="icon-button" title="反编译查看源码" disabled={!onDecompile} onClick={() => { if (onDecompile) onDecompile(`${project.path}/${relationship.relativePath}`.replaceAll('\\', '/')) }}><Binary size={14} /></button><button className="icon-button" title="导入源码归档" disabled={Boolean(busy)} onClick={() => void importSource(relationship, 'archive')}><FileArchive size={14} /></button><button className="icon-button" title="关联源码目录" disabled={Boolean(busy)} onClick={() => void importSource(relationship, 'folder')}><FolderGit2 size={14} /></button><button className="icon-button danger" title="移除目标" disabled={Boolean(busy)} onClick={() => void remove(relationship)}>{busy === `remove:${relationship.id}` ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}</button></div>
+          {relationship.api.packages.length ? <details className="addon-package-details"><summary>可用代码范围</summary><div>{relationship.api.packages.slice(0, 24).map((packageName) => <code key={packageName}>{packageName}</code>)}</div></details> : null}
         </article>)}
         {!direct.length ? <div className="addon-empty"><Link2 size={22} /><span>搜索一个模组，或导入本地 JAR</span></div> : null}
       </div>
@@ -277,14 +298,15 @@ function ModRelationshipsPane({ project, beginner, onFilesChanged, onDecompile }
 
     <section className="addon-browser-section">
       <div className="addon-section-heading"><div><h2>{query.trim() ? '搜索结果' : '下载前置模组'}</h2><p>适配 {project.minecraftVersion} / {project.loader}</p></div></div>
-      <form className="addon-search" onSubmit={(event) => { event.preventDefault(); void search() }}><Search size={16} /><input value={query} onChange={(event) => { const value = event.target.value; setQuery(value); if (!value.trim()) { setHits(recommendations); setSelected(null); setVersions([]) } }} placeholder="搜索模组名称" maxLength={120} /><button className="primary-button compact" disabled={Boolean(busy) || !query.trim()}>{busy === 'search' ? <LoaderCircle className="spin" size={14} /> : <Search size={14} />}搜索</button></form>
+      <form className="addon-search" onSubmit={(event) => { event.preventDefault(); void search() }}><Search size={16} /><input value={query} onChange={(event) => { const value = event.target.value; setQuery(value); queryRequest.current++; setQueryBusy(''); setResultsLoading(false); setQueryNotice(''); setSelected(null); setVersions([]); if (!value.trim()) setHits(recommendations) }} placeholder="搜索模组名称" maxLength={120} /><button className="primary-button compact" disabled={queryBusy === 'search' || !query.trim()}>{queryBusy === 'search' ? <LoaderCircle className="spin" size={14} /> : <Search size={14} />}搜索</button></form>
+      {queryNotice && <div className="addon-relationship-notice" role="status">{queryNotice}</div>}
       <div className="addon-search-layout">
         <div className="addon-search-results" aria-busy={resultsLoading}>{resultsLoading ? <AddonSearchSkeleton /> : hits.map((hit) => <button key={`${hit.provider}:${hit.projectId}`} className={selected?.provider === hit.provider && selected.projectId === hit.projectId ? 'selected' : ''} onClick={() => void chooseHit(hit)}><span className="addon-result-icon">{hit.iconUrl ? <img src={hit.iconUrl} alt="" referrerPolicy="no-referrer" /> : <PackagePlus size={16} />}</span><span><strong>{hit.name}</strong><small>{hit.englishName && hit.englishName !== hit.name ? `${hit.englishName} · ` : ''}{providerLabel(hit.provider)} · {hit.downloads.toLocaleString()} 次下载</small></span></button>)}</div>
-        {selected ? <div className="addon-version-panel"><div><span>{providerLabel(selected.provider)}</span><h3>{selected.name}</h3><p>{selected.summary}</p></div>{busy.startsWith('versions:') ? <div className="addon-inline-loading"><LoaderCircle className="spin" size={16} />读取版本</div> : versions.length ? <><label>版本<select value={versionId} onChange={(event) => setVersionId(event.target.value)}>{versions.map((version) => <option value={version.versionId} key={version.versionId}>{version.versionName}</option>)}</select></label><label>关系<select value={role} onChange={(event) => setRole(event.target.value as AddonRelationshipRole)}><option value="required">必须安装</option><option value="optional">可选联动</option><option value="test">仅测试</option></select></label><button className="primary-button" disabled={Boolean(busy) || !versionId} onClick={() => void installSelected()}>{busy === 'install' ? <LoaderCircle className="spin" size={15} /> : <PackagePlus size={15} />}加入项目</button></> : <div className="addon-inline-loading">没有兼容版本</div>}</div> : null}
+        {selected ? <div className="addon-version-panel"><div><span>{providerLabel(selected.provider)}</span><h3>{selected.name}</h3><p>{selected.summary}</p></div>{queryBusy === 'versions' ? <div className="addon-inline-loading"><LoaderCircle className="spin" size={16} />读取版本</div> : versions.length ? <><label>版本<select value={versionId} onChange={(event) => setVersionId(event.target.value)}>{versions.map((version) => <option value={version.versionId} key={version.versionId}>{version.versionName}</option>)}</select></label><label>关系<select value={role} onChange={(event) => setRole(event.target.value as AddonRelationshipRole)}><option value="required">必须安装</option><option value="optional">可选联动</option><option value="test">仅测试</option></select></label><button className="primary-button" disabled={Boolean(busy) || !versionId} onClick={() => void installSelected()}>{busy === 'install' ? <LoaderCircle className="spin" size={15} /> : <PackagePlus size={15} />}加入项目</button></> : <div className="addon-inline-loading">没有兼容版本</div>}</div> : null}
       </div>
     </section>
 
-    {review ? createPortal(<div className="modal-backdrop addon-import-backdrop" role="presentation" onMouseDown={() => { if (!busy) void cancelImport() }}><div className="dialog addon-import-dialog" role="dialog" aria-modal="true" aria-labelledby="addon-import-title" onMouseDown={(event) => event.stopPropagation()}><div className="dialog-header"><div><h2 id="addon-import-title">确认导入的模组</h2><p>{review.items.length} 个 JAR 已完成批量识别</p></div><button className="icon-button" title="关闭" disabled={Boolean(busy)} onClick={() => void cancelImport()}><X size={18} /></button></div><div className="addon-import-list">{review.items.map((item) => { const available = importMatches(review, item.id); const choice = choices[item.id] ?? { role: 'required' as const, value: '' }; return <div className="addon-import-row" key={item.id}><div><strong>{item.detectedName}</strong><small>{item.fileName} · {item.detectedVersion} · {formatBytes(item.size)}</small></div><select aria-label={`${item.fileName} 的识别结果`} value={choice.value} onChange={(event) => setChoices((current) => ({ ...current, [item.id]: { ...choice, value: event.target.value } }))}><option value="">选择匹配结果</option>{available.map((match) => <option key={matchValue(match)} value={matchValue(match)}>{match.exact ? '准确匹配' : '候选'}：{match.name} {match.versionName} · {providerLabel(match.provider)}</option>)}<option value="private">私人或定制模组</option></select><select aria-label={`${item.fileName} 的关系`} value={choice.role} onChange={(event) => setChoices((current) => ({ ...current, [item.id]: { ...choice, role: event.target.value as AddonRelationshipRole } }))}><option value="required">主要目标</option><option value="optional">可选联动</option><option value="test">仅测试</option></select>{item.warnings.length ? <span className="addon-import-warning">{item.warnings.join('；')}</span> : <span className="addon-import-ok"><Check size={12} />{item.match?.exact ? '文件指纹已确认' : '等待确认'}</span>}</div> })}</div><div className="dialog-footer"><span>{review.items.length} 个文件等待确认</span><div><button className="secondary-button" disabled={Boolean(busy)} onClick={() => void cancelImport()}>取消</button><button className="primary-button" disabled={Boolean(busy) || review.items.some((item) => !choices[item.id]?.value)} onClick={() => void confirmImport()}>{busy === 'confirm-import' ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}确认并加入</button></div></div></div></div>, document.querySelector('.app-shell') ?? document.body) : null}
+    {review ? createPortal(<div className="modal-backdrop addon-import-backdrop" role="presentation" onMouseDown={() => { if (!busy) void cancelImport() }}><div className="dialog addon-import-dialog" role="dialog" aria-modal="true" aria-labelledby="addon-import-title" onMouseDown={(event) => event.stopPropagation()}><div className="dialog-header"><div><h2 id="addon-import-title">确认导入的模组</h2><p>{review.items.length} 个 JAR 已完成批量识别</p></div><button className="icon-button" title="关闭" disabled={Boolean(busy)} onClick={() => void cancelImport()}><X size={18} /></button></div>{importError ? <div className="addon-import-error" role="alert">{importError}</div> : null}<div className="addon-import-list">{review.items.map((item) => { const available = importMatches(review, item.id); const choice = choices[item.id] ?? { role: 'required' as const, value: '' }; return <div className="addon-import-row" key={item.id}><div><strong>{item.detectedName}</strong><small>{item.fileName} · {item.detectedVersion} · {formatBytes(item.size)}</small></div><select aria-label={`${item.fileName} 的识别结果`} value={choice.value} onChange={(event) => setChoices((current) => ({ ...current, [item.id]: { ...choice, value: event.target.value } }))}><option value="">选择匹配结果</option>{available.map((match) => <option key={matchValue(match)} value={matchValue(match)}>{match.exact ? '准确匹配' : '候选'}：{match.name} {match.versionName} · {providerLabel(match.provider)}</option>)}<option value="private">私人或定制模组</option><option value="skip">本次跳过</option></select><select aria-label={`${item.fileName} 的关系`} value={choice.role} onChange={(event) => setChoices((current) => ({ ...current, [item.id]: { ...choice, role: event.target.value as AddonRelationshipRole } }))}><option value="required">主要目标</option><option value="optional">可选联动</option><option value="test">仅测试</option></select>{item.warnings.length ? <span className="addon-import-warning">{item.warnings.join('；')}</span> : <span className="addon-import-ok"><Check size={12} />{item.match?.exact ? '文件指纹已确认' : '等待确认'}</span>}</div> })}</div><div className="dialog-footer"><span>{review.items.filter(item => choices[item.id]?.value !== 'skip').length} 个将加入{review.items.some(item => choices[item.id]?.value === 'skip') ? `，${review.items.filter(item => choices[item.id]?.value === 'skip').length} 个跳过` : ''}</span><div><button className="secondary-button" disabled={Boolean(busy)} onClick={() => void cancelImport()}>取消</button><button className="primary-button" disabled={Boolean(busy) || review.items.every(item => choices[item.id]?.value === 'skip') || review.items.some((item) => !choices[item.id]?.value)} onClick={() => void confirmImport()}>{busy === 'confirm-import' ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}确认并加入</button></div></div></div></div>, document.querySelector('.app-shell') ?? document.body) : null}
     {mcmodCaptcha ? createPortal(<div className="modal-backdrop" role="presentation"><div className="dialog" role="dialog" aria-modal="true"><div className="dialog-header"><h2>MC百科验证码</h2><button className="icon-button" onClick={() => setMcmodCaptcha(null)}><X size={18} /></button></div><div className="dialog-body"><img src={mcmodCaptcha.captchaDataUrl} alt="MC百科验证码" style={{ maxWidth: '100%' }} /><input value={mcmodCaptchaInput} onChange={(event) => setMcmodCaptchaInput(event.target.value)} placeholder="输入验证码" autoFocus /><div className="dialog-footer"><span>剩余尝试 {mcmodCaptcha.attemptsRemaining} 次</span><div><button className="secondary-button" onClick={() => void refreshMcmodCaptcha()}><RefreshCw size={14} />换一张</button><button className="primary-button" disabled={!mcmodCaptchaInput.trim()} onClick={() => void submitMcmodCaptcha()}><Check size={14} />提交并加入</button></div></div></div></div></div>, document.querySelector('.app-shell') ?? document.body) : null}
     {dialog}
   </div>

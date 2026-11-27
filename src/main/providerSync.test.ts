@@ -1,8 +1,86 @@
 import { describe, expect, it, vi } from 'vitest'
 import { parseProviderSnapshot, providerOwnerKey, reconcileProviderSync } from './providerSync'
 import { providerFixture } from './__fixtures__/providerSync'
+import { managedWorkbenchSelection, planWorkbenchTurn } from './smartWorkflow'
 
 describe('provider sync v2', () => {
+  it('lets the newly sending desktop regain its exact model and terminates the previous paid task without a counter-switch', async () => {
+    const first = providerFixture(), second = providerFixture()
+    const home = first.owner().sync.connections[0].group!
+    for (const f of [first, second]) f.groups.push({ id: home, models: ['gpt-6-astra'] })
+    first.flags.onGroupPost = () => { second.flags.next = structuredClone(first.flags.next) }
+    second.flags.onGroupPost = () => { first.flags.next = structuredClone(second.flags.next) }
+    const groupPosts = (f: typeof first) => f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+    await first.service.select('gpt-6-astra', { account: 'secondary', group: home, scope: 'workspace' })
+    await second.service.select('gemini-3.8-flash', { account: 'secondary', group: 'Gemini', scope: 'workspace' })
+    const secondBinding = second.owner().sync.bindings!.workspace!
+    const active = await second.service.resolve(secondBinding, undefined, true)
+    const running = second.service.taskRoute(active.owner, active.connection)!
+    expect(await second.service.taskRouteChanged(running)).toBe(false)
+    await first.restart().catalog()
+    expect(groupPosts(first)).toHaveLength(0)
+    const binding = first.owner().sync.bindings!.workspace!
+    const result = await first.restart().resolve(binding, undefined, true)
+    expect(result).toMatchObject({ model: 'gpt-6-astra', connection: { group: home } })
+    expect(groupPosts(first)).toHaveLength(1)
+    expect(JSON.parse(String(groupPosts(first)[0].init!.body))).toMatchObject({ expectedGroup: 'Gemini', expectedSelectionRevision: 5 })
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => { watch.stop(); reject(new Error('the losing task did not stop')) }, 1000)
+      const watch = second.service.watchTaskRoute(() => running, () => { clearTimeout(timeout); watch.stop(); resolve() })
+    })
+    expect(groupPosts(second)).toHaveLength(1)
+    expect(second.owner().sync.bindings!.workspace).toEqual(secondBinding)
+  })
+
+  it.each(['already-active', 'removed', 'free-only'] as const)('updates stale connections without writing a group for %s', async scenario => {
+    const f = providerFixture()
+    f.flags.next = { ...f.owner().sync, selectionRevision: 9, connections: f.owner().sync.connections.map(c => c.kind === 'paid' ? { ...c, group: 'Gemini' } : c) }
+    if (scenario === 'free-only') {
+      f.flags.next.defaultAccount = 'trial:one'
+      f.flags.next.connections = f.flags.next.connections.filter(c => c.kind === 'free')
+    }
+    const target = scenario === 'removed' ? 'retired-group' : 'Gemini'
+    const run = f.service.select('gemini-3.8-flash', { account: 'secondary', group: target, scope: 'workspace' })
+    if (scenario === 'already-active') await expect(run).resolves.toMatchObject({ selection: { group: 'Gemini' } })
+    else await expect(run).rejects.toThrow(scenario === 'removed' ? '已下线' : '免费模型')
+    expect(f.network.filter(r => r.url.includes('/providers?credentials=1'))).toHaveLength(1)
+    expect(f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')).toHaveLength(0)
+  })
+
+  it('keeps the clicked third route through a background refresh and uses the refreshed revision', async () => {
+    const f = providerFixture(), old = f.owner().sync
+    f.groups.push({ id: 'C', models: ['model-c'] })
+    f.modelsByGroup.C = [{ id: 'model-c' }]
+    f.flags.next = { ...old, selectionRevision: 27, connections: old.connections.map(c => c.kind === 'paid' ? { ...c, group: 'Gemini' } : c) }
+    const result = await f.service.select('model-c', { account: 'secondary', group: 'C', scope: 'workspace' })
+    expect(result.selection).toMatchObject({ model: 'model-c', group: 'C' })
+    const posts = f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ group: 'C', expectedAccount: 'secondary', expectedGroup: 'Gemini', expectedSelectionRevision: 27 })
+    expect(new Headers(posts[0].init?.headers).get('X-ModMind-Sync-Capabilities')).toContain('provider-ls')
+  })
+
+  it('keeps the running task on network errors and ignores changes to other models on its own line', async () => {
+    const f = providerFixture(), paid = f.owner().sync.connections[0]
+    const route = f.service.taskRoute(f.owner(), paid)!
+    const stopped = vi.fn()
+    vi.useFakeTimers()
+    try {
+      f.flags.offline = true
+      const watch = f.service.watchTaskRoute(() => route, stopped)
+      await vi.advanceTimersByTimeAsync(5000)
+      f.flags.offline = false
+      f.flags.next = { ...f.flags.next, selectionRevision: 10 }
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(stopped).not.toHaveBeenCalled()
+      f.flags.remoteRoute = { account: paid.account, group: 'Gemini' }
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(stopped).toHaveBeenCalledOnce()
+      watch.stop()
+      expect(f.network.some(r => r.init?.method === 'POST')).toBe(false)
+      expect(f.service.taskRoute(f.owner(), f.owner().sync.connections[1])).toBeUndefined()
+    } finally { vi.useRealTimers() }
+  })
   it('replaces server inventories including removals and persists route labels', async () => {
     const f = providerFixture('ls'), group = f.owner().sync.connections[0].group!
     f.groups.splice(0, f.groups.length, { id: group, label: '完整主线路' }, { id: '74', label: '另一条线路' })
@@ -211,7 +289,7 @@ describe('provider sync v2', () => {
     f.catalog.status = 503
     const result = await f.service.discoverModels()
     expect(result).toMatchObject({ stale: true, recoveryRequired: false })
-    expect(result.message).toContain('尚未就绪')
+    expect(result.message).toContain('模型列表暂时不可用')
     expect(f.owner().sync).toEqual(before)
     expect(f.preferences()).toEqual(preferences)
     expect(f.session()?.pending).toBeUndefined()
@@ -298,7 +376,7 @@ describe('provider sync v2', () => {
     const catalog = await f.service.catalog()
     expect(catalog.models.some(m => m.id === 'qwen3.8-flash' && m.billing === 'free')).toBe(true)
     expect(catalog.models.some(m => m.account === 'ls' && m.group === '74')).toBe(false)
-    await expect(f.service.select('qwen3.8-flash', { account: 'ls', billing: 'quota', group: '74' })).rejects.toThrow('尚未验证')
+    await expect(f.service.select('qwen3.8-flash', { account: 'ls', billing: 'quota', group: '74' })).rejects.toThrow('暂不支持所选模型')
     expect(f.network.some(r => r.url.endsWith('/group') && r.init?.method === 'POST')).toBe(false)
   })
   const crossProviderFixture = (advertised = false) => {
@@ -400,11 +478,42 @@ describe('provider sync v2', () => {
     const posts = f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(new Headers(posts[0].init?.headers).get('Authorization')).toBe('Bearer session-secret')
-    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ account: 'secondary', group: '74', expectedAccount: 'ls', expectedGroup: 'gpt-pro（混池）' })
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({ account: 'secondary', group: '74', expectedAccount: 'ls', expectedGroup: 'gpt-pro（混池）', expectedSelectionRevision: 4 })
     expect(f.session()?.pending).toBeUndefined()
     expect(f.owner().sync.connections.filter(c => c.kind === 'paid')).toHaveLength(1)
     expect(f.owner().sync.bindings?.workspace).toMatchObject({ account: 'secondary', group: '74' })
     await expect(f.service.resolve(f.owner().sync.bindings?.workspace)).resolves.toMatchObject({ connection: { account: 'secondary', group: '74' } })
+  })
+  it('activates LS for a managed turn without replacing manual or free bindings', async () => {
+    const f = providerFixture('secondary'), owner = f.owner()
+    const defaults = { model: 'gpt-6.2-sol', account: 'secondary', group: 'old-group', billing: 'quota', reasoningLevel: 'high' } as const
+    const free = { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' } as const
+    const bindings = { workspace: defaults, inspiration: free }
+    f.setOwner({ ...owner, sync: { ...owner.sync, defaults, bindings } })
+    f.providers.push({ account: 'ls', label: 'LS', kind: 'paid', groups: [{ id: '100086', models: ['gpt-6.2-astra'] }] })
+    f.modelsByRoute['ls:100086'] = [{ id: 'gpt-6.2-astra' }]
+    const catalog = await f.service.catalog()
+    expect(catalog.selectionRequired).toBe(true)
+    const plan = planWorkbenchTurn('做一个详细的模型', { kind: 'mod' }, [])
+    const candidate = managedWorkbenchSelection(catalog, 'craft', plan)!
+    expect(candidate).toMatchObject({ current: false, selection: { account: 'ls', model: 'gpt-6.2-astra' } })
+
+    const signal = new AbortController().signal
+    f.flags.busy = true
+    await expect(f.service.activateWorkbenchRoute(candidate.selection, providerOwnerKey(owner), signal)).rejects.toThrow('正在运行')
+    expect(f.network.some(r => r.init?.method === 'POST' && r.url.endsWith('/group'))).toBe(false)
+    f.flags.busy = false
+    await expect(f.service.activateWorkbenchRoute(candidate.selection, providerOwnerKey(owner), AbortSignal.abort())).rejects.toThrow()
+    expect(f.network.some(r => r.init?.method === 'POST' && r.url.endsWith('/group'))).toBe(false)
+    const actual = await f.service.activateWorkbenchRoute(candidate.selection, providerOwnerKey(owner), signal)
+
+    expect(f.network.filter(r => r.init?.method === 'POST' && r.url.endsWith('/group'))).toHaveLength(1)
+    expect(f.owner().sync).toMatchObject({ defaults, bindings })
+    expect(f.session()?.pending).toBeUndefined()
+    await expect(f.service.resolve(actual, candidate.group)).resolves.toMatchObject({ model: 'gpt-6.2-astra', connection: { account: 'ls', group: '100086' } })
+    await expect(f.service.resolve(free)).resolves.toMatchObject({ connection: { account: 'trial:one' } })
+    await expect(f.service.resolve(defaults)).rejects.toThrow('所选供应商已移除')
+    expect(managedWorkbenchSelection(await f.service.catalog(), 'craft', plan)?.current).toBe(true)
   })
   it('honors an upstream synchronization-required rejection without leaving recovery or changing a binding', async () => {
     const f = crossProviderFixture(true); f.flags.crossProviderRequired = true
@@ -603,7 +712,7 @@ describe('provider sync v2', () => {
     expect(result.selection?.model).toBe('upstream-new-model')
     expect(result.linkedSelections).toBeUndefined()
     const post = f.network.find(r => r.init?.method === 'POST' && r.url.endsWith('/group'))!
-    expect(JSON.parse(String(post.init?.body))).toEqual({ group: '25', expectedAccount: 'ls', expectedGroup: 'gpt-pro（混池）' })
+    expect(JSON.parse(String(post.init?.body))).toEqual({ group: '25', expectedAccount: 'ls', expectedGroup: 'gpt-pro（混池）', expectedSelectionRevision: 4 })
     expect(result.catalog.models.find(m => m.id === 'upstream-new-model')).toMatchObject({ id: 'upstream-new-model', group: '25' })
     expect(f.owner().sync.connections[0].account).toBe('ls')
   })
@@ -652,7 +761,7 @@ describe('provider sync v2', () => {
     expect(f.owner().sync.connections[0].group).toBe('74')
     expect(result.selection?.group).toBe('74')
     expect(result.catalog.currentRoute?.group).toBe('74')
-    expect(result.catalog.selectionRequired).toBe(true)
+    expect(result.catalog.selectionRequired).toBe(false)
     expect(f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')).toHaveLength(1)
   })
   it('shows only connected providers when no free group is supplied', async () => {
@@ -746,7 +855,7 @@ describe('provider sync v2', () => {
     expect(result.status).toBe('ok');expect(f.session()?.pending).toBeUndefined()
     const posts=f.network.filter(r=>r.url.includes('/group')&&r.init?.method==='POST')
     expect(posts).toHaveLength(1)
-    expect(JSON.parse(String(posts[0].init?.body))).toEqual({group:'Gemini',expectedAccount:'secondary',expectedGroup:'gpt-pro（混池）'})
+    expect(JSON.parse(String(posts[0].init?.body))).toEqual({group:'Gemini',expectedAccount:'secondary',expectedGroup:'gpt-pro（混池）',expectedSelectionRevision:4})
     expect(f.owner().sync.connections[0].apiKey).toBe('paid-secret')
   })
   it('retains pending recovery and blocks paid execution until refresh verifies the group',async()=>{

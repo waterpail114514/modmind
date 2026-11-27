@@ -52,6 +52,38 @@ it('reads adjacent blocks for a 5,000-event page in one range', async () => {
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 }, 30_000)
 
+it('uses the on-disk offsets for state and appends after cache eviction', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-journal-cold-append-'))
+  const target = path.join(root, 'events.jsonl'), index = new ConversationJournalIndex()
+  const conversationId = 'ws-cold-append'
+  const line = (sequence: number, payload: string): string => JSON.stringify({ eventId: `e-${sequence}`, conversationId, generation: 0, sequence, turnId: 'turn', kind: 'user', time: `T${sequence}`, payload }) + '\n'
+  try {
+    const payload = 'x'.repeat(8 * 1024)
+    await fs.writeFile(target, Array.from({ length: 4_096 }, (_, offset) => line(offset + 1, payload)).join(''))
+    await index.get(target)
+    const rebuild = vi.spyOn(index as unknown as { buildShared: (...args: unknown[]) => Promise<unknown> }, 'buildShared')
+    const readFile = vi.spyOn(fs, 'readFile')
+    try {
+      index.clear()
+      expect(await index.state(target, conversationId, 0)).toEqual({ lastSequence: 4_096, recency: { sequence: 4_096, time: 'T4096' } })
+      for (let sequence = 4_097; sequence <= 4_099; sequence += 1) {
+        index.clear()
+        const before = await fs.stat(target), content = line(sequence, 'new')
+        await fs.appendFile(target, content)
+        await index.appended(target, content, before, await fs.stat(target))
+        index.clear()
+        expect(await index.tail(target, conversationId, 0)).toBe(sequence)
+        expect(await index.versions(target, conversationId, 0, sequence)).toBeNull()
+      }
+      expect(rebuild).not.toHaveBeenCalled()
+      expect(readFile.mock.calls.some(([filename]) => filename === `${target}.offsets.bin`)).toBe(false)
+      const records = await index.page(target, conversationId, 0, 4_096, 10)
+      expect(records.map(event => event.sequence)).toEqual([4_097, 4_098, 4_099])
+      expect(rebuild).not.toHaveBeenCalled()
+    } finally { rebuild.mockRestore(); readFile.mockRestore() }
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+}, 30_000)
+
 it('keeps sparse blocks bounded during thousands of one-event appends', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-journal-index-'))
   const target = path.join(root, 'events.jsonl'), index = new ConversationJournalIndex()

@@ -1,5 +1,7 @@
 import Editor from '@monaco-editor/react'
-import { useMemo, useRef } from 'react'
+import { useId, useMemo, useRef } from 'react'
+import { Uri } from 'monaco-editor'
+import { manageEditorModels } from '../lib/editorModelLifetime'
 import { defineEditorTheme } from '../monaco'
 import { useAppAppearance } from '../theme'
 import { scrollbarMetrics } from '../../../shared/scrollbars'
@@ -22,6 +24,13 @@ export default function MonacoCodeEditor({
   readOnly?: boolean
 }): React.JSX.Element {
   const save = useRef(onSave)
+  const owner = useId()
+  // Hidden plugin editors may open the same file. Give each editor its own model
+  // so releasing one cannot dispose another editor's text or undo history.
+  const modelPath = useMemo(() => {
+    const uri = Uri.parse(path)
+    return uri.with({ query: [uri.query, `modmind-editor=${encodeURIComponent(owner)}`].filter(Boolean).join('&') }).toString()
+  }, [path, owner])
   const { themePreset, customThemeColors } = useAppAppearance()
   const theme = useMemo(() => {
     const mode = darkMode ? 'dark' : 'light'
@@ -31,12 +40,16 @@ export default function MonacoCodeEditor({
   }, [themePreset, darkMode, customThemeColors])
   save.current = readOnly ? () => undefined : onSave
   return <Editor
-    path={path}
+    path={modelPath}
+    saveViewState={false}
     language={language}
     theme={theme}
     value={value}
     onChange={(nextValue) => onChange(nextValue ?? '')}
-    onMount={(editor, monaco) => { editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save.current()) }}
+    onMount={(editor, monaco) => {
+      manageEditorModels(editor)
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save.current())
+    }}
     options={{
       readOnly,
       automaticLayout: true,

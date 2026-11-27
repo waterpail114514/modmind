@@ -1,0 +1,41 @@
+.device-link, .device-link-file-list { min-width: 0; display: grid; gap: 8px; }
+.device-link-setting { border-top: 1px solid var(--theme-line); padding-top: 10px; }
+.device-link-setting-actions { flex: none; display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.device-link-setting-actions > .icon-button { width: 26px; height: 26px; padding: 0; color: var(--theme-muted); }
+.device-link-setting-actions > .icon-button:hover { color: var(--theme-text); }
+.device-link-setting-actions > .icon-button[aria-expanded="true"] { color: var(--theme-accent); background: var(--theme-selected); }
+.device-link-feedback { margin: 0; color: var(--theme-muted); font-size: 12px; overflow-wrap: anywhere; }
+.device-link-management { display: grid; gap: 8px; min-width: 0; max-height: min(340px, 48vh); overflow: auto; }
+.device-link-row { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 12px; }
+.device-link-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.device-link .secondary-button { color: var(--theme-text); background: var(--theme-surface); border-color: var(--theme-line); }
+.device-link .icon-button { color: var(--theme-text); }
+.device-link-actions [aria-expanded="true"] { color: var(--theme-accent); border-color: var(--theme-accent); }
+.device-link-status { min-height: 22px; margin: 0; font-size: 12px; line-height: 1.55; color: var(--theme-muted); overflow-wrap: anywhere; }
+.device-link-list { min-height: 112px; max-height: min(310px, 45vh); overflow: auto; border-block: 1px solid var(--theme-line); }
+.device-link-list > .device-link-row, .device-link-group { padding: 9px 0; border-bottom: 1px solid var(--theme-line); }
+.device-link-list > :last-child { border-bottom: 0; }
+.device-link-object { min-width: 0; display: grid; gap: 3px; }
+.device-link-object strong, .device-link-object small { overflow-wrap: anywhere; }
+.device-link-object small { color: var(--theme-muted); }
+.device-link-list .device-link-actions { flex-shrink: 0; }
+.device-link-files-scroll { max-height: min(400px, 55vh); padding-right: 4px; }
+.device-link-files-dialog[open] { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: auto; }
+.device-link-files-dialog::backdrop { background: color-mix(in srgb, var(--theme-scrim) 45%, transparent); }
+.phone-transfer-notice[open] { width: min(420px, calc(100vw - 32px)); margin: auto; color: var(--theme-text); background: var(--theme-surface); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.phone-transfer-notice::backdrop { background: color-mix(in srgb, var(--theme-scrim) 26%, transparent); }
+.phone-transfer-notice h2 { margin: 0; font-size: 17px; }
+.phone-transfer-notice p { margin: 5px 0 0; color: var(--theme-muted); font-size: 13px; overflow-wrap: anywhere; }
+.phone-transfer-notice > button { grid-column: 2; justify-self: end; }
+.phone-transfer-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; color: var(--theme-accent); background: var(--theme-panel); }
+.device-link-group { display: grid; justify-items: start; gap: 7px; }
+.device-link-group > span { color: var(--theme-muted); }
+.device-link-files-scroll label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.device-link-files-scroll select, .device-link-files-scroll input:not([type="checkbox"]) {
+  max-width: 280px; min-width: 0; padding: 4px 6px; color: var(--theme-text); background: var(--theme-surface);
+  border: 1px solid var(--theme-line); border-radius: 4px;
+}
+.device-link-files-scroll input[type="number"] { width: 70px; }
+.device-link-details { padding: 8px 0; }
+.device-link-chat-list { display: grid; gap: 4px; max-height: 140px; overflow: auto; padding: 6px 0; }
+.device-link-changes { overflow: auto; max-height: 140px; overflow-wrap: anywhere; padding-inline-start: 18px; }

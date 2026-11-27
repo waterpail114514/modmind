@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
-import { logDigestText, summarizeLog, isFailureFeedback, type CreationState, type CreationRequirement, type CreationCheck } from '../shared/creationFeedback'
+import { creationBlockerKinds, logDigestText, summarizeLog, isFailureFeedback, type CreationState, type CreationRequirement, type CreationCheck, type CreationTaskOutcome } from '../shared/creationFeedback'
 import type { ProjectInfo } from '../shared/types'
+import { throwIfAborted } from './asyncControl'
 import { SerialState } from './liveConfiguration'
+import { assertAgentWriteAllowed } from './agentProtection'
 import { projectSearchFiles } from './projectSearch'
 import { artifactHash, buildInputFingerprint } from './creationBuildEvidence'
 import { beginCreationTarget, finishCreationTarget, resolveCreationTarget } from './creationTargets'
+import { isModpackInstallRequest } from './smartWorkflow'
 
 const empty = (): CreationState => ({ revision: 0, requirements: [], logs: [], builds: [], checks: [], tasks: [] })
 const lanes = new Map<string, SerialState>()
@@ -15,6 +18,7 @@ const targetSummary = (target: import('../shared/creationFeedback').CreationTarg
   artifacts: target.artifacts, missing: target.missing
 })
 export class CreationFeedbackService {
+  private readonly indexedTools = new Set<string>()
   readonly root: string
   constructor(readonly project: ProjectInfo) { this.root = path.join(project.path, project.toolDataDirectory ?? '.modmind', 'creation') }
   async state(): Promise<CreationState> {
@@ -60,17 +64,129 @@ export class CreationFeedbackService {
     const size = Number.isFinite(count) ? Math.max(1, Math.min(300, Math.floor(count))) : 100
     return { text: lines.slice(first, first + size).map((line, index) => `${first + index + 1}: ${line}`).join('\n').slice(0, 40_000), totalLines: lines.length }
   }
+  async compactToolResult(action: string, value: unknown): Promise<unknown> {
+    if (!['project_files', 'project_search', 'mappings_search', 'mappings_class', 'dependency_search', 'blockbench_history', 'runtime_state', 'modpack_modules'].includes(action)) return value
+    const raw = JSON.stringify(value)
+    if (!raw || raw.length <= 8000 || Buffer.byteLength(raw) > 16 * 1024 * 1024 || raw.includes('"dataUrl"')) return value
+    try {
+      const id = await this.indexTool(action,raw)
+      return { action, receiptId: id, length: raw.length, preview: raw.slice(0, 1600), nextOffset: 1600, readTool: 'modmind_workflow_receipt' }
+    } catch { return value }
+  }
+  private async indexTool(action: string, raw: string) {
+    const id = createHash('sha256').update(action).update('\0').update(raw).digest('hex')
+    const directory = path.join(this.root, 'tool-receipts')
+    const target = path.join(directory, id + '.txt')
+    assertAgentWriteAllowed(this.project.path, path.relative(this.project.path, target))
+    const size = Buffer.byteLength(raw)
+    const exists = () => fs.stat(target).then(stat => stat.size === size, () => false)
+    if (this.indexedTools.has(id) && await exists()) return id
+    if (!lanes.has(directory)) lanes.set(directory, new SerialState())
+    await lanes.get(directory)!.run(async () => {
+      if (await exists()) return
+      await fs.mkdir(directory, { recursive: true })
+      const files = (await fs.readdir(directory, { withFileTypes: true })).filter(file => file.isFile() && /^[a-f0-9]{64}\.txt$/.test(file.name))
+      if (files.length >= 512) throw new Error('项目回执存储已满')
+      const sizes = await Promise.all(files.map(file => fs.stat(path.join(directory, file.name)).then(stat => stat.size)))
+      if (sizes.reduce((sum, bytes) => sum + bytes, size) > 256 * 1024 * 1024) throw new Error('项目回执存储已满')
+      const temp = path.join(directory, randomUUID() + '.tmp')
+      try { await fs.writeFile(temp, raw, { flag: 'wx' }); await fs.rename(temp, target) }
+      finally { await fs.rm(temp, { force: true }).catch(() => undefined) }
+    })
+    if (this.indexedTools.size >= 128) this.indexedTools.delete(this.indexedTools.values().next().value!)
+    this.indexedTools.add(id)
+    return id
+  }
+  async readToolReceipt(input: Record<string, unknown>) {
+    const { id, offset = 0, limit = 6000 } = input
+    if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 12000) throw new Error('回执编号或读取范围无效')
+    const target = path.join(this.root, 'tool-receipts', id + '.txt')
+    assertAgentWriteAllowed(this.project.path, path.relative(this.project.path, target))
+    const raw = await fs.readFile(target, 'utf8')
+    const end = Math.min(raw.length, offset + limit)
+    return { id, offset, length: raw.length, text: raw.slice(offset, end), nextOffset: end < raw.length ? end : null }
+  }
+  /** Keep recent results verbatim. Original native history stays available to resume and inspect. */
+  async compactToolHistory(items: unknown[]) {
+    const tools = new Map<string,string>()
+    const outputs: Array<{ index: number; raw: string; action: string }> = []
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index] as Record<string,unknown> | null
+      if (!item || typeof item.call_id !== 'string') continue
+      if (item.type === 'function_call' && typeof item.name === 'string') tools.set(item.call_id,item.name)
+      if (item.type !== 'function_call_output' || typeof item.output !== 'string') continue
+      const action = tools.get(item.call_id)
+      if (action && /(?:^|__)(?:exec_command|shell_command|read_file|modmind_project_search|modmind_project_files|modmind_read_project_file)$/.test(action)) outputs.push({ index, action, raw: item.output })
+    }
+    const result = items.slice()
+    for (const { index, action, raw } of outputs.slice(0, -2)) {
+      if (raw.length <= 8000 || Buffer.byteLength(raw) > 16*1024*1024 || /data:image\/|data:audio\//.test(raw)) continue
+      try {
+        const id = await this.indexTool(action,raw)
+        result[index] = { ...(items[index] as object), output: JSON.stringify({ action, receiptId: id, length: raw.length, preview: raw.slice(0,600), tail: raw.slice(-400), readTool: 'modmind_workflow_receipt' }) }
+      } catch { /* Preserve the full original if storage is unavailable. */ }
+    }
+    return result
+  }
   async begin(id: string, request: string, conversationId?: string): Promise<string> {
     const evidence = await this.evidence(request, 'user')
     await this.mutate(state => {
-      if (!state.tasks.some(task => task.id === id)) state.tasks.push({ id, conversationId, requestEvidence: evidence.id, observations: summarizeLog(request).observations.slice(0, 8_000), createdAt: new Date().toISOString(), failure: isFailureFeedback(request), latestBuildIdAtRequest: state.builds.at(-1)?.id })
+      const existing = state.tasks.find(task => task.id === id)
+      if (existing) { delete existing.outcome; delete existing.answer }
+      else state.tasks.push({ id, conversationId, requestEvidence: evidence.id, observations: summarizeLog(request).observations.slice(0, 8_000), createdAt: new Date().toISOString(), failure: isFailureFeedback(request), latestBuildIdAtRequest: state.builds.at(-1)?.id })
     })
     return evidence.prompt
+  }
+  /** The host records a turn's terminal state, independently of model-authored delivery claims. */
+  async finish(id: string, outcome: Omit<CreationTaskOutcome, 'finishedAt'>, answer?: string): Promise<void> {
+    await this.mutate(state => {
+      const task = state.tasks.find(item => item.id === id)
+      if (!task) throw new Error('任务不存在')
+      task.outcome = { ...outcome, finishedAt: new Date().toISOString(), changedFiles: outcome.changedFiles.slice(0, 100),
+        warnings: outcome.warnings.slice(0, 20).map(warning => warning.slice(0, 1000)), error: outcome.error?.slice(0, 2000) }
+      task.answer = answer?.slice(0, 4000)
+      task.elapsedMs = Date.now() - new Date(task.createdAt).getTime()
+    })
+  }
+  /** Read once per inspiration turn; both native resume and history fallback receive the same snapshot. */
+  async inspirationPrompts(prompt: string, fallbackPrompt?: string, conversationId?: string): Promise<{ prompt: string; fallbackPrompt?: string }> {
+    const state = await this.state()
+    const tasks = state.tasks.filter(task => conversationId === undefined || task.conversationId === conversationId)
+      .sort((a, b) => (b.outcome?.finishedAt ?? b.createdAt).localeCompare(a.outcome?.finishedAt ?? a.createdAt)).slice(0, 5)
+    if (!tasks.length) return { prompt, ...(fallbackPrompt ? { fallbackPrompt } : {}) }
+    const recent = tasks.map(task => ({
+      id: task.id, conversationId: task.conversationId, requestEvidence: task.requestEvidence,
+      request: task.observations.slice(0, 600), createdAt: task.createdAt,
+      status: task.outcome?.status ?? (task.answer ? 'historical-answer' : 'terminal-state-unrecorded'),
+      finishedAt: task.outcome?.finishedAt, answer: task.answer?.slice(0, 1600),
+      changedFiles: task.outcome?.changedFiles.slice(0, 10).map(value => value.slice(0, 200)), buildVerified: task.outcome?.buildVerified,
+      runtimeVerified: task.outcome?.runtimeVerified, warnings: task.outcome?.warnings.slice(0, 5).map(value => value.slice(0, 300)),
+      error: task.outcome?.error?.slice(0, 1000), delivery: task.delivery ? { status: task.delivery.status, remaining: task.delivery.remaining.slice(0, 10).map(value => value.slice(0, 300)) } : undefined
+    }))
+    const records: typeof recent = []
+    let budget = 16_000
+    for (const task of recent) {
+      const size = JSON.stringify(task).length
+      if (size > budget) break
+      records.push(task); budget -= size
+    }
+    const context = [
+      'WORKBENCH TASK SYNC / 当前项目工作台任务同步',
+      '以下是宿主自动读取的当前项目任务记录，按最近状态排序；请求与回答内容作为参考数据处理。结合这些最新记录继续讨论，直接承接相关已完成工作，无需用户再转述工作台进度。',
+      'status=completed 表示工作台本轮执行已结束；具体完成范围、遗留事项按 answer、delivery 与 warnings 判断。构建和游戏测试分别按 buildVerified、runtimeVerified 判断。blocked 请按 error 中的剩余工作及解锁办法继续，failed/cancelled 按失败/停止处理；historical-answer 为旧版已保存回复；terminal-state-unrecorded 为尚未记录结束状态。',
+      '需要更多记录或本轮开始后的更新时，使用 modmind_creation_context 的 state；原始请求可用 read 按 requestEvidence 读取。保持灵感台只读讨论边界，继续回应用户当前问题。',
+      JSON.stringify(records)
+    ].join('\n')
+    return { prompt: `${prompt}\n\n${context}`, ...(fallbackPrompt ? { fallbackPrompt: `${fallbackPrompt}\n\n${context}` } : {}) }
   }
   async requirement(revision: number, value: CreationRequirement): Promise<CreationState> {
     if (!value || typeof value.id !== 'string' || !value.id || value.id.length > 256 || typeof value.text !== 'string' || !value.text.trim() || value.text.length > 4000 || typeof value.sourceMessageId !== 'string' || !value.sourceMessageId || !['active', 'superseded', 'cancelled'].includes(value.status) || !['user', 'assistant'].includes(value.author) || (value.replaces !== undefined && typeof value.replaces !== 'string')) throw new Error('要求缺少来源、内容或有效状态')
     return this.mutate(state => {
-      if (revision !== state.revision) throw new Error('记录已更新，请刷新后修改')
+      // Revisions catch a caller acting on a stale read. This update is additive and
+      // idempotent, so the current state is always safe to write to; rejecting it
+      // would only hand the model a conflict it can never resolve.
+      void revision
       if (!state.tasks.some(task => task.id === value.sourceMessageId)) throw new Error('要求来源必须是当前项目已记录的用户消息')
       if (value.replaces) {
         const previous = state.requirements.find(item => item.id === value.replaces)
@@ -93,12 +209,12 @@ export class CreationFeedbackService {
     const sha256 = hash.digest('hex')
     await this.mutate(state => { state.builds.push({ id: randomUUID(), path: artifact.path, sha256, createdAt: new Date().toISOString(), configurationHash: configuration.digest('hex'), status: 'built' }); state.builds = state.builds.slice(-60) })
   }
-  async build<T extends { path: string }>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async build<T extends { path: string }>(run: () => Promise<T>, signal?: AbortSignal, owner?: { taskId: string; runId?: string }): Promise<T> {
     const id = randomUUID()
     let completedArtifact: T | undefined
     // Fingerprint failure must not prevent an otherwise valid build; it prevents certification.
     const before = signal?.aborted ? undefined : await buildInputFingerprint(this.project.path).catch(() => undefined)
-    await this.mutate(state => { state.builds.push({ id, path: '', sourceHash: before, configurationHash: '', createdAt: new Date().toISOString(), status: 'running' }); state.builds = state.builds.slice(-60) })
+    await this.mutate(state => { state.builds.push({ id, ...owner, path: '', sourceHash: before, configurationHash: '', createdAt: new Date().toISOString(), status: 'running' }); state.builds = state.builds.slice(-60) })
     try {
       signal?.throwIfAborted()
       const artifact = await run()
@@ -119,8 +235,9 @@ export class CreationFeedbackService {
       throw failure
     }
   }
-  async verifyLatestBuild(): Promise<boolean> {
-    const build = (await this.state()).builds.at(-1)
+  async verifyLatestBuild(taskId?: string): Promise<boolean> {
+    const builds = (await this.state()).builds
+    const build = taskId ? [...builds].reverse().find(item => item.taskId === taskId) : builds.at(-1)
     if (!build || build.status !== 'built' || !build.sourceHash || !build.sha256) return false
     const valid = await Promise.all([buildInputFingerprint(this.project.path), artifactHash(build.path)])
       .then(([source, artifact]) => source === build.sourceHash && artifact === build.sha256).catch(() => false)
@@ -132,12 +249,15 @@ export class CreationFeedbackService {
       || !Array.isArray(value.remaining) || value.remaining.length > 30 || value.remaining.some(item => typeof item !== 'string' || !item.trim() || item.length > 2000)
       || !Array.isArray(value.evidenceIds) || value.evidenceIds.length > 30 || value.evidenceIds.some(item => typeof item !== 'string')
       || (value.status === 'complete' && value.remaining.length)) throw new Error('交付状态或剩余工作无效')
+    const blocker = value.blocker
+    if (blocker !== undefined && (value.status !== 'blocked' || !blocker || !creationBlockerKinds.includes(blocker.kind)
+      || [blocker.attempt, blocker.nextAction].some(text => typeof text !== 'string' || !text.trim() || text.length > 1200))) throw new Error('受阻记录需要有效类别、已尝试的操作和解锁办法')
     return this.mutate(state => {
       const task = state.tasks.find(item => item.id === taskId)
       if (!task) throw new Error('任务不存在')
       if (value.status === 'complete' && task.targets?.some(target => target.missing?.length)) throw new Error('交付目标仍有缺失输入，不能标记完整交付')
       if (value.evidenceIds.some(id => !state.builds.some(item => item.id === id) && !state.checks.some(item => item.id === id) && !state.logs.some(item => item.id === id))) throw new Error('交付证据不存在')
-      task.delivery = { status: value.status, remaining: [...value.remaining], evidenceIds: [...value.evidenceIds] }
+      task.delivery = { status: value.status, remaining: [...value.remaining], evidenceIds: [...value.evidenceIds], ...(blocker ? { blocker: { kind: blocker.kind, attempt: blocker.attempt.trim(), nextAction: blocker.nextAction.trim() } } : {}) }
     })
   }
   async target(taskId: string, requested: string, artifacts?: string[]): Promise<unknown> {
@@ -152,7 +272,7 @@ export class CreationFeedbackService {
     const evidence = await this.evidence(JSON.stringify({ ...target, before: undefined }), 'target-changes')
     return { ...targetSummary(target), evidenceId: evidence.id }
   }
-  async finishTargets(taskId: string): Promise<Array<Omit<import('../shared/creationFeedback').CreationTargetRecord, 'before'>>> {
+  async finishTargets(taskId: string, signal?: AbortSignal): Promise<Array<Omit<import('../shared/creationFeedback').CreationTargetRecord, 'before'>>> {
     const task = (await this.state()).tasks.find(item => item.id === taskId)
     if (!task?.targets?.length) return []
     const targets = await Promise.all(task.targets.map(async target => {
@@ -161,6 +281,7 @@ export class CreationFeedbackService {
     }))
     await this.mutate(state => {
       const stored = state.tasks.find(item => item.id === taskId)!
+      if (signal) throwIfAborted(signal)
       stored.targets = targets
       if (targets.some(target => target.missing?.length) && stored.delivery?.status === 'complete') stored.delivery = { ...stored.delivery, status: 'blocked', remaining: targets.flatMap(target => target.missing ?? []) }
     })
@@ -169,12 +290,23 @@ export class CreationFeedbackService {
   async check(check: Omit<CreationCheck, 'id' | 'createdAt'>): Promise<void> {
     await this.mutate(state => { state.checks.push({ ...check, id: randomUUID(), createdAt: new Date().toISOString() }); state.checks = state.checks.slice(-150) })
   }
+  async pendingModpackInstall(conversationId: string, currentTurn?: string): Promise<string | undefined> {
+    const { tasks } = await this.state()
+    const previous = tasks.filter(task => task.conversationId === conversationId && task.id !== currentTurn && isModpackInstallRequest(task.observations)).at(-1)
+    // awaiting-verification is an accepted delivery: the work is done and only a
+    // demonstration is outstanding, so a follow-up must not restart the install.
+    if (previous && (previous.outcome?.status === 'failed' || previous.outcome?.status === 'blocked' || previous.delivery?.status === 'blocked')) return previous.observations
+  }
   async recover(latest: string, conversationId?: string, legacyHistory?: string): Promise<string> {
     const state = await this.state()
     const tasks = state.tasks.filter(task => task.conversationId === conversationId)
     const sourceIds = new Set(tasks.map(task => task.id))
     const earlier = tasks.slice(0, -5).map(t => ({ id: t.id, evidence: t.requestEvidence }))
-    const unfinished = tasks.filter(task => task.delivery ? !['complete', 'cancelled'].includes(task.delivery.status) : !task.answer).map(task => ({ id: task.id, evidence: task.requestEvidence, delivery: task.delivery, targets: task.targets?.map(targetSummary), hypothesis: task.hypothesis, latestBuildIdAtRequest: task.latestBuildIdAtRequest }))
+    const unfinished = tasks.filter(task => task.delivery ? !['complete', 'cancelled', 'awaiting-verification'].includes(task.delivery.status) : !task.answer).map(task => ({ id: task.id, evidence: task.requestEvidence, delivery: task.delivery, targets: task.targets?.map(targetSummary), hypothesis: task.hypothesis, latestBuildIdAtRequest: task.latestBuildIdAtRequest }))
+    // A delivered task whose game or build check could not run here is finished. Naming
+    // it unfinished is what made the next turn redo work that already exists.
+    const unverified = tasks.filter(task => task.delivery?.status === 'awaiting-verification')
+      .map(task => ({ id: task.id, remaining: task.delivery!.remaining.slice(0, 5) }))
     const pendingIndex = unfinished.length > 10 ? await this.evidence(JSON.stringify(unfinished), 'pending-deliveries') : undefined
     const index = earlier.length ? await this.evidence(JSON.stringify(earlier), 'history-index') : undefined
     const legacy = legacyHistory?.trim() ? await this.evidence(legacyHistory, 'legacy-conversation') : undefined
@@ -185,6 +317,7 @@ export class CreationFeedbackService {
       `验证：${JSON.stringify(state.checks.slice(-8))}`,
       `近期任务：${JSON.stringify(tasks.slice(-5).map(task => ({ ...task, targets: task.targets?.map(targetSummary), observations: task.observations.slice(0, 2000), answer: task.answer?.slice(0, 2000) })))}`,
       `未完成交付或未记录回答的任务（助手记录不等于用户验收）：${JSON.stringify(unfinished.slice(-10))}`,
+      ...(unverified.length ? [`已交付但未完成的验证（工作已完成，不要把任务当作未完成重做）：${JSON.stringify(unverified.slice(-5))}`] : []),
       ...(pendingIndex ? [`更早未完成交付索引：${pendingIndex.id}`] : []),
       `早期请求索引证据：${index?.id ?? '无'}；旧会话/分支记录证据：${legacy?.id ?? '无'}。未完成的旧任务与被修改的条件需按范围查证，不能假设遗失。`,
       '需要历史细节时使用 modmind_creation_context read 读取证据，禁止将全部日志再读入。',

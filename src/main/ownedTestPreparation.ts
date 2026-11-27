@@ -5,7 +5,7 @@ import type { ProjectInfo } from '../shared/types'
 /** The ID and cancellation handle exist before any installation is queued. */
 export class OwnedTestPreparation {
   private task?: { id: string; project: ProjectInfo; owner?: AbortSignal; fingerprint: string; controller: AbortController; status: 'running' | 'ready' | 'failed' | 'cancelled'; result?: object; error?: string; finished: Promise<void> }
-  owns(signal: AbortSignal): boolean { return this.task?.owner === signal }
+  owns(signal: AbortSignal | undefined): boolean { return Boolean(this.task && this.task.owner === signal) }
   belongsTo(projectPath?: string): boolean { return Boolean(this.task && projectPath && sameProjectPath(this.task.project.path, projectPath)) }
   cancel(): void { this.task?.controller.abort() }
   get id(): string | undefined { return this.task?.id }
@@ -17,7 +17,7 @@ export class OwnedTestPreparation {
     if (typeof wait !== 'number' || !Number.isFinite(wait) || wait < 0 || wait > 20) throw new Error('waitSeconds 需要在 0–20 之间')
     if (input.operation === 'start') {
       const { operation: _operation, sessionId: _sessionId, waitSeconds: _wait, ...parameters } = input
-      const fingerprint = JSON.stringify([project.path, project.minecraftVersion, project.loader, parameters])
+      const fingerprint = JSON.stringify([project.path, project.minecraftVersion, project.loader, Object.entries(parameters).sort(([a], [b]) => a.localeCompare(b))])
       if (this.task && !this.task.controller.signal.aborted && ['running', 'ready'].includes(this.task.status)) {
         if (this.task.owner !== owner || this.task.fingerprint !== fingerprint) throw new Error('已有不同输入或其他会话拥有的测试任务，请先停止')
       } else {

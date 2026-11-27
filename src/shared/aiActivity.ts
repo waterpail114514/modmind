@@ -6,7 +6,10 @@ export interface AiActivity {
   startedAt: string
   completedAt?: string
   tool?: string
+  /** `taskId` is the durable receipt id, so a specialist row can open its own trajectory. */
+  specialist?: { taskId?: string; request: string; skill: string; phase: 'queued' | 'running' | 'ready' | 'draft' | 'completed' | 'failed' | 'interrupted'; peer?: 'A' | 'B'; sealed: boolean }
   command?: string
+  exitCode?: number
   detail?: string
   output?: string
   files?: Array<{ path: string; operation: 'create' | 'edit' | 'delete'; added?: number; removed?: number }>

@@ -56,14 +56,15 @@ describe('workbench bounded question wait', () => {
     const { store, lifetime } = setup()
     const reply = vi.fn(() => true)
     const steer = vi.fn(async (_text: string): Promise<void> => undefined)
-    store.add(1, { ...context, runId: 'inspiration-run', surface: 'inspiration' }, questions, lifetime.signal, { reply, steer })
+    const inspirationQuestions = [{ ...questions[0], options: [...questions[0].options, { label: '复古', description: '' }] }]
+    store.add(1, { ...context, runId: 'inspiration-run', surface: 'inspiration' }, inspirationQuestions, lifetime.signal, { reply, steer })
     const request = store.list(1).find(item => item.surface === 'inspiration')!
     await expect(store.answer(1, { ...request, surface: 'workspace' }, { style: '简洁' })).rejects.toThrow('已结束')
     expect(store.dismiss(1, { ...request, surface: 'workspace' })).toBe(false)
     await vi.advanceTimersByTimeAsync(20_000)
     expect(reply).toHaveBeenCalledExactlyOnceWith({})
-    await store.answer(1, request, { style: '简洁' })
-    expect(steer).toHaveBeenCalledWith(expect.stringContaining('简洁'))
+    await store.answer(1, request, { style: '我都要' })
+    expect(steer).toHaveBeenCalledWith(expect.stringContaining('用哪种风格？\n备选：1. 简洁；2. 复古\n回答：我都要'))
     expect(store.list(1)).toHaveLength(1)
   })
 
@@ -144,4 +145,14 @@ describe('workbench bounded question wait', () => {
     expect(await answering).toBe(true)
     expect(store.list(1)).toEqual([])
   })
+})
+
+it('routes the unanswered native question to its surviving window', async () => {
+  const { store, request, replies, changed } = setup()
+  store.transferRun(1, 2, context.runId)
+  expect(store.list(1)).toEqual([])
+  await expect(store.answer(1, request, { style: '简洁' })).rejects.toThrow()
+  expect(await store.answer(2, request, { style: '简洁' })).toBe(true)
+  expect(replies).toEqual([{ style: '简洁' }])
+  expect(changed).toHaveBeenLastCalledWith(2)
 })

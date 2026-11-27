@@ -10,5 +10,4 @@
 .turn-completion-files span span, .turn-completion-files button > span { min-width: 0; overflow-wrap: anywhere; }
 .turn-completion-files button:hover { background: var(--agent-fill-1); }
 .turn-completion-more { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 8px 12px; border: 0; border-top: 1px solid var(--agent-fill-3); background: var(--agent-fill-2); color: var(--agent-text-2); font: inherit; text-align: left; cursor: pointer; }
-.turn-completion-card button:focus-visible { outline: 2px solid var(--agent-primary); outline-offset: -3px; }
 .turn-completion-legacy { margin: 0; padding: 10px 12px; color: var(--agent-text-3); border-top: 1px solid var(--agent-fill-3); font-size: 12px; }

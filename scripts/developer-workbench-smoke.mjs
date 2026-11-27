@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -285,7 +286,7 @@ try {
   assert.equal(actual.studioId, 'qa-document-authoring-domain')
   assert.equal(await fs.readFile(path.join(actual.path, 'draft.md'), 'utf8'), '# 真实宿主文稿\n\n')
   for (const [label, expected] of [['文稿开发验收', '2 个字符'], ['文本开发验收', '6 个字符']]) {
-    await page.locator('.sidebar-nav').getByRole('button', { name: label, exact: true }).click()
+    await navigateRail(page, label)
     const actualPage = page.locator('.authoring-page:visible')
     await actualPage.getByLabel('文稿', { exact: true }).fill('你好')
     await actualPage.getByRole('button', { name: '检查文本', exact: true }).click()

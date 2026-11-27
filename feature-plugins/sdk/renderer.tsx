@@ -3,6 +3,7 @@ import type { ProjectInfo } from '../../src/shared/types'
 import { isJavaLoader } from '../../src/shared/projectPlatform'
 
 export type { FeatureRendererModule, FeaturePageContext }
+export type { FeatureFileSnapshot, FeatureFilePreviewDefinition, FeatureProjectMenuAction } from '../../src/renderer/src/featurePluginTypes'
 export const javaMod = (project: ProjectInfo | null): boolean => Boolean(project && project.kind !== 'modpack' && project.kind !== 'server-plugin' && isJavaLoader(project.loader))
 export const modpack = (project: ProjectInfo | null): boolean => project?.kind === 'modpack'
 export const anyProject = (project: ProjectInfo | null): boolean => Boolean(project)

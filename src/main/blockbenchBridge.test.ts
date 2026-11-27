@@ -3,8 +3,22 @@ import { describe, expect, it, vi } from 'vitest'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BlockbenchAction, BlockbenchProjectState } from '../shared/blockbench'
 import { validateAction, validateCaptureRequest, validateProjectState } from "../../feature-plugins/model-studio/src/main/blockbenchBridge"
+import contributions from '../../feature-plugins/model-studio/main-contributions.json'
+import { validateFeaturePluginInput } from './featurePluginPackage'
 
 describe('Blockbench production actions', () => {
+  it('reports errors for the requested feature action and accepts both drawing and Box UV edits', () => {
+    const schema = contributions.actions.find((action) => action.id === 'blockbench_actions')!.inputSchema
+    expect(() => validateFeaturePluginInput({actions: [{type: 'paint-texture'}]}, schema)).toThrow(/textureUuid/)
+    expect(() => validateFeaturePluginInput({actions: [{type: 'paint-texture', textureName: 'atlas'}]}, schema))
+      .toThrow(/rectangles/)
+    expect(() => validateFeaturePluginInput({actions: [{type: 'update-cube-faces'}]}, schema)).toThrow(/cubeUuid/)
+    expect(() => validateFeaturePluginInput({actions: [
+      {type: 'paint-texture', textureName: 'atlas', rectangles: [{x: 8, y: 8, width: 4, height: 4, color: '#ff3300'}]},
+      {type: 'update-cube-faces', cubeName: 'body', uvOffset: [8, 12]}
+    ]}, schema)).not.toThrow()
+  })
+
   const sourceAction = { type: 'load-source-document', document: { name: 'Model', format: 'bedrock', model: {}, textures: [], animations: [] } } as const
   it('accepts bounded native imports and rejects internal page commands and external texture sources', () => {
     expect(validateAction(JSON.parse(JSON.stringify(sourceAction)))).toMatchObject({ type: 'load-source-document' })
@@ -69,6 +83,16 @@ describe('Blockbench production actions', () => {
       .toMatchObject({type: 'set-vertex-weights'})
     expect(validateAction({type: 'add-ik-target', name: 'hand_ik', position: [0, 4, 0], targetGroupName: 'hand', sourceGroupName: 'arm'}))
       .toMatchObject({type: 'add-ik-target'})
+  })
+
+  it('accepts box UV offsets and explicit UV mode changes and rejects conflicting inputs', () => {
+    const target = {type: 'update-cube-faces', cubeName: 'body'} as const
+    expect(validateAction({...target, uvOffset: [8, 12]})).toMatchObject({uvOffset: [8, 12]})
+    expect(validateAction({...target, boxUv: false, faces: {north: {uv: [8, 8, 12, 12]}}}))
+      .toMatchObject({boxUv: false})
+    expect(() => validateAction({...target, boxUv: false, uvOffset: [0, 0]})).toThrow(/requires Box UV/)
+    expect(() => validateAction({...target, uvOffset: [2048, 0]})).toThrow(/Box UV offset/)
+    expect(() => validateAction(target)).toThrow(/requires faces, boxUv, or uvOffset/)
   })
 
   it('rejects incomplete topology, unsafe UV edits, and ambiguous rig actions', () => {

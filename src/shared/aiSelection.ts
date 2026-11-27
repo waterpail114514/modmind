@@ -4,6 +4,7 @@ import type { AgentSettings, BeginnerAiPreferences, BeginnerReasoningLevel, Codi
 
 export interface AiModelSelection { model: string; reasoningLevel: BeginnerReasoningLevel; account?: string; billing?: 'quota' | 'free'; group?: string }
 export interface SurfaceAiSelection extends AiModelSelection { backend: CodingBackend }
+export interface PaidTaskRoute { owner: string; account: string; group: string | null; localSwitch: number }
 
 export function normalizeAiModelSelection(value: unknown): AiModelSelection | undefined {
   if (value === undefined || value === null) return undefined

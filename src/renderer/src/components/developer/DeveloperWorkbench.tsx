@@ -6,6 +6,8 @@ import { useConfirmDialog, usePromptDialog } from '../InteractionDialogs'
 import { waitForAppLoadingCover } from '../../useAppLoading'
 import DeveloperAiPane, { type DeveloperAiProps } from './DeveloperAiPane'
 import PackageConfiguration from './PackageConfiguration'
+import CommunityBrowser from '../CommunityBrowser'
+import { CommunityPublishDialog } from '../CommunityPublishDialog'
 import type { DeveloperDebugInput, DeveloperDebugResult, DeveloperPreview, DeveloperState, DeveloperText, DeveloperProject } from '../../../../shared/developerWorkbench'
 import './developer-workbench.css'
 
@@ -15,6 +17,7 @@ type Buffer = DeveloperText & { saved: string; readOnly: boolean }
 type View = 'source' | 'preview' | 'debug'
 export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingChange }: { darkMode: boolean; ai: DeveloperAiProps; onClose: () => void; onLoadingChange: (loading: boolean) => void }): React.JSX.Element {
   const [workspace, setWorkspace] = useState<DeveloperState | null>(null)
+  const [communityOpen, setCommunityOpen] = useState(false), [communityPublish, setCommunityPublish] = useState(false)
   const [recent, setRecent] = useState<Omit<DeveloperProject, 'session'>[]>([])
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -222,6 +225,11 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
     return () => clearTimeout(timeout)
   }, [buffers, view, locked])
   const choices = operation === 'tool' ? workspace?.manifest?.tools?.map(tool => ({ id: tool.name, label: tool.name })) ?? [] : operation === 'create-studio' ? workspace?.manifest?.studios?.map(studio => ({ id: studio.id, label: studio.name })) ?? [] : workspace?.manifest?.actions?.map(action => ({ id: action.id, label: action.id })) ?? []
+  if (communityOpen) return <CommunityBrowser onBack={() => setCommunityOpen(false)} onImport={async id => {
+    await saveAll()
+    const imported = await api().importCommunity(id)
+    if (imported) { await activate(imported); setCommunityOpen(false) }
+  }} />
   return <section className={`developer-workbench ${showAi ? 'with-ai' : ''}`} aria-label="ModMind开发者工作台">
     <header className="developer-toolbar">
       <button type="button" className="icon-button" title="返回项目选择" aria-label="返回项目选择" disabled={locked} onClick={() => void leave()}><ArrowLeft size={17} /></button>
@@ -235,9 +243,10 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
       {workspace ? <div className="developer-toolbar-actions">
         <button type="button" className="secondary-button compact" disabled={locked || !changed} onClick={() => void perform('保存中', async () => { await saveAll(); setStatus('文件已保存') })}><Save size={14} />保存</button>
         <button type="button" className="secondary-button compact" disabled={locked} onClick={() => void perform('运行预览', () => runPreview())}><Play size={14} />运行预览</button>
+        <button type="button" className="secondary-button compact" disabled={locked} onClick={() => setCommunityPublish(true)}><Upload size={14} />上传社区</button>
         <button type="button" className="primary-button compact" disabled={locked} onClick={() => void perform('导出中', async () => { await saveAll(); const build = await api().build(workspace.project.session); setWorkspace(value => value ? { ...value, build } : value); const output = await api().export(workspace.project.session); if (output) setStatus('已导出：' + output.path) })}><Download size={14} />导出</button>
         <button type="button" className="icon-button" aria-label={showAi ? '收起开发 AI' : '展开开发 AI'} title={showAi ? '收起开发 AI' : '展开开发 AI'} aria-pressed={showAi} onClick={() => setShowAi(value => !value)}><MessagesSquare size={17} /></button>
-        <MoreActions label="开发工程更多操作"><button type="button" disabled={locked} onClick={() => void (async () => {
+        <MoreActions label="开发工程更多操作"><button type="button" disabled={locked} onClick={() => setCommunityOpen(true)}><Download size={14} />从社区下载</button><button type="button" disabled={locked} onClick={() => void (async () => {
           if (!await confirm({ title: '恢复 AI 修改前的工程', message: '将源码恢复到最近一次 AI 任务开始前。当前源码会保留为反向恢复点，再次恢复可取回。', confirmLabel: '保存并恢复' })) return
           await perform('恢复工程', async () => { await saveAll(); await api().restoreCheckpoint(workspace.project.session); await refresh(); setPreview(null); setStatus('已恢复 AI 修改前的工程') })
         })().catch(fail)}><Undo2 size={14} />恢复 AI 修改前</button><button type="button" disabled={locked || !selected} onClick={() => void (async () => {
@@ -247,7 +256,7 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
       </div> : null}
     </header>
     {!workspace ? <div className="developer-start">
-      <div className="developer-start-actions"><button type="button" className="primary-button" disabled={locked} onClick={() => { setCreateOpen(true); setError('') }}><Plus size={16} />新建开发工程</button><button type="button" className="secondary-button" disabled={locked} onClick={() => void perform('打开工程', async () => activate(await api().open()))}><FolderOpen size={16} />打开开发工程</button><button type="button" className="secondary-button" disabled={locked} onClick={() => void perform('导入扩展包', async () => activate(await api().importPackage()))}><Upload size={16} />导入功能或工作台</button></div>
+      <div className="developer-start-actions"><button type="button" className="primary-button" disabled={locked} onClick={() => { setCreateOpen(true); setError('') }}><Plus size={16} />新建开发工程</button><button type="button" className="secondary-button" disabled={locked} onClick={() => void perform('打开工程', async () => activate(await api().open()))}><FolderOpen size={16} />打开开发工程</button><button type="button" className="secondary-button" disabled={locked} onClick={() => void perform('导入扩展包', async () => activate(await api().importPackage()))}><Upload size={16} />导入功能或工作台</button><button type="button" className="secondary-button" disabled={locked} onClick={() => setCommunityOpen(true)}><Download size={16} />从社区下载</button></div>
       <div className="developer-recent-heading"><strong>最近开发工程</strong><label className="developer-search"><Search size={14} /><input aria-label="搜索开发工程" placeholder="搜索名称或包 ID" value={query} onChange={event => setQuery(event.target.value)} /></label></div>
       <div className="developer-recent-list">{recent.filter(item => `${item.name} ${item.id}`.toLowerCase().includes(query.toLowerCase())).map(item => <button type="button" disabled={locked} key={item.root} onClick={() => void perform('打开工程', async () => activate(await api().open(item.root)))}><Code2 size={18} /><span><strong>{item.name}</strong><small>{item.id}</small></span><span>{item.kind === 'studio' ? '工作台包' : '功能包'}</span></button>)}{!recent.length ? <p>还没有开发工程。</p> : null}</div>
     </div> : <div className="developer-layout">
@@ -286,6 +295,7 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
       <aside className="developer-ai" hidden={!showAi} aria-label="开发 AI"><DeveloperAiPane key={workspace.project.session} project={workspace.project} ai={ai} beforeRun={saveAll} afterRun={refresh} onRunningChange={setAiRunning} onError={fail} onShowLog={() => setView('debug')} onOpenFile={file => { void openFile(file.replace(workspace.project.root + '/', '')).catch(fail) }} /></aside>
     </div>}
     {createOpen ? <div className="modal-backdrop"><form role="dialog" aria-modal="true" aria-label="新建开发工程" className="dialog developer-create-dialog" onSubmit={event => { event.preventDefault(); void perform('创建工程', async () => activate(await api().create({ id, name, kind }))) }}><div className="dialog-header"><h2>新建开发工程</h2><button className="icon-button" type="button" aria-label="关闭新建开发工程" disabled={locked} onClick={() => setCreateOpen(false)}><X size={17} /></button></div><label>包类型<select aria-label="包类型" value={kind} onChange={event => setKind(event.target.value as 'feature' | 'studio')}><option value="feature">功能包 · .mmfeature</option><option value="studio">自定义工作台 · .mmstudio</option></select></label><label>名称<input autoFocus value={name} maxLength={80} required onChange={event => setName(event.target.value)} placeholder="例如：笔记工作台" /></label><label>包 ID<input value={id} required maxLength={64} onChange={event => setId(event.target.value)} placeholder="例如：notes-studio" /></label><div className="dialog-footer"><button type="button" className="secondary-button" disabled={locked} onClick={() => setCreateOpen(false)}>取消</button><button type="submit" className="primary-button" disabled={locked || !name.trim() || !/^[a-z][a-z0-9-]{0,63}$/.test(id)}>选择位置并创建</button></div>{error ? <p className="inline-error" role="alert">{error}</p> : null}</form></div> : null}
+    {communityPublish && workspace && <CommunityPublishDialog prepare={async () => { await saveAll(); return api().prepareCommunity(workspace.project.session) }} onClose={() => setCommunityPublish(false)} />}
     {confirmDialog}{promptDialog}
   </section>
 }

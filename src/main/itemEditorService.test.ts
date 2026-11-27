@@ -61,6 +61,61 @@ describe('managed item editor', () => {
     expect((await listManagedItems(project)).revision).toBe(1)
   })
 
+  it('discovers literal Java registrations, edits source in place and protects stale inputs', async () => {
+    const project = await fixture()
+    const relative = 'src/main/java/example/Objects.java', file = path.join(project.path, relative)
+    const java = 'class Objects { void init(){ Registry.register(BuiltInRegistries.ITEM, ResourceLocation.fromNamespaceAndPath("sample", "coin"), new Item(new Item.Properties())); /* registerItem("comment", new Item()); */ } }'
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, java)
+    const state = await listManagedItems(project)
+    expect(state.sourceItems?.map(row => row.id)).toEqual(['coin'])
+    const source = state.sourceItems![0]
+    const definition = { ...item, id: 'coin', kind: 'item' as const, stackSize: 16, durability: 0, name: '铜币' }
+    await expect(saveManagedItem(project, { revision: 0, item: definition })).rejects.toThrow('已注册')
+    const updated = await saveManagedItem(project, { revision: 0, item: definition, source: { path: source.path, baseline: source.baseline } })
+    expect(updated.sourceItems?.[0]).toMatchObject({ name: '铜币', stackSize: 16 })
+    expect(updated.items).toEqual([])
+    expect(await fs.readFile(file, 'utf8')).toBe(java.replace('Properties()', 'Properties().stacksTo(16)'))
+    await expect(saveManagedItem(project, { revision: updated.revision, item: definition, source })).rejects.toThrow('已变更')
+  })
+
+  it('resolves literal mod ID constants and excludes registrations in other namespaces', async () => {
+    const project = await fixture()
+    const dir = path.join(project.path, 'src/main/java/demo')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'Mod.java'), 'class Mod { static final String MOD_ID = "sample"; }')
+    await fs.writeFile(path.join(dir, 'Entries.java'), 'class Entries { static final String MOD_ID = "other"; void init() { Registry.register(BuiltInRegistries.ITEM, new ResourceLocation(Mod.MOD_ID,"own"), new Item(new Item.Properties())); Registry.register(BuiltInRegistries.ITEM, new ResourceLocation(MOD_ID,"foreign"), new Item(new Item.Properties())); } }')
+    expect((await listManagedItems(project)).sourceItems?.map(row => row.id)).toEqual(['own'])
+  })
+
+  it('keeps registered items visible while a language file is being edited', async () => {
+    const project = await fixture()
+    await saveManagedItem(project, { revision: 0, item })
+    const langPath = path.join(project.path, 'src/main/resources/assets/sample/lang/zh_cn.json')
+    await fs.writeFile(langPath, '{')
+    const state = await listManagedItems(project)
+    expect(state.items[0].id).toBe(item.id)
+    expect(state.sourceWarning).toContain('语言文件读取失败')
+  })
+
+  it.each(['1.20.1','1.21.1'])('writes, revises and removes a placeable block and its self drop on Fabric %s', async version => {
+    const project = await fixture(version)
+    const block: ManagedItem = { ...item, id: 'copper_bricks', kind: 'block', texture: 'minecraft:block/bricks', hardness: 2, durability: 0, stackSize: 64 }
+    const created = await saveManagedItem(project, { revision: 0, item: block })
+    expect(created.items[0]).toMatchObject(block)
+    const descriptor = JSON.parse(await fs.readFile(path.join(project.path, 'src/main/resources/fabric.mod.json'), 'utf8'))
+    expect(descriptor.depends['fabric-registry-sync-v0']).toBe('*')
+    const loot = path.join(project.path, 'src/main/resources/data/sample', version === '1.21.1' ? 'loot_table' : 'loot_tables', 'blocks/copper_bricks.json')
+    expect(JSON.parse(await fs.readFile(loot, 'utf8')).pools[0].entries[0].name).toBe('sample:copper_bricks')
+    const java = path.join(project.path, 'src/main/java/dev/modmind/sample/generated/ModMindItems.java')
+    expect(await fs.readFile(java, 'utf8')).toContain('new BlockItem(block')
+    await saveManagedItem(project, { revision: 1, item: { ...block, hardness: 4 } })
+    expect(await fs.readFile(java, 'utf8')).toContain('strength(4F)')
+    await removeManagedItem(project, block.id, 2)
+    await expect(fs.stat(loot)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.readFile(java, 'utf8')).not.toContain('copper_bricks')
+  })
+
   it('does not overwrite existing item models and rejects unsupported versions', async () => {
     const project = await fixture()
     const model = path.join(project.path, 'src/main/resources/assets/sample/models/item/copper_hammer.json')
@@ -102,6 +157,25 @@ describe('managed item editor', () => {
     expect((await listManagedItems(project)).items[0].kind).toBe('item')
     await expect(saveManagedItem(project, { revision: 4, item: { ...item, id: 'another' } })).resolves.toMatchObject({ revision: 5 })
     await expect(saveManagedItem(project, { revision: 5, item: { ...item, id: 'bad', kind: undefined as never } })).rejects.toThrow('字段无效')
+  })
+
+  it.each(['fabric', 'quilt', 'forge'] as const)('uses the 1.18.2 equipment and registration APIs on %s', async loader => {
+    const project = await fixture('1.18.2', loader)
+    await saveManagedItem(project, { revision: 0, item: { ...item, kind: 'armor', armorSlot: 'helmet', armorMaterial: 'chain' } })
+    const source = await fs.readFile(path.join(project.path, 'src/main/java/dev/modmind/sample/generated/ModMindItems.java'), 'utf8')
+    expect(source).toContain('ArmorMaterials.CHAIN, EquipmentSlot.HEAD')
+    expect(source).toContain(loader === 'forge' ? 'RegistryEvent.Register<Item>' : 'Registry.ITEM')
+  })
+
+  it.each(['fabric', 'forge', 'neoforge'] as const)('publishes and removes the 26.3 item definition on %s', async loader => {
+    const project = await fixture('26.3', loader)
+    const definition = path.join(project.path, 'src/main/resources/assets/sample/items/copper_hammer.json')
+    await saveManagedItem(project, { revision: 0, item })
+    const source = await fs.readFile(path.join(project.path, 'src/main/java/dev/modmind/sample/generated/ModMindItems.java'), 'utf8')
+    expect(source).toContain('new Item.Properties().setId(key("copper_hammer"))')
+    expect(JSON.parse(await fs.readFile(definition, 'utf8'))).toEqual({ model: { type: 'minecraft:model', model: 'sample:item/copper_hammer' } })
+    await removeManagedItem(project, item.id, 1)
+    await expect(fs.access(definition)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('serializes concurrent saves for the same project', async () => {

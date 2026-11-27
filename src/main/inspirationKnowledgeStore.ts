@@ -1,7 +1,9 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import type { InspirationNote, InspirationKnowledgeChange } from '../shared/inspirationKnowledge'
+import type { InspirationNote, InspirationKnowledgeChange, InspirationKnowledgeUpdate } from '../shared/inspirationKnowledge'
+import { knowledgeInConversation } from '../shared/inspirationKnowledge'
+import { copyProjectData, projectDataPath, type ProjectDataEndpoint } from './projectStorage'
 
 /** User-owned notes live in app data, separate from the project's source tree. */
 export class InspirationKnowledgeStore {
@@ -32,7 +34,12 @@ export class InspirationKnowledgeStore {
     try { await task }
     finally { if (this.queues.get(key) === task) this.queues.delete(key) }
   }
-  async update(projectPath: string, input: { id?: string; title?: string; content?: string; remove?: boolean }): Promise<InspirationNote[]> {
+  async copyProject(source: ProjectDataEndpoint, target: ProjectDataEndpoint, rollback: string[]): Promise<void> {
+    if (typeof source === 'string') await this.queues.get(this.key(source))
+    const local = (projectPath: string) => path.join(this.root, `${this.key(projectPath)}.json`)
+    await copyProjectData(projectDataPath(source, 'knowledge.json', local), projectDataPath(target, 'knowledge.json', local), rollback)
+  }
+  async update(projectPath: string, input: InspirationKnowledgeUpdate): Promise<InspirationNote[]> {
     return this.write(projectPath, input, false)
   }
   /** Batch changes and undo share the same project queue as manual/MCP writes. */
@@ -51,7 +58,9 @@ export class InspirationKnowledgeStore {
         const current = items.find(item => item.id === change.id)
         if (undo ? current?.workflowReceipt !== receipt : change.before
           ? current?.updatedAt !== change.before.updatedAt || current.content !== change.before.content || current.title !== change.before.title
-          : Boolean(current) || items.some(item => item.title === change.title && (item.scope ?? 'task') === change.scope)) {
+            || current.workflowReceipt !== change.before.workflowReceipt || current.scope !== change.before.scope
+          : Boolean(current) || items.some(item => item.title === change.title && (!item.scope || item.scope === change.scope)
+            && knowledgeInConversation(item, change.taskConversationId))) {
           throw new Error('项目知识已被其他操作更新，请重新整理后保存')
         }
       }
@@ -61,7 +70,8 @@ export class InspirationKnowledgeStore {
       for (const change of changes) {
         if (undo) { if (change.before) next.unshift(change.before) }
         else next.unshift({ id: change.id, title: change.title.trim(), content: change.content.trim(), updatedAt,
-          scope: change.scope, sourceMessageIds: change.sourceMessageIds, workflowReceipt: receipt })
+          scope: change.scope, ...(change.taskConversationId && { taskConversationId: change.taskConversationId }),
+          sourceMessageIds: [...new Set([...(change.before?.sourceMessageIds ?? []), ...change.sourceMessageIds])], workflowReceipt: receipt })
       }
       if (next.length > 100) throw new Error('最多保存 100 条项目知识，请先整理已有条目')
       await this.persist(key, next)
@@ -86,7 +96,7 @@ export class InspirationKnowledgeStore {
     const notes = await this.write(projectPath, input as { id?: string; title?: string; content?: string }, true)
     return notes[0]
   }
-  private async write(projectPath: string, input: { id?: string; title?: string; content?: string; remove?: boolean }, agentSave: boolean): Promise<InspirationNote[]> {
+  private async write(projectPath: string, input: InspirationKnowledgeUpdate, agentSave: boolean): Promise<InspirationNote[]> {
     const key = this.key(projectPath)
     const task = (this.queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const items = await this.read(projectPath)
@@ -99,8 +109,16 @@ export class InspirationKnowledgeStore {
       const matches = agentSave && !input.id ? items.filter(item => item.title === input.title!.trim()) : []
       if (matches.length > 1) throw new Error('存在多个同名知识条目，请读取后指定条目 ID')
       const id = typeof input.id === 'string' ? input.id : matches[0]?.id ?? randomUUID()
+      const before = items.find(item => item.id === id)
+      if (input.expectedUpdatedAt !== undefined && (!before || before.updatedAt !== input.expectedUpdatedAt)) {
+        throw new Error('这条知识已更新或删除，请查看最新版本后再保存')
+      }
       const next = items.filter(item => item.id !== id)
-      if (!input.remove) next.unshift({ id, title: input.title!.trim(), content: input.content!.trim(), updatedAt: new Date().toISOString() })
+      if (!input.remove) {
+        next.unshift({ id, title: input.title!.trim(), content: input.content!.trim(), updatedAt: new Date().toISOString(),
+          ...(before?.scope && { scope: before.scope }), ...(before?.taskConversationId && { taskConversationId: before.taskConversationId }),
+          ...(before?.sourceMessageIds && { sourceMessageIds: before.sourceMessageIds }) })
+      }
       if (next.length > 100) throw new Error('最多保存 100 条项目知识，请先整理已有条目')
       await this.persist(key, next)
       this.onChanged?.(projectPath, next)

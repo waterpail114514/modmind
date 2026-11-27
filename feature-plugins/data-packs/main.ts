@@ -13,7 +13,7 @@ export function activate({ host }: { host: NativeFeatureHost }) {
   const project = (input: Record<string, unknown>, context: FeaturePluginInvocationContext, write = false) => {
     const current = host.requireProject()
     for (const root of [input.projectPath, context.projectPath]) if (root && path.resolve(String(root)).toLowerCase() !== path.resolve(current.path).toLowerCase()) throw new Error('项目已经切换，请重新打开数据包')
-    if (write && host.runsForProject(current.path).length) throw new Error('项目正在执行任务，请等待完成后保存')
+    if (write && host.hasProjectWritingRun(current.path)) throw new Error('项目正在执行任务，请等待完成后保存')
     return current
   }
   const actions = {

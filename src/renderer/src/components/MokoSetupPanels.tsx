@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleAlert, Download, FolderOpen, LoaderCircle, LogIn, PackageOpen, RefreshCw, X } from 'lucide-react'
 import type { DeviceConnectionState, ExistingProjectAnalysis, ExistingProjectInspectionProgress, ProjectInfo } from '../../../shared/types'
-import { studioCreationRecords, studioFieldVisible, studioFormInput, studioFormValues } from '../../../shared/studios'
+import { studioCreationRecords, studioFieldVisible, studioFormInput, studioFormValues, studioAdoptionFormValues } from '../../../shared/studios'
 import { refreshFeaturePlugins, useFeaturePlugins } from '../featurePlugins'
 import { featureInstallPlan } from '../featureInstallPlan'
 import { onboardingGoalForProject, onboardingGoals, onboardingRequiredFeatures, pendingOnboardingFeatures, type OnboardingSession } from '../onboarding'
@@ -101,7 +101,7 @@ export function MokoToolsPanel({ session, onContinue, onBusyChange, continueLabe
     </div>
     <div className="moko-panel-actions">
       {busy || jobActive ? <button className="secondary-button" disabled={!busy || job?.phase === 'installing'} onClick={stop}>取消下载</button> : ready ? <button className="primary-button" onClick={onContinue}>{continueLabel ?? (session.projectMode === 'existing' ? '确认项目配置' : '配置项目')}<ArrowRight size={17} /></button> : <button className="primary-button" disabled={checking || !plugins.ready || !store.entries.length || Boolean(plan.error)} onClick={() => void prepare()}><Download size={17} />{error || cancelled ? '继续准备工具' : '下载并准备工具'}</button>}
-      <button className="moko-text-button" disabled={busy || jobActive || checking} onClick={() => void refresh()}><RefreshCw size={15} />{checking ? '正在检查…' : '重新检查'}</button>
+      <button className="moko-text-button" disabled={checking || store.checking} onClick={() => void refresh()}><RefreshCw size={15} />{checking ? '正在检查…' : '重新检查'}</button>
     </div>
   </section>
 }
@@ -160,20 +160,21 @@ export function MokoProjectPanel({ session, update, analysis, onCreated, onBusyC
     if (!record?.definition.creation) return undefined
     const fields = record.definition.creation.fields.map(field => {
       if (!analysis && field.id === 'edition') return { ...field, default: 'java', readOnly: true, options: field.options?.filter(option => option.value === 'java') }
-      if (analysis?.kind === 'complete' && field.bind === 'loader') return { ...field, readOnly: true }
+      if (analysis?.kind === 'complete' && analysis.inferred.loader && field.bind === 'loader') return { ...field, readOnly: true }
       if (analysis?.minecraftVersions && field.bind === 'minecraftVersion') return { ...field, type: 'input' as const, source: undefined, options: undefined }
       return field
     })
     if (analysis && !fields.some(field => field.id === 'namespace')) fields.push({ id: 'namespace', title: '命名空间', type: 'input', required: true, default: analysis.inferred.namespace })
     return { ...record.definition, creation: { fields } }
   }, [record?.definition, analysis])
-  const values = useMemo<Record<string, string>>(() => definition ? { ...studioFormValues(definition, analysis?.inferred), ...session.projectDraft, ...(!analysis ? { edition: 'java' } : {}) } : {}, [definition, session.projectDraft, analysis])
+  const values = useMemo<Record<string, string>>(() => definition ? { ...(analysis ? studioAdoptionFormValues(definition, analysis) : studioFormValues(definition)), ...session.projectDraft, ...(!analysis ? { edition: 'java' } : {}) } : {}, [definition, session.projectDraft, analysis])
   const fields = definition?.creation?.fields.filter(field => !field.readOnly && studioFieldVisible(field.when, values)) ?? []
   const index = Math.min(session.fieldIndex, Math.max(0, fields.length - 1)), field = fields[index]
   const form = useRef<HTMLFormElement>(null), creating = useRef(false)
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   useEffect(() => { onBusyChange(busy); return () => onBusyChange(false) }, [busy, onBusyChange])
   const submit = async (): Promise<void> => {
+    if (analysis?.modpack?.blockedReason) { setError(analysis.modpack.blockedReason); return }
     if (!definition || !record?.available || !field || creating.current || session.projectMode === 'existing' && !analysis || !form.current?.reportValidity()) return
     if (field.required && !values[field.id]?.trim()) { setError('这一项还没有填好。'); return }
     setError('')
@@ -187,7 +188,7 @@ export function MokoProjectPanel({ session, update, analysis, onCreated, onBusyC
         ? await window.modmind.project.adoptExisting({ ...input, sourcePath: analysis.sourcePath, namespace: values.namespace })
         : await window.modmind.project.create(input)
       if (project) onCreated(project)
-      else setError('还没有选择保存位置，填写的内容已保留。')
+      else setError('项目未创建，填写的内容已保留。')
     } catch (reason) { setError(message(reason)) }
     finally { creating.current = false; setBusy(false) }
   }
@@ -195,11 +196,11 @@ export function MokoProjectPanel({ session, update, analysis, onCreated, onBusyC
     <h2>{analysis ? '确认项目配置' : '配置你的作品'}</h2>
     <div className="moko-panel-content">
       {analysis && (analysis.kind === 'partial' || analysis.kind === 'api-docs') ? <p className="moko-panel-status">{analysis.kind === 'partial' ? '识别到部分源码' : '识别到 API 文档'}，会创建项目并导入这些内容。</p> : null}
-      {definition && field ? <><p className="moko-panel-status">{analysis ? `${analysis.sourceName} · ` : ''}{index + 1} / {fields.length}</p><StudioFields definition={definition} fieldId={field.id} values={values} onChange={projectDraft => update({ projectDraft })} disabled={busy} versionCandidates={analysis?.minecraftVersions} /></> : <p className="moko-panel-status">{features.ready ? '工作台还没有准备好，请返回上一步重新检查工具。' : '正在读取项目配置…'}</p>}
+      {definition && field ? <><p className="moko-panel-status">{analysis ? `${analysis.sourceName} · ` : ''}{index + 1} / {fields.length}</p><StudioFields definition={definition} fieldId={field.id} values={values} onChange={projectDraft => update({ projectDraft })} disabled={busy} versionCandidates={analysis?.minecraftVersions} preserveEmptyLoader={Boolean(analysis)} /></> : <p className="moko-panel-status">{features.ready ? '工作台还没有准备好，请返回上一步重新检查工具。' : '正在读取项目配置…'}</p>}
       {error ? <p className="moko-panel-error" role="alert"><CircleAlert size={16} />{error}</p> : null}
     </div>
     <div className="moko-panel-actions">
-      <button className="primary-button" type="submit" disabled={busy || !record?.available || !field || session.projectMode === 'existing' && !analysis}>{busy ? <LoaderCircle size={17} className="spin" /> : index === fields.length - 1 ? <FolderOpen size={17} /> : null}{busy ? analysis ? '正在导入…' : '正在创建…' : index === fields.length - 1 ? analysis ? '导入项目并继续' : '选择位置并创建项目' : '下一项'}{!busy && index < fields.length - 1 ? <ArrowRight size={17} /> : null}</button>
+      <button className="primary-button" type="submit" disabled={busy || !record?.available || !field || session.projectMode === 'existing' && !analysis}>{busy ? <LoaderCircle size={17} className="spin" /> : index === fields.length - 1 ? <FolderOpen size={17} /> : null}{busy ? analysis ? '正在导入…' : '正在创建…' : index === fields.length - 1 ? analysis ? '导入项目并继续' : '创建项目并继续' : '下一项'}{!busy && index < fields.length - 1 ? <ArrowRight size={17} /> : null}</button>
       {index > 0 ? <button className="moko-text-button" type="button" disabled={busy} onClick={() => { setError(''); update({ fieldIndex: index - 1 }) }}>上一项</button> : null}
     </div>
   </form>

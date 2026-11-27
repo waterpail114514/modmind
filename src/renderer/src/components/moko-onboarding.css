@@ -100,7 +100,6 @@ body:has(.moko-onboarding[open]) .global-download-host { display: none; }
 .moko-ready { align-items: flex-start; }
 .moko-ready > svg { color: var(--theme-accent); }
 .moko-ready > span { color: var(--theme-muted); }
-.moko-onboarding :is(button,input,select):focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 4px; }
 .moko-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .moko-choice:hover, .moko-goal:hover { border-color: var(--theme-accent); background: var(--theme-selected); }

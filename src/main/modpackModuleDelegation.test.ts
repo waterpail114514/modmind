@@ -142,3 +142,103 @@ it('cancels child work when the parent stops and waits for cleanup before closin
   expect(await tasks.read({ taskId: task.taskId })).toMatchObject({ status: 'cancelled' })
   expect(() => tasks.start({ namespace: 'cards', request: 'again' })).toThrow()
 })
+
+it('cancels only the selected task, holds its slot during cleanup, and permits replacement afterwards', async () => {
+  let release!: () => void
+  let ready!: () => void
+  const started = new Promise<void>(resolve => { ready = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const aborted: string[] = []
+  const tasks = new ModpackModuleTasks(new AbortController().signal, async (input, signal) => {
+    if (input.request === 'replacement') return 'replacement completed'
+    signal.addEventListener('abort', () => { aborted.push(String(input.namespace)) }, { once: true })
+    ready()
+    await gate
+    return input.namespace
+  })
+  try {
+    const cards = tasks.start({ namespace: 'cards', request: 'first' })
+    const other = tasks.start({ namespace: 'other', request: 'second' })
+    await started
+    await new Promise(resolve => setImmediate(resolve))
+    expect(await tasks.read({ operation: 'cancel', taskId: cards.taskId, waitSeconds: 0 })).toMatchObject({ status: 'cancelling' })
+    expect(aborted).toEqual(['cards'])
+    expect(await tasks.read({ taskId: other.taskId })).toMatchObject({ status: 'running' })
+    expect(() => tasks.start({ namespace: 'cards', request: 'replacement' })).toThrow('清理完成')
+    release()
+    expect(await tasks.read({ taskId: cards.taskId, waitSeconds: 1 })).toMatchObject({ status: 'cancelled', success: false })
+    expect(await tasks.read({ taskId: other.taskId, waitSeconds: 1 })).toMatchObject({ status: 'completed', result: 'other' })
+    const replacement = tasks.start({ namespace: 'cards', request: 'replacement' })
+    expect(await tasks.read({ taskId: replacement.taskId, waitSeconds: 1 })).toMatchObject({ status: 'completed' })
+  } finally { release(); await tasks.close() }
+})
+
+it('persists child identity and terminal results, and restores the same task IDs without restarting writers', async () => {
+  const saved: unknown[] = []
+  const tasks = new ModpackModuleTasks(new AbortController().signal, async (_input, _signal, context) => {
+    await context.attachChild({ projectPath: '/fixture/module', conversationId: 'child-conversation', turnId: 'child-turn', sessionId: 'child-session' })
+    return { summary: 'done', changedFiles: ['src/Card.java'] }
+  }, { onChange: async state => { saved.push(JSON.parse(JSON.stringify(state))) } })
+  const original = tasks.start({ namespace: 'cards', request: 'implement' })
+  await new Promise(resolve => setImmediate(resolve))
+  await tasks.flush()
+  expect(saved).toEqual(expect.arrayContaining([expect.arrayContaining([expect.objectContaining({ status: 'running' })])]))
+  expect(() => tasks.assertCollected()).toThrow('未读取结果')
+  await tasks.close()
+  const run = vi.fn(async () => ({ summary: 'unexpected', changedFiles: [] as string[] }))
+  const restored = new ModpackModuleTasks(new AbortController().signal, run, { restore: tasks.snapshot() })
+  try {
+    const list = await restored.read({ operation: 'list' })
+    expect(list).toMatchObject({ tasks: [{ taskId: original.taskId, status: 'completed', collected: false, child: { conversationId: 'child-conversation' } }] })
+    expect(JSON.stringify(list)).not.toContain('src/Card.java')
+    expect(() => restored.assertCollected()).toThrow('未读取结果')
+    expect(await restored.read({ taskId: original.taskId })).toMatchObject({ status: 'completed', result: { changedFiles: ['src/Card.java'] } })
+    expect(() => restored.assertCollected()).not.toThrow()
+    expect(run).not.toHaveBeenCalled()
+  } finally { await restored.close() }
+})
+
+it('restores interrupted work with partial-edit guidance and a child reference rather than a phantom running task', async () => {
+  const run = vi.fn(async () => 'unexpected')
+  const tasks = new ModpackModuleTasks(new AbortController().signal, run, { restore: [{
+    id: 'saved-task', namespace: 'cards', request: 'unfinished request', status: 'running', collected: false,
+    startedAt: '2026-11-15T11:00:00Z', child: { projectPath: '/fixture/module', conversationId: 'child', turnId: 'turn', sessionId: 'session' }
+  }] })
+  try {
+    expect(await tasks.read({ operation: 'list' })).toMatchObject({ tasks: [{ taskId: 'saved-task', status: 'interrupted', collected: false }] })
+    expect(await tasks.read({ taskId: 'saved-task' })).toMatchObject({ status: 'interrupted', success: false, child: { conversationId: 'child' }, error: expect.stringContaining('已完成的修改已保留') })
+    expect(run).not.toHaveBeenCalled()
+    const replacement = tasks.start({ namespace: 'cards', request: 'only remaining work' })
+    expect(await tasks.read({ taskId: replacement.taskId, waitSeconds: 1 })).toMatchObject({ status: 'completed' })
+  } finally { await tasks.close() }
+})
+
+it('surfaces checkpoint failure before starting a child writer', async () => {
+  const run = vi.fn(async () => 'unexpected')
+  const tasks = new ModpackModuleTasks(new AbortController().signal, run, {
+    onChange: async () => { throw new Error('disk full') }
+  })
+  tasks.start({ namespace: 'cards', request: 'implement' })
+  await expect(tasks.flush()).rejects.toThrow('disk full')
+  await expect(tasks.close()).rejects.toThrow('disk full')
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('bounds retained tasks, preserves unread results, and validates operations before side effects', async () => {
+  const tasks = new ModpackModuleTasks(new AbortController().signal, async () => 'done')
+  try {
+    for (let i = 0; i < 32; i++) tasks.start({ namespace: `module${i}`, request: 'implement' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(() => tasks.start({ namespace: 'extra', request: 'implement' })).toThrow('先读取')
+    const first = tasks.snapshot()[0]
+    await expect(tasks.read({ operation: 'list', taskId: first.id })).rejects.toThrow('list 不接受')
+    await expect(tasks.read({ operation: 'cancel', taskId: first.id, waitSeconds: 21 })).rejects.toThrow('0–20')
+    await expect(tasks.read({ operation: 'delete', taskId: first.id })).rejects.toThrow('operation')
+    await expect(tasks.read({ operation: ['cancel'], taskId: first.id })).rejects.toThrow('operation')
+    await expect(tasks.read({ taskId: first.id, projectPath: 'other' })).rejects.toThrow('未知字段')
+    await tasks.read({ taskId: first.id })
+    const next = tasks.start({ namespace: 'extra', request: 'implement' })
+    expect(tasks.snapshot()).toHaveLength(32)
+    expect(await tasks.read({ taskId: next.taskId, waitSeconds: 1 })).toMatchObject({ status: 'completed' })
+  } finally { await tasks.close() }
+})

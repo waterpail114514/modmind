@@ -6,7 +6,7 @@ Apply these gates to every generated model. Default to the production tier unles
 
 ### Draft
 
-Allow a rough blockout only when explicitly requested. Require a readable silhouette, correct format, named major parts, valid geometry, and no broken references. Label it as a draft and do not present it as final art.
+Save an intermediate blockout as a recoverable draft. Deliver a blockout as the finished order only when explicitly requested. Require a readable silhouette, correct format, named major parts, valid geometry, and no broken references. Label it as a draft and do not present it as final art.
 
 ### Production
 
@@ -67,6 +67,7 @@ Fail acceptance when any applicable gate fails, regardless of the total visual s
 ### Reference fidelity
 
 - Match the reference's defining proportions, silhouette, palette, and feature placement without inventing contradictory forms.
+- Check the brief's visible landmarks and major-part length ratios against the actual captures. Preserve defining tapers, steps, angles and attachment positions; reject a generic stack of boxes when those landmarks are missing.
 - For concept-guided models, compare the subject's approximate silhouette height-to-width ratio with a front model capture. Treat a `reference-proportion-mismatch` finding as a failed gate, and inspect both images directly before accepting a perspective-heavy reference.
 - Document reasonable assumptions for unseen surfaces rather than copying the visible side onto every direction.
 - Reject a shallow silhouette extrusion when the reference clearly describes a volumetric subject.
@@ -75,6 +76,7 @@ Fail acceptance when any applicable gate fails, regardless of the total visual s
 
 - Inspect at least three captures: north or south, east or west, and an isometric view. Add views for important unseen surfaces.
 - Clear framing must show the whole model without important parts touching image boundaries.
+- Keep a full-object view as acceptance evidence even when close-ups are useful. Reacquire clipped evidence before judging proportions; retain the intended model scale and report unavailable framing as pending acceptance.
 - Re-run validation and visual review after the final mutation; earlier evidence is stale.
 - Confirm successful save results for the `.bbmodel`, required textures, and requested export. Do not infer persistence from the live editor state.
 - Keep the original checkpoint until all final evidence passes.
@@ -97,9 +99,9 @@ Treat symmetry below 0.62 as a problem only when the design brief calls for symm
 
 For a nontrivial generated model:
 
-1. Capture the first preview and list concrete visible defects.
-2. Change geometry, proportions, hierarchy, or appearance in response to those defects.
-3. Capture a second preview and compare it with the first.
+1. Capture the first preview and compare its silhouette, shape landmarks, part-length ratios and material regions with the brief. List concrete visible defects and affected parts.
+2. Change geometry, proportions, hierarchy, or appearance in response to those defects, recording the intended visual correction.
+3. Capture a second preview in comparable views and verify which defects were corrected and which remain.
 4. Apply the best candidate, validate the live state, and run the numeric visual review.
 5. Correct remaining hard-gate failures and repeat complete evidence collection.
 

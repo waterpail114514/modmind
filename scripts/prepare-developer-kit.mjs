@@ -55,10 +55,12 @@ const schema = { type: 'object', required: ['format', 'apiVersion', 'hostVersion
   capabilities: entries(['id', 'name', 'description'], { id: str, name: str, description: { type: 'string', minLength: 1, maxLength: 2000 } }),
   views: entries(['id', 'label', 'component', 'icon'], { id: str, label: str, component: str, icon: str, group: str, order: { type: 'number' }, ...scope }),
   settings: { type: 'array', maxItems: 0 },
-  actions: entries(['id', 'handler', 'permission', 'inputSchema'], { id: str, handler: str, permission: { enum: ['read', 'write', 'network', 'process'] }, inputSchema: { type: 'object' }, projectRequired: { type: 'boolean' }, surfaces: { type: 'array', uniqueItems: true, items: { enum: ['workbench', 'inspiration'] } }, inspirationOutput: { type: 'boolean' }, ...scope }),
+  actions: entries(['id', 'handler', 'permission', 'inputSchema'], { id: str, handler: str, permission: { enum: ['read', 'write', 'network', 'process'] }, inputSchema: { type: 'object' }, projectRequired: { type: 'boolean' }, surfaces: { type: 'array', uniqueItems: true, items: { enum: ['workbench', 'inspiration'] } }, inspirationOutput: { type: 'boolean' }, stagedSubmission: { const: true }, ...scope }),
   tools: entries(['name', 'action', 'description'], { name: { type: 'string', pattern: '^modmind_[a-z0-9_]+$' }, action: str, description: { type: 'string', minLength: 1, maxLength: 4000 } }),
   studios: { type: 'array', maxItems: 128, items: schemaExports.STUDIO_DEFINITION_SCHEMA },
-  hostCapabilities: { type: 'array', uniqueItems: true, items: { enum: ['runtime', 'studioV1'] } }, dependencies: { type: 'array', maxItems: 0 },
+  hostCapabilities: { type: 'array', uniqueItems: true, items: { enum: ['runtime', 'studioV1', 'projectContributionsV1'] } }, dependencies: { type: 'array', maxItems: 0 },
+  projectKnowledge: { type: 'object', required: ['label', 'read'], additionalProperties: false, properties: { label: { ...str, maxLength: 40 }, read: str, update: str, changeEvent: str } },
+  recentProjectStatus: { type: 'object', additionalProperties: false, properties: { changeEvent: str } },
   events: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9:_-]{0,79}$' } }, assets: { type: 'object', additionalProperties: { type: 'string' } }
 } }
 await fs.writeFile(path.join(output, 'manifest.schema.json'), JSON.stringify(schema))

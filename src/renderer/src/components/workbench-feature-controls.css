@@ -10,4 +10,3 @@
 .workbench-feature-menu > button > span:not(.workbench-feature-check) { flex: 1; min-width: 0; }
 .workbench-feature-check { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; color: var(--agent-primary); }
 .agent-picker-menu.workbench-feature-menu .workbench-feature-check svg { margin: 0; }
-.workbench-feature-menu > button:focus-visible { outline: 2px solid var(--agent-primary); outline-offset: -2px; }

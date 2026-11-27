@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -66,9 +67,9 @@ try {
   }, originalSettings)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.reload()
-  await page.locator('.expert-mode-toggle').click()
-  await page.getByRole('button', { name: '设置', exact: true }).click().catch(async error => {
+  await page.evaluate(() => localStorage.setItem('modmind-onboarding:v1', JSON.stringify({ version: 1, status: 'skipped', phase: 'experience', fieldIndex: 0 })))
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 })
+  await navigateRail(page, '设置').catch(async error => {
     console.error('Page:', page.url(), await page.locator('body').innerText(), errors)
     await page.screenshot({ path: path.join(work, 'page-error.png') })
     throw error
@@ -76,22 +77,14 @@ try {
   const nav = page.getByRole('navigation', { name: '设置分类' })
   const category = name => nav.getByRole('button', { name, exact: true }).click()
   const visibleIds = () => page.locator('.settings-section:visible').evaluateAll(nodes => nodes.map(node => node.id))
-  for (const button of await page.locator('.sidebar-nav-item:visible').all()) {
-    assert.ok(await button.evaluate(node => Math.abs(node.getBoundingClientRect().width - node.parentElement.getBoundingClientRect().width) <= 1), 'expanded sidebar buttons must fill their group')
-  }
-  await page.getByRole('button', { name: '收起侧栏', exact: true }).click()
-  for (const button of await page.locator('.sidebar-nav-item:visible').all()) {
-    const bounds = await button.boundingBox()
-    assert.ok(Math.abs(bounds.width - 40) < 0.1)
-    assert.ok(Math.abs(bounds.height - 40) < 0.1)
-  }
-  await page.getByRole('button', { name: '展开侧栏', exact: true }).click()
-  assert.deepEqual(await visibleIds(), ['settings-appearance', 'settings-sidebar-order', 'settings-notifications', 'settings-contributions'])
+  assert.deepEqual(await visibleIds(), ['settings-appearance', 'settings-project-storage', 'settings-notifications', 'settings-contributions'])
   assert.equal(await nav.locator('[aria-current="page"]').innerText(), '通用')
 
   const search = page.getByRole('searchbox', { name: '搜索设置' })
+  await search.fill('编辑侧边栏')
+  assert.deepEqual(await visibleIds(), [])
   await search.fill('模型')
-  assert.deepEqual(await visibleIds(), ['settings-ai', 'settings-image', 'settings-agents'])
+  assert.deepEqual(await visibleIds(), ['settings-ai', 'settings-image', 'settings-agent-info'])
   assert.equal(await nav.locator('[aria-current]').count(), 0)
   await search.fill('JAVA jdk')
   assert.deepEqual(await visibleIds(), ['settings-java'])
@@ -182,7 +175,7 @@ try {
   await imageSection.locator('summary').click()
   await page.screenshot({ path: path.join(work, 'ai-desktop.png') })
   assert.deepEqual(errors, [])
-  await writeFile(path.join(work, 'report.json'), JSON.stringify({ work, checked: ['five categories / all 14 sections', 'cross-category search and empty state', 'Escape and focus', 'drafts preserved across categories', 'proxy explicit save and failure retry', 'image autosave excludes API drafts', 'image failure preserves selected model', '40 category/theme/width overflow checks'], errors }, null, 2))
+  await writeFile(path.join(work, 'report.json'), JSON.stringify({ work, checked: ['settings categories and retired sidebar controls', 'cross-category search and empty state', 'Escape and focus', 'drafts preserved across categories', 'proxy explicit save and failure retry', 'image autosave excludes API drafts', 'image failure preserves selected model', 'desktop category, theme and width overflow checks'], errors }, null, 2))
   console.log(`PASS: settings navigation, search, save semantics and responsive layouts. Artifacts: ${work}`)
 } finally {
   await app?.close()

@@ -4,7 +4,7 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "testing",
   "name": "游戏与服务端测试",
-  "version": "1.0.8",
+  "version": "1.0.13",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",
@@ -199,6 +199,11 @@
             ]
           },
           "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "serverSessionId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 120
@@ -1962,7 +1967,7 @@
     {
       "name": "modmind_test_session",
       "action": "test_session",
-      "description": "Manage an owned game session: capabilities/start/state/stop, pause/resume AI input or takeover for human input. Rendered Java mod/modpack/plugin sessions default to the bundled background Agent, independent of control Mod catalogs. Start returns sessionId immediately; poll state until ready. The game retains real rendering and independent virtual input; hidden/minimized/locked states are not guaranteed. Legacy backend remains explicit; headless cannot prove visuals. Stop only owned processes."
+      "description": "Manage owned game sessions. For Java Mod multiplayer, start modmind_local_server first, then start two rendered players with distinct usernames and its serverSessionId. Poll each player's sessionId until ready and joinVerified, and address actions and stop by player sessionId. Without a server, rendered starts at the title screen. Capabilities reports backend limits. Pause/resume AI input or takeover for human input. Velocity 4.3.1 supports a loopback Paper 26.3 world."
     },
     {
       "name": "modmind_test_observe",

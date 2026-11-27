@@ -723,7 +723,41 @@
             "minItems": 1,
             "maxItems": 500,
             "items": {
-              "$ref": "#/$defs/action"
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "paint-texture"
+                      }
+                    }
+                  },
+                  "then": {
+                    "$ref": "#/$defs/paintTextureAction"
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "update-cube-faces"
+                      }
+                    }
+                  },
+                  "then": {
+                    "$ref": "#/$defs/updateCubeFacesAction"
+                  }
+                },
+                {
+                  "$ref": "#/$defs/action"
+                }
+              ]
             }
           }
         },
@@ -1155,61 +1189,10 @@
                 }
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "type",
-                  "faces"
-                ],
-                "properties": {
-                  "type": {
-                    "const": "update-cube-faces"
-                  },
-                  "cubeUuid": {
-                    "type": "string"
-                  },
-                  "cubeName": {
-                    "type": "string"
-                  },
-                  "faces": {
-                    "type": "object"
-                  }
-                }
+                "$ref": "#/$defs/updateCubeFacesAction"
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "type"
-                ],
-                "properties": {
-                  "type": {
-                    "const": "paint-texture"
-                  },
-                  "textureUuid": {
-                    "type": "string"
-                  },
-                  "textureName": {
-                    "type": "string"
-                  },
-                  "rectangles": {
-                    "type": "array",
-                    "maxItems": 512,
-                    "items": {
-                      "type": "object"
-                    }
-                  },
-                  "strokes": {
-                    "type": "array",
-                    "maxItems": 256,
-                    "items": {
-                      "type": "object"
-                    }
-                  },
-                  "paletteMap": {
-                    "type": "object"
-                  }
-                }
+                "$ref": "#/$defs/paintTextureAction"
               },
               {
                 "type": "object",
@@ -1649,6 +1632,300 @@
                 }
               }
             ]
+          },
+          "textureColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+          },
+          "paintRectangle": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height",
+              "color"
+            ],
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "color": {
+                "$ref": "#/$defs/textureColor"
+              }
+            }
+          },
+          "paintStroke": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "points",
+              "color"
+            ],
+            "properties": {
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 2048,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1024
+                  }
+                }
+              },
+              "color": {
+                "$ref": "#/$defs/textureColor"
+              },
+              "size": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 128
+              }
+            }
+          },
+          "cubeFaceUpdate": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "uv": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": -1024,
+                  "maximum": 1024
+                },
+                "description": "UV rectangle [u1,v1,u2,v2] in project UV units."
+              },
+              "rotation": {
+                "type": "number",
+                "enum": [
+                  0,
+                  90,
+                  180,
+                  270
+                ]
+              },
+              "textureUuid": {
+                "type": "string"
+              },
+              "textureName": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          "updateCubeFacesAction": {
+            "type": "object",
+            "description": "Edit cube faces or UV placement. Provide cubeUuid or cubeName. Use uvOffset to move a box UV layout. Set boxUv:false to edit individual UV rectangles on a box UV cube when the format supports switching.",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "cubeUuid"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "cubeName"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "boxUv"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "uvOffset"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "faces"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "type": {
+                "const": "update-cube-faces"
+              },
+              "cubeUuid": {
+                "type": "string"
+              },
+              "cubeName": {
+                "type": "string"
+              },
+              "boxUv": {
+                "type": "boolean",
+                "description": "Switch the cube to box UV (true) or per-face UV (false) when supported by the format. Omit to keep the current mode."
+              },
+              "uvOffset": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": -1024,
+                  "maximum": 1024
+                },
+                "description": "Box UV origin [u,v] in project UV units. The cube must be in Box UV mode after the action."
+              },
+              "faces": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "north": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  },
+                  "east": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  },
+                  "south": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  },
+                  "west": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  },
+                  "up": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  },
+                  "down": {
+                    "$ref": "#/$defs/cubeFaceUpdate"
+                  }
+                }
+              }
+            }
+          },
+          "paintTextureAction": {
+            "type": "object",
+            "description": "Paint an existing texture in pixel coordinates. Provide textureUuid or textureName and at least one rectangle, stroke, or palette replacement.",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "textureUuid"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "textureName"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "rectangles"
+                    ],
+                    "properties": {
+                      "rectangles": {
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "strokes"
+                    ],
+                    "properties": {
+                      "strokes": {
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "paletteMap"
+                    ],
+                    "properties": {
+                      "paletteMap": {
+                        "minProperties": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "type": {
+                "const": "paint-texture"
+              },
+              "textureUuid": {
+                "type": "string"
+              },
+              "textureName": {
+                "type": "string"
+              },
+              "rectangles": {
+                "type": "array",
+                "maxItems": 512,
+                "items": {
+                  "$ref": "#/$defs/paintRectangle"
+                }
+              },
+              "strokes": {
+                "type": "array",
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/$defs/paintStroke"
+                },
+                "description": "Up to 8,192 points across all strokes."
+              },
+              "paletteMap": {
+                "type": "object",
+                "maxProperties": 64,
+                "propertyNames": {
+                  "$ref": "#/$defs/textureColor"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/textureColor"
+                },
+                "description": "Map source hex colors to replacement hex colors."
+              }
+            }
           }
         }
       }
@@ -4654,8 +4931,8 @@
           },
           "referenceHeightToWidth": {
             "type": "number",
-            "minimum": 0.2,
-            "maximum": 8
+            "minimum": 0.03125,
+            "maximum": 32
           }
         }
       }
@@ -4680,7 +4957,7 @@
     {
       "name": "modmind_blockbench_actions",
       "action": "blockbench_actions",
-      "description": "Execute a validated, serialized Blockbench action batch. Inspect first and pass expectedRevision when editing an existing project. The result returns revisions before and after the batch."
+      "description": "Execute a validated Blockbench action batch. Inspect project_state first and pass expectedRevision for edits. Use paint-texture with a texture UUID or name and non-empty rectangles, strokes, or paletteMap. Use update-cube-faces with uvOffset for box UV, or boxUv:false and faces for per-face UV in formats that allow switching. auto-unwrap-mesh applies to meshes. Native import uses load-source-document as the first action with a java_block or bedrock document. Read back project_state to verify results."
     },
     {
       "name": "modmind_blockbench_history",

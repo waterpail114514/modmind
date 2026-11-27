@@ -10,7 +10,7 @@ export function shaderFeatureContext(host: NativeFeatureHost) {
   const project = (context: FeaturePluginInvocationContext): ProjectInfo => {
     const current = host.requireProject()
     assertShaderProject(current)
-    if (!context.projectPath || path.resolve(context.projectPath).toLowerCase() !== path.resolve(current.path).toLowerCase()) throw new Error('光影项目已切换，请刷新后重试')
+    if (!context.projectPath || path.resolve(context.projectPath).toLowerCase() !== path.resolve(current.path).toLowerCase()) throw new Error('光影项目已切换，请重新打开光影工作区')
     return current
   }
   const mutable = (context: FeaturePluginInvocationContext): ProjectInfo => {
@@ -21,7 +21,7 @@ export function shaderFeatureContext(host: NativeFeatureHost) {
   }
   const actions = (handlers: Record<string, ShaderFeatureAction>): Record<string, ShaderFeatureAction> => Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [name, async (input, context) => {
     const current = project(context)
-    if (input.projectPath && String(input.projectPath) !== current.path) throw new Error('光影项目已切换，请刷新后重试')
+    if (input.projectPath && String(input.projectPath) !== current.path) throw new Error('光影项目已切换，请重新打开光影工作区')
     return handler(input, context)
   }]))
   return { project, mutable, actions }

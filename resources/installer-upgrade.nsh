@@ -24,10 +24,13 @@ Var ModMindUpgradeDirectory
 Var ModMindUpgradeArguments
 Var ModMindUpgradeBackup
 Var ModMindUpgradeBackupTarget
+Var ModMindUpgradeBackupInPlace
 Var ModMindUpgradeCommitted
 Var ModMindUpgradeLog
 Var ModMindUpgradeMessage
 Var ModMindUpgradeResult
+Var ModMindUpgradeUninstallResult
+Var ModMindUpgradeRecordMatches
 Var ModMindUpgradeAttempt
 Var ModMindUpgradeFinished
 Var ModMindPreviousVersion
@@ -95,6 +98,7 @@ Function ModMindUninstallOldVersion
   Call GetInQuotes
   Pop $ModMindUpgradeUninstaller
   !insertmacro ModMindReadUpgradeRegistry $ModMindUpgradeDirectory "${INSTALL_REGISTRY_KEY}" InstallLocation
+  Call ModMindCheckUpgradeRecord
   ${If} $ModMindUpgradeDirectory == ""
   ${AndIf} $ModMindUpgradeUninstaller != ""
     Push $ModMindUpgradeUninstaller
@@ -156,30 +160,36 @@ Function ModMindUninstallOldVersion
   ${EndIf}
   StrCpy $ModMindUpgradeAttempt 0
   Call ModMindPrepareUninstallTemp
+  ${If} $ModMindUpgradeResult == "old-directory-missing"
+    StrCpy $ModMindUpgradeMessage "stale installation record; old directory absent=$ModMindUpgradeDirectory target=$INSTDIR"
+    Call ModMindLogUpgrade
+    StrCpy $R0 0
+    Return
+  ${EndIf}
   ${If} $ModMindUpgradeResult != 0
     Goto unsafe_upgrade
   ${EndIf}
 
   retry_uninstall:
   IntOp $ModMindUpgradeAttempt $ModMindUpgradeAttempt + 1
-  StrCpy $ModMindUpgradeResult "launch-failed"
+  StrCpy $ModMindUpgradeUninstallResult "launch-failed"
   ClearErrors
   CopyFiles /SILENT "$ModMindUpgradeUninstaller" "$PLUGINSDIR\old-uninstaller.exe"
   ${IfNot} ${Errors}
     ClearErrors
-    ExecWait '"$PLUGINSDIR\old-uninstaller.exe" /S $ModMindUpgradeArguments _?=$ModMindUpgradeDirectory' $ModMindUpgradeResult
+    ExecWait '"$PLUGINSDIR\old-uninstaller.exe" /S $ModMindUpgradeArguments _?=$ModMindUpgradeDirectory' $ModMindUpgradeUninstallResult
   ${EndIf}
   ${If} ${Errors}
     ClearErrors
-    ExecWait '"$ModMindUpgradeUninstaller" /S $ModMindUpgradeArguments _?=$ModMindUpgradeDirectory' $ModMindUpgradeResult
+    ExecWait '"$ModMindUpgradeUninstaller" /S $ModMindUpgradeArguments _?=$ModMindUpgradeDirectory' $ModMindUpgradeUninstallResult
     ${If} ${Errors}
-      StrCpy $ModMindUpgradeResult "launch-failed"
+      StrCpy $ModMindUpgradeUninstallResult "launch-failed"
     ${EndIf}
   ${EndIf}
   Call ModMindRestoreUninstallTemp
-  StrCpy $ModMindUpgradeMessage "uninstall attempt=$ModMindUpgradeAttempt result=$ModMindUpgradeResult root=$ModMindUpgradeRoot directory=$ModMindUpgradeDirectory executable=$ModMindUpgradeUninstaller"
+  StrCpy $ModMindUpgradeMessage "uninstall attempt=$ModMindUpgradeAttempt result=$ModMindUpgradeUninstallResult root=$ModMindUpgradeRoot directory=$ModMindUpgradeDirectory executable=$ModMindUpgradeUninstaller"
   Call ModMindLogUpgrade
-  ${If} $ModMindUpgradeResult == 0
+  ${If} $ModMindUpgradeUninstallResult == 0
     StrCpy $R0 0
     ClearErrors
     Return
@@ -190,7 +200,16 @@ Function ModMindUninstallOldVersion
     Goto retry_uninstall
   ${EndIf}
 
-  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "旧版本卸载失败，退出码：$ModMindUpgradeResult。$\r$\n旧目录：$ModMindUpgradeDirectory$\r$\n日志：$ModMindUpgradeLog$\r$\n$\r$\n是否尝试保留旧目录备份后修复安装？仅支持同目录升级。旧目录中的额外文件会保留在备份中。" /SD IDNO IDYES repair_upgrade
+  Call ModMindCheckUpgradeBackup
+  ${If} $ModMindUpgradeResult != 0
+    Goto unsafe_upgrade
+  ${EndIf}
+  ${If} $ModMindUpgradeUninstallResult == "launch-failed"
+    StrCpy $0 "旧版卸载程序无法启动。"
+  ${Else}
+    StrCpy $0 "旧版卸载失败（退出码 $ModMindUpgradeUninstallResult）。"
+  ${EndIf}
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$0$\r$\n旧目录：$ModMindUpgradeDirectory$\r$\n安装到：$INSTDIR$\r$\n$\r$\n是否将旧目录完整保留为备份，然后继续安装？" /SD IDNO IDYES repair_upgrade
   SetErrorLevel 2
   Quit
 
@@ -200,7 +219,7 @@ Function ModMindUninstallOldVersion
     unsafe_upgrade:
     StrCpy $ModMindUpgradeMessage "repair refused reason=$ModMindUpgradeResult directory=$ModMindUpgradeDirectory target=$INSTDIR"
     Call ModMindLogUpgrade
-    MessageBox MB_OK|MB_ICONSTOP "无法安全备份旧版本，安装已停止。$\r$\n原因：$ModMindUpgradeResult$\r$\n目录：$ModMindUpgradeDirectory$\r$\n请检查目录权限、文件占用或安全软件拦截。$\r$\n日志：$ModMindUpgradeLog" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "安装已停止。$\r$\n原因：$ModMindUpgradeResult$\r$\n旧目录：$ModMindUpgradeDirectory$\r$\n日志：$ModMindUpgradeLog" /SD IDOK
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -208,16 +227,78 @@ Function ModMindUninstallOldVersion
   ClearErrors
 FunctionEnd
 
-Function ModMindPrepareUninstallTemp
-  StrCpy $ModMindUpgradeResult "无法准备旧版本同盘临时目录"
-  GetFullPathName $0 "$ModMindUpgradeDirectory"
-  System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
-  ${If} $1 == -1
+Function ModMindNormalizeUpgradePath
+  Exch $0
+  Push $1
+  ClearErrors
+  GetFullPathName $1 "$0"
+  ${If} ${Errors}
+    ; NSIS needs an existing path to expand its long name. The selected
+    ; destination and a stale recorded directory may not exist yet.
+    System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r0'
+    ${If} $0 == 0
+    ${OrIf} $0 >= ${NSIS_MAX_STRLEN}
+      StrCpy $1 ""
+    ${EndIf}
+  ${EndIf}
+  StrCpy $0 $1
+  Pop $1
+  Exch $0
+  ClearErrors
+FunctionEnd
+
+Function ModMindCheckUpgradeRecord
+  StrCpy $ModMindUpgradeRecordMatches 0
+  ${If} $ModMindUpgradeDirectory == ""
+  ${OrIf} $ModMindUpgradeUninstaller == ""
     Return
   ${EndIf}
-  IntOp $1 $1 & 0x400
-  ${If} $1 != 0
-    StrCpy $ModMindUpgradeResult "旧目录是链接，无法准备同盘临时目录"
+  ${If} $ModMindUpgradeRoot == "HKEY_CURRENT_USER"
+  ${AndIf} $installMode == "all"
+    Return
+  ${EndIf}
+  System::Call 'shlwapi::PathIsRelativeW(w "$ModMindUpgradeDirectory") i.r0'
+  Push "$ModMindUpgradeDirectory\."
+  Call ModMindNormalizeUpgradePath
+  Pop $1
+  System::Call 'shlwapi::PathIsRootW(w r1) i.r2'
+  ${If} $0 != 0
+  ${OrIf} $1 == ""
+  ${OrIf} $2 != 0
+    Return
+  ${EndIf}
+  Push $ModMindUpgradeUninstaller
+  Call ModMindNormalizeUpgradePath
+  Pop $2
+  ${If} $2 == "$1\${UNINSTALL_FILENAME}"
+    StrCpy $ModMindUpgradeRecordMatches 1
+  ${EndIf}
+FunctionEnd
+
+Function ModMindPrepareUninstallTemp
+  StrCpy $ModMindUpgradeResult "无法准备旧版本同盘临时目录"
+  Push "$ModMindUpgradeDirectory\."
+  Call ModMindNormalizeUpgradePath
+  Pop $0
+  ${If} $0 == ""
+    Return
+  ${EndIf}
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    ${If} $ModMindUpgradeRecordMatches == 1
+      ${If} $2 == 2
+      ${OrIf} $2 == 3
+        StrCpy $ModMindUpgradeResult "old-directory-missing"
+        Return
+      ${EndIf}
+    ${EndIf}
+    StrCpy $ModMindUpgradeResult "无法访问旧目录（Windows 错误 $2）"
+    Return
+  ${EndIf}
+  IntOp $1 $1 & 0x410
+  ${If} $1 != 16
+    StrCpy $ModMindUpgradeResult "旧路径是目录链接或指向文件"
     Return
   ${EndIf}
   Push $0
@@ -263,8 +344,8 @@ Function ModMindRestoreUninstallTemp
   RMDir "$ModMindUninstallTemp"
 FunctionEnd
 
-Function ModMindStageUpgradeBackup
-  StrCpy $ModMindUpgradeResult "安装路径不一致或旧版文件缺失"
+Function ModMindCheckUpgradeBackup
+  StrCpy $ModMindUpgradeResult "旧版安装路径无效"
   ${If} $ModMindUpgradeBackup != ""
     Return
   ${EndIf}
@@ -278,21 +359,61 @@ Function ModMindStageUpgradeBackup
   ${If} $ModMindUpgradeDirectory == ""
     Return
   ${EndIf}
-  GetFullPathName $0 "$ModMindUpgradeDirectory"
-  GetFullPathName $1 "$INSTDIR"
-  ${If} $0 != $1
+  Push "$ModMindUpgradeDirectory\."
+  Call ModMindNormalizeUpgradePath
+  Pop $0
+  Push "$INSTDIR\."
+  Call ModMindNormalizeUpgradePath
+  Pop $1
+  ${If} $0 == ""
+  ${OrIf} $1 == ""
     Return
   ${EndIf}
-  IfFileExists "$0\${APP_EXECUTABLE_FILENAME}" 0 backup_done
-  IfFileExists "$0\resources\app.asar" 0 backup_done
-  System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
-  ${If} $1 == -1
+  System::Call 'shlwapi::PathIsRootW(w r0) i.r2'
+  ${If} $2 != 0
     Return
   ${EndIf}
-  IntOp $1 $1 & 0x400
-  ${If} $1 != 0
-    StrCpy $ModMindUpgradeResult "旧目录是链接，无法自动修复"
+  ${If} $ModMindUpgradeRecordMatches != 1
+  ${OrIf} $ModMindUpgradeUninstallResult != "launch-failed"
+    ${If} $0 != $1
+      StrCpy $ModMindUpgradeResult "请使用原安装目录修复旧版本"
+      Return
+    ${EndIf}
+    StrCpy $ModMindUpgradeResult "旧版应用文件缺失，且安装记录无法用于恢复"
+    IfFileExists "$0\${APP_EXECUTABLE_FILENAME}" 0 backup_checked
+    IfFileExists "$0\resources\app.asar" 0 backup_checked
+  ${ElseIf} $0 != $1
+    System::Call 'shlwapi::PathIsPrefixW(w r0, w r1) i.r2'
+    System::Call 'shlwapi::PathIsPrefixW(w r1, w r0) i.r3'
+    ${If} $2 != 0
+    ${OrIf} $3 != 0
+      StrCpy $ModMindUpgradeResult "新旧目录互相包含，请选择独立的安装目录"
+      Return
+    ${EndIf}
+  ${EndIf}
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r2 ?e'
+  Pop $3
+  ${If} $2 == -1
+    StrCpy $ModMindUpgradeResult "无法访问旧目录（Windows 错误 $3）"
     Return
+  ${EndIf}
+  IntOp $2 $2 & 0x410
+  ${If} $2 != 16
+    StrCpy $ModMindUpgradeResult "旧路径是目录链接或指向文件"
+    Return
+  ${EndIf}
+  StrCpy $ModMindUpgradeResult 0
+  backup_checked:
+FunctionEnd
+
+Function ModMindStageUpgradeBackup
+  Call ModMindCheckUpgradeBackup
+  ${If} $ModMindUpgradeResult != 0
+    Return
+  ${EndIf}
+  StrCpy $ModMindUpgradeBackupInPlace 0
+  ${If} $0 == $1
+    StrCpy $ModMindUpgradeBackupInPlace 1
   ${EndIf}
   ; A sibling backup keeps the directory rename on the same filesystem.
   Push $0
@@ -317,10 +438,9 @@ Function ModMindStageUpgradeBackup
     StrCpy $ModMindUpgradeBackup "$2"
     StrCpy $ModMindUpgradeBackupTarget "$0"
     StrCpy $ModMindUpgradeResult 0
-    StrCpy $ModMindUpgradeMessage "repair backup=$ModMindUpgradeBackup target=$ModMindUpgradeBackupTarget"
+    StrCpy $ModMindUpgradeMessage "repair backup=$ModMindUpgradeBackup original=$ModMindUpgradeBackupTarget target=$INSTDIR"
     Call ModMindLogUpgrade
   ${EndIf}
-  backup_done:
 FunctionEnd
 
 Function .onGUIEnd
@@ -345,17 +465,22 @@ Function ModMindFinishUpgrade
     MessageBox MB_OK|MB_ICONINFORMATION "修复安装已完成。旧版目录已保留在：$\r$\n$ModMindUpgradeBackup$\r$\n$\r$\n如旧目录中存放过项目或其他个人文件，可从此处取回。" /SD IDOK
     Return
   ${EndIf}
-  ; Preserve partial new files too. Never recursively delete either directory.
+  ; The new target only needs moving when it blocks restoration in place.
   SetOutPath "$TEMP"
+  StrCpy $1 "$INSTDIR"
   ClearErrors
+  ${If} $ModMindUpgradeBackupInPlace != 1
+    Goto restore_backup
+  ${EndIf}
   IfFileExists "$ModMindUpgradeBackupTarget\*.*" 0 restore_backup
-  Rename "$ModMindUpgradeBackupTarget" "$ModMindUpgradeBackup-incomplete"
+  StrCpy $1 "$ModMindUpgradeBackup-incomplete"
+  Rename "$ModMindUpgradeBackupTarget" "$1"
   IfErrors restore_failed
   restore_backup:
   ClearErrors
   Rename "$ModMindUpgradeBackup" "$ModMindUpgradeBackupTarget"
   IfErrors restore_failed
-  StrCpy $ModMindUpgradeMessage "repair cancelled/failed; restored=$ModMindUpgradeBackupTarget partial=$ModMindUpgradeBackup-incomplete"
+  StrCpy $ModMindUpgradeMessage "repair cancelled/failed; restored=$ModMindUpgradeBackupTarget install-files=$1"
   Call ModMindLogUpgrade
   Return
   restore_failed:

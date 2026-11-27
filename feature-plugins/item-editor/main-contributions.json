@@ -118,12 +118,16 @@
               "list",
               "catalog"
             ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Optional project item or block ID to verify after saving"
           }
         },
+        "additionalProperties": false,
         "required": [
           "operation"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     {
@@ -141,25 +145,203 @@
             "type": "string",
             "enum": [
               "save",
-              "remove"
+              "remove",
+              "edit-source"
             ]
           },
           "definition": {
-            "type": "object"
+            "type": "object",
+            "required": [
+              "item",
+              "revision"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "item": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "name",
+                  "englishName",
+                  "stackSize",
+                  "durability",
+                  "texture"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_]{1,64}$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "item",
+                      "block",
+                      "sword",
+                      "pickaxe",
+                      "axe",
+                      "shovel",
+                      "hoe",
+                      "armor"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "englishName": {
+                    "type": "string"
+                  },
+                  "stackSize": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99
+                  },
+                  "durability": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  },
+                  "texture": {
+                    "type": "string",
+                    "description": "Resource location, e.g. minecraft:item/iron_ingot or minecraft:block/bricks"
+                  },
+                  "hardness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Required for block"
+                  },
+                  "tier": {
+                    "type": "string",
+                    "enum": [
+                      "wood",
+                      "stone",
+                      "iron",
+                      "gold",
+                      "diamond",
+                      "netherite"
+                    ]
+                  },
+                  "armorSlot": {
+                    "type": "string",
+                    "enum": [
+                      "helmet",
+                      "chestplate",
+                      "leggings",
+                      "boots"
+                    ]
+                  },
+                  "armorMaterial": {
+                    "type": "string",
+                    "enum": [
+                      "leather",
+                      "chain",
+                      "iron",
+                      "gold",
+                      "diamond",
+                      "netherite"
+                    ]
+                  },
+                  "attackDamage": {
+                    "type": "number"
+                  },
+                  "attackSpeed": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
           },
           "id": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "baseline": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "baseline"
+            ],
+            "additionalProperties": false
+          },
+          "changes": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "englishName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "stackSize": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99
+              }
+            }
           }
         },
         "required": [
           "operation"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "operation": {
+                "const": "save"
+              }
+            },
+            "required": [
+              "definition"
+            ]
+          },
+          {
+            "properties": {
+              "operation": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "id",
+              "revision"
+            ]
+          },
+          {
+            "properties": {
+              "operation": {
+                "const": "edit-source"
+              }
+            },
+            "required": [
+              "id",
+              "revision",
+              "source",
+              "changes"
+            ]
+          }
+        ]
       }
     }
   ],
@@ -167,12 +349,12 @@
     {
       "name": "modmind_items_query",
       "action": "query",
-      "description": "Read managed project items with their revision or the version-matched vanilla item catalog. Read the current revision before changing an item."
+      "description": "Read project items, source registrations with their editable fields and baselines, block support, and the current revision. Use list with an id to verify a saved object or catalog for vanilla reference items."
     },
     {
       "name": "modmind_items_manage",
       "action": "manage",
-      "description": "Save or remove a managed item through the same service as the item editor. Saving requires definition {item,revision}; removal requires id and the current revision. Existing generator validation, version support and rollback apply."
+      "description": "Create or update a managed item or block with save and definition {revision,item}. For an existing source item, use edit-source with id, revision, source {path,baseline} and changes {name,englishName,stackSize}. Only supply changed fields. Remove takes a managed id and revision. Query the saved ID to verify."
     }
   ]
 }

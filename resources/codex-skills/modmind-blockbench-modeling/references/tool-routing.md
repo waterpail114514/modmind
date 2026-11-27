@@ -45,6 +45,20 @@ Use `modmind_blockbench_actions` for exact operations that the compilers do not 
 - add or correct groups, armatures, bones, weights, locators, IK, animations, and keyframes;
 - set metadata, save the editable project, and export the final model.
 
+For an existing atlas, read its texture UUID or name from `modmind_blockbench_project_state`, then send `paint-texture` with rectangles, strokes, or palette replacements. Coordinates are in pixels. For example:
+
+```json
+{"type":"paint-texture","textureName":"atlas","rectangles":[{"x":8,"y":8,"width":4,"height":4,"color":"#ff3300"}]}
+```
+
+For a cube with `boxUv:true`, move its entire layout with `update-cube-faces` and `uvOffset:[u,v]`. In formats that allow switching, pass `boxUv:false` to edit individual faces. For a per-face edit, pass an object keyed by `north`, `east`, `south`, `west`, `up`, or `down`, with `uv:[u1,v1,u2,v2]` on each face to change. For example:
+
+```json
+{"type":"update-cube-faces","cubeName":"body","boxUv":false,"faces":{"north":{"uv":[8,8,12,12],"textureName":"atlas"}}}
+```
+
+After painting or changing UVs, read back the texture hash and the cube's `boxUv`, `uvOffset`, or face coordinates, then check a rendered view. `auto-unwrap-mesh` applies to mesh elements.
+
 Batch only tightly related operations. Resolve targets by UUID after inspection when duplicate names are possible. Never delete or overwrite elements based on a guessed name.
 
 ## Image Studio handoff

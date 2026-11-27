@@ -120,16 +120,25 @@ export async function shaderInstalledVersion(root: string, id: string): Promise<
   }
   return resolved
 }
+const irisRuntimeTargets: Record<string, { iris: string; java: number }> = {
+  '1.21.1': { iris: '1.8.8', java: 21 },
+  '26.2': { iris: '1.11.2', java: 25 }
+}
+
 export async function shaderRuntimeCapabilities(project: ProjectInfo, binding: ShaderRuntimeBinding | null, javaHomes: () => Promise<DetectedJavaHome[]>): Promise<ShaderRuntimeCapabilities> {
   assertShaderProject(project)
-  const result: ShaderRuntimeCapabilities = { supported: project.minecraftVersion === '26.2', ready: false, minecraft: project.minecraftVersion, versions: [], issues: [], backend: 'iris-session-agent', runtimeVerified: false }
-  if (!result.supported) result.issues.push(`隔离会话暂适配 Minecraft 26.2；当前 ${project.minecraftVersion} 可继续手动部署`)
+  const target = Object.hasOwn(irisRuntimeTargets, project.minecraftVersion) ? irisRuntimeTargets[project.minecraftVersion] : undefined
+  const result: ShaderRuntimeCapabilities = { supported: Boolean(target), ready: false, minecraft: project.minecraftVersion, versions: [], issues: [], backend: 'iris-session-agent', runtimeVerified: false }
+  if (!target) result.issues.push(`隔离会话适配 Minecraft ${Object.keys(irisRuntimeTargets).join('、')}。当前 ${project.minecraftVersion} 可继续手动部署`)
   if (!binding) { result.issues.push('请在游戏验证页面选择 Iris 实例'); return result }
   try {
     const mods = await installedShaderMods(binding.instancePath), iris = mods.filter(mod => mod.id === 'iris')
     if (iris.length !== 1) throw new Error('需要唯一的 Iris 安装')
     result.iris = { version: iris[0].version, path: iris[0].file, sha256: iris[0].sha256 }
-    if (!/^1\.11\.2(?:\+|$)/.test(iris[0].version)) { result.supported = false; result.issues.push(`适配器暂支持 Iris 1.11.2；当前为 ${iris[0].version}`) }
+    if (target && iris[0].version.split('+')[0] !== target.iris) {
+      result.supported = false
+      result.issues.push(`Minecraft ${project.minecraftVersion} 的隔离会话需要 Iris ${target.iris}，已安装 ${iris[0].version}`)
+    }
     shaderModClosure(mods)
   } catch (error) { result.issues.push(String((error as Error).message)) }
   if (!binding.runtimeRoot) result.issues.push('请选择已有游戏运行库目录（包含 versions、libraries 和 assets）')
@@ -149,10 +158,10 @@ export async function shaderRuntimeCapabilities(project: ProjectInfo, binding: S
       if (!result.versions.length) result.issues.push(`没有完整的 Minecraft ${project.minecraftVersion} / Fabric 运行库${failures.length ? `；${failures.join('；')}` : ''}`)
     } catch (error) { result.issues.push(String((error as Error).message)) }
   }
-  if (result.supported) {
-    const available = await javaHomes(), java = available.filter(java => java.major === 25)[0]
+  if (target && result.supported) {
+    const available = await javaHomes(), java = available.find(java => java.major === target.java)
     if (java) result.java = java
-    else result.issues.push('需要本地 Java 25；请在设置中选择游戏 Java，或通过启动器准备运行环境')
+    else result.issues.push(`需要本地 Java ${target.java}。请在设置中选择游戏 Java，或通过启动器准备运行环境`)
   }
   result.ready = result.supported && result.issues.length === 0
   return result

@@ -3,13 +3,24 @@ import path from 'node:path'
 import lockfile from 'proper-lockfile'
 import { setTimeout as delay } from 'node:timers/promises'
 
+const installLockOptions = { realpath: false, stale: 30_000, update: 10_000, retries: 0 }
+
+/** Maintenance can skip a cache entry while another process is using it. */
+export async function tryWithToolInstallLock(directory: string, operation: () => Promise<void>): Promise<void> {
+  const release = await lockfile.lock(directory, installLockOptions).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ELOCKED') throw error
+  })
+  if (!release) return
+  try { await operation() } finally { await release() }
+}
+
 /** Cross-process ownership for one tool cache; interrupted extraction is never published. */
 export async function withToolInstallLock<T>(directory: string, signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
   await fs.mkdir(path.dirname(directory), { recursive: true })
   let release: (() => Promise<void>) | undefined
   while (!release) {
     signal?.throwIfAborted()
-    try { release = await lockfile.lock(directory, { realpath: false, stale: 30_000, update: 10_000, retries: 0 }) }
+    try { release = await lockfile.lock(directory, installLockOptions) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ELOCKED') throw error
       await delay(250, undefined, { signal })

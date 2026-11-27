@@ -52,7 +52,6 @@ try {
     try { await window.modmind.contributions.enable(c.token, c.termsVersion); return false } catch { return true }
   })
   assert.equal(immediate, true)
-  if (await page.locator('.expert-mode-toggle').isVisible() && !await page.getByRole('checkbox', { name: '专业模式', exact: true }).isChecked()) await page.locator('.expert-mode-toggle').click()
   await page.getByRole('button', { name: '直接进入工作台', exact: true }).click()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索设置' }).fill('自动上传')

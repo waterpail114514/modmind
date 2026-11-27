@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
+import { workflowPreferences } from '../shared/smartWorkflow'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { mergeAgentSettingsPatch } from '../shared/agentSettingsPatch'
 import { normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits } from '../shared/modelContext'
@@ -11,6 +12,7 @@ import { codexProfileConfiguration, normalizeCodexProfile, synchronizeCodexProfi
 import { validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
 import { orderModelsForAgent, parseModelPayload } from './deviceIntegration'
 import { ExternalAgentContextWindowError } from './agentContextWindow'
+import { requestModelCatalog } from './modelCatalogRequest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -24,7 +26,8 @@ function fixture(initial: any = {}) {
   const writes: any[] = []
   const state: any = vm.createContext({
     Buffer, URL, AbortSignal, console, LEGACY_CODEX_PROFILE_ID: 'legacy-codex',
-    fs: { readFile: async () => JSON.stringify(disk) }, settingsFile: () => 'synthetic.json',
+    workflowPreferences, readDeviceCredentials: async () => null, beginnerAiPreferencesFile: () => 'preferences',
+    fs: { readFile: async () => JSON.stringify(disk), stat: async () => { throw Object.assign(new Error(), { code: 'ENOENT' }) } }, settingsFile: () => 'synthetic.json',
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (key: string) => Buffer.from(key), decryptString: (key: Buffer) => key.toString() },
     normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits,
     sameApiBaseUrl, mergeAgentSettingsPatch, normalizeCodexProfile, synchronizeCodexProfiles, codexProfileConfiguration,
@@ -33,9 +36,9 @@ function fixture(initial: any = {}) {
     normalizeJavaPreferences: (value: unknown) => value, normalizeNetworkProxyUrl: (value: unknown) => value,
     app: { getPath: () => '/synthetic' }, BrowserWindow: { getAllWindows: () => [] }, pruneSavedBackgroundMedia: async () => {},
     writeAgentSettingsAtomically: vi.fn(async (next: any) => { disk = JSON.parse(JSON.stringify(next)); writes.push(structuredClone(disk)) }),
-    agentSettingsWriteTail: Promise.resolve(), readLocalCodexConfig: async () => null,
+    activeAiRuns: new Map(), agentSettingsWriteTail: Promise.resolve(), readLocalCodexConfig: async () => null,
     ExternalAgentContextWindowError, randomUUID: () => 'synthetic-id', orderModelsForAgent, parseModelPayload,
-    networkFetch: fetch, modelReasoningCatalog: { refresh: async () => {}, enrich: (models: unknown) => models },
+    networkFetch: fetch, requestModelCatalog, modelReasoningCatalog: { refresh: async () => {}, enrich: (models: unknown) => models },
     quotaConfiguration: { current: () => 1 }, scannedModelCapabilities: new Map(), quotaPreferenceKey: (base: string) => base,
     APP_SETTING_KEYS: [], detectInstalledCodex: async () => ({ installed: true })
   })

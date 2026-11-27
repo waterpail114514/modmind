@@ -44,7 +44,7 @@ export function isAutomaticApprovalFailure(message: string): boolean {
 
 export class AutomaticApprovalUnavailableError extends Error {
   constructor() {
-    super('自动审批服务不可用，需要转为手动审批；当前任务进度已保留。')
+    super('自动审批服务不可用，需要改为手动审批。')
     this.name = 'AutomaticApprovalUnavailableError'
   }
 }

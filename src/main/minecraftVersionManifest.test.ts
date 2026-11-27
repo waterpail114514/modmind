@@ -1,10 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   MINECRAFT_VERSION_MANIFEST_SOURCES,
+  BMCLAPI_BASE_URL,
+  minecraftAssetIndexUrls,
   resolveMinecraftVersionFromManifests
 } from './minecraftVersionManifest'
 
 describe('Minecraft version manifest fallback', () => {
+  it('tries the matching BMCL asset index before official URLs and preserves a declared fallback', () => {
+    const sha1 = 'a'.repeat(40)
+    const relative = '/v1/packages/' + sha1 + '/17.json'
+    const original = 'https://piston-meta.mojang.com' + relative
+    expect(minecraftAssetIndexUrls({ assets: '17', assetIndex: { sha1, url: original } })).toEqual([
+      BMCLAPI_BASE_URL + relative, original, 'https://launchermeta.mojang.com' + relative
+    ])
+    expect(minecraftAssetIndexUrls({ assetIndex: { url: original } })).toEqual([original])
+  })
+
   it('uses BMCLAPI first when it contains the requested version', async () => {
     const load = vi.fn(async () => ({ versions: [{ id: '1.21.1' }] }))
 

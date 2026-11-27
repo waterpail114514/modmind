@@ -57,6 +57,53 @@ function registry(files: Record<string, { candidate: ModCandidate; file: ModFile
 }
 
 describe('add-on relationship service', () => {
+  it('replaces already installed platform targets with private JARs while retaining their other supporting files', async () => {
+    const project = await projectFixture()
+    const blood = await modJar(project.path, 'blood-platform.jar', 'wathe_blood', '1.1.4')
+    const wathe = await modJar(project.path, 'wathe-platform.jar', 'wathe', '1.3.2')
+    const api = await modJar(project.path, 'api-platform.jar', 'fabric-api', '0.116.18')
+    const file = (id: string, version: string, dependencies: ModFile['dependencies'] = []): ModFile => ({ provider: 'modrinth', projectId: id, versionId: id + '-v1', versionName: version, filename: id + '.jar', primary: true, side: 'both', sources: [], dependencies })
+    const platform = registry({ blood: { candidate: candidate('blood', 'Blood - Wathe'), file: file('blood', '1.1.4', [{ provider: 'modrinth', projectId: 'wathe', kind: 'required' }, { provider: 'modrinth', projectId: 'api', kind: 'required' }]), source: blood }, wathe: { candidate: candidate('wathe', 'Wathe'), file: file('wathe', '1.3.2'), source: wathe }, api: { candidate: candidate('api', 'Fabric API'), file: file('api', '0.116.18'), source: api } })
+    const service = new AddonRelationshipService({ getProject: () => project, registry: () => platform, cacheRoot: path.join(project.path, '.cache'), importRuntime: async () => undefined, removeRuntime: async () => undefined, readProject: async () => null })
+    await service.installPlatform({ provider: 'modrinth', projectId: 'blood', versionId: 'blood-v1', role: 'required' })
+    const newBlood = await modJar(project.path, 'blood-custom.jar', 'wathe_blood', '1.1.4')
+    const newWathe = await modJar(project.path, 'wathe-custom.jar', 'wathe', '1.4.1')
+    const review = (await service.beginImport([newBlood, newWathe]))!
+    const result = await service.confirmImport(review.batchId, review.items.map(item => ({ itemId: item.id, role: 'required', privateMod: true })))
+    expect(result.relationships).toHaveLength(3)
+    expect(result.relationships.find(item => item.primaryModId === 'wathe')).toMatchObject({ provider: 'private', version: '1.4.1' })
+    expect(result.relationships.find(item => item.primaryModId === 'wathe_blood')?.provider).toBe('private')
+    expect(result.relationships.find(item => item.primaryModId === 'fabric-api')).toMatchObject({ provider: 'modrinth', automatic: true })
+    await expect(fs.access(path.join(project.path, 'libs/modmind/blood.jar'))).rejects.toThrow()
+    await expect(fs.access(path.join(project.path, 'libs/modmind/wathe.jar'))).rejects.toThrow()
+  })
+  it('keeps a failed import review for retry and respects an explicit private choice over a fingerprint', async () => {
+    const project = await projectFixture()
+    const jar = await modJar(project.path, 'wathe.jar', 'wathe')
+    const file: ModFile = { provider: 'modrinth', projectId: 'wathe', versionId: 'v1', versionName: '1.0.0', filename: 'wathe.jar', primary: true, side: 'both', sources: [], dependencies: [{ provider: 'modrinth', projectId: 'missing-api', versionId: 'missing', kind: 'required' }] }
+    const platform = registry({ wathe: { candidate: candidate('wathe', 'Wathe'), file, source: jar } })
+    platform.identify = async () => [{ candidate: candidate('wathe', 'Wathe'), file }]
+    const service = new AddonRelationshipService({ getProject: () => project, registry: () => platform, cacheRoot: path.join(project.path, '.cache'), importRuntime: async () => undefined, removeRuntime: async () => undefined, readProject: async () => null })
+    const review = (await service.beginImport([jar]))!
+    await expect(service.confirmImport(review.batchId, [{ itemId: review.items[0].id, role: 'required', match: review.items[0].match }])).rejects.toThrow(/前置/)
+    const imported = await service.confirmImport(review.batchId, [{ itemId: review.items[0].id, role: 'required', privateMod: true }])
+    expect(imported.relationships).toMatchObject([{ provider: 'private', primaryModId: 'wathe', version: '1.0.0' }])
+    await expect(service.confirmImport(review.batchId, [{ itemId: review.items[0].id, role: 'required', privateMod: true }])).rejects.toThrow('已过期')
+  })
+
+  it('lets a user skip a conflicting duplicate JAR and retry the same review', async () => {
+    const project = await projectFixture()
+    const first = await modJar(project.path, 'wathe-old.jar', 'wathe', '1.0.0')
+    const second = await modJar(project.path, 'wathe-new.jar', 'wathe', '2.0.0')
+    const service = new AddonRelationshipService({ getProject: () => project, registry: () => registry({}), cacheRoot: path.join(project.path, '.cache'), importRuntime: async () => undefined, removeRuntime: async () => undefined, readProject: async () => null })
+    const review = (await service.beginImport([first, second]))!
+    const choices = review.items.map(item => ({ itemId: item.id, role: 'required' as const, privateMod: true }))
+    await expect(service.confirmImport(review.batchId, choices)).rejects.toThrow('多个使用模组 ID')
+    const imported = await service.confirmImport(review.batchId, [choices[0], { itemId: review.items[1].id, role: 'required', skip: true }])
+    expect(imported.relationships).toHaveLength(1)
+    expect(imported.relationships[0]).toMatchObject({ primaryModId: 'wathe', version: '1.0.0' })
+    await expect(fs.access(path.join(project.path, 'libs/modmind/wathe-new.jar'))).rejects.toThrow()
+  })
   it('retains a shared linked dependency until its final parent is removed, including relinking', async () => {
     const project = await projectFixture()
     const parents = [

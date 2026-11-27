@@ -1,3 +1,4 @@
+import { navigateRail, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { promises as fs, createWriteStream } from 'node:fs'
 import path from 'node:path'
@@ -25,7 +26,7 @@ async function waitFor(predicate, argument) {
   throw new Error('Shader UI state did not become ready')
 }
 async function invoke(id, action, input = {}) { return page.evaluate(({ id, action, input }) => window.modmind.featurePlugins.invoke(id, action, input), { id, action, input }) }
-async function navigate(label) { await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: label, exact: true }).click() }
+async function navigate(label) { await navigateRail(page, label) }
 async function installModule(id, extension = 'mmfeature') {
   await app.evaluate(({ dialog }, archive) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] }) }, path.join(workspace, `feature-plugin-dist/${id}.${extension}`))
   const install = page.evaluate(() => window.modmind.featurePlugins.install()).catch(error => ({ error }))
@@ -37,7 +38,7 @@ async function installModule(id, extension = 'mmfeature') {
 async function setModule(id, enabled) { await page.evaluate(({ id, enabled }) => window.modmind.featurePlugins.setEnabled(id, enabled), { id, enabled }) }
 async function assertPages(activeIds) {
   for (const module of modules) {
-    const button = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: module.label, exact: true })
+    const button = (await openRailTools(page)).getByRole('button', { name: module.label, exact: true })
     await button.waitFor({ state: activeIds.includes(module.id) ? 'attached' : 'detached' })
   }
 }
@@ -125,7 +126,8 @@ try {
   const context = await page.evaluate(folder => window.modmind.studios.context('workbench', folder), project.path)
   const inspiration = await page.evaluate(folder => window.modmind.studios.context('inspiration', folder), project.path)
   assert.notEqual(context.instructions, inspiration.instructions)
-  assert.equal(await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '构建与导出', exact: true }).count(), 0)
+  assert.equal(await (await openRailTools(page)).getByRole('button', { name: '构建与导出', exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
   scenarios.push('offline module install, declaration-driven shader creation, independent profiles and shader-specific navigation')
   mcp = await connectMcp()
   assert.deepEqual(await mcp.names(), [])
@@ -289,10 +291,9 @@ try {
   await page.getByRole('button', { name: '更多操作', exact: true }).click(); await page.getByRole('menuitem', { name: '切换深色模式', exact: true }).click()
   await navigate('效果预览'); await page.setViewportSize({ width: 1080, height: 780 }); await canvasPixels('preview-dark-narrow')
   await navigate('光影选项'); await page.locator('[data-option="EXPOSURE"] output').waitFor(); await page.getByRole('button', { name: '刷新', exact: true }).waitFor({ state: 'visible' }); await page.waitForTimeout(250); await page.screenshot({ path: path.join(output, 'options-dark-narrow.png') })
-  const sidebarPreference = await page.evaluate(() => localStorage.getItem('modmind-sidebar-collapsed'))
-  await page.getByRole('button', { name: '展开侧栏', exact: true }).click(); assert.equal(await page.locator('.sidebar.collapsed').count(), 0)
-  await page.getByRole('button', { name: '收起侧栏', exact: true }).click(); await page.locator('.sidebar.collapsed').waitFor()
-  assert.equal(await page.evaluate(() => localStorage.getItem('modmind-sidebar-collapsed')), sidebarPreference)
+  const tools = await openRailTools(page)
+  assert.ok(await tools.getByRole('button', { name: '效果预览', exact: true }).isVisible())
+  await page.keyboard.press('Escape')
   scenarios.push('in-place source adoption preserves GLSL; missing domain gray state/recovery; dark narrow viewport')
   assert.deepEqual(errors, [])
   const result = { success: true, output, scenarios, errors, actualGameVerified: false }

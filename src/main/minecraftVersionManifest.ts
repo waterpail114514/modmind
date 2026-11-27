@@ -1,5 +1,23 @@
 export const BMCLAPI_BASE_URL = 'https://bmclapi2.bangbang93.com'
 
+export function mirrorVersionJsonUrl(versionId: string): string {
+  return `${BMCLAPI_BASE_URL}/version/${encodeURIComponent(versionId)}/${encodeURIComponent(versionId)}.json`
+}
+
+export function minecraftAssetIndexUrls(version: { assets?: string; assetIndex?: { id?: string; sha1?: string; url?: string } }): string[] {
+  const id = version.assetIndex?.id || version.assets
+  const sha1 = version.assetIndex?.sha1
+  const declared = version.assetIndex?.url?.startsWith('https://') ? [version.assetIndex.url] : []
+  if (!id || !sha1 || !/^[a-f0-9]{40}$/i.test(sha1)) return declared
+  const relative = `/v1/packages/${sha1}/${encodeURIComponent(id)}.json`
+  return [...new Set([
+    BMCLAPI_BASE_URL + relative,
+    ...declared,
+    'https://piston-meta.mojang.com' + relative,
+    'https://launchermeta.mojang.com' + relative
+  ])]
+}
+
 export interface MinecraftVersionManifestSource {
   id: string
   label: string

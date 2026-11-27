@@ -105,7 +105,8 @@ it('passes the selected quota model override into the runtime catalog', async ()
   expect(independent.autoCompactTokenLimit).toBeUndefined()
   expect(preferences.model).toBe('gpt-5.6-terra')
   expect(sandbox.reconcileQuotaModelPreferences).not.toHaveBeenCalled()
-  await expect(sandbox.readBeginnerAgentServerConfig({ model: 'inspiration-model', reasoningLevel: 'ultra' })).rejects.toThrow('未开放 ultra')
+  // An unsupported level no longer blocks the turn: the model default is used.
+  expect(await sandbox.readBeginnerAgentServerConfig({ model: 'inspiration-model', reasoningLevel: 'ultra' })).toMatchObject({ model: 'inspiration-model', reasoningEffort: undefined })
   await expect(sandbox.readBeginnerAgentServerConfig({ model: 'unavailable', reasoningLevel: 'auto' })).rejects.toThrow('当前线路没有模型')
 })
 

@@ -2,10 +2,13 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { installFixtureRuntime } from '../../feature-plugins/testing/src/main/serverFixtureRuntime'
+import { installCachedServerRuntime, installFixtureRuntime } from '../../feature-plugins/testing/src/main/serverFixtureRuntime'
 import { installServerRuntime, type ServerRuntimeInstallOptions } from '../../feature-plugins/testing/src/main/serverPackService'
 import type { ProjectInfo } from '../shared/types'
-vi.mock('../../feature-plugins/testing/src/main/serverPackService', () => ({ installServerRuntime: vi.fn(async (options: ServerRuntimeInstallOptions, project: ProjectInfo) => {
+vi.mock('../../feature-plugins/testing/src/main/serverPackService', () => ({ detectInstalledServerRuntime: vi.fn(async (root: string, project: ProjectInfo) => {
+  const marker = await fs.readFile(path.join(root, '.modmind-server-runtime.json'), 'utf8').catch(() => '')
+  return marker ? { loader: project.loader, loaderVersion: project.loaderVersion, launchCommand: [path.join(root, 'run.bat')] } : null
+}), installServerRuntime: vi.fn(async (options: ServerRuntimeInstallOptions, project: ProjectInfo) => {
   const root = options.serverPack.root
   const exists = await fs.stat(path.join(root, '.modmind-server-runtime.json')).then(() => true, () => false)
   if (!exists) {
@@ -65,4 +68,21 @@ it('uses generated Forge argument files with the selected Java instead of a paus
   expect(result.launchCommand[0]).toBe('selected-java')
   expect(result.launchCommand).toEqual(expect.arrayContaining([expect.stringContaining('@libraries/net/minecraftforge/forge/1.20.1-47.4.23')]))
   expect(result.launchCommand).not.toContain('pause')
+})
+
+it('fills an unmarked server instance from the same trusted runtime without installing it again', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-server-reuse-')); roots.push(root)
+  const cache = path.join(root, 'cache')
+  const project = { path: root, minecraftVersion: '1.20.1', loader: 'forge', loaderVersion: '47.4.23', kind: 'modpack' } as ProjectInfo
+  for (const name of ['first', 'restored']) {
+    const game = path.join(root, name)
+    await fs.mkdir(game)
+    await fs.writeFile(path.join(game, 'server.properties'), name)
+    await installCachedServerRuntime(cache, { javaPath: process.execPath, serverPack: { root: game, copiedMods: [], skippedClientMods: [], warnings: [], manifestPath: '' } }, project)
+    expect(await fs.readFile(path.join(game, 'libraries', 'version.jar'), 'utf8')).toBe('runtime fixture')
+    expect(await fs.readFile(path.join(game, 'server.properties'), 'utf8')).toBe(name)
+  }
+  expect(installServerRuntime).toHaveBeenCalledTimes(3)
+  const downloads = vi.mocked(installServerRuntime).mock.calls.filter(([options]) => path.basename(options.serverPack.root).includes('.staging-'))
+  expect(downloads).toHaveLength(1)
 })

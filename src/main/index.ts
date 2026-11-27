@@ -1,14 +1,23 @@
+import { WorkbenchInbox } from './workbenchInbox'
+import { formatAiAttachmentContext } from '../shared/attachmentPrompt'
+import type { WorkbenchQueuedTurn } from '../shared/types'
+import { discussionPrompt } from '../shared/workbenchFlow'
+import { ProjectWriterQueue } from './projectWriterQueue'
+import { resolveRecoveryAiSelection } from '../shared/aiRecoverySelection'
+import { accountAppearance, type AccountAppearance, type AccountProfile } from '../shared/accountProfile'
 import { fetchDeviceModelCatalog } from './deviceModelCatalogApi'
 import { manageModpackLock } from './modpackLockService'
 import { installEditContextMenu } from './editContextMenu'
 import { collectDiagnosticEvidence } from './diagnosticEvidence'
+import { DiagnosticPageStore } from './diagnosticPageStore'
+import { installRendererRecovery } from './rendererRecovery'
 import { diagnosticValue } from './diagnosticContext'
 import { installNetworkDiagnostics } from './networkDiagnostics'
 import { readDiagnosticState, setContributionDiagnosticProvider } from './diagnosticState'
 import { ContributionService } from './contributionService'
 import { verifiedDiagnosticWrite } from './diagnosticFiles'
 import { osCrashEvidence } from './osCrashEvidence'
-import { DiagnosticAttachments, diagnosticExportOptions, exportRecoveryDiagnostics, writeDiagnosticArchive } from './diagnosticDelivery'
+import { DiagnosticAttachments, diagnosticExportOptions, exportRecoveryDiagnostics, collectDiagnosticArchive } from './diagnosticDelivery'
 import type { DiagnosticExportOptions } from '../shared/diagnostics'
 import { crashReporter } from 'electron'
 import { pluginDiagnosticSnapshot } from './pluginBridgeIntegration'
@@ -17,7 +26,7 @@ import type { SnapshotBatchDeleteResult } from '../shared/types'
 import { collectBuildDiagnostics, gradleDiagnosticState } from './gradleDiagnostics'
 import { developerHostConfig } from './developer/hostEnvironment'
 import { configureDeveloperHost } from './developer/hostRuntime'
-import { featureDevelopment } from './featureDevelopmentEnvironment'
+import { featureDevelopment, packagedFeatureDirectory } from './featureDevelopmentEnvironment'
 import { FeatureDevelopmentLoader } from './featureDevelopment'
 import { is,optimizer } from '@electron-toolkit/utils'
 import { app,BrowserWindow,dialog,ipcMain,Menu,nativeImage,Notification,protocol,safeStorage,screen,shell,Tray } from 'electron'
@@ -29,6 +38,10 @@ import { createReadStream,promises as fs,readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { registerDeveloperIpc } from './developer/ipc'
+import { CommunityService } from './communityService'
+import { communityCatalog, communityTools, invokeCommunityTool } from './communityTools'
+import { registerCommunityIpc, archiveCommunityArtifact } from './communityIpc'
+import { BUILTIN_FEATURE_CATALOG as reservedCommunityFeatures } from '../shared/featurePluginCatalog'
 import { type BlockbenchBridge } from '../../feature-plugins/model-studio/src/main/blockbenchBridge'
 import { normalizeAgentApprovalMode } from '../shared/agentApproval'
 import { scopedFilePath } from './scopedFilePath'
@@ -38,12 +51,19 @@ import { mokoInspirationSystemPrompt } from '../shared/mokoInspiration'
 import type { AiAttachmentSource } from '../shared/aiAttachments'
 import { normalizeAppearance } from '../shared/appTheme'
 import { mergeAgentSettingsPatch, type AgentSettingsPatch } from '../shared/agentSettingsPatch'
+import { workflowPreferences, WORKBENCH_TIERS, type WorkbenchTier } from '../shared/smartWorkflow'
+import { allowedWorkflowSkills, managedWorkbenchSelection, planWorkbenchTurn, workbenchDelegation, repeatedSemanticFailure, requestsEditableDraft, continuesModpackInstall, isModpackInstallRequest, MODPACK_INSTALL_GUIDANCE, SMART_WORKFLOW_GUIDANCE, WORKBENCH_COORDINATOR_GUIDANCE, workflowRequestText } from './smartWorkflow'
+import { WorkbenchSpecialists, specialistFile, inspectModelDraft, type ModelDraftInspection, findSpecialistSession, MODPACK_PREPARATION_KEY, modpackResearchActions } from './workbenchSpecialists'
 import { writeSettingsFile } from './settingsFile'
+import { copyProjectDirectory, defaultProjectDirectory, readProjectDirectory, reserveProjectDirectory, saveProjectDirectory, type ProjectDataEndpoint } from './projectStorage'
+import { projectIdentityMatch, projectLibraryRows, readRecentProjectRecords, relocateProjectRecord, rememberProjectRecord, trimRecentProjectRecords, type RecentProjectRecord } from './recentProjectRecords'
+import { exportProjectBackup, extractProjectBackup, findProjectPathReferences } from './projectBackup'
 import { retryTransientFileLock } from './fileLockRetry'
 import { summarizeLog } from '../shared/creationFeedback'
 import type { InspirationEvidenceRequest } from '../shared/inspirationEvidence'
 import { runtimePlatformInfo } from '../shared/platform'
-import { assertAgentWriteAllowed,configureAgentProtection } from './agentProtection'
+import { assertAgentProjectAllowed,assertAgentWriteAllowed,configureAgentProtection } from './agentProtection'
+import { QuotaChargeAnomalyError, QuotaChargeHistory, QuotaChargeMonitor, quotaChargeTarget } from './quotaChargeGuard'
 import { importAiAttachmentSources } from './aiAttachmentImport'
 import { requestAiName } from './aiNaming'
 import { importBackgroundMedia,pruneSavedBackgroundMedia,serveBackgroundMedia } from './appearanceMedia'
@@ -52,12 +72,15 @@ import { BuildRuntimeManager,detectInstalledJavaHomes,probeJavaHomeInfo } from '
 import { currentVerification } from './creationBuildEvidence'
 import { captureCreationRequest } from './creationEvidence'
 import { CreationFeedbackService } from './creationFeedbackService'
+import { WorkbenchCompletionGate, WorkbenchTaskPausedError, workbenchCompletionGuidance, type VerificationAttempt } from './workbenchCompletion'
 import { desktopProcessEnvironment } from './desktopEnvironment'
-import { DeviceDeepLinkQueue } from './deviceDeepLinkQueue'
+import { DeviceDeepLinkQueue, isDeviceDeepLink } from './deviceDeepLinkQueue'
 import { verifiedDownload } from './downloadService'
 import { featureHostRuntime } from './featureHostRuntime'
 import { InspirationKnowledgeStore } from './inspirationKnowledgeStore'
-import { delegateModpackModule,ModpackModuleTasks } from './modpackModuleDelegation'
+import { knowledgeInConversation } from '../shared/inspirationKnowledge'
+import { inspirationRecallContext, legacyCollaborationKnowledge } from './inspirationKnowledgeRecall'
+import { delegateModpackModule, ModpackModuleTasks, type ModpackModuleTaskSnapshot, type ModuleChildReference } from './modpackModuleDelegation'
 import { ManagedBuildTasks } from './managedBuildTasks'
 import { AbortableResourceQueue } from './abortableResourceQueue'
 import { inspectModpackModules,resolveAgentModpackModule } from './modpackModuleTools'
@@ -68,7 +91,7 @@ import { requestWindowConfirmation } from './pluginImportConfirmation'
 import { beginProcessShutdown,shutdownProcessTrees } from './processTree'
 import { readProjectImage } from './projectImages'
 import { readProjectModel } from './projectModels'
-import { assignDefaultProjectNamespace,projectNamespacePrompt } from './projectNamespace'
+import { assignDefaultProjectNamespace,isExplicitProjectNamespace,projectNamespacePrompt } from './projectNamespace'
 import { projectSearchFiles,searchProjectText } from './projectSearch'
 import { readProjectTextFile } from './projectTextRead'
 import { WorkbenchApprovals } from './workbenchApprovals'
@@ -87,6 +110,8 @@ import type { HeadlessMcService } from '../../feature-plugins/testing/src/main/h
 
 import { type ContentService } from '../../feature-plugins/publishing/src/main/contentService'
 import { LoaderCatalog } from './loaderCatalog'
+import { copyLocalMinecraftSource, findLocalLoaderProfiles, rememberLocalMinecraftSource, uniqueLocalLoaderVersion } from './localMinecraftRuntime'
+import { javaVersionForMinecraft } from './loaderCompatibility'
 import { descriptorPath,projectTemplateFiles } from './projectTemplates'
 import { configureStudios, StudioRegistry, studios } from './studioRegistry'
 import { builtinStudioDirectories } from './bundledStudioService'
@@ -114,7 +139,7 @@ import { isJavaLoader,isServerPluginPlatform,platformLabel,PROJECT_PLATFORMS } f
 import { MODMIND_SOURCE_FINGERPRINT } from '../shared/sourceFingerprint'
 import { recordZipExpansion } from './archiveImportPolicy'
 import { buildScriptFingerprint } from './buildTrust'
-import { inferMinecraftVersions,inferGradleLoader,parseGradleProperties } from './existingProjectMetadata'
+import { inferMinecraftVersions, inferGradleLoader, inferGradleLoaders, isMinecraftVersion, parseGradleProperties } from './existingProjectMetadata'
 import { convertLegacyModtoolProject,readLegacyModtoolProject } from './legacyProjectImport'
 import { networkFetch,setNetworkProxy,shutdownNetwork } from './networkRequest'
 import { requestAiTextResponse } from './aiTextRequest'
@@ -149,7 +174,8 @@ const resourcePackArchive: typeof import("../../feature-plugins/resource-packs/s
 const validateResourcePack: typeof import("../../feature-plugins/resource-packs/src/main/resourcePackService").validateResourcePack = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/resource-packs/main').activate>>('resource-packs').validateResourcePack(...args)
 
 import { normalizeAiModelSelection,settingsForAiSelection,type AiModelSelection } from '../shared/aiSelection'
-import { ProviderSyncService, parseProviderSnapshot, providerOwnerKey, reconcileProviderSync, type ProviderSnapshot, type ProviderModelDiscovery } from './providerSync'
+import { ManagedWorkbenchRouteChangedError, ProviderSyncService, TaskRouteChangedError, parseProviderSnapshot, providerOwnerKey, reconcileProviderSync, type ProviderSnapshot, type ProviderModelDiscovery } from './providerSync'
+import type { PaidTaskRoute } from '../shared/aiSelection'
 import { normalizeModelAutoCompactTokenLimits,normalizeModelContextWindows,normalizeDeclaredModelContextWindows,validModelContext } from '../shared/modelContext'
 import { codexReasoningCapabilities,isReasoningEffort,normalizeReasoningEffortOptions,reasoningSelectionEffort,selectedReasoningEfforts } from '../shared/modelReasoning'
 import type { PluginDiagnostics,PluginOverlayWindowState,PluginSnapshot } from '../shared/plugins'
@@ -160,9 +186,13 @@ import { createStoredZip } from './bedrockAddon'
 import { ChatCompletionsAdapter } from './chatCompletionsAdapter'
 import { resolveCodexAutoCompactTokenLimit, validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
 import { clearPreparedCodexCredentials,ensureManagedCodexRuntime,isManagedCodexVersion,managedCodexExecutablePath,prepareCodex,type CodexServerConfig,type CodexSetupProgress } from './codexSetup'
-import { deleteExternalAgentSession,detectExternalAgent,externalAgentDocsUrl,externalAgentLabel,externalAgentSupportsHostedConfiguration,launchExternalAgent,listLocalCodexModels,ModMindBridge,readExternalAgentHistory,refreshExternalAgentContext,runExternalAgent,type ExternalAgentAttemptAudit,type ExternalAgentBridgeHandlers,type ExternalAgentKind,type ExternalAgentRetryState,type ExternalAgentRunOptions } from './externalAgents'
+import { PublicMcpGateway, writeMcpFile } from './publicMcpGateway'
+import { publicMcpSkills, type McpSkillSource } from './publicMcpSkills'
+import { MCP_SERVER_SOURCE, mcpRuntime, deleteExternalAgentSession,detectExternalAgent,externalAgentDocsUrl,externalAgentLabel,externalAgentSupportsHostedConfiguration,launchExternalAgent,listLocalCodexModels,ModMindBridge,readExternalAgentHistory,refreshExternalAgentContext,runExternalAgent,type ExternalAgentAttemptAudit,type ExternalAgentBridgeHandlers,type ExternalAgentKind,type ExternalAgentRetryState,type ExternalAgentRunOptions } from './externalAgents'
 import { GiteeBuildService } from './giteeBuildService'
 import { LiveConfiguration,SerialState,type ConfigurationRevision } from './liveConfiguration'
+import { LiveAiSelection } from './liveAiSelection'
+import { deferOwnModelSwitch } from './deferOwnModelSwitch'
 import { QuotaModelRouting, type RoutingCredentials } from './quotaModelRouting'
 import { QuotaRoutingSessionStore } from './quotaRoutingSessionStore'
 import { validateQuotaModelSelection } from '../shared/quotaModels'
@@ -173,6 +203,7 @@ import { resolveModelContextBudget } from './modelContextRegistry'
 import { codexProfileConfiguration, normalizeCodexProfile, synchronizeCodexProfiles } from './codexProfiles'
 import { ExternalAgentContextWindowError } from './agentContextWindow'
 import { modelReasoningCatalog } from './modelReasoningCatalog'
+import { requestModelCatalog } from './modelCatalogRequest'
 import { createPluginBridgeTarget,getPluginRuntime,getPluginService,importPluginZipInteractive,initializePlugins,refreshPluginRegistry,registerPluginProtocolSchemeEarly,shutdownPlugins,waitForPluginRegistry } from './pluginBridgeIntegration'
 import { PluginChatBridge } from './pluginChatBridge'
 import {
@@ -305,6 +336,8 @@ SnapshotRestoreResult,
 SnapshotStorageInfo
 } from '../shared/types'
 import { FeaturePluginService,prepareFeaturePlugin,importLocalFeaturePlugin } from './featurePluginService'
+import { autoApproveFeatureSubmission } from './featureSubmissionApproval'
+import { parseFeatureKnowledgeSnapshot } from '../shared/featurePlugins'
 import { FeatureStoreService } from './featureStoreService'
 import { inspectExternalModpack,materializeExternalModpack } from './modpackImportService'
 import { addModpackModule,adoptExternalModpack,auditImportedPackArtifacts,writeModrinthPackArchive,isModpackProject,onModpackManifestChanged,readModpackManifest,readModpackImportStatus } from './modpackService'
@@ -354,14 +387,23 @@ import { reviewAiAction,type AiReviewerConfig } from './aiReviewer'
 import { AppChangelogService } from './appChangelogService'
 import { prepareCleanReinstall, prepareOverwriteReinstall } from './appReinstall'
 import { AppUpdateService,normalizeAppUpdateUrl } from './appUpdateService'
-import { DiagnosticArchiveCollector,summarizeDiagnosticDirectory } from './diagnosticArchive'
+import { checkPublishedAppVersion } from './appReleaseSource'
+import { summarizeDiagnosticDirectory } from './diagnosticArchive'
+import { appendDiagnosticJsonl } from './diagnosticLogFile'
 import { diagnosticHandle,diagnosticIpcOperations } from './diagnosticIpc'
 import { diagnosticJournal,installConsoleDiagnosticCapture,installProcessDiagnosticHandlers,redactDiagnosticText } from './diagnosticLog'
 import { DiagnosticSession } from './diagnosticSession'
 import { downloadActivities } from './downloadActivityService'
 import { assertSeparateMigrationTrees } from './migrationPathSafety'
-import { RemoteControllerAgent,type RemoteAppAction,type RemoteAppState,type RemoteProjectSummary,type RemoteQuotaConfig } from './remoteAgentController'
-import { RemoteClientService,remoteEndpointFromSite,type RemoteServerCancel } from './remoteClientService'
+import { DesktopLink } from './desktopLink'
+import { LinkError, linkKey, sha256 } from './linkApi'
+import { LinkProjectJobs, linkText, visibleLinkHistory } from './linkProjectJobs'
+import { LinkArtifacts } from './linkArtifacts'
+import { LinkExchange } from './linkExchange'
+import { LinkCloudStorage } from './linkCloudStorage'
+import { CloudProjectService } from './cloudProjectService'
+import type { LinkJob, LinkJobEvent, LinkRun } from './linkWorkbench'
+import type { ConversationDocument, ConversationEventRecord, ConversationSummary } from '../shared/types'
 const inspectForDecompilation: typeof import("../../feature-plugins/decompile/src/main/decompilePipeline").inspectForDecompilation = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/decompile/main').activate>>('decompile').inspectForDecompilation(...args)
 const listCachedSourceFiles: typeof import("../../feature-plugins/decompile/src/main/decompilePipeline").listCachedSourceFiles = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/decompile/main').activate>>('decompile').listCachedSourceFiles(...args)
 const readCachedSourceFile: typeof import("../../feature-plugins/decompile/src/main/decompilePipeline").readCachedSourceFile = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/decompile/main').activate>>('decompile').readCachedSourceFile(...args)
@@ -392,6 +434,7 @@ if (process.argv.includes('--macos-smoke-check') && process.env.MODMIND_SMOKE_RO
 
 const diagnosticRecoveryTarget = process.argv.find(argument => argument.startsWith('--export-diagnostics='))?.slice('--export-diagnostics='.length)
 const diagnosticAttachments = new DiagnosticAttachments()
+const diagnosticPages = new DiagnosticPageStore(path.join(app.getPath('logs'), 'diagnostic-pages', diagnosticJournal.sessionId))
 configureAgentProtection([
   app.getAppPath(), app.getPath('userData'), app.getPath('logs'),
   ...(app.isPackaged ? [path.dirname(process.execPath), process.resourcesPath] : []),
@@ -411,8 +454,9 @@ const aiRuntimeActivityContext = new AsyncLocalStorage<(event: MinecraftRuntimeE
 const workbenchApprovals = new WorkbenchApprovals(owner => {
   const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed() && candidate.webContents.id === owner)
   if (window && !window.webContents.isDestroyed()) window.webContents.send('ai:approvalsChanged')
+  for (const project of new Set([...activeAiRuns.values()].filter(run => run.senderId === owner).map(run => run.projectPath))) publishRunState(project)
 })
-const questionOwners = new Set<number>()
+
 const workbenchQuestions = new WorkbenchQuestions(owner => {
   const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed() && candidate.webContents.id === owner)
   if (window && !window.webContents.isDestroyed()) window.webContents.send('ai:questionsChanged')
@@ -512,6 +556,24 @@ function projectKnowledgeStore(): InspirationKnowledgeStore {
   })
 }
 let inspirationWorkflowStore: InspirationWorkflowStore | undefined
+async function projectKnowledgeForAi(projectPath: string): Promise<import('../shared/inspirationKnowledge').InspirationNote[]> {
+  const personal = await projectKnowledgeStore().read(projectPath)
+  const project = aiProjectContext.getStore() ?? currentProject
+  if (!project || !sameProjectPath(project.path, projectPath)) return personal
+  const providers = featurePluginService?.catalog().filter(item => item.available
+    && (item.manifest?.projectKnowledge || item.id === 'collaboration') && featureDefinitionApplies(item.manifest, project)) ?? []
+  const results = await Promise.allSettled(providers.map(async provider => {
+    const source = provider.manifest?.projectKnowledge
+    const scope = { projectPath, readOnly: true }
+    if (!source) return legacyCollaborationKnowledge(await featurePluginService.invoke(provider.id, 'query', { operation: 'overview' }, scope))
+    const result = parseFeatureKnowledgeSnapshot(await featurePluginService.invoke(provider.id, source.read, { audience: 'ai' }, scope))
+    return (result?.entries ?? []).filter(note => typeof note.content === 'string').map(note => ({
+      id: provider.id + ':' + note.id, title: source.label + ' · ' + note.title, content: note.content!,
+      updatedAt: note.updatedAt, scope: 'project' as const
+    }))
+  }))
+  return [...personal, ...results.flatMap(result => result.status === 'fulfilled' ? result.value : [])]
+}
 function projectInspirationWorkflowStore(): InspirationWorkflowStore {
   return inspirationWorkflowStore ??= new InspirationWorkflowStore(path.join(app.getPath('userData'), 'inspiration-workflows'), projectKnowledgeStore())
 }
@@ -566,21 +628,20 @@ let giteeBuildService: GiteeBuildService | null = null
 let featurePluginService: FeaturePluginService
 let featureDevelopmentLoader: FeatureDevelopmentLoader | undefined
 let featureStoreService: FeatureStoreService
-let remoteClient: RemoteClientService | null = null
+let remoteClient: DesktopLink | null = null
+let linkExchangeService: LinkExchange | undefined
 let contributionService: ContributionService | undefined
-let remoteDeviceId: string | null = null
 let modProviderRegistry: ModProviderRegistry | null = null
 const mcmodService = new McmodService()
 let publicMcpBridge: ModMindBridge | null = null
 let publicMcpBridgeProjectPath = ''
-let publicMcpBridgeProjectName = ''
-let publicMcpBridgeConfigPath = ''
-let publicMcpBridgeStartedAt: string | null = null
+let publicMcpGateway: PublicMcpGateway | null = null
+let publicMcpChanges: Promise<unknown> = Promise.resolve()
+let publicMcpError: string | undefined
 let publicMcpBridgeAbort: AbortController | null = null
 // 用户在设置页开启「MCP 接入」后缓存到内存；项目打开/切换时据此自动跟随启动桥接。
 let mcpBridgePreferenceEnabled = false
 const chatCompletionsAdapter = new ChatCompletionsAdapter()
-let publicMcpIntent: 'engineering' | 'informational' = 'informational'
 let curseForgeProviderKey = process.env.MODMIND_CURSEFORGE_API_KEY ?? '$2a$10$BB17.sSejQebcTN01XAqmeXbucdfzq/nIKXylaKLpQHtHLrREVPku'
 const hasSingleInstanceLock = !diagnosticRecoveryTarget && app.requestSingleInstanceLock()
 const diagnosticSession = hasSingleInstanceLock ? new DiagnosticSession(app.getPath('logs'), diagnosticJournal) : undefined
@@ -604,7 +665,7 @@ const pendingDeviceDeepLinks = new DeviceDeepLinkQueue(handleDeviceDeepLink)
 let shutdownPromise: Promise<void> | null = null
 let shutdownComplete = false
 const minecraftDownloadActivityIds = new Map<string, { id: string; projectPath: string; stage: MinecraftRuntimeEvent['stage'] }>()
-const DEFAULT_APP_UPDATE_URL = 'https://etherup.cn-nb1.rains3.com/'
+const DEFAULT_APP_UPDATE_URL = 'https://mmdesktop.cn-nb1.rains3.com/releases/modmind-desktop/2.0/snapshot/'
 
 downloadActivities.subscribe((snapshot) => {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -740,9 +801,12 @@ if (!hasSingleInstanceLock && !diagnosticRecoveryTarget) app.quit()
 else if (!diagnosticRecoveryTarget && !app.getVersion().endsWith('-plugintest')) {
   if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient('mcdev', process.execPath, [path.resolve(process.argv[1])])
   else app.setAsDefaultProtocolClient('mcdev')
+  // The site redirects account login to this scheme for every installation.
+  if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient('top.ether-studio.modmind', process.execPath, [path.resolve(process.argv[1])])
+  else app.setAsDefaultProtocolClient('top.ether-studio.modmind')
 }
 
-const initialDeviceDeepLinkIndex = process.argv.findIndex((argument) => argument.startsWith('mcdev://'))
+const initialDeviceDeepLinkIndex = process.argv.findIndex((argument) => isDeviceDeepLink(argument))
 if (initialDeviceDeepLinkIndex >= 0) {
   pendingDeviceDeepLinks.enqueue(process.argv[initialDeviceDeepLinkIndex])
   process.argv[initialDeviceDeepLinkIndex] = '[device-link-consumed]'
@@ -762,9 +826,8 @@ app.on('second-instance', (_event, argv) => {
     return
   }
   const bridgeRequest = mcpBridgeRequest(argv)
-  if (bridgeRequest.stop) void stopPublicMcpBridge().catch((error) => console.error('[mcp-bridge] failed to stop from second instance', error))
-  else if (bridgeRequest.enabled) void startPublicMcpBridge(bridgeRequest.projectPath).catch((error) => console.error('[mcp-bridge] failed to start from second instance', error))
-  const deepLink = argv.find((argument) => argument.startsWith('mcdev://'))
+  if (bridgeRequest.stop || bridgeRequest.enabled) void handlePublicMcpCommand(bridgeRequest).catch(reportPublicMcpError)
+  const deepLink = argv.find((argument) => isDeviceDeepLink(argument))
   if (deepLink) {
     pendingDeviceDeepLinks.enqueue(deepLink)
     argv[argv.indexOf(deepLink)] = '[device-link-consumed]'
@@ -815,9 +878,13 @@ function shutdownApplication(): Promise<void> {
       Promise.resolve().then(() => shutdownPlugins()),
       Promise.resolve().then(() => featurePluginService?.shutdown()),
       Promise.resolve().then(() => chatCompletionsAdapter.close()),
-      stopRemoteClient(), stopPublicMcpBridge(),
+      stopRemoteClient(), queuePublicMcp(closePublicMcp),
       optionalTestingService()?.playerTestService?.stop(), optionalTestingService()?.headlessMcService?.stop(), optionalTestingService()?.localServerManager?.stop(), optionalTestingService()?.minecraftRuntime?.stop(),
-      shutdownProcessTrees(), verifiedDownload.shutdown(), conversationStore.flush()
+      shutdownProcessTrees(), verifiedDownload.shutdown(), (async () => {
+        if (!await waitForCondition(() => activeAiRuns.size === 0, 15_000)) throw new Error('等待会话保存恢复点超时')
+        await Promise.all(activeTaskWrites.values())
+        await conversationStore.flush()
+      })()
     ])
     for (const result of results) if (result.status === 'rejected') diagnosticJournal.recordCritical({ subsystem: 'app', operation: 'shutdown', phase: 'error', message: 'A shutdown operation failed', error: result.reason })
     await shutdownNetwork()
@@ -846,8 +913,6 @@ function projectManifest(_project: ProjectInfo = requireProject()): string {
 function isToolDataDirectory(name: string): boolean {
   return name === '.modmind'
 }
-
-const MAX_AI_ATTACHMENT_FILES = 8
 
 function isImageAttachment(name: string): boolean {
   return /\.(?:png|jpe?g|webp|gif|bmp|svg)$/i.test(name)
@@ -895,7 +960,7 @@ async function validateAiAttachments(attachments: AiAttachment[], requestedProje
   const canonicalAttachmentDirectory = await fs.realpath(attachmentDirectory).catch(() => path.resolve(attachmentDirectory))
   const validated: AiAttachment[] = []
   const seen = new Set<string>()
-  for (const attachment of attachments.slice(0, MAX_AI_ATTACHMENT_FILES)) {
+  for (const attachment of attachments) {
     if (!attachment || typeof attachment.path !== 'string' || typeof attachment.id !== 'string' || typeof attachment.name !== 'string') continue
     const relativePath = attachment.path.slice(0, 8_192).replaceAll('\\', '/')
     if (/[\0\r\n]/.test(relativePath)) continue
@@ -983,7 +1048,7 @@ function requireGiteeBuildService(): GiteeBuildService {
   return giteeBuildService
 }
 
-interface StoredDeviceCredentials {
+interface StoredDeviceCredentials extends AccountAppearance {
   version: 1 | 2
   siteUrl: string
   baseUrl: string
@@ -1015,6 +1080,8 @@ function isFreeDeviceAccount(credentials: DeviceCredentials): boolean {
 
 let deviceAuthorizationController: AbortController | null = null
 const quotaConfiguration = new LiveConfiguration()
+const managedWorkbenchRouting = new SerialState()
+const quotaChargeHistory = new QuotaChargeHistory()
 const deviceStateWrites = new SerialState()
 const preferenceWrites = deviceStateWrites
 let transientDeviceState: DeviceConnectionState | null = null
@@ -1040,7 +1107,7 @@ function providerSync(): ProviderSyncService {
       if (c.sync.selectionRevision !== next.selectionRevision || c.sync.defaultAccount !== next.defaultAccount || JSON.stringify(c.sync.connections) !== JSON.stringify(next.connections)) emitProviderConnectionsChanged(saved)
       for (const surface of ['workspace', 'inspiration'] as const) {
         const before = c.sync.bindings?.[surface], selection = next.bindings?.[surface]
-        if (before && selection && JSON.stringify(before) !== JSON.stringify(selection)) emitAiSelection(surface, selection)
+        if (before && selection && JSON.stringify(before) !== JSON.stringify(selection)) emitAiSelection(surface, selection, false)
       }
     }),
     readSession: () => quotaSessionStore().read(), writeSession: s => deviceStateWrites.run(async () => {
@@ -1078,7 +1145,7 @@ function providerSync(): ProviderSyncService {
         return preferences
       })
     },
-    paidBusy: account => [...activeAiRuns.values()].some(run => run.backend === 'quota' && (!run.quotaAccount || run.quotaAccount === account))
+    paidBusy: account => [...activeAiRuns.values()].some(run => run.backend === 'quota' && run.liveSelection?.configuration.busy && (!run.quotaAccount || run.quotaAccount === account))
   })
 }
 function quotaSessionStore(): QuotaRoutingSessionStore {
@@ -1088,10 +1155,12 @@ function quotaSessionStore(): QuotaRoutingSessionStore {
   }, bytes => safeStorage.decryptString(bytes))
 }
 function emitAiPreferences(preferences: BeginnerAiPreferences): void {
+  for (const run of activeAiRuns.values()) if (run.backend === 'quota' && !run.explicitSelection) run.liveSelection?.update(preferences)
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('device:aiPreferences', preferences)
   for (const window of BrowserWindow.getAllWindows()) if (window !== mainWindow && !window.isDestroyed()) window.webContents.send('device:aiPreferences', preferences)
 }
-function emitAiSelection(surface: 'workspace' | 'inspiration', selection?: AiModelSelection): void {
+function emitAiSelection(surface: 'workspace' | 'inspiration', selection?: AiModelSelection, applyToRunning = true): void {
+  if (applyToRunning) for (const run of activeAiRuns.values()) if (run.backend === 'quota' && !run.explicitSelection && run.surface === surface) run.liveSelection?.update(selection)
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('device:aiSelection', { surface, ...(selection ? { selection } : {}) })
 }
 function emitProviderConnectionsChanged(credentials: DeviceCredentials): void {
@@ -1191,9 +1260,7 @@ async function getQuotaModelCatalog(force = false, cached = false): Promise<Quot
     return providerSync().catalog(force)
   }
   const catalog = await quotaRouter().catalog(force)
-  const running = [...activeAiRuns.values()].some(run => run.backend === 'quota')
-  return { ...catalog, canSwitch: catalog.canSwitch && !running && !quotaModelSwitchInProgress,
-    ...(running && !catalog.message ? { message: 'AI 任务正在运行，完成后即可切换模型' } : {}) }
+  return { ...catalog, canSwitch: catalog.canSwitch && !quotaModelSwitchInProgress }
 }
 async function discoverQuotaModels(): Promise<QuotaModelCatalog> {
   // Legacy connections may be upgraded by a read; all model directories come from the website cache.
@@ -1204,7 +1271,55 @@ async function discoverQuotaModels(): Promise<QuotaModelCatalog> {
   finally { await updateDeviceState(null) }
 }
 
+/**
+ * Serialises switches in the main process and reports how long the caller waited.
+ * The renderer queues clicks as well, so a busy mutex here means another surface
+ * (settings vs. workbench) is mid-switch — the message says so instead of leaving
+ * the UI to guess.
+ */
+const quotaModelSwitchWaiters = { since: 0 }
+async function selectConversationQuotaModel(model: unknown, version: unknown, target: { projectPath: string; conversationId: string }): Promise<QuotaModelSwitchResult> {
+  if (typeof model !== 'string' || !model.trim() || model.length > 256) throw new Error('请选择有效模型')
+  const project = await resolveAiProject({ projectPath: target.projectPath })
+  const document = await conversationStore.readContext(project.path, target.conversationId)
+  const option = validateQuotaModelSelection(version)
+  if (!document || document.archived || document.archiving || option.scope !== document.surface) throw new Error('模型选择所属的对话已变更')
+  const selection: AiModelSelection = { model: model.trim(), reasoningLevel: 'auto', billing: option.billing, account: option.account, group: option.group }
+  const credentials = await readDeviceCredentials()
+  if (credentials?.sync) {
+    const resolved = await providerSync().resolve(selection, undefined, true)
+    selection.account = resolved.connection.account
+    selection.billing = resolved.connection.kind === 'paid' ? 'quota' : 'free'
+    selection.group = resolved.connection.group ?? undefined
+  } else {
+    const catalog = await getQuotaModelCatalog()
+    const entry = catalog.models.find(item => item.id === selection.model && item.available && (!option.account || item.account === option.account) && (!option.billing || item.billing === option.billing) && (!option.group || item.group === option.group))
+    if (!entry || entry.routeCurrent === false) return selectQuotaModel(model, version)
+  }
+  for (const run of runsForProject(project.path)) {
+    if (run.backend === 'quota' && run.conversationId === target.conversationId && run.surface === document.surface) { run.explicitSelection = true; run.liveSelection?.update(selection) }
+  }
+  return { status: 'ok', message: '已选择模型', selection, catalog: await getQuotaModelCatalog(false, true) }
+}
+
 async function selectQuotaModel(model: unknown, selection?: unknown): Promise<QuotaModelSwitchResult> {
+  if (quotaModelSwitchInProgress) {
+    quotaModelSwitchWaiters.since ||= Date.now()
+    const waited = Math.round((Date.now() - quotaModelSwitchWaiters.since) / 1000)
+    throw new Error(waited >= 2
+      ? `另一个界面正在切换模型（已等待 ${waited} 秒），完成后会自动重试`
+      : '另一个界面正在切换模型，请稍候几秒后自动重试')
+  }
+  quotaModelSwitchWaiters.since = 0
+  quotaModelSwitchInProgress = true
+  const revision = quotaConfiguration.begin()
+  try {
+    await Promise.all([...activeAiRuns.values()].filter(run => run.backend === 'quota').map(run => run.liveSelection!.configuration.waitForIdle(AbortSignal.timeout(120_000))))
+    return await selectQuotaModelReady(model, selection)
+  } finally { quotaModelSwitchInProgress = false; quotaConfiguration.finish(revision) }
+}
+
+async function selectQuotaModelReady(model: unknown, selection?: unknown): Promise<QuotaModelSwitchResult> {
   if (typeof model !== 'string' || !model.trim() || model.length > 256) throw new Error('请选择有效的工作台模型')
   const version = validateQuotaModelSelection(selection)
   if ((await readDeviceCredentials())?.sync) {
@@ -1224,26 +1339,17 @@ async function selectQuotaModel(model: unknown, selection?: unknown): Promise<Qu
     await updateDeviceState(null)
     return result
   }
-  if (quotaModelSwitchInProgress) throw new Error('正在切换模型，请稍候')
   if (deviceAuthorizationController) throw new Error('账号正在授权，请完成后再切换模型')
-  if ([...activeAiRuns.values()].some(run => run.backend === 'quota')) throw new Error('AI 任务正在运行，请在任务完成后切换模型')
-  quotaModelSwitchInProgress = true
-  const revision = quotaConfiguration.begin()
-  let result: QuotaModelSwitchResult
-  try { result = await deviceStateWrites.run(() => quotaRouter().select(model.trim(), version)) }
-  finally { quotaModelSwitchInProgress = false; quotaConfiguration.finish(revision) }
+  let result = await deviceStateWrites.run(() => quotaRouter().select(model.trim(), version))
+  if (result.status === 'ok') for (const run of activeAiRuns.values()) if (run.backend === 'quota' && !run.explicitSelection) run.liveSelection?.update(await readBeginnerAiPreferences())
   if (result.requiresProviderSync) {
     const catalog = await getQuotaModelCatalog()
     const requested = catalog.models.find(m => m.id === model.trim() && m.billing === (version.billing ?? 'quota') && (!version.account || m.account === version.account) && (version.group === undefined || m.group === version.group))
-    if (requested) return selectQuotaModel(model, { ...version, account: requested.account })
+    if (requested) return selectQuotaModelReady(model, { ...version, account: requested.account })
     result = { status: 'error', message: '这个供应商尚未同步，请在官网勾选后同步连接', requiresProviderSync: true, catalog }
     emitAiPreferences(await readBeginnerAiPreferences())
   }
   await updateDeviceState(null)
-  if (remoteClient?.getState().enabled === true) {
-    await stopRemoteClient().catch(() => undefined)
-    void startRemoteClientIfPossible().catch(() => undefined)
-  }
   return result
 }
 async function ensureQuotaRoutingReady(): Promise<void> {
@@ -1281,6 +1387,10 @@ function deviceProfileKey(credentials: DeviceCredentials): string {
   return quotaProfileKey(credentials.siteUrl, credentials.username, credentials.provider === 'custom'
     ? `${openAiV1BaseUrl(credentials.baseUrl)}#${credentials.providerId}`
     : openAiV1BaseUrl(credentials.baseUrl))
+}
+
+function imageAccountIdentity(credentials: DeviceCredentials | null): string {
+  return credentials ? createHash('sha256').update(JSON.stringify([credentials.siteUrl, credentials.username, credentials.apiKey])).digest('hex') : ''
 }
 
 function sameDeviceCredentials(left: DeviceCredentials | null, right: DeviceCredentials): boolean {
@@ -1363,9 +1473,7 @@ function disconnectedDeviceState(message?: string): DeviceConnectionState {
 
 async function checkForAppUpdates(): Promise<AppVersionCheckResult> {
   if (app.getVersion().endsWith('-plugintest')) return { currentVersion: app.getVersion(), latestVersion: app.getVersion(), updateAvailable: false, currentChannel: 'beta', targetChannel: 'beta' }
-  const siteUrl = configuredDeviceSiteUrl()
-  if (!siteUrl) throw new Error('未配置版本检查服务，暂时无法检查更新')
-  return checkAppVersion(siteUrl, app.getVersion(), AbortSignal.timeout(12_000))
+  return checkPublishedAppVersion(app.getVersion(), { offerStable20: true })
 }
 
 async function readDeviceCredentials(): Promise<DeviceCredentials | null> {
@@ -1427,7 +1535,7 @@ async function writeDeviceCredentialsUnlocked(credentials: Omit<DeviceCredential
 async function updateCurrentDeviceUsage(credentials: DeviceCredentials, usage: DeviceUsage): Promise<DeviceCredentials | null> {
   return deviceStateWrites.run(async () => {
     const current = await readDeviceCredentials()
-    return sameDeviceCredentials(current, credentials) ? writeDeviceCredentialsUnlocked({ ...current!, usage }) : null
+    return sameDeviceCredentials(current, credentials) ? writeDeviceCredentialsUnlocked({ ...current!, ...('avatarUrl' in usage ? accountAppearance(usage, current!.siteUrl) : {}), usage }) : null
   })
 }
 
@@ -1436,7 +1544,6 @@ async function removeCurrentDeviceCredentials(credentials: DeviceCredentials): P
     if (quotaModelSwitchInProgress || await quotaRouter().recoveryRequired()) return false
     if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) return false
     await fs.rm(deviceCredentialsFile(), { force: true })
-    await stopRemoteClient()
     return true
   })
 }
@@ -1444,13 +1551,15 @@ async function removeCurrentDeviceCredentials(credentials: DeviceCredentials): P
 function publicDeviceState(credentials: DeviceCredentials): DeviceConnectionState {
   if (credentials.provider === 'custom') return {
     status: 'connected', configured: true, siteUrl: credentials.siteUrl,
-    username: credentials.username, provider: 'custom', providerId: credentials.providerId, model: credentials.model, billing: 'custom', modelCatalogRevision: providerCatalogRevision
+    username: credentials.username, provider: 'custom', providerId: credentials.providerId, model: credentials.model, billing: 'custom', modelCatalogRevision: providerCatalogRevision,
+    ...accountAppearance(credentials, credentials.siteUrl)
   }
   return {
     status: 'connected',
     configured: true,
     siteUrl: credentials.siteUrl,
     username: credentials.username,
+    ...accountAppearance(credentials, credentials.siteUrl),
     modelCatalogRevision: providerCatalogRevision,
     account: credentials.sync?.defaults?.account ?? credentials.sync?.defaultAccount ?? credentials.account,
     billing: isFreeDeviceAccount(credentials) ? 'free' : 'quota',
@@ -1465,6 +1574,27 @@ async function readDeviceState(): Promise<DeviceConnectionState> {
   if (transientDeviceState) return transientDeviceState
   const credentials = await readDeviceCredentials()
   return credentials ? publicDeviceState(credentials) : disconnectedDeviceState()
+}
+
+async function readAccountProfile(force = false): Promise<AccountProfile | null> {
+  const credentials = await readDeviceCredentials()
+  const api = desktopLink().api
+  let profile: AccountProfile | null = null
+  let failed = false
+  try { profile = await api.accountProfile(force) }
+  catch { failed = true; profile = api.profile ? { ...api.profile, avatarFrameUrl: null, helperExpiresAt: null } : null }
+  const current = await readDeviceCredentials()
+  if (credentials ? !sameDeviceCredentials(current, credentials) : current !== null) return null
+  const matched = profile && (!credentials || credentials.siteUrl === api.origin && credentials.username === profile.username)
+  if (credentials && (matched || failed)) await deviceStateWrites.run(async () => {
+    const latest = await readDeviceCredentials()
+    if (sameDeviceCredentials(latest, credentials)) {
+      const appearance = matched ? accountAppearance(profile!, credentials.siteUrl) : { avatarFrameUrl: null, helperExpiresAt: null }
+      if (Object.entries(appearance).some(([key, value]) => latest![key as keyof AccountAppearance] !== value)) await writeDeviceCredentialsUnlocked({ ...latest!, ...appearance })
+    }
+  })
+  if (matched) return profile
+  return credentials ? { username: credentials.username, ...accountAppearance(credentials, credentials.siteUrl), ...(failed ? { avatarFrameUrl: null, helperExpiresAt: null } : {}) } : null
 }
 
 function emitDeviceState(state: DeviceConnectionState): void {
@@ -1553,12 +1683,12 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
             initialV2Model = c.model ?? models[0]
           }
         }
-        if (customApi) await stopRemoteClient()
         configuration ??= quotaConfiguration.begin()
         const credentials = await deviceStateWrites.run(async () => {
           throwIfAborted(controller.signal)
           const previous = await readDeviceCredentials()
           const sameOwner = previous?.siteUrl === siteUrl && previous.username === result.username
+          if (previous && !sameOwner) await desktopLink().disconnect()
           preserveClientCatalog = Boolean(v2 && sameOwner && previous?.sync)
           if (!sameOwner) for (const run of activeAiRuns.values()) if (run.backend === 'quota') aiAbortControllers.get(run.id)?.abort()
           const synced = v2 ? sameOwner && previous?.sync
@@ -1570,6 +1700,7 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
             baseUrl: v2 ? result.baseUrl : customApi?.baseUrl ?? ('baseUrl' in result ? result.baseUrl : ''),
             apiKey: v2 ? result.apiKey : customApi?.apiKey ?? ('apiKey' in result ? result.apiKey : ''),
             username: result.username,
+            ...accountAppearance(result, siteUrl),
             balanceCents: 'balanceCents' in result ? result.balanceCents : '0',
             ...('account' in result ? { account: result.account, group: result.group, node: result.node } : {}),
             connectedAt: new Date().toISOString(),
@@ -1605,11 +1736,7 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
         throwIfAborted(controller.signal)
         quotaConfiguration.finish(configuration)
         await updateDeviceState(publicDeviceState(credentials))
-        // A live socket authenticated with the previous key cannot update in
-        // place. Recreate it after the new credential is durably stored.
-        const remoteWasEnabled = remoteClient?.getState().enabled === true || await readRemoteEnabled()
-        await stopRemoteClient()
-        if (remoteWasEnabled && !customApi) void startRemoteClientIfPossible().catch((error) => console.warn('[remote] unable to restart after credential sync', error))
+        void desktopLink().register(os.hostname(), url => shell.openExternal(url), credentials.username).catch(() => undefined)
         return
       } catch (error) {
         if (controller.signal.aborted) return
@@ -1684,6 +1811,13 @@ async function handleDeviceDeepLink(rawUrl: string): Promise<void> {
   if (quitRequested) return
   showMainWindow()
   if (!mainWindow) return
+  if (!rawUrl.startsWith('mcdev://')) {
+    try { await desktopLink().handleNativeCallback(rawUrl) }
+    catch (error) { console.error('[link-login] callback could not be completed', error instanceof Error ? error.message : error) }
+    mainWindow.show()
+    mainWindow.focus()
+    return
+  }
   try {
     await beginDeviceDeepLinkAuthorization(rawUrl)
     if (mainWindow.isMinimized()) mainWindow.restore()
@@ -1709,7 +1843,7 @@ async function disconnectDeviceLocally(): Promise<DeviceConnectionState> {
   if (quotaModelSwitchInProgress) throw new Error('正在切换模型，请稍候再断开账号')
   deviceAuthorizationController?.abort()
   deviceAuthorizationController = null
-  await stopRemoteClient()
+  await desktopLink().disconnect()
   for (const run of activeAiRuns.values()) if (run.backend === 'quota') aiAbortControllers.get(run.id)?.abort()
   const previous = await readDeviceCredentials()
   if (previous?.sync) {
@@ -1734,7 +1868,7 @@ async function refreshDeviceUsage(options?: { force?: boolean; account?: string 
   if (options?.force === true && credentials.provider !== 'custom') {
     // A free default must not hide the paid balance the user is about to use.
     const paid = credentials.sync?.connections.find(connection => connection.kind === 'paid' && (!options.account || connection.account === options.account))
-    if (credentials.sync && !paid || !credentials.sync && options.account && options.account !== credentials.account) throw new Error('这条付费线路已变化，请刷新连接后再试。')
+    if (credentials.sync && !paid || !credentials.sync && options.account && options.account !== credentials.account) throw new Error('这条付费线路已变化，请重新选择模型后再试。')
     if (!paid && isFreeDeviceAccount(credentials)) throw new Error('请先同步可用的付费线路。')
     const apiKey = paid?.apiKey ?? credentials.apiKey
     const usage = await queryDeviceUsage(credentials.siteUrl, apiKey, AbortSignal.timeout(20_000))
@@ -1823,28 +1957,6 @@ async function openConfiguredDeviceSite(relativePath = '/'): Promise<void> {
   await shell.openExternal(new URL(safePath, siteUrl).toString())
 }
 
-function remoteDeviceIdFile(): string {
-  return path.join(app.getPath('userData'), 'remote-device-id.txt')
-}
-
-function remotePreferenceFile(): string {
-  return path.join(app.getPath('userData'), 'remote-preferences.json')
-}
-
-async function readRemoteEnabled(): Promise<boolean> {
-  try {
-    const value = JSON.parse(await fs.readFile(remotePreferenceFile(), 'utf8')) as { enabled?: unknown }
-    return value.enabled !== false
-  } catch {
-    return true
-  }
-}
-
-async function writeRemoteEnabled(enabled: boolean): Promise<void> {
-  await fs.mkdir(path.dirname(remotePreferenceFile()), { recursive: true })
-  await fs.writeFile(remotePreferenceFile(), JSON.stringify({ enabled: Boolean(enabled) }, null, 2), 'utf8')
-}
-
 function mcpBridgePreferenceFile(): string {
   return path.join(app.getPath('userData'), 'mcp-bridge-preferences.json')
 }
@@ -1859,19 +1971,21 @@ async function loadMcpBridgePreference(): Promise<boolean> {
 }
 
 async function persistMcpBridgePreference(enabled: boolean): Promise<void> {
-  mcpBridgePreferenceEnabled = enabled
   await fs.mkdir(path.dirname(mcpBridgePreferenceFile()), { recursive: true })
-  await fs.writeFile(mcpBridgePreferenceFile(), JSON.stringify({ enabled }, null, 2), 'utf8')
+  await writeMcpFile(mcpBridgePreferenceFile(), JSON.stringify({ enabled }, null, 2))
+  mcpBridgePreferenceEnabled = enabled
 }
 
 function mcpBridgeState(): McpBridgeState {
   return {
     enabled: mcpBridgePreferenceEnabled,
-    running: Boolean(publicMcpBridge),
+    running: Boolean(publicMcpGateway),
     projectPath: publicMcpBridge ? publicMcpBridgeProjectPath : null,
-    projectName: publicMcpBridge ? publicMcpBridgeProjectName : null,
-    mcpConfigPath: publicMcpBridge ? publicMcpBridgeConfigPath : null,
-    startedAt: publicMcpBridge ? publicMcpBridgeStartedAt : null
+    projectName: publicMcpBridge && currentProject && sameProjectPath(currentProject.path, publicMcpBridgeProjectPath) ? currentProject.name : null,
+    mcpConfigPath: publicMcpGateway?.configPath ?? null,
+    clientConfig: publicMcpGateway?.clientConfig,
+    startedAt: publicMcpGateway?.startedAt ?? null,
+    error: publicMcpError
   }
 }
 
@@ -1879,40 +1993,6 @@ function broadcastMcpBridgeState(): void {
   const state = mcpBridgeState()
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('mcp-bridge:state', state)
-  }
-}
-
-async function readRemoteDeviceId(): Promise<string> {
-  const stored = await fs.readFile(remoteDeviceIdFile(), 'utf8').catch(() => '')
-  if (/^[a-zA-Z0-9._:-]{1,100}$/.test(stored.trim())) return stored.trim()
-  const id = `desktop-${randomUUID()}`
-  await fs.mkdir(path.dirname(remoteDeviceIdFile()), { recursive: true })
-  await fs.writeFile(remoteDeviceIdFile(), id, { encoding: 'utf8', mode: 0o600 })
-  return id
-}
-
-function remoteProjectId(project: ProjectInfo): string {
-  const projectPath = path.resolve(project.path)
-  const stablePath = process.platform === 'win32' ? projectPath.toLowerCase() : projectPath
-  return createHash('sha256').update(stablePath).digest('hex').slice(0, 24)
-}
-
-function remoteProjectSummary(project: ProjectInfo): RemoteProjectSummary {
-  return { id: remoteProjectId(project), name: project.name, kind: project.kind ?? 'mod', loader: project.loader, minecraftVersion: project.minecraftVersion }
-}
-
-async function remoteAppState(): Promise<RemoteAppState> {
-  const settings = await readSettings()
-  const recent = await readRecentProjects()
-  const model = settings.codingBackend === 'quota'
-    ? (await readBeginnerAiPreferences()).model
-    : settings.externalAgents?.[settings.codingBackend]?.model
-  return {
-    currentProject: currentProject ? remoteProjectSummary(currentProject) : null,
-    projects: recent.map(remoteProjectSummary),
-    agent: settings.codingBackend,
-    ...(model ? { model } : {}),
-    remote: remoteClient?.getState() ?? { status: 'disabled', enabled: false }
   }
 }
 
@@ -1947,7 +2027,7 @@ function scheduleSnapshotStorageMaintenance(project: ProjectInfo): void {
   const key = snapshotStorageKey(project.path)
   if (snapshotMaintenanceDone.has(key) || snapshotMaintenanceJobs.has(key)) return
   const task = withProjectMutation(project.path, async () => {
-    if (runsForProject(project.path).some(run => run.surface === 'workspace') || await pathExists(activeAiTaskPath(project))) return
+    if (runsForProject(project.path).some(run => run.surface === 'workspace') || (await readActiveAiTasks(project)).length) return
     const result = await repairLegacySnapshotCaches(project.path)
     snapshotMaintenanceDone.add(key)
     if (snapshotMaintenanceDone.size > 32) snapshotMaintenanceDone.delete(snapshotMaintenanceDone.values().next().value!)
@@ -1972,16 +2052,8 @@ function emitProjectChanged(): void {
   })
   // 插件注册表随项目切换刷新（项目级插件目录变化）
   void refreshPluginRegistry().then((snapshot) => broadcastPluginSnapshot(snapshot)).catch(() => undefined)
-  if (publicMcpBridge && (!currentProject || !sameProjectPath(publicMcpBridgeProjectPath, currentProject.path))) {
-    void stopPublicMcpBridge().then(() => {
-      // 桥接跟随当前项目：项目切换后按用户偏好自动重启
-      if (mcpBridgePreferenceEnabled && currentProject) {
-        return startPublicMcpBridge(currentProject.path).catch((error) => console.warn('[mcp-bridge] failed to restart after project switch', error))
-      }
-      return undefined
-    }).catch((error) => console.warn('[mcp-bridge] failed to stop after project switch', error))
-  } else if (!publicMcpBridge && currentProject && mcpBridgePreferenceEnabled) {
-    void startPublicMcpBridge(currentProject.path).catch((error) => console.warn('[mcp-bridge] failed to start after project open', error))
+  if (mcpBridgePreferenceEnabled && (!currentProject || !publicMcpBridge || !sameProjectPath(currentProject.path, publicMcpBridgeProjectPath))) {
+    void queuePublicMcp(syncPublicMcp).catch(reportPublicMcpError)
   }
   void optionalTestingService()?.playerTestService?.projectChanged(currentProject?.path).catch(error => console.warn('测试会话清理失败', error))
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
@@ -1994,20 +2066,30 @@ function broadcastPluginSnapshot(snapshot: { plugins: unknown[] }): void {
   }
 }
 
-async function createProjectForRemote(input: ProjectCreateInput): Promise<ProjectInfo> {
-  assertProjectSwitchAllowed()
+function projectDirectoryPreferenceFile(): string {
+  return path.join(app.getPath('userData'), 'project-directory.json')
+}
+
+function getProjectDirectory(): Promise<string> {
+  return readProjectDirectory(projectDirectoryPreferenceFile(), defaultProjectDirectory(app.getPath('documents')))
+}
+
+async function allocateProjectDirectory(folder: string, source?: string): Promise<string> {
+  return reserveProjectDirectory(await getProjectDirectory(), folder, source)
+}
+
+async function createProject(input: ProjectCreateInput, activate = true): Promise<ProjectInfo> {
+  if (activate) assertProjectNavigationAllowed()
   if (!input || typeof input.loader !== 'string') throw new Error('项目平台无效')
   const kind = input.kind ?? (isServerPluginPlatform(input.loader) ? 'server-plugin' : 'mod')
   const selectedStudio = studios().select({ ...input, kind })
   if (kind === 'modpack' && !isJavaLoader(input.loader)) throw new Error('整合包目前仅支持 Java 版 Fabric、Quilt、Forge 和 NeoForge')
   const name = validateProjectNameInput(input.name)
+  if (input.namespace !== undefined && !isExplicitProjectNamespace(input.namespace)) throw new Error('项目标识须为 2 至 48 位小写字母、数字或下划线，以字母开头，并避开 Java 关键字')
   const minecraftVersion = input.minecraftVersion.trim()
-  const compatibility: Partial<import('../shared/types').LoaderVersionOption> = (PROJECT_PLATFORMS as readonly string[]).includes(input.loader) ? await requireLoaderCatalog().resolve(input.loader, minecraftVersion) : {}
-  const result = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory', 'createDirectory'] })
-  if (result.canceled || !result.filePaths[0]) throw new Error('Remote 新建项目已取消')
-  const namespace = slugify(name)
-  const projectPath = path.join(result.filePaths[0], namespace)
-  if (await pathExists(projectPath)) throw new Error('项目目录已经存在，请修改项目名称或选择其他位置')
+  const compatibility: Partial<import('../shared/types').LoaderVersionOption> = (PROJECT_PLATFORMS as readonly string[]).includes(input.loader) ? await requireLoaderCatalog().resolve(input.loader, minecraftVersion, kind) : {}
+  const namespace = input.namespace ?? slugify(name)
+  const projectPath = await allocateProjectDirectory(namespace)
   const project: ProjectInfo = {
     ...input,
     kind,
@@ -2016,17 +2098,17 @@ async function createProjectForRemote(input: ProjectCreateInput): Promise<Projec
     name,
     minecraftVersion,
     namespace,
-    namespaceSource: 'generated',
+    namespaceSource: input.namespace === undefined ? 'generated' : 'manual',
     path: projectPath,
     createdAt: new Date().toISOString(),
     loaderVersion: compatibility.loaderVersion,
+    loaderDistribution: compatibility.loaderDistribution,
     apiVersion: compatibility.apiVersion,
     qslVersion: compatibility.qslVersion,
     javaVersion: compatibility.javaVersion,
     projectVersion: CURRENT_PROJECT_VERSION,
     toolDataDirectory: '.modmind'
   }
-  await fs.mkdir(projectPath)
   try {
     await projectKnowledgeStore().clearProject(projectPath)
     Object.assign(project, await assignDefaultProjectNamespace(project, candidate => suggestProjectNamespace(candidate)))
@@ -2036,154 +2118,18 @@ async function createProjectForRemote(input: ProjectCreateInput): Promise<Projec
     await fs.rm(projectPath, { recursive: true, force: true })
     throw error
   }
-  currentProject = project
   await rememberRecentProject(project)
-  await refreshExternalAgentContext(project, featurePluginService.enabled('image-studio')).catch(() => undefined)
-  emitProjectChanged()
+  if (activate) currentProject = project
   return project
-}
-
-async function executeRemoteAppAction(action: RemoteAppAction): Promise<unknown> {
-  switch (action.type) {
-    case 'create_project':
-      return createProjectForRemote(action)
-    case 'select_project': {
-      const recent = await readRecentProjects()
-      const selected = recent.find((project) => remoteProjectId(project) === action.projectId)
-      if (!selected) throw new Error('找不到 Remote Controller 要打开的项目')
-      assertProjectSwitchAllowed()
-      const info = await readProjectInfo(selected.path)
-      if (!info) throw new Error('目标项目不存在或项目清单无效')
-      currentProject = await offerProjectVersionMigration(info)
-      await rememberRecentProject(currentProject)
-      await refreshExternalAgentContext(currentProject, featurePluginService.enabled('image-studio')).catch(() => undefined)
-      emitProjectChanged()
-      return currentProject
-    }
-    case 'open_page': {
-      if (!mainWindow || mainWindow.isDestroyed()) throw new Error('ModMind 主窗口不可用')
-      mainWindow.show()
-      mainWindow.webContents.send('app:openView', action.page)
-      return { success: true, page: action.page }
-    }
-    case 'open_window': {
-      const view = action.view as SidebarViewId
-      const window = createDetachedWindow(view, action.title?.trim() || view)
-      window.show()
-      return { success: true, view }
-    }
-    case 'close_window': {
-      if (action.view) {
-        detachedWindows.get(action.view as SidebarViewId)?.close()
-        return { success: true, view: action.view }
-      }
-      for (const window of detachedWindows.values()) window.close()
-      return { success: true, closed: 'detached' }
-    }
-    case 'open_settings': {
-      if (!mainWindow || mainWindow.isDestroyed()) throw new Error('ModMind 主窗口不可用')
-      mainWindow.show()
-      mainWindow.webContents.send('app:openSettings')
-      return { success: true }
-    }
-    case 'open_project_folder': {
-      const project = requireProject()
-      await shell.openPath(project.path)
-      return { success: true, path: project.path }
-    }
-    case 'open_ide': {
-      await prepareProjectIde(requireProject())
-      const project = requireProject()
-      const invocation = process.platform === 'win32'
-        ? windowsCmdInvocation('code.cmd', [project.path])
-        : { command: 'code', args: [project.path], windowsVerbatimArguments: false as const }
-      await new Promise<void>((resolve, reject) => {
-        execFile(invocation.command, invocation.args, { windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments }, (error) => error ? reject(error) : resolve())
-      }).catch(async () => {
-        await shell.openPath(project.path)
-        throw new Error('未检测到 VS Code，已打开项目目录')
-      })
-      return { success: true, path: project.path }
-    }
-    case 'minimize':
-      mainWindow?.minimize()
-      return { success: true }
-    case 'close_app':
-      quitFromTray()
-      return { success: true }
-    case 'decompile_jar_to_module': {
-      const pack = requireProject()
-      if (!isModpackProject(pack)) throw new Error('AI 只能在整合包项目中把反编译源码导出为自制模组')
-      // The AI must have surfaced the CURRENT terms to the user and passed that exact
-      // version back; anything else is rejected so consent can never be fabricated.
-      if (action.termsVersionAcknowledged !== decompileTermsVersion()) {
-        throw new Error(`AI 声明的条款版本（${action.termsVersionAcknowledged || '空'}）与当前版本（${decompileTermsVersion()}）不一致；请让用户在反编译工作区阅读并确认最新条款`)
-      }
-      const controller = new AbortController()
-      const javaPath = await requireMinecraftRuntime().ensureJavaRuntime(undefined, decompileMinimumJava())
-      const result = await runDecompilation({ jarPath: action.jarPath, skipRemap: action.skipRemap, ...(action.minecraftVersion ? { minecraftVersion: action.minecraftVersion } : {}) }, {
-        cacheRoot: path.join(app.getPath('userData'), 'decompile'),
-        javaPath,
-        signal: controller.signal
-      })
-      const provenance = await readDecompileProvenanceForExport(path.join(app.getPath('userData'), 'decompile'), result.sha256)
-      const created = await createModuleFromDecompiledSources({
-        packPath: pack.path,
-        jarName: provenance.sourceFileName,
-        moduleName: action.moduleName,
-        provenance,
-        sourcesDirectory: path.join(app.getPath('userData'), 'decompile', 'jars', result.sha256, 'sources'),
-        acknowledgement: {
-          acceptedAt: new Date().toISOString(),
-          sourceJarSha256: provenance.sourceSha256,
-          sourceFileName: provenance.sourceFileName,
-          origin: 'ai-action'
-        }
-      })
-      await addModpackModule(pack, { name: created.name, namespace: created.namespace, path: created.relativePath, createdAt: new Date().toISOString() })
-      diagnosticJournal.record({ subsystem: 'decompile', operation: 'remote-create-module', phase: 'success', level: 'info', message: `Remote Controller 已从反编译源码创建自制模组 ${created.namespace}（来源 ${provenance.sourceFileName}，条款 v${decompileTermsVersion()}）`, data: { namespace: created.namespace, fileCount: created.fileCount } })
-      return created
-    }
-    case 'set_workbench_agent': {
-      if (activeAiRuns.size) throw new Error('存在运行中的 AI 任务，暂时不能切换 Agent')
-      const saved = await saveAgentSettings(current => ({ ...current, codingBackend: action.agent }))
-      return { success: true, agent: saved.codingBackend }
-    }
-    case 'set_workbench_model': {
-      if (activeAiRuns.size) throw new Error('存在运行中的 AI 任务，暂时不能切换模型')
-      const settings = await readSettings()
-      if (settings.codingBackend === 'quota') {
-        const result = await selectQuotaModel(action.model)
-        return { success: result.status === 'ok', model: result.preferences?.model, message: result.message }
-      }
-      const backend = settings.codingBackend
-      const saved = await saveAgentSettings(current => ({
-        ...current,
-        externalAgents: { ...current.externalAgents, [backend]: { ...current.externalAgents?.[backend], model: action.model } }
-      }))
-      return { success: true, model: saved.externalAgents?.[backend]?.model }
-    }
-    case 'set_app_setting': {
-      const result = await applyAppSettingWrite({ key: action.key, value: action.value })
-      return { success: true, key: action.key, value: result[action.key] }
-    }
-    case 'get_app_settings': return publicAgentSettings(await readSettings())
-    case 'scan_java_homes': return scanConfiguredJavaHomes()
-    case 'probe_java_home': {
-      const home = action.home.trim()
-      if (!home) throw new Error('probe_java_home 需要非空的 Java 路径')
-      return probeJavaHomeInfo(home)
-    }
-  }
 }
 
 type AppSettingKey =
   | 'javaPreferences' | 'darkMode' | 'notificationsEnabled' | 'allowLongerContext'
-  | 'closeBehavior' | 'gradleDownloadSource'
+  | 'closeBehavior' | 'gradleDownloadSource' | 'smartWorkflow' | 'workbenchModelMode' | 'workbenchTier'
 
 const APP_SETTING_KEYS: readonly AppSettingKey[] = [
   'javaPreferences', 'darkMode', 'notificationsEnabled', 'allowLongerContext',
-  'closeBehavior', 'gradleDownloadSource'
+  'closeBehavior', 'gradleDownloadSource', 'smartWorkflow', 'workbenchModelMode', 'workbenchTier'
 ]
 
 /** Shared write path for the remote controller and the MCP app-setting tool. */
@@ -2208,9 +2154,15 @@ async function applyAppSettingWrite(input: Record<string, unknown>): Promise<Age
   if (key === 'javaPreferences') {
     if (typeof value !== 'object' || value === null) throw new Error('Java 偏好需要对象值')
     next.javaPreferences = normalizeJavaPreferences(value)
-  } else if (key === 'darkMode' || key === 'notificationsEnabled' || key === 'allowLongerContext') {
+  } else if (key === 'darkMode' || key === 'notificationsEnabled' || key === 'allowLongerContext' || key === 'smartWorkflow') {
     if (typeof value !== 'boolean') throw new Error(`应用设置 ${key} 需要布尔值`)
     next[key] = value
+  } else if (key === 'workbenchModelMode') {
+    if (value !== 'manual' && value !== 'managed') throw new Error('请选择全托管或手动')
+    next.workbenchModelMode = value
+  } else if (key === 'workbenchTier') {
+    if (value !== 'quick' && value !== 'balanced' && value !== 'craft') throw new Error('模型档位无效')
+    next.workbenchTier = value
   } else if (key === 'closeBehavior') {
     if (value !== 'ask' && value !== 'tray' && value !== 'quit') throw new Error('关闭行为只能是 ask、tray 或 quit')
     next.closeBehavior = value
@@ -2221,22 +2173,10 @@ async function applyAppSettingWrite(input: Record<string, unknown>): Promise<Age
   return await saveAgentSettings(current => ({ ...current, ...next }))
 }
 
-async function remoteQuotaConfig(): Promise<RemoteQuotaConfig> {
-  const config = await readBeginnerAgentServerConfig()
-  return { baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.model, reasoningEffort: config.reasoningEffort }
-}
-
 function broadcastPluginDiagnostics(diagnostics: PluginDiagnostics): void {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('plugins:diagnostics', diagnostics)
   }
-}
-
-function remoteEndpoint(): string | null {
-  const configured = process.env.MODMIND_REMOTE_URL?.trim()
-  if (configured) return configured
-  const site = configuredDeviceSiteUrl()
-  return site ? remoteEndpointFromSite(site) : null
 }
 
 function beginnerAiPreferencesFile(): string {
@@ -2327,6 +2267,7 @@ async function saveBeginnerAiPreferences(value: BeginnerAiPreferences): Promise<
       if (credentials?.sync?.defaults) await writeDeviceCredentialsUnlocked({ ...credentials, sync: { ...credentials.sync, defaults: { ...credentials.sync.defaults, reasoningLevel: preferences.reasoningLevel } } })
     })
   } finally { if (revision) quotaConfiguration.finish(revision) }
+  for (const run of activeAiRuns.values()) if (run.backend === 'quota' && !run.explicitSelection) run.liveSelection?.update(preferences)
   return preferences
 }
 
@@ -2354,19 +2295,23 @@ async function reconcileQuotaModelPreferences(credentials: DeviceCredentials, fo
   return resolved.preferences
 }
 
-async function readBeginnerAgentServerConfig(selection?: AiModelSelection): Promise<CodexServerConfig> {
+async function readBeginnerAgentServerConfig(selection?: AiModelSelection, managedRoute?: { owner: string; group: string | null }, restoreForSend = false, runningRoute?: PaidTaskRoute, signal?: AbortSignal): Promise<CodexServerConfig & { paidRoute?: PaidTaskRoute }> {
   await ensureQuotaRoutingReady()
   const credentials = await readDeviceCredentials()
   if (!credentials) throw new Error('请先连接 ModMind 账号')
+  if (managedRoute && (!credentials.sync || providerOwnerKey(credentials) !== managedRoute.owner)) throw new Error('账号或供应商连接已变化，请重新发送')
   const allowLongerContext = (await readSettings()).allowLongerContext === true
   if (credentials.sync) {
     let resolved: Awaited<ReturnType<ProviderSyncService['resolve']>>
-    try { resolved = await providerSync().resolve(selection) }
+    if (runningRoute && providerOwnerKey(credentials) !== runningRoute.owner) throw new Error('账号已切换，本次任务已停止。')
+    try { resolved = await providerSync().resolve(selection, managedRoute?.group, restoreForSend, signal) }
     catch (error) {
+      if (runningRoute && await providerSync().taskRouteChanged(runningRoute).catch(() => false)) throw new TaskRouteChangedError()
       await updateDeviceState(null).catch(() => undefined)
       throw error
     }
     const { owner, connection, model } = resolved
+    if (managedRoute && providerOwnerKey(owner) !== managedRoute.owner) throw new Error('账号已切换，请重新发送')
     const preferences = { ...await readBeginnerAiPreferences(), ...selection }
     if (connection.kind === 'paid') {
       try {
@@ -2378,10 +2323,12 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection): Prom
     }
     const current = await readDeviceCredentials()
     if (!current?.sync || providerOwnerKey(current) !== providerOwnerKey(credentials)) throw new Error('账号已切换，请重新发送')
-    if (JSON.stringify(current.sync.connections) !== JSON.stringify(owner.sync.connections)) return readBeginnerAgentServerConfig(selection)
+    if (JSON.stringify(current.sync.connections) !== JSON.stringify(owner.sync.connections)) throw new Error('模型连接刚刚更新，请再试一次。')
     const efforts = selectedReasoningEfforts(model, preferences.reasoningEffortOptions)
     const capabilities = modelReasoningFor(connection.inferenceBaseUrl, connection.apiKey, model)
-    return { baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, model,
+    const paidRoute = providerSync().taskRoute(owner, connection)
+    if (runningRoute && paidRoute?.localSwitch === runningRoute.localSwitch && (paidRoute.account !== runningRoute.account || paidRoute.group !== runningRoute.group)) throw new TaskRouteChangedError()
+    return { baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, model, paidRoute,
       reasoningEffort: reasoningSelectionEffort(preferences.reasoningLevel, capabilities, efforts), reasoningCapabilities: codexReasoningCapabilities(capabilities, efforts),
       contextWindow: preferences.modelContextWindows?.[model], autoCompactTokenLimit: preferences.modelAutoCompactTokenLimits?.[model], allowLongerContext }
   }
@@ -2408,9 +2355,11 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection): Prom
   let models: AiModelInfo[]
   if (exact.account || exact.group) {
     const catalog = await quotaRouter().catalog(true)
-    if (catalog.stale || !catalog.currentRoute) throw new Error('无法确认当前线路，请刷新后重试')
+    if (catalog.stale || !catalog.currentRoute) throw new Error('无法确认当前线路，请稍后重试')
     if (exact.account && exact.account !== catalog.currentRoute.account || exact.group !== undefined && exact.group !== catalog.currentRoute.group) throw new Error('所选分组已变化，请重新选择线路；消息已保留')
-    models = catalog.models.filter(model => model.routeCurrent && model.modelEvidence === 'verified')
+    // The current route may still be unconfirmed in the catalog; refusing it here
+    // would turn a still-usable selection into "当前分组没有可用于任务的模型".
+    models = catalog.models.filter(model => model.routeCurrent && model.available !== false)
   } else models = await quotaModelsForCredentials(credentials, true)
   if (!models.length) throw new Error('当前分组没有可用于任务的模型，请检查账号分组')
   const preferences = selection || exact.account || exact.group ? exact : await reconcileQuotaModelPreferences(credentials, false, models)
@@ -2619,8 +2568,13 @@ function applicationIconPath(): string {
 }
 
 function applicationUserModelId(): string {
+  // Windows resolves an explicit AppUserModelID through a Start Menu shortcut carrying the same
+  // ID. An unpackaged run has no such shortcut, so a made-up ID leaves the taskbar on
+  // electron.exe's identity and stray cache entries; the executable path is what Electron itself
+  // recommends before packaging.
+  if (!app.isPackaged) return process.execPath
   if (app.getVersion().endsWith('-plugintest')) return 'dev.modmind.desktop.plugintest'
-  return app.isPackaged ? 'dev.modmind.desktop' : 'dev.modmind.desktop.development'
+  return 'dev.modmind.desktop'
 }
 
 function setApplicationWindowIdentity(window: BrowserWindow): void {
@@ -2748,12 +2702,11 @@ function loadDetachedRenderer(window: BrowserWindow, target: DetachedWindowTarge
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     const url = new URL(process.env.ELECTRON_RENDERER_URL)
     url.searchParams.set('detached', '1')
-    if (target.startsWith('group:')) url.searchParams.set('group', target.slice('group:'.length))
-    else url.searchParams.set('view', target)
+    url.searchParams.set('view', target)
     void window.loadURL(url.toString())
     return
   }
-  void window.loadFile(path.join(__dirname, '../renderer/index.html'), { query: { detached: '1', ...(target.startsWith('group:') ? { group: target.slice('group:'.length) } : { view: target }) } })
+  void window.loadFile(path.join(__dirname, '../renderer/index.html'), { query: { detached: '1', view: target } })
 }
 
 function pluginOverlayWindowState(pluginId: string): PluginOverlayWindowState {
@@ -2913,6 +2866,7 @@ function createDetachedWindow(target: DetachedWindowTarget, rawTitle: string): B
   if (process.platform !== 'darwin') window.setMenuBarVisibility(false)
   setApplicationWindowIdentity(window)
   detachedWindows.set(target, window)
+  recoverRenderer(window)
   window.on('ready-to-show', () => window.show())
   window.on('unresponsive', () => {
     diagnosticJournal.record({ subsystem: 'renderer', operation: 'detached-window', phase: 'unresponsive', level: 'error', message: `Detached window became unresponsive: ${target}`, data: { target } })
@@ -2922,12 +2876,6 @@ function createDetachedWindow(target: DetachedWindowTarget, rawTitle: string): B
   })
   window.on('closed', () => {
     if (detachedWindows.get(target) === window) detachedWindows.delete(target)
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-      mainWindow.webContents.send('window:detachedClosed', target)
-    }
-    for (const candidate of detachedWindows.values()) {
-      if (!candidate.isDestroyed() && !candidate.webContents.isDestroyed()) candidate.webContents.send('window:detachedClosed', target)
-    }
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
@@ -2953,6 +2901,25 @@ function isDetachedWindow(window: BrowserWindow | null | undefined): boolean {
   return Boolean(window && [...detachedWindows.values()].includes(window))
 }
 
+function recoverRenderer(window: BrowserWindow): void {
+  installRendererRecovery(window, {
+    shouldRecover: () => !quitRequested && !allowWindowClose,
+    confirmRetry: async reason => {
+      const result = await dialog.showMessageBox(window, {
+        type: 'error', title: 'ModMind 界面恢复',
+        message: reason === 'oom' ? '界面因内存不足再次停止，是否重新载入？' : '界面再次停止，是否重新载入？',
+        detail: '已保存的项目文件和对话记录会重新读取。可先关闭其他占用内存的程序，再重试。',
+        buttons: ['重新载入', '稍后处理'], defaultId: 0, cancelId: 1, noLink: true
+      })
+      return result.response === 0
+    },
+    report: (phase, reason, error) => diagnosticJournal.recordCritical({
+      subsystem: 'renderer', operation: 'recovery', phase, level: phase === 'error' ? 'error' : 'warning',
+      message: `Renderer recovery: ${phase}`, data: { reason, webContentsId: window.webContents.id, memory: process.memoryUsage(), freeSystemMemory: os.freemem() }, ...(error ? { error } : {})
+    })
+  })
+}
+
 function createWindow(): void {
   const iconPath = applicationIconPath()
   const offscreenQa = !app.isPackaged && process.env.MODMIND_UI_QA_OFFSCREEN === '1'
@@ -2975,6 +2942,7 @@ function createWindow(): void {
   })
   if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false)
   setApplicationWindowIdentity(mainWindow)
+  recoverRenderer(mainWindow)
 
   mainWindow.on('ready-to-show', () => { if (!offscreenQa) mainWindow?.show() })
   mainWindow.on('unresponsive', () => {
@@ -3021,7 +2989,7 @@ function createWindow(): void {
     void stopRemoteClient()
     for (const controller of aiAbortControllers.values()) controller.abort()
     aiAbortControllers.clear()
-    activeAiRuns.clear()
+    /* Running operations release their entries after writing recovery checkpoints. */
     disposeBlockbenchBridge()
     void optionalTestingService()?.dispose()
     buildRuntime?.destroy()
@@ -3033,6 +3001,7 @@ function createWindow(): void {
     mainWindow = null
   })
 
+  void desktopLink().startIfEnrolled().catch((error) => console.warn('[link] startup failed', error))
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
@@ -3134,6 +3103,58 @@ let buildRuntime: BuildRuntimeManager | null = null
 type TestingService = ReturnType<typeof import('../../feature-plugins/testing/main').activate>
 function requireTestingService(): TestingService { return featurePluginService.service<TestingService>('testing') }
 function optionalTestingService(): TestingService | undefined { return featurePluginService.activeService<TestingService>('testing') }
+function projectBuildOrTestActive(projectPath: string): boolean {
+  const buildOwner = buildRuntime?.getState().projectPath
+  if (buildRuntime?.isBusy() && (!buildOwner || sameProjectPath(buildOwner, projectPath))) return true
+  const testing = optionalTestingService()
+  return Boolean(testing?.isProjectInUse?.(projectPath) ?? testing?.isBusy())
+}
+
+function projectBuildActive(projectPath: string): boolean {
+  return [buildRuntime, optionalTestingService()?.minecraftRuntime].some(runtime => {
+    const build = runtime?.buildRecoveryState()
+    return build?.status === 'running' && (!build.state.projectPath || sameProjectPath(build.state.projectPath, projectPath))
+  })
+}
+
+async function findBuiltArtifact(project: ProjectInfo): Promise<{ path: string; name: string; size: number }> {
+  if (project.kind === 'server-plugin') return findPluginArtifact(project)
+  const java = isJavaLoader(project.loader)
+  const directory = java ? path.join(project.path, 'build', 'libs') : path.join(project.path, 'build')
+  const suffix = java ? '.jar' : project.loader === 'bedrock' ? '.mcaddon' : '.zip'
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => [])
+  const found = await Promise.all(entries
+    .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith(suffix) && (!java || !/(sources|javadoc|dev|shadow)/i.test(entry.name)))
+    .map(async entry => {
+      const file = path.join(directory, entry.name)
+      const stat = await fs.stat(file).catch(() => undefined)
+      return stat?.size ? { path: file, name: entry.name, size: stat.size, modifiedAt: stat.mtimeMs } : null
+    }))
+  const latest = found.filter(entry => entry !== null).sort((a, b) => b.modifiedAt - a.modifiedAt)[0]
+  if (!latest) throw new Error('尚未找到可导出的构建文件，请先成功构建项目')
+  return latest
+}
+
+async function savePreviousBuild(project: ProjectInfo): Promise<string | null> {
+  if (isModpackProject(project)) throw new Error('整合包导出需要重新打包')
+  if (projectBuildActive(project.path)) throw new Error('正在生成该项目的构建文件，请稍后再导出')
+  const artifact = await findBuiltArtifact(project)
+  const before = await fs.stat(artifact.path)
+  const staging = await fs.mkdtemp(path.join(app.getPath('temp'), 'modmind-artifact-'))
+  try {
+    const file = path.join(staging, artifact.name)
+    await fs.copyFile(artifact.path, file)
+    const after = await fs.stat(artifact.path)
+    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino || projectBuildActive(project.path)) {
+      throw new Error('构建文件刚刚更新，请重新导出')
+    }
+    const suffix = path.extname(artifact.name).slice(1)
+    const result = await dialog.showSaveDialog(mainWindow!, { title: '导出已有构建文件', defaultPath: path.join(app.getPath('downloads'), artifact.name), filters: [{ name: suffix.toUpperCase(), extensions: [suffix] }] })
+    if (result.canceled || !result.filePath) return null
+    if (!sameProjectPath(result.filePath, artifact.path)) await fs.copyFile(file, result.filePath)
+    return result.filePath
+  } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined) }
+}
 function runtimeOptions(): import('./buildRuntime').MinecraftRuntimeOptions { return {
   getProject: () => aiProjectContext.getStore() ?? currentProject,
   onState: state => mainWindow?.webContents.send('minecraft:state', state), onEvent: forwardMinecraftRuntimeEvent,
@@ -3156,9 +3177,9 @@ async function withMinecraftResourceLock<T>(operation: () => Promise<T>, signal?
   return minecraftResourceQueue.run(() => minecraftResourceContext.run(true, operation), signal)
 }
 
-function buildProjectWithLock(signal?: AbortSignal): Promise<MinecraftManagedMod> {
+function buildProjectWithLock(signal?: AbortSignal, owner?: { taskId: string; runId?: string }): Promise<MinecraftManagedMod> {
   const project = requireProject()
-  if (studios().resolve(project)?.definition.tasks?.build) return studios().invokeTask(project, 'build', {}, { projectPath: project.path, surface: 'workbench', signal }).then(async value => {
+  if (studios().resolve(project)?.definition.tasks?.build) return withMinecraftResourceLock(() => new CreationFeedbackService(project).build(() => studios().invokeTask(project, 'build', {}, { projectPath: project.path, surface: 'workbench', signal }).then(async value => {
     const artifact = value as { path?: unknown }
     if (typeof artifact?.path !== 'string') throw new Error('工作台未返回构建产物')
     const file = await fs.realpath(artifact.path), relative = path.relative(await fs.realpath(project.path), file)
@@ -3166,12 +3187,12 @@ function buildProjectWithLock(signal?: AbortSignal): Promise<MinecraftManagedMod
     const stat = await fs.stat(file)
     if (!stat.isFile() || !stat.size) throw new Error('工作台构建产物不是有效文件')
     return { name: path.basename(file), path: file, size: stat.size, modifiedAt: stat.mtime.toISOString(), projectArtifact: true }
-  })
+  }), signal, owner), signal)
   return withMinecraftResourceLock(async () => {
     const startedAt = Date.now()
     const feedback = new CreationFeedbackService(project)
     try {
-      return await feedback.build(() => requireMinecraftRuntime().buildProject(signal), signal)
+      return await feedback.build(() => requireMinecraftRuntime().buildProject(signal), signal, owner)
     } finally {
       for (const buildLog of [path.join(project.path, projectDataDirectory(project), 'builds', 'minecraft-test-build.log'), path.join(project.path, '.modmind', 'builds', 'maven-build.log')]) {
         const stat = await fs.stat(buildLog).catch(() => null)
@@ -3186,6 +3207,7 @@ function buildProjectWithLock(signal?: AbortSignal): Promise<MinecraftManagedMod
 
 async function renameProjectRecord(project: ProjectInfo, input: ProjectRenameInput): Promise<ProjectInfo> {
   assertProjectMutationAllowed(project.path, '重命名')
+  if (projectBuildOrTestActive(project.path)) throw new Error('请先停止当前项目的构建或测试，再修改项目名称')
   if (!input || typeof input.name !== 'string' || typeof input.namespace !== 'string') throw new Error('项目重命名参数无效')
   const name = validateProjectNameInput(input.name)
   if (!input.namespace.trim()) throw new Error('命名空间不能为空')
@@ -3266,9 +3288,10 @@ async function hostedImageAuthorization(): Promise<{ credentials: DeviceCredenti
   return { credentials, routingToken }
 }
 
-async function createHostedImageLease(request?: ImageGenerationRequest, signal?: AbortSignal): Promise<DeviceImageLease & { jobId: string; reservedCredits: number }> {
+async function createHostedImageLease(request?: ImageGenerationRequest, signal?: AbortSignal, expectedOwner?: string): Promise<DeviceImageLease & { jobId: string; reservedCredits: number }> {
   signal?.throwIfAborted()
   const { credentials, routingToken } = await hostedImageAuthorization()
+  if (expectedOwner !== undefined && imageAccountIdentity(credentials) !== expectedOwner) throw new Error('账号已切换，请重新运行图像任务')
   const lease = await requestDeviceImageLease({ ...credentials, routingToken }, signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000))
   if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) throw new Error('账号已切换，请重新运行图像任务')
   const jobId = randomUUID()
@@ -3317,6 +3340,7 @@ async function readProjectInfo(root: string): Promise<ProjectInfo | null> {
 
 async function offerProjectVersionMigration(project: ProjectInfo): Promise<ProjectInfo> {
   if (project.draft) return project
+  if (projectBuildOrTestActive(project.path)) return project
   if (await detectedProjectVersion(project) !== MIGRATABLE_PROJECT_VERSION) return project
   const shouldMigrate = await requestRendererDialog({
     kind: 'confirm',
@@ -3332,6 +3356,8 @@ async function offerProjectVersionMigration(project: ProjectInfo): Promise<Proje
     const compatibility = await requireLoaderCatalog().resolve(project.loader, project.minecraftVersion)
     migrationProject = { ...project, qslVersion: compatibility.qslVersion }
   }
+  if (projectBuildOrTestActive(project.path)) return project
+  assertProjectMutationAllowed(project.path, '迁移项目')
   const result = await migrateProjectVersion112(migrationProject, copyBundledGradleWrapper)
   await requestRendererDialog({
     kind: 'info',
@@ -3355,18 +3381,21 @@ const externalSourceExtensions = new Set(['.java', '.kt', '.scala', '.groovy'])
 const externalDocumentExtensions = new Set(['.md', '.txt', '.html', '.htm', '.pdf', '.docx', '.yaml', '.yml', '.xml'])
 const importableReferenceExtensions = new Set([...externalSourceExtensions, ...externalDocumentExtensions, '.json', '.toml', '.properties', '.gradle', '.kts', '.mcmeta'])
 
-async function scanExternalFiles(root: string): Promise<string[]> {
+async function scanExternalFiles(root: string, modpack = false): Promise<string[]> {
   const files: string[] = []
   const queue = [{ directory: root, relative: '', depth: 0 }]
   let cursor = 0
-  while (cursor < queue.length && cursor < 4000 && files.length < 6000) {
+  while (cursor < queue.length) {
+    if (cursor >= 8000 || files.length >= 30_000) throw new Error('工程文件过多，未完成识别；请选择具体的工程或整合包子目录')
     const current = queue[cursor++]
-    const entries = await fs.readdir(current.directory, { withFileTypes: true }).catch(() => [])
+    const entries = (await fs.readdir(current.directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
       const relative = path.posix.join(current.relative, entry.name)
       if (entry.isDirectory()) {
-        if (current.depth >= 10 || externalProjectIgnoredDirectories.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue
+        if (externalProjectIgnoredDirectories.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue
+        if (modpack && !current.relative && ['assets', 'libraries', 'versions', 'natives', 'saves', 'screenshots', 'downloads', 'crash-reports'].includes(entry.name.toLowerCase())) continue
+        if (current.depth >= 20) throw new Error('工程目录过深，未完成识别；请选择具体的工程子目录')
         queue.push({ directory: path.join(current.directory, entry.name), relative, depth: current.depth + 1 })
       } else if (entry.isFile()) files.push(relative)
     }
@@ -3386,6 +3415,18 @@ async function inspectStudioSource(sourcePath: string): Promise<ExistingProjectA
   return studioInspectionCache.run(new Map(), () => studios().inspectExisting(sourcePath))
 }
 const studioAdoptionBackground = new AsyncLocalStorage<boolean>()
+async function prepareAdoptedProject<T>(source: string, folder: string, copy: boolean, prepare: (destination: string) => Promise<T>): Promise<T> {
+  if (studioAdoptionBackground.getStore()) return prepare(source)
+  const destination = await allocateProjectDirectory(folder, source)
+  try {
+    if (copy) await copyProjectDirectory(source, destination)
+    return await prepare(destination)
+  } catch (error) {
+    await fs.rm(destination, { recursive: true, force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
 async function isExtractedProjectSource(sourcePath: string): Promise<boolean> {
   const temporaryRoot = await fs.realpath(app.getPath('temp'))
   const relative = path.relative(temporaryRoot, await fs.realpath(sourcePath))
@@ -3398,16 +3439,20 @@ async function adoptStudioProject(input: ExistingProjectAdoptInput): Promise<Pro
   const legacy = await readLegacyModtoolProject(sourcePath)
   if (legacy) {
     const record = studios().require(legacy)
-    const converted = (await convertLegacyModtoolProject(sourcePath)).project!
-    converted.studioId = record.definition.id
-    converted.studioName = record.definition.name
-    await fs.writeFile(path.join(sourcePath, currentProjectManifest), JSON.stringify(converted, null, 2), 'utf8')
-    if (!studioAdoptionBackground.getStore()) currentProject = converted
+    const converted = await prepareAdoptedProject(sourcePath, slugify(legacy.name), true, async destination => {
+      const project = (await convertLegacyModtoolProject(destination)).project!
+      project.studioId = record.definition.id
+      project.studioName = record.definition.name
+      await writeSettingsFile(path.join(destination, currentProjectManifest), project)
+      return project
+    })
     await rememberRecentProject(converted)
+    if (!studioAdoptionBackground.getStore()) currentProject = converted
     return converted
   }
   if (await readProjectInfo(sourcePath)) throw new Error('此目录已是 ModMind 项目，请直接打开')
   const analysis = await inspectStudioSource(sourcePath)
+  if (analysis.modpack?.blockedReason) throw new Error(analysis.modpack.blockedReason)
   const selected = studios().select({ ...input, studioId: input.studioId ?? analysis.inferred.studioId, kind: input.kind ?? analysis.inferred.kind })
   const name = validateProjectNameInput(input.name)
   const checked = { ...input, sourcePath: analysis.sourcePath, studioId: selected.definition.id, kind: selected.definition.projectKind,
@@ -3421,67 +3466,52 @@ async function adoptStudioProject(input: ExistingProjectAdoptInput): Promise<Pro
     if (!plan.project) return null
     project = plan.project
   } else {
-    project = { ...checked, studioName: selected.definition.name, path: analysis.sourcePath, createdAt: new Date().toISOString(), toolDataDirectory: '.modmind', projectVersion: CURRENT_PROJECT_VERSION }
-    await fs.writeFile(path.join(project.path, currentProjectManifest), JSON.stringify(project, null, 2), { encoding: 'utf8', flag: 'wx' })
+    project = await prepareAdoptedProject(analysis.sourcePath, checked.namespace, true, async destination => {
+      const adopted: ProjectInfo = { ...checked, studioName: selected.definition.name, path: destination, createdAt: new Date().toISOString(), toolDataDirectory: '.modmind', projectVersion: CURRENT_PROJECT_VERSION }
+      await fs.writeFile(path.join(destination, currentProjectManifest), JSON.stringify(adopted, null, 2), { encoding: 'utf8', flag: 'wx' })
+      return adopted
+    })
   }
-  project.studioId = selected.definition.id
-  project.studioName = selected.definition.name
-  project.studioValues = checked.studioValues
   studios().require(project)
-  await fs.writeFile(path.join(project.path, currentProjectManifest), JSON.stringify(project, null, 2), 'utf8')
   const verified = await readProjectInfo(project.path)
   if (!verified || verified.studioId !== selected.definition.id) throw new Error('接管项目信息回读失败')
-  if (!studioAdoptionBackground.getStore()) currentProject = verified
   await rememberRecentProject(verified)
+  if (!studioAdoptionBackground.getStore()) {
+    currentProject = verified
+    if (verified.kind === 'modpack') emitProjectChanged()
+  }
   return verified
 }
 
 async function adoptBuiltinStudio(input: ExistingProjectAdoptInput): Promise<ProjectInfo | null> {
-    if (!studioAdoptionBackground.getStore()) assertProjectSwitchAllowed()
-    if (!input || typeof input.sourcePath !== 'string') throw new Error('导入参数无效')
-    const legacyConversion = await convertLegacyModtoolProject(input.sourcePath)
-    if (legacyConversion.project) {
-      if (!studioAdoptionBackground.getStore()) currentProject = legacyConversion.project
-      await rememberRecentProject(legacyConversion.project)
-      return legacyConversion.project
-    }
-    if (!isJavaLoader(input.loader) && !isServerPluginPlatform(input.loader)) throw new Error('现有项目识别支持 Java 模组和服务端插件工程')
-    const { analysis, files } = await analyzeExistingProject(input.sourcePath)
-    const name = validateProjectNameInput(input.name)
-    const namespace = slugify(input.namespace)
-    const minecraftVersion = input.minecraftVersion.trim()
-    if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?(?:-SNAPSHOT)?$/.test(minecraftVersion)) throw new Error('目标版本格式无效')
-    if (analysis.kind === 'modpack') {
-      let projectPath = analysis.sourcePath
-      const isTemporaryImport = await isExtractedProjectSource(analysis.sourcePath)
-      if (isTemporaryImport) {
-        const destination = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory', 'createDirectory'] })
-        if (destination.canceled || !destination.filePaths[0]) return null
-        projectPath = path.join(destination.filePaths[0], namespace)
-        if (await pathExists(projectPath)) throw new Error('目标项目目录已经存在，请选择其他位置或名称')
-      }
-      return adoptExternalModpackWithRetry({
-        sourcePath: analysis.sourcePath,
-        projectPath,
-        isTemporaryImport,
-        name,
-        namespace,
-        minecraftVersion,
-        loader: input.loader
-      })
-    }
+  if (!studioAdoptionBackground.getStore()) assertProjectSwitchAllowed()
+  if (!input || typeof input.sourcePath !== 'string') throw new Error('导入参数无效')
+  if (!isJavaLoader(input.loader) && !isServerPluginPlatform(input.loader)) throw new Error('现有项目识别支持 Java 模组和服务端插件工程')
+  const { analysis, files } = await analyzeExistingProject(input.sourcePath)
+  const name = validateProjectNameInput(input.name)
+  const namespace = slugify(input.namespace)
+  const minecraftVersion = input.minecraftVersion.trim()
+  if (!isMinecraftVersion(minecraftVersion) && !(isServerPluginPlatform(input.loader) && /^\d+\.\d+\.\d+-SNAPSHOT$/.test(minecraftVersion))) throw new Error('目标版本格式无效')
+  if (analysis.kind === 'modpack') {
+    return adoptExternalModpackWithRetry({
+      sourcePath: analysis.sourcePath,
+      studioId: input.studioId,
+      studioName: studios().select(input).definition.name,
+      studioValues: input.studioValues,
+      name,
+      namespace,
+      minecraftVersion,
+      loader: input.loader
+    })
+  }
 
-    const compatibility = await requireLoaderCatalog().resolve(input.loader, minecraftVersion)
+  // Existing builds own their dependency/toolchain versions. Opening an old
+  // source project must not require today's template catalog or migrate it.
+  const compatibility: Partial<import('../shared/types').LoaderVersionOption> = analysis.kind === 'complete'
+    ? { loaderVersion: undefined, apiVersion: undefined, qslVersion: undefined, javaVersion: undefined }
+    : await requireLoaderCatalog().resolve(input.loader, minecraftVersion)
 
-    let projectPath = analysis.sourcePath
-    const isTemporaryImport = await isExtractedProjectSource(analysis.sourcePath)
-    if (analysis.kind !== 'complete' || isTemporaryImport) {
-      const destination = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory', 'createDirectory'] })
-      if (destination.canceled || !destination.filePaths[0]) return null
-      projectPath = path.join(destination.filePaths[0], namespace)
-      if (await pathExists(projectPath)) throw new Error('目标项目目录已经存在，请选择其他位置或名称')
-    }
-
+  return prepareAdoptedProject(analysis.sourcePath, namespace, analysis.kind === 'complete', async projectPath => {
     const project: ProjectInfo = {
       name,
       path: projectPath,
@@ -3493,9 +3523,10 @@ async function adoptBuiltinStudio(input: ExistingProjectAdoptInput): Promise<Pro
       minecraftVersion,
       namespace,
       createdAt: new Date().toISOString(),
-      loaderVersion: input.loaderVersion && input.loader === analysis.inferred.loader && minecraftVersion === analysis.inferred.minecraftVersion
+      loaderVersion: !compatibility.loaderDistribution && input.loaderVersion && input.loader === analysis.inferred.loader && minecraftVersion === analysis.inferred.minecraftVersion
         ? input.loaderVersion
         : compatibility.loaderVersion,
+      loaderDistribution: compatibility.loaderDistribution,
       apiVersion: compatibility.apiVersion,
       qslVersion: compatibility.qslVersion,
       javaVersion: compatibility.javaVersion,
@@ -3503,37 +3534,26 @@ async function adoptBuiltinStudio(input: ExistingProjectAdoptInput): Promise<Pro
       toolDataDirectory: '.modmind'
     }
     if (analysis.kind === 'complete') {
-      if (isTemporaryImport) {
-        await copySnapshotFiles(analysis.sourcePath, projectPath)
-      }
-      await fs.writeFile(path.join(projectPath, currentProjectManifest), JSON.stringify(project, null, 2), 'utf8')
+      await fs.writeFile(path.join(projectPath, currentProjectManifest), JSON.stringify(project, null, 2), { encoding: 'utf8', flag: 'wx' })
       await fs.mkdir(path.join(projectPath, '.modmind'), { recursive: true })
     } else {
-      await fs.mkdir(projectPath)
-      try {
-        await writeProjectTemplate(project)
-        const importedFolder = analysis.kind === 'partial' ? 'imported-source' : 'imported-api'
-        const destination = path.join(projectPath, 'docs', importedFolder, slugify(analysis.sourceName))
-        const copied = await copyImportedReferences(analysis.sourcePath, destination, files)
-        const summary = [
-          '# Imported reference',
-          '',
-          `Source: ${analysis.sourcePath}`,
-          `Detected type: ${analysis.kind}`,
-          `Copied files: ${copied}`,
-          '',
-          ...analysis.reasons.map((reason) => `- ${reason}`)
-        ].join('\n')
-        await fs.writeFile(path.join(projectPath, 'docs', 'import-summary.md'), summary, 'utf8')
-      } catch (error) {
-        await fs.rm(projectPath, { recursive: true, force: true })
-        throw error
-      }
+      await writeProjectTemplate(project)
+      const importedFolder = analysis.kind === 'partial' ? 'imported-source' : 'imported-api'
+      const destination = path.join(projectPath, 'docs', importedFolder, slugify(analysis.sourceName))
+      const copied = await copyImportedReferences(analysis.sourcePath, destination, files)
+      const summary = [
+        '# Imported reference',
+        '',
+        `Source: ${analysis.sourcePath}`,
+        `Detected type: ${analysis.kind}`,
+        `Copied files: ${copied}`,
+        '',
+        ...analysis.reasons.map((reason) => `- ${reason}`)
+      ].join('\n')
+      await fs.writeFile(path.join(projectPath, 'docs', 'import-summary.md'), summary, 'utf8')
     }
-    if (!studioAdoptionBackground.getStore()) currentProject = project
-    await rememberRecentProject(project)
     return project
-
+  })
 }
 
 async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: ExistingProjectAnalysis; files: string[] }> {
@@ -3544,18 +3564,18 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
   if (externalModpack) {
     const existingPack = await readProjectInfo(externalModpack.root).catch(() => null)
     if (existingPack) throw new Error('This folder is already a ModMind project. Open it directly.')
-    const files = await scanExternalFiles(externalModpack.root)
+    const files = await scanExternalFiles(externalModpack.root, true)
     const name = externalModpack.name ?? path.basename(externalModpack.root)
-    const loader = externalModpack.loader ?? 'fabric'
-    const minecraftVersion = externalModpack.minecraftVersion ?? '1.21.1'
+    const loader = externalModpack.loader
+    const minecraftVersion = externalModpack.minecraftVersion ?? ''
     const formatLabel: Record<typeof externalModpack.format, string> = {
       workspace: 'ModMind 工作区', instance: 'Minecraft 实例', prism: 'Prism Launcher 实例', multimc: 'MultiMC 实例',
-      curseforge: 'CurseForge 整合包', modrinth: 'Modrinth 整合包', hmcl: 'HMCL 实例', pcl: 'PCL 实例'
+      curseforge: 'CurseForge 整合包', modrinth: 'Modrinth 整合包', hmcl: 'HMCL 实例', pcl: 'PCL 实例', packwiz: 'packwiz 整合包工程'
     }
     const reasons = [
       externalModpack.layout === 'archive'
         ? `已识别 ${formatLabel[externalModpack.format]} 归档布局；将保留 overrides/ 中的配置、资源和本地 Mod`
-        : `已识别 ${formatLabel[externalModpack.format]}，将以实例布局原地接管，不移动 mods、config 或 kubejs`,
+        : `已识别 ${formatLabel[externalModpack.format]}，将在项目副本中保留实例布局`,
       `检测到 ${externalModpack.localModFiles.length} 个本地 Mod、${externalModpack.overrideFiles.length} 个配置或资源文件`,
       ...(externalModpack.remoteFiles.length ? [`清单另含 ${externalModpack.remoteFiles.length} 个远程文件（其中 ${externalModpack.remoteFiles.filter(entry => /^mods\/[^/]+\.jar$/i.test(entry.path)).length} 个 Mod），接管时将按原清单下载并校验`] : []),
       ...externalModpack.warnings
@@ -3571,8 +3591,11 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
         documentCount: 0,
         detectedFiles: [...externalModpack.localModFiles, ...externalModpack.overrideFiles].slice(0, 20),
         reasons,
+        minecraftVersions: minecraftVersion ? [minecraftVersion] : [],
+        loaders: loader ? [loader] : [],
         inferred: { name, loader, minecraftVersion, namespace: slugify(name), kind: 'modpack' },
         modpack: {
+          ...(externalModpack.format === 'packwiz' && externalModpack.unresolvedDependencyCount ? { blockedReason: 'packwiz 仍有待确认或缺失的索引内容，请核对提示后重新选择该工程。' } : {}),
           format: externalModpack.format,
           layout: externalModpack.layout,
           loaderVersion: externalModpack.loaderVersion,
@@ -3598,25 +3621,22 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
     return { files, analysis: { sourcePath: root, sourceName: path.basename(root), kind: pluginBuildFiles.length ? 'complete' : 'partial', fileCount: files.length, sourceFileCount: files.filter(file => /\.(java|kt)$/.test(file)).length, documentCount: 0, detectedFiles: [...pluginBuildFiles, ...(pluginFile ? [pluginFile] : [])], reasons: ['识别为服务端插件工程，保留原构建脚本；请核对推断的平台/API 版本。'], inferred: { name, namespace: slugify(name), loader: platform, kind: 'server-plugin', minecraftVersion: version } } }
   }
   const lowerFiles = files.map((file) => file.toLowerCase())
-  const buildFiles = files.filter((file) => ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'pom.xml', 'gradle.properties'].includes(file.toLowerCase()))
+  const buildFiles = files.filter((file) => /(?:^|\/)(?:build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|pom\.xml|gradle\.properties)$/i.test(file))
   const sourceFiles = files.filter((file) => externalSourceExtensions.has(path.extname(file).toLowerCase()))
   const documentFiles = files.filter((file) => externalDocumentExtensions.has(path.extname(file).toLowerCase()))
-  const descriptor = files.find((file) => /(?:^|\/)(?:fabric\.mod\.json|quilt\.mod\.json|mods\.toml|neoforge\.mods\.toml)$/i.test(file))
+  const descriptor = files.find((file) => /(?:^|\/)(?:fabric\.mod\.json|quilt\.mod\.json|mods\.toml|neoforge\.mods\.toml|mcmod\.info)$/i.test(file))
   const notable = files.filter((file) => buildFiles.includes(file) || file === descriptor || sourceFiles.includes(file)).slice(0, 20)
-  const hasSourceRoot = lowerFiles.some((file) => file.startsWith('src/main/'))
+  const hasSourceRoot = lowerFiles.some((file) => /(?:^|\/)src\/main\//.test(file))
   const complete = buildFiles.length > 0 && sourceFiles.length > 0 && hasSourceRoot && Boolean(descriptor)
-  const kind: ExistingProjectAnalysis['kind'] = complete ? 'complete' : sourceFiles.length > 0 || buildFiles.length > 0 ? 'partial' : 'api-docs'
-  if (kind === 'api-docs' && !documentFiles.length && !files.some((file) => ['.json', '.toml'].includes(path.extname(file).toLowerCase()))) {
-    throw new Error('No recognizable source code or API documentation was found')
+  const kind: ExistingProjectAnalysis['kind'] = complete ? 'complete' : sourceFiles.length > 0 || buildFiles.length > 0 || descriptor ? 'partial' : 'api-docs'
+  if (kind === 'api-docs' && !documentFiles.length) {
+    throw new Error('无法确定项目类型，请选择包含源码、整合包清单或 mods、config 等内容目录的文件夹')
   }
 
-  let loader: ProjectCreateInput['loader'] = descriptor && /neoforge\.mods\.toml$/i.test(descriptor)
-    ? 'neoforge'
-    : descriptor && /quilt\.mod\.json$/i.test(descriptor) ? 'quilt'
-      : descriptor && /mods\.toml$/i.test(descriptor) ? 'forge' : 'fabric'
+  let loader: ProjectCreateInput['loader'] | undefined
   let name = path.basename(root)
   let namespace = slugify(name)
-  const versionFiles = files.filter(file => /(?:^|\/)(?:gradle\.properties|build\.gradle(?:\.kts)?|fabric\.mod\.json|quilt\.mod\.json|mods\.toml|neoforge\.mods\.toml|\.build-target-props\.json)$/i.test(file))
+  const versionFiles = files.filter(file => /(?:^|\/)(?:(?:gradle|build|version)\.properties|(?:build|settings|stonecutter)\.gradle(?:\.kts)?|(?:libs\.versions|stonecutter\.properties)\.toml|pom\.xml|fabric\.mod\.json|quilt\.mod\.json|mods\.toml|neoforge\.mods\.toml|mcmod\.info|\.build-target-props\.json)$/i.test(file))
   const importantTextFiles = [...new Set([...buildFiles, ...versionFiles])]
   const importantContents: Array<{ path: string; content: string }> = []
   let incompleteVersionMetadata = false
@@ -3629,7 +3649,8 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
   }
   const gradlePropertiesFile = importantContents.find((entry) => /(?:^|\/)gradle\.properties$/i.test(entry.path))
   const properties = gradlePropertiesFile ? parseGradleProperties(gradlePropertiesFile.content) : {}
-  const detectedLoader = inferGradleLoader(importantContents.filter(entry => buildFiles.includes(entry.path) || entry.path === descriptor), descriptor)
+  const detectedLoader = inferGradleLoader(importantContents, descriptor)
+  const loaders = inferGradleLoaders(importantContents, descriptor)
   loader = detectedLoader.loader
   if (properties.mod_name && !properties.mod_name.includes('${')) name = properties.mod_name.trim()
   if (properties.mod_id && !properties.mod_id.includes('${')) namespace = slugify(properties.mod_id)
@@ -3664,7 +3685,9 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
 
   const minecraftVersions = inferMinecraftVersions(importantContents)
   const minecraftVersion = !incompleteVersionMetadata && minecraftVersions.length === 1 ? minecraftVersions[0] : ''
-  const reasons = kind === 'complete' ? ['Complete project detected; ModMind metadata will be added in place.'] : kind === 'partial' ? ['The source or build structure is incomplete.', 'A new buildable project will be created with references copied to docs/imported-source.'] : ['No buildable source was detected; the content appears to be API documentation.', 'A new buildable project will be created with references copied to docs/imported-api.']
+  const reasons = kind === 'complete' ? ['已识别完整工程，将保留原构建脚本和源码。'] : kind === 'partial' ? ['The source or build structure is incomplete.', 'A new buildable project will be created with references copied to docs/imported-source.'] : ['No buildable source was detected; the content appears to be API documentation.', 'A new buildable project will be created with references copied to docs/imported-api.']
+  if (!loader) reasons.push(loaders.length ? '工程包含多个加载器，请选择本次接管的目标；原构建脚本会保留。' : '未找到可靠的加载器声明，请确认目标加载器。')
+  if (!minecraftVersion) reasons.push(incompleteVersionMetadata ? '部分版本信息无法读取，请核对目标版本。' : minecraftVersions.length > 1 ? '工程声明多个 Minecraft 构建目标，请选择本次接管的目标。' : '未找到明确的 Minecraft 构建版本；兼容范围不会作为唯一目标版本。')
   return {
     files,
     analysis: {
@@ -3677,6 +3700,7 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
       detectedFiles: notable,
       reasons,
       minecraftVersions,
+      loaders,
       inferred: { name, loader, minecraftVersion, namespace, ...(detectedLoader.loaderVersion ? { loaderVersion: detectedLoader.loaderVersion } : {}) }
     }
   }
@@ -3684,8 +3708,9 @@ async function analyzeExistingProject(sourcePath: string): Promise<{ analysis: E
 
 interface ExternalModpackAdoptionContext {
   sourcePath: string
-  projectPath: string
-  isTemporaryImport: boolean
+  studioId?: string
+  studioName: string
+  studioValues?: ExistingProjectAdoptInput['studioValues']
   name: string
   namespace: string
   minecraftVersion: string
@@ -3720,40 +3745,39 @@ async function performExternalModpackAdoption(context: ExternalModpackAdoptionCo
   if (!imported) throw new Error('整合包来源已变更，请重新选择')
 
   downloadActivities.update(activityId, { detail: '正在重新解析 Minecraft 与 Loader 兼容信息' })
-  const compatibility = await requireLoaderCatalog().resolve(context.loader, context.minecraftVersion)
-  const project: ProjectInfo = {
-    kind: 'modpack',
-    name: context.name,
-    path: context.projectPath,
-    loader: context.loader,
-    minecraftVersion: context.minecraftVersion,
-    namespace: context.namespace,
-    createdAt: new Date().toISOString(),
-    loaderVersion: imported.loader === context.loader && imported.minecraftVersion === context.minecraftVersion
-      ? imported.loaderVersion ?? compatibility.loaderVersion
-      : compatibility.loaderVersion,
-    apiVersion: compatibility.apiVersion,
-    qslVersion: compatibility.qslVersion,
-    javaVersion: compatibility.javaVersion,
-    projectVersion: CURRENT_PROJECT_VERSION,
-    toolDataDirectory: '.modmind'
-  }
-
-  let createdTemporaryDestination = false
-  try {
-    if (context.isTemporaryImport) {
-      if (await pathExists(context.projectPath)) throw new Error('目标项目目录已经存在，请移除未完成目录后重试')
-      await fs.mkdir(context.projectPath, { recursive: true })
-      createdTemporaryDestination = true
+  const localVersion = (imported.loader === context.loader && imported.minecraftVersion === context.minecraftVersion ? imported.loaderVersion : undefined)
+    ?? uniqueLocalLoaderVersion(await findLocalLoaderProfiles(imported.root, context.minecraftVersion, context.loader), context.loader, context.minecraftVersion)
+  const compatibility: Partial<import('../shared/types').LoaderVersionOption> = localVersion
+    ? { loaderVersion: localVersion, javaVersion: javaVersionForMinecraft(context.minecraftVersion), apiVersion: undefined, qslVersion: undefined }
+    : await requireLoaderCatalog().resolve(context.loader, context.minecraftVersion, 'modpack')
+  return prepareAdoptedProject(imported.root, context.namespace, false, async projectPath => {
+    const project: ProjectInfo = {
+      kind: 'modpack',
+      name: context.name,
+      path: projectPath,
+      studioId: context.studioId,
+      studioName: context.studioName,
+      studioValues: context.studioValues,
+      loader: context.loader,
+      minecraftVersion: context.minecraftVersion,
+      namespace: context.namespace,
+      createdAt: new Date().toISOString(),
+      loaderVersion: compatibility.loaderVersion,
+      apiVersion: compatibility.apiVersion,
+      qslVersion: compatibility.qslVersion,
+      javaVersion: compatibility.javaVersion,
+      projectVersion: CURRENT_PROJECT_VERSION,
+      toolDataDirectory: '.modmind'
     }
-    const materialized = await materializeExternalModpack(imported, context.projectPath, {
+
+    const materialized = await materializeExternalModpack(imported, projectPath, {
+      downloadCacheDirectory: path.join(app.getPath('userData'), 'pack-download-cache', 'imports'),
       curseForge: { resolve: curseForgePackResolver(curseForgeProviderKey, path.join(app.getPath('userData'), 'pack-metadata-cache')), cacheDirectory: path.join(app.getPath('userData'), 'pack-download-cache') },
       trackDownloadActivities: false,
       onProgress: (progress) => downloadActivities.update(activityId, { detail: modpackAdoptionProgressDetail(progress) })
     })
     downloadActivities.update(activityId, { detail: '正在写入 ModMind 项目元数据' })
-    await fs.writeFile(path.join(context.projectPath, currentProjectManifest), JSON.stringify(project, null, 2), 'utf8')
-    await fs.mkdir(path.join(context.projectPath, '.modmind'), { recursive: true })
+    await fs.mkdir(path.join(projectPath, '.modmind'), { recursive: true })
     await adoptExternalModpack(project, {
       format: imported.format,
       layout: imported.layout,
@@ -3761,38 +3785,38 @@ async function performExternalModpackAdoption(context: ExternalModpackAdoptionCo
       ...(materialized.unresolvedDependencyCount ? { unresolvedDependencies: materialized.unresolvedDependencyCount } : {})
     })
     await auditImportedPackArtifacts(project)
-  } catch (error) {
-    if (context.isTemporaryImport && createdTemporaryDestination) {
-      await fs.rm(context.projectPath, { recursive: true, force: true }).catch(() => undefined)
-    } else if (!context.isTemporaryImport) {
-      await fs.rm(path.join(context.projectPath, currentProjectManifest), { force: true }).catch(() => undefined)
+    if (imported.layout === 'instance') {
+      await rememberLocalMinecraftSource(app.getPath('userData'), project.path, imported.root).catch(error => {
+        diagnosticJournal.record({ subsystem: 'minecraft-download', operation: 'local-runtime-source', phase: 'failed', level: 'warning', message: 'Unable to remember the selected Minecraft runtime source', error })
+      })
     }
-    throw error
-  }
-
-  if (!studioAdoptionBackground.getStore()) currentProject = project
-  await rememberRecentProject(project)
-  if (!studioAdoptionBackground.getStore()) emitProjectChanged()
-  return project
+    await fs.writeFile(path.join(projectPath, currentProjectManifest), JSON.stringify(project, null, 2), { encoding: 'utf8', flag: 'wx' })
+    return project
+  })
 }
 
 async function adoptExternalModpackWithRetry(context: ExternalModpackAdoptionContext): Promise<ProjectInfo> {
   let activityId = ''
-  const operation = async (): Promise<void> => {
-    await performExternalModpackAdoption(context, activityId)
-  }
-  activityId = downloadActivities.start({
-    label: `接管整合包 · ${context.name}`,
-    detail: '正在读取并校验整合包清单',
-    retry: operation
-  })
-  try {
+  const operation = async (): Promise<ProjectInfo> => {
     const project = await performExternalModpackAdoption(context, activityId)
     const manifest = await readModpackManifest(project)
     downloadActivities.complete(activityId, manifest.source?.unresolvedDependencies
       ? `工作区已接管，仍有 ${manifest.source.unresolvedDependencies} 个必需文件待安装；请在模组列表继续安装`
       : '整合包下载、校验与接管已完成')
     return project
+  }
+  activityId = downloadActivities.start({
+    label: `接管整合包 · ${context.name}`,
+    detail: '正在读取并校验整合包清单',
+    retry: async () => {
+      const project = await operation()
+      await rememberRecentProject(project)
+      currentProject = project
+      emitProjectChanged()
+    }
+  })
+  try {
+    return await operation()
   } catch (error) {
     downloadActivities.fail(activityId, error)
     throw error
@@ -3867,7 +3891,7 @@ async function resolveExistingProjectSource(inputPath: string, onProgress?: (per
   const resolved = path.resolve(inputPath)
   const stat = await fs.stat(resolved).catch(() => null)
   if (!stat) throw new Error('Selected file or folder does not exist')
-  if (stat.isDirectory()) return resolved
+  if (stat.isDirectory()) return /^(?:mods|config|kubejs|scripts)$/i.test(path.basename(resolved)) ? path.dirname(resolved) : resolved
   if (!stat.isFile()) {
     throw new Error('Please select a project folder or archive')
   }
@@ -3902,7 +3926,7 @@ async function resolveExistingProjectSource(inputPath: string, onProgress?: (per
   }
   const entries = await fs.readdir(extractionRoot, { withFileTypes: true })
   const directories = entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
-  const selectedRoot = directories.length === 1 && entries.every((entry) => entry.isDirectory() || entry.name.startsWith('.'))
+  const selectedRoot = directories.length === 1 && !/^(?:mods|config|defaultconfigs|kubejs|scripts|overrides|client-overrides|server-overrides|resourcepacks|shaderpacks|datapacks|\.minecraft|minecraft|src|common|fabric|forge|neoforge|quilt)$/i.test(directories[0].name) && entries.every((entry) => entry.isDirectory() || entry.name.startsWith('.'))
     ? path.join(extractionRoot, directories[0].name) : extractionRoot
   if ((await Promise.all(['manifest.json', 'modrinth.index.json'].map(file => fs.access(path.join(selectedRoot, file)).then(() => true, () => false)))).some(Boolean)) {
     const hash = createHash('sha256')
@@ -4098,12 +4122,23 @@ async function writeAgentSettingsAtomically(stored: Record<string, unknown>): Pr
   await writeSettingsFile(settingsFile(), stored)
 }
 
+/** Resolve the migration once, before first-run device binding can create a default model preference. */
+async function initializeWorkbenchPreferences() {
+  const previous = await fs.readFile(settingsFile(), 'utf8').then(text => JSON.parse(text) as Record<string, unknown>).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return {}
+    throw error
+  }) as Record<string, unknown>
+  if (!previous || Array.isArray(previous) || typeof previous !== 'object' || previous.workbenchModelMode !== undefined) return
+  const preferences = workflowPreferences(await readSettings(true))
+  await writeAgentSettingsAtomically({ ...previous, ...preferences })
+}
+
 /** Stable id for the profile seeded from a pre-multi-slot `externalAgents.codex`. */
 const LEGACY_CODEX_PROFILE_ID = 'legacy-codex'
 /** Keep recovery scoped to the failed run. Never rewrite saved connection settings on failure. */
 async function adaptContextWindowAfterOverflow(error: unknown, _model: string | undefined): Promise<unknown> {
   if (!(error instanceof ExternalAgentContextWindowError)) return error
-  return Object.assign(error, { message: error.message + '。请缩短输入，或新建会话后继续；如需修改窗口，请在设置 → AI 模型中核对失败模型的上下文窗口。当前设置和项目修改已保留。' })
+  return Object.assign(error, { message: error.message + '。请缩短输入，或新建会话后继续；如需修改窗口，请到 设置 → AI 与图像 → 上下文窗口 里核对失败模型的上限。当前设置和项目修改已保留。' })
 }
 
 async function saveAgentSettings(input: AgentSettingsPatch | ((current: AgentSettings) => AgentSettings), validatePreferences = true): Promise<AgentSettings> {
@@ -4120,7 +4155,9 @@ async function saveAgentSettings(input: AgentSettingsPatch | ((current: AgentSet
   const kinds = ['codex'] as const
   let normalized: AgentSettings = {
     ...value,
+    ...workflowPreferences(value),
     allowLongerContext: value.allowLongerContext === true,
+    allowAutomaticFeatureInstall: value.allowAutomaticFeatureInstall === 'beginner' || typeof value.allowAutomaticFeatureInstall === 'boolean' ? value.allowAutomaticFeatureInstall : undefined,
     codingBackend: ['quota', ...kinds].includes(value.codingBackend) ? value.codingBackend : 'quota',
     codexApprovalMode: normalizeAgentApprovalMode(value.codexApprovalMode),
     allowBuildScriptChanges: true,
@@ -4193,6 +4230,16 @@ async function saveAgentSettings(input: AgentSettingsPatch | ((current: AgentSet
       await writeAgentSettingsAtomically(stored)
       void pruneSavedBackgroundMedia(app.getPath('userData')).catch(error => console.warn('背景素材清理失败', error))
       const savedSettings = await readSettings(true)
+      if (JSON.stringify(current.externalAgents?.codex) !== JSON.stringify(savedSettings.externalAgents?.codex)) {
+        const configured = savedSettings.externalAgents?.codex
+        const previous = current.externalAgents?.codex
+        const changesSelection = (['model', 'reasoningEffort', 'mode', 'baseUrl', 'apiKey', 'executable'] as const).some(key => configured?.[key] !== previous?.[key])
+        const selection = configured?.model ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? 'auto' as const } : undefined
+        for (const run of activeAiRuns.values()) if (run.backend === 'codex') {
+          if (changesSelection) run.liveSelection?.update(selection)
+          run.liveSelection?.refresh()
+        }
+      }
       const appearance = normalizeAppearance(savedSettings)
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) window.webContents.send('settings:appearance', appearance)
@@ -4226,169 +4273,178 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
   diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'start', message: 'Exporting diagnostic archive' })
   await diagnosticJournal.flush()
   const exportedAt = new Date().toISOString()
-  const collector = new DiagnosticArchiveCollector()
-  // Reserve archive space for core evidence before verbose project and AI logs.
-  for (const name of ['diagnostic-session.json', 'diagnostic-critical.jsonl', 'diagnostic-critical.previous.jsonl', 'diagnostic-events.jsonl', 'diagnostic-events.previous.jsonl']) {
-    await collector.addFile(path.join(app.getPath('logs'), name), `app-logs/${name}`)
-  }
-  collector.addJson('diagnostic-operations-pending.json', diagnosticIpcOperations.snapshot())
-  collector.addJson('support-request.json', { ...options, attachmentIds: undefined, exportedAt, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-  collector.addJson('plugins/diagnostics.json', pluginDiagnosticSnapshot())
-  collector.addJson('downloads/state.json', downloadActivities.snapshot())
-  collector.addJson('app-runtime/update-state.json', appUpdateService?.snapshot() ?? null)
-  await diagnosticAttachments.collect(collector, owner, options.attachmentIds ?? [])
-  await collector.addDirectory(path.join(app.getPath('logs'), 'diagnostic-history'), 'incident-history', { maxEntries: 40 })
+  const entryCount = await collectDiagnosticArchive(result.filePath, async collector => {
+    const primaryLogs = new Set([
+      'diagnostic-session.json', 'diagnostic-critical.jsonl', 'diagnostic-critical.previous.jsonl',
+      'diagnostic-events.jsonl', 'diagnostic-events.previous.jsonl', 'ai-attempt-audit.jsonl',
+      'ai-attempt-audit.previous.jsonl', 'ai-output-events.jsonl', 'ai-output-events.previous.jsonl'
+    ])
+    for (const name of primaryLogs) {
+      await collector.addFile(path.join(app.getPath('logs'), name), `app-logs/${name}`)
+    }
+    await collector.addJson('diagnostic-operations-pending.json', diagnosticIpcOperations.snapshot())
+    await collector.addJson('support-request.json', { ...options, attachmentIds: undefined, exportedAt, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    await collector.addJson('plugins/diagnostics.json', pluginDiagnosticSnapshot())
+    await collector.addJson('downloads/state.json', downloadActivities.snapshot())
+    await collector.addJson('app-runtime/update-state.json', appUpdateService?.snapshot() ?? null)
+    await diagnosticAttachments.collect(collector, owner, options.attachmentIds ?? [])
+    await collector.addDirectory(path.join(app.getPath('logs'), 'diagnostic-history'), 'incident-history', { maxEntries: 40 })
 
-  const project = exportProject
-  const runtimeState = optionalTestingService()?.minecraftRuntime?.getState()
-  const userData = app.getPath('userData')
-  await collectDiagnosticEvidence(collector, { projectPath: project?.path, userData, dataDirectory: project ? projectDataDirectory(project) : undefined, includeProjectFiles: options.includeProjectFiles })
-  if (diagnosticSession?.previous.outcome === 'unconfirmed-exit') collector.addJson('native-crashes/os-events.json', await osCrashEvidence(process.execPath))
-  collector.addJson('native-crashes/index.json', await summarizeDiagnosticDirectory(app.getPath('crashDumps'), 1000))
-  if (options.includeCrashDumps) await collector.addDirectory(app.getPath('crashDumps'), 'native-crashes/dumps', { include: file => /\.dmp$/i.test(file), maxEntries: 100, maxBinaryBytes: 128 * 1024 * 1024 })
-  if (options.includeScreenshot && mainWindow && !mainWindow.isDestroyed()) {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const screenshot = await Promise.race([mainWindow.webContents.capturePage(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000) })]).finally(() => clearTimeout(timer))
-    if (screenshot) collector.addBuffer('pages/current-window.png', screenshot.toPNG())
-    else collector.addJson('pages/screenshot-status.json', { status: 'timeout', message: 'The unresponsive renderer did not provide a screenshot in 5 seconds.' })
-  }
-  await collectBuildDiagnostics(collector, { projectPath: project?.path, dataRoot: project ? path.join(project.path, projectDataDirectory(project)) : undefined, gradleUserHome: path.join(userData, 'gradle-runtime', 'cache') }).catch(error => {
-    diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'build-evidence', phase: 'error', level: 'warning', message: 'Unable to collect build evidence', error })
-  })
-  const appSettings = await readSettings().catch((error) => {
-    diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'settings-summary', phase: 'error', level: 'warning', message: 'Unable to read settings for diagnostics', error })
-    return null
-  })
-  const imageSettings = !featurePluginService.enabled('image-studio') ? null : await requireImageStudio().getSettings().catch(() => null)
-  const disk = await fs.statfs(userData).catch(() => null)
-  const summary = {
-    exportedAt,
-    appVersion: app.getVersion(),
-    nativeTools: await nativeToolDiagnostics(userData, app.isPackaged, process.execPath),
-    sourceFingerprint: MODMIND_SOURCE_FINGERPRINT,
-    platform: process.platform,
-    arch: process.arch,
-    osRelease: os.release(),
-    osVersion: os.version(),
-    locale: app.getLocale(),
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    versions: { electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome },
-    process: { pid: process.pid, uptimeSeconds: Math.round(process.uptime()), memoryUsage: process.memoryUsage(), totalMemory: os.totalmem(), freeMemory: os.freemem() },
-    disk: disk ? { blockSize: disk.bsize, blocks: disk.blocks, freeBlocks: disk.bfree, availableBlocks: disk.bavail, freeBytes: Number(disk.bavail) * Number(disk.bsize) } : null,
-    network: {
-      httpProxyConfigured: Boolean(process.env.HTTP_PROXY || process.env.http_proxy),
-      httpsProxyConfigured: Boolean(process.env.HTTPS_PROXY || process.env.https_proxy),
-      noProxyConfigured: Boolean(process.env.NO_PROXY || process.env.no_proxy)
-    },
-    settingsState: diagnosticValue(appSettings),
-    settings: appSettings ? {
-      codingBackend: appSettings.codingBackend,
-      gradleDownloadSource: appSettings.gradleDownloadSource,
-      preferLocalGradle: appSettings.preferLocalGradle,
-      externalAgents: Object.fromEntries(Object.entries(appSettings.externalAgents ?? {}).map(([kind, value]) => [kind, value ? { configured: true, model: value.model, executableConfigured: Boolean(value.executable), baseUrl: diagnosticValue(value.baseUrl, 'baseUrl'), executable: value.executable, hasApiKey: Boolean(value.apiKey || value.hasStoredKey) } : { configured: false }])),
-      imageService: imageSettings ? { baseUrl: imageSettings.baseUrl, model: imageSettings.model, hasApiKey: imageSettings.hasStoredKey } : null
-    } : null,
-    diagnosticJournal: diagnosticJournal.status(),
-    previousSession: diagnosticSession?.previous,
-    project: project ? {
-      kind: project.kind ?? 'mod',
-      name: project.name,
-      loader: project.loader,
-      loaderVersion: project.loaderVersion,
-      minecraftVersion: project.minecraftVersion,
-      namespace: project.namespace
-    } : null,
-    runtime: runtimeState ? {
-      stage: runtimeState.stage,
-      message: runtimeState.message,
-      minecraftVersion: runtimeState.minecraftVersion,
-      loader: runtimeState.loader,
-      loaderVersion: runtimeState.loaderVersion,
-      installed: runtimeState.installed,
-      running: runtimeState.running,
-      instanceDirectory: runtimeState.instancePath ? path.basename(runtimeState.instancePath) : undefined,
-      javaExecutable: runtimeState.javaPath ? path.basename(runtimeState.javaPath) : undefined,
-      lastCrash: runtimeState.lastCrash
-    } : null,
-    localServer: optionalTestingService()?.localServerManager?.getState() ?? null,
-    remote: remoteClient?.getState() ?? null
-  }
-  collector.addJson('diagnostic-summary.json', summary)
-  collector.addJson('diagnostic-events-memory.json', diagnosticJournal.snapshot())
-  const pageManifest: Array<{ view: string; title: string; url: string; capturedAt: string; archiveName: string }> = []
-  const pageNames = new Set<string>()
-  const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
-  for (const page of pageSnapshots.slice(0, 64)) {
-    if (!page || typeof page !== 'object' || typeof page.view !== 'string' || typeof page.html !== 'string') continue
-    const view = page.view.trim().replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 80)
-    if (!view || pageNames.has(view)) continue
-    const html = redactDiagnosticText(page.html).slice(0, 8 * 1024 * 1024)
-    if (!html.trim()) continue
-    const archiveName = `pages/${view}.html`
-    pageNames.add(view)
-    pageManifest.push({ view, title: typeof page.title === 'string' ? page.title.slice(0, 200) : '', url: typeof page.url === 'string' ? page.url.slice(0, 2_000) : '', capturedAt: typeof page.capturedAt === 'string' ? page.capturedAt : '', archiveName })
-    collector.addBuffer(archiveName, Buffer.from(html, 'utf8'), true)
-    if (page.state) collector.addJson(`pages/${view}.state.json`, page.state)
-  }
-  if (pageManifest.length) {
-    collector.addBuffer('pages/index.html', Buffer.from(`<!doctype html><meta charset="utf-8"><title>ModMind page snapshots</title><h1>ModMind page snapshots</h1><ul>${pageManifest.map((page) => `<li><a href="${escapeHtml(page.archiveName.slice('pages/'.length))}">${escapeHtml(page.view)}</a> <small>${escapeHtml(page.title)}</small></li>`).join('')}</ul>`, 'utf8'), true)
-    collector.addJson('pages/manifest.json', pageManifest)
-  }
-  if (project) {
-    const dataRoot = path.join(project.path, projectDataDirectory(project))
-    const runDirectories = ['run', 'run-server', 'run-gametest'].map((name) => path.join(project.path, name))
+    const project = exportProject
+    const runtimeState = optionalTestingService()?.minecraftRuntime?.getState()
+    const userData = app.getPath('userData')
+    await collectDiagnosticEvidence(collector, { projectPath: project?.path, userData, dataDirectory: project ? projectDataDirectory(project) : undefined, includeProjectFiles: options.includeProjectFiles })
+    if (diagnosticSession?.previous.outcome === 'unconfirmed-exit') await collector.addJson('native-crashes/os-events.json', await osCrashEvidence(process.execPath))
+    await collector.addJson('native-crashes/index.json', await summarizeDiagnosticDirectory(app.getPath('crashDumps'), 1000))
+    if (options.includeCrashDumps) await collector.addDirectory(app.getPath('crashDumps'), 'native-crashes/dumps', { include: file => /\.dmp$/i.test(file), maxEntries: 100, maxBinaryBytes: 128 * 1024 * 1024 })
+    if (options.includeScreenshot && mainWindow && !mainWindow.isDestroyed()) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const screenshot = await Promise.race([mainWindow.webContents.capturePage(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5000) })]).finally(() => clearTimeout(timer))
+      if (screenshot) await collector.addBuffer('pages/current-window.png', screenshot.toPNG())
+      else await collector.addJson('pages/screenshot-status.json', { status: 'timeout', message: 'The unresponsive renderer did not provide a screenshot in 5 seconds.' })
+    }
+    await collectBuildDiagnostics(collector, { projectPath: project?.path, dataRoot: project ? path.join(project.path, projectDataDirectory(project)) : undefined, gradleUserHome: path.join(userData, 'gradle-runtime', 'cache') }).catch(error => {
+      diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'build-evidence', phase: 'error', level: 'warning', message: 'Unable to collect build evidence', error })
+    })
+    const appSettings = await readSettings().catch((error) => {
+      diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'settings-summary', phase: 'error', level: 'warning', message: 'Unable to read settings for diagnostics', error })
+      return null
+    })
+    const imageSettings = !featurePluginService.enabled('image-studio') ? null : await requireImageStudio().getSettings().catch(() => null)
+    const disk = await fs.statfs(userData).catch(() => null)
+    const summary = {
+      exportedAt,
+      appVersion: app.getVersion(),
+      nativeTools: await nativeToolDiagnostics(userData, app.isPackaged, process.execPath),
+      sourceFingerprint: MODMIND_SOURCE_FINGERPRINT,
+      platform: process.platform,
+      arch: process.arch,
+      osRelease: os.release(),
+      osVersion: os.version(),
+      locale: app.getLocale(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      versions: { electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome },
+      process: { pid: process.pid, uptimeSeconds: Math.round(process.uptime()), memoryUsage: process.memoryUsage(), totalMemory: os.totalmem(), freeMemory: os.freemem() },
+      disk: disk ? { blockSize: disk.bsize, blocks: disk.blocks, freeBlocks: disk.bfree, availableBlocks: disk.bavail, freeBytes: Number(disk.bavail) * Number(disk.bsize) } : null,
+      network: {
+        httpProxyConfigured: Boolean(process.env.HTTP_PROXY || process.env.http_proxy),
+        httpsProxyConfigured: Boolean(process.env.HTTPS_PROXY || process.env.https_proxy),
+        noProxyConfigured: Boolean(process.env.NO_PROXY || process.env.no_proxy)
+      },
+      settingsState: diagnosticValue(appSettings),
+      settings: appSettings ? {
+        codingBackend: appSettings.codingBackend,
+        gradleDownloadSource: appSettings.gradleDownloadSource,
+        preferLocalGradle: appSettings.preferLocalGradle,
+        externalAgents: Object.fromEntries(Object.entries(appSettings.externalAgents ?? {}).map(([kind, value]) => [kind, value ? { configured: true, model: value.model, executableConfigured: Boolean(value.executable), baseUrl: diagnosticValue(value.baseUrl, 'baseUrl'), executable: value.executable, hasApiKey: Boolean(value.apiKey || value.hasStoredKey) } : { configured: false }])),
+        imageService: imageSettings ? { baseUrl: imageSettings.baseUrl, model: imageSettings.model, hasApiKey: imageSettings.hasStoredKey } : null
+      } : null,
+      diagnosticJournal: diagnosticJournal.status(),
+      previousSession: diagnosticSession?.previous,
+      project: project ? {
+        kind: project.kind ?? 'mod',
+        name: project.name,
+        loader: project.loader,
+        loaderVersion: project.loaderVersion,
+        minecraftVersion: project.minecraftVersion,
+        namespace: project.namespace
+      } : null,
+      runtime: runtimeState ? {
+        stage: runtimeState.stage,
+        message: runtimeState.message,
+        minecraftVersion: runtimeState.minecraftVersion,
+        loader: runtimeState.loader,
+        loaderVersion: runtimeState.loaderVersion,
+        installed: runtimeState.installed,
+        running: runtimeState.running,
+        instanceDirectory: runtimeState.instancePath ? path.basename(runtimeState.instancePath) : undefined,
+        javaExecutable: runtimeState.javaPath ? path.basename(runtimeState.javaPath) : undefined,
+        lastCrash: runtimeState.lastCrash
+      } : null,
+      localServer: optionalTestingService()?.localServerManager?.getState() ?? null,
+      remote: remoteClient?.getState() ?? null
+    }
+    await collector.addJson('diagnostic-summary.json', summary)
+    await collector.addJson('diagnostic-events-memory.json', diagnosticJournal.snapshot())
+    const pageManifest: Array<{ view: string; title: string; url: string; capturedAt: string; archiveName: string }> = []
+    const pageNames = new Set<string>()
+    const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
+    async function* exportPages(): AsyncGenerator<DiagnosticPageSnapshot> {
+      yield* pageSnapshots
+      yield* diagnosticPages.read(owner, exportProject?.path ?? '')
+    }
+    for await (const page of exportPages()) {
+      if (!page || typeof page !== 'object' || typeof page.view !== 'string' || typeof page.html !== 'string') continue
+      const view = page.view.trim().replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '')
+      if (!view || pageNames.has(view)) continue
+      const html = redactDiagnosticText(page.html)
+      if (!html.trim()) continue
+      const archiveName = `pages/${view}.html`
+      pageNames.add(view)
+      pageManifest.push({ view, title: typeof page.title === 'string' ? page.title : '', url: typeof page.url === 'string' ? page.url : '', capturedAt: typeof page.capturedAt === 'string' ? page.capturedAt : '', archiveName })
+      await collector.addBuffer(archiveName, Buffer.from(html, 'utf8'), false, true)
+      if (page.state) await collector.addJson(`pages/${view}.state.json`, page.state, true)
+    }
+    if (pageManifest.length) {
+      await collector.addBuffer('pages/index.html', Buffer.from(`<!doctype html><meta charset="utf-8"><title>ModMind page snapshots</title><h1>ModMind page snapshots</h1><ul>${pageManifest.map((page) => `<li><a href="${escapeHtml(page.archiveName.slice('pages/'.length))}">${escapeHtml(page.view)}</a> <small>${escapeHtml(page.title)}</small></li>`).join('')}</ul>`, 'utf8'), true, true)
+      await collector.addJson('pages/manifest.json', pageManifest, true)
+    }
+    if (project) {
+      const dataRoot = path.join(project.path, projectDataDirectory(project))
+      const runDirectories = ['run', 'run-server', 'run-gametest'].map((name) => path.join(project.path, name))
 
-    for (const runDirectory of runDirectories) {
-      await collector.addDirectory(path.join(runDirectory, 'crash-reports'), `project/${path.basename(runDirectory)}/crash-reports`)
-      await collector.addDirectory(path.join(runDirectory, 'logs'), `project/${path.basename(runDirectory)}/logs`)
-      await collector.addFile(path.join(runDirectory, 'launcher-console.log'), `project/${path.basename(runDirectory)}/launcher-console.log`)
+      for (const runDirectory of runDirectories) {
+        await collector.addDirectory(path.join(runDirectory, 'crash-reports'), `project/${path.basename(runDirectory)}/crash-reports`)
+        await collector.addDirectory(path.join(runDirectory, 'logs'), `project/${path.basename(runDirectory)}/logs`)
+        await collector.addFile(path.join(runDirectory, 'launcher-console.log'), `project/${path.basename(runDirectory)}/launcher-console.log`)
+      }
+      await collector.addDirectory(path.join(dataRoot, 'minecraft', 'crash-reports'), 'project/minecraft/crash-reports')
+      await collector.addDirectory(path.join(dataRoot, 'minecraft', 'logs'), 'project/minecraft/logs')
+      await collector.addFile(path.join(dataRoot, 'minecraft', 'launcher-console.log'), 'project/minecraft/launcher-console.log')
+      await collector.addFile(path.join(dataRoot, 'minecraft', 'runtime.json'), 'project/minecraft/runtime.json')
+      await collector.addDirectory(path.join(dataRoot, 'builds'), 'project/builds')
+      await collector.addDirectory(path.join(project.path, 'logs'), 'project/logs')
+      await collector.addDirectory(path.join(project.path, 'crash-reports'), 'project/crash-reports')
+      for (const directory of ['game', 'server-join']) {
+        await collector.addDirectory(path.join(dataRoot, 'headlessmc', directory, 'logs'), `project/headlessmc/${directory}/logs`)
+        await collector.addDirectory(path.join(dataRoot, 'headlessmc', directory, 'crash-reports'), `project/headlessmc/${directory}/crash-reports`)
+      }
+      await collector.addDirectory(path.join(dataRoot, 'headlessmc', 'logs'), 'project/headlessmc/service-logs')
+      for (const directory of ['server-pack', 'server-scenario', 'test-server-pack']) {
+        const root = path.join(dataRoot, directory)
+        await collector.addDirectory(path.join(root, 'logs'), `project/${directory}/logs`)
+        await collector.addDirectory(path.join(root, 'crash-reports'), `project/${directory}/crash-reports`)
+        await collector.addFile(path.join(root, 'installer.log'), `project/${directory}/installer.log`)
+        await collector.addFile(path.join(root, 'modmind.server.json'), `project/${directory}/modmind.server.json`)
+      }
+      for (const [source, archiveName] of [
+        [path.join(project.path, projectManifest(project)), `project/context/${projectManifest(project)}`],
+        [path.join(project.path, 'modmind.pack.json'), 'project/context/modmind.pack.json'],
+        [path.join(project.path, 'modmind.modpack.lock.json'), 'project/context/modmind.modpack.lock.json'],
+        [path.join(project.path, 'modrinth.index.json'), 'project/context/modrinth.index.json'],
+        [path.join(project.path, 'manifest.json'), 'project/context/curseforge-manifest.json'],
+        [path.join(project.path, 'gradle.properties'), 'project/context/gradle.properties'],
+        [path.join(project.path, 'gradle', 'wrapper', 'gradle-wrapper.properties'), 'project/context/gradle-wrapper.properties'],
+        [path.join(project.path, 'settings.gradle'), 'project/context/settings.gradle'],
+        [path.join(project.path, 'settings.gradle.kts'), 'project/context/settings.gradle.kts'],
+        [path.join(project.path, 'build.gradle'), 'project/context/build.gradle'],
+        [path.join(project.path, 'build.gradle.kts'), 'project/context/build.gradle.kts'],
+        [path.join(dataRoot, 'active-ai-task.json'), 'project/ai/active-ai-task.json'],
+        [path.join(project.path, 'docs', 'last-ai-response.txt'), 'project/ai/last-ai-response.txt'],
+        [path.join(project.path, 'docs', 'last-ai-change.json'), 'project/ai/last-ai-change.json'],
+        [path.join(project.path, 'docs', 'ai-tasks.md'), 'project/ai/ai-tasks.md'],
+        [path.join(dataRoot, 'external-agents', 'session-codex.json'), 'project/ai/session-codex.json'],
+        [path.join(dataRoot, 'external-agents', 'agent-context.md'), 'project/ai/agent-context.md']
+      ] as const) await collector.addFile(source, archiveName)
+      await collector.addDirectory(checkpointDirectory(project), 'project/ai/active-ai-tasks', { include: relative => /^[a-f0-9]{64}\.json$/.test(relative) })
     }
-    await collector.addDirectory(path.join(dataRoot, 'minecraft', 'crash-reports'), 'project/minecraft/crash-reports')
-    await collector.addDirectory(path.join(dataRoot, 'minecraft', 'logs'), 'project/minecraft/logs')
-    await collector.addFile(path.join(dataRoot, 'minecraft', 'launcher-console.log'), 'project/minecraft/launcher-console.log')
-    await collector.addFile(path.join(dataRoot, 'minecraft', 'runtime.json'), 'project/minecraft/runtime.json')
-    await collector.addDirectory(path.join(dataRoot, 'builds'), 'project/builds')
-    await collector.addDirectory(path.join(project.path, 'logs'), 'project/logs')
-    await collector.addDirectory(path.join(project.path, 'crash-reports'), 'project/crash-reports')
-    for (const directory of ['game', 'server-join']) {
-      await collector.addDirectory(path.join(dataRoot, 'headlessmc', directory, 'logs'), `project/headlessmc/${directory}/logs`)
-      await collector.addDirectory(path.join(dataRoot, 'headlessmc', directory, 'crash-reports'), `project/headlessmc/${directory}/crash-reports`)
-    }
-    await collector.addDirectory(path.join(dataRoot, 'headlessmc', 'logs'), 'project/headlessmc/service-logs')
-    for (const directory of ['server-pack', 'server-scenario', 'test-server-pack']) {
-      const root = path.join(dataRoot, directory)
-      await collector.addDirectory(path.join(root, 'logs'), `project/${directory}/logs`)
-      await collector.addDirectory(path.join(root, 'crash-reports'), `project/${directory}/crash-reports`)
-      await collector.addFile(path.join(root, 'installer.log'), `project/${directory}/installer.log`)
-      await collector.addFile(path.join(root, 'modmind.server.json'), `project/${directory}/modmind.server.json`)
-    }
-    for (const [source, archiveName] of [
-      [path.join(project.path, projectManifest(project)), `project/context/${projectManifest(project)}`],
-      [path.join(project.path, 'modmind.pack.json'), 'project/context/modmind.pack.json'],
-      [path.join(project.path, 'modmind.modpack.lock.json'), 'project/context/modmind.modpack.lock.json'],
-      [path.join(project.path, 'modrinth.index.json'), 'project/context/modrinth.index.json'],
-      [path.join(project.path, 'manifest.json'), 'project/context/curseforge-manifest.json'],
-      [path.join(project.path, 'gradle.properties'), 'project/context/gradle.properties'],
-      [path.join(project.path, 'gradle', 'wrapper', 'gradle-wrapper.properties'), 'project/context/gradle-wrapper.properties'],
-      [path.join(project.path, 'settings.gradle'), 'project/context/settings.gradle'],
-      [path.join(project.path, 'settings.gradle.kts'), 'project/context/settings.gradle.kts'],
-      [path.join(project.path, 'build.gradle'), 'project/context/build.gradle'],
-      [path.join(project.path, 'build.gradle.kts'), 'project/context/build.gradle.kts'],
-      [path.join(dataRoot, 'active-ai-task.json'), 'project/ai/active-ai-task.json'],
-      [path.join(project.path, 'docs', 'last-ai-response.txt'), 'project/ai/last-ai-response.txt'],
-      [path.join(project.path, 'docs', 'last-ai-change.json'), 'project/ai/last-ai-change.json'],
-      [path.join(project.path, 'docs', 'ai-tasks.md'), 'project/ai/ai-tasks.md'],
-      [path.join(dataRoot, 'external-agents', 'session-codex.json'), 'project/ai/session-codex.json'],
-      [path.join(dataRoot, 'external-agents', 'agent-context.md'), 'project/ai/agent-context.md']
-    ] as const) await collector.addFile(source, archiveName)
-  }
-  collector.addJson('app-runtime/minecraft-cache-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'minecraft-runtime')))
-  collector.addJson('app-runtime/server-pack-creator-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'server-pack-creator')))
-  await collector.addDirectory(path.join(userData, 'server-pack-creator'), 'app-runtime/server-pack-creator', { include: (relative) => /\.(?:log|json)$/i.test(relative) })
-  await collector.addDirectory(app.getPath('logs'), 'app-logs', { include: relative => !/^diagnostic-(?:session\.json|(?:critical|events)(?:\.previous)?\.jsonl)$/.test(relative) && !relative.startsWith('diagnostic-history/'), descend: relative => relative !== 'diagnostic-history' })
-  const entries = collector.finalize({ journal: diagnosticJournal.status() })
-  await writeDiagnosticArchive(result.filePath, entries)
-  diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'success', message: `Diagnostic archive exported with ${entries.length} files`, data: { target: result.filePath, entries: entries.length } })
+    await collector.addJson('app-runtime/minecraft-cache-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'minecraft-runtime')))
+    await collector.addJson('app-runtime/server-pack-creator-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'server-pack-creator')))
+    await collector.addDirectory(path.join(userData, 'server-pack-creator'), 'app-runtime/server-pack-creator', { include: (relative) => /\.(?:log|json)$/i.test(relative) })
+    await collector.addDirectory(app.getPath('logs'), 'app-logs', { include: relative => !primaryLogs.has(relative) && !relative.startsWith('diagnostic-history/'), descend: relative => relative !== 'diagnostic-history' })
+    return { journal: diagnosticJournal.status() }
+  })
+  diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'success', message: `Diagnostic archive exported with ${entryCount} files`, data: { target: result.filePath, entries: entryCount } })
   return result.filePath
   } catch (error) {
     diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'error', message: 'Diagnostic archive export failed', error })
@@ -4428,7 +4484,8 @@ async function discoverExistingProjects(): Promise<ProjectInfo[]> {
   const ignored = new Set([
     'node_modules', '.git', '.gradle', '.modmind', 'build', 'out', 'release', 'release-next', 'release-unpacked', 'appdata'
   ])
-  const roots = [...new Set(['desktop', 'documents', 'downloads'].map((name) => app.getPath(name as 'desktop' | 'documents' | 'downloads')))]
+  const managedDirectory = await getProjectDirectory().catch(() => null)
+  const roots = [...new Set([...(managedDirectory ? [managedDirectory] : []), app.getPath('desktop'), app.getPath('documents'), app.getPath('downloads')])]
   const queue = roots.map((directory) => ({ directory, depth: 0 }))
   const discovered: ProjectInfo[] = []
   const seen = new Set<string>()
@@ -4457,44 +4514,301 @@ async function discoverExistingProjects(): Promise<ProjectInfo[]> {
   return discovered.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 12)
 }
 
-async function readRecentProjects(): Promise<ProjectInfo[]> {
+let recentProjectDiscovery: Promise<RecentProjectRecord[]> | undefined
+async function readRecentRecords(discover = true): Promise<RecentProjectRecord[]> {
   let stored: unknown
   try {
     stored = JSON.parse(await fs.readFile(recentProjectsFile(), 'utf8')) as unknown
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      const discovered = await discoverExistingProjects()
-      await writeRecentProjects(discovered)
-      return discovered
+      if (!discover) return []
+      return recentProjectDiscovery ??= discoverExistingProjects().then(async projects => {
+        const records = projects.map(project => rememberProjectRecord(project))
+        await writeRecentProjects(records)
+        return records
+      }).finally(() => { recentProjectDiscovery = undefined })
     }
     return []
   }
-  if (!Array.isArray(stored)) return []
-  const recent: ProjectInfo[] = []
-  const seen = new Set<string>()
-  for (const entry of stored.slice(0, 20)) {
-    const projectPath = typeof entry === 'string' ? entry : entry && typeof entry === 'object' && 'path' in entry ? (entry as { path?: unknown }).path : null
-    if (typeof projectPath !== 'string' || !projectPath.trim()) continue
-    const normalized = path.resolve(projectPath)
-    const key = normalized.toLowerCase()
-    if (seen.has(key)) continue
-    const info = await readProjectInfo(normalized).catch(() => null) ?? await readLegacyModtoolProject(normalized).catch(() => null)
-    if (!info) continue
-    seen.add(key)
-    recent.push(info)
-  }
-  return recent
+  return readRecentProjectRecords(stored)
 }
 
-async function writeRecentProjects(projects: ProjectInfo[]): Promise<void> {
-  await fs.mkdir(path.dirname(recentProjectsFile()), { recursive: true })
-  await fs.writeFile(recentProjectsFile(), JSON.stringify(projects.map(({ path: projectPath }) => ({ path: projectPath })), null, 2), 'utf8')
+async function readRecentProject(record: RecentProjectRecord): Promise<ProjectInfo | null> {
+  const project = await readProjectInfo(record.path).catch(() => null) ?? await readLegacyModtoolProject(record.path).catch(() => null)
+  if (project && record.recovery?.projectId && projectIdentityMatch(record, project) !== 'match') return null
+  return project
+}
+
+async function readRecentProjects(discover = true): Promise<ProjectInfo[]> {
+  return (await Promise.all((await readRecentRecords(discover)).map(readRecentProject))).filter((project): project is ProjectInfo => project !== null)
+}
+
+async function readProjectLibrary() {
+  const records = await readRecentRecords()
+  const projects = await Promise.all(records.map(readRecentProject))
+  const updates = records.flatMap((record, index) => {
+    const project = projects[index]
+    if (!project) return []
+    const updated = rememberProjectRecord(project, record)
+    return JSON.stringify(updated.recovery) !== JSON.stringify(record.recovery) ? [{ record, recovery: updated.recovery }] : []
+  })
+  if (updates.length) await updateRecentRecords(current => current.map(record => {
+    const update = updates.find(candidate => sameProjectPath(candidate.record.path, record.path) && JSON.stringify(candidate.record.recovery) === JSON.stringify(record.recovery))
+    return update ? { ...record, recovery: update.recovery } : record
+  }))
+  return projectLibraryRows(records, projects)
+}
+
+async function writeRecentProjects(projects: RecentProjectRecord[]): Promise<void> {
+  const file = recentProjectsFile()
+  const temporary = `${file}.${randomUUID()}.tmp`
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  try {
+    await fs.writeFile(temporary, JSON.stringify(projects, null, 2), { encoding: 'utf8', flag: 'wx' })
+    await fs.rename(temporary, file)
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => undefined)
+  }
+}
+
+let recentProjectsUpdate = Promise.resolve()
+function updateRecentRecords(update: (projects: RecentProjectRecord[]) => RecentProjectRecord[]): Promise<void> {
+  const task = recentProjectsUpdate.then(async () => {
+    const projects = update(await readRecentRecords())
+    await writeRecentProjects(projects)
+  })
+  recentProjectsUpdate = task.then(() => undefined, () => undefined)
+  return task
+}
+
+async function updateRecentProjects(update: (projects: RecentProjectRecord[]) => RecentProjectRecord[]): Promise<ProjectInfo[]> {
+  await updateRecentRecords(update)
+  return readRecentProjects()
 }
 
 async function rememberRecentProject(project: ProjectInfo): Promise<void> {
-  const recent = await readRecentProjects()
-  const key = path.resolve(project.path).toLowerCase()
-  await writeRecentProjects([project, ...recent.filter((entry) => path.resolve(entry.path).toLowerCase() !== key)].slice(0, 12))
+  await updateRecentRecords(recent => {
+    const existing = recent.find(entry => sameProjectPath(entry.path, project.path))
+    const previous = existing?.recovery?.projectId && project.projectId && existing.recovery.projectId !== project.projectId ? undefined : existing
+    return trimRecentProjectRecords([rememberProjectRecord(project, previous), ...recent.filter(entry => !sameProjectPath(entry.path, project.path))])
+  })
+}
+
+let projectRelocationInProgress = false
+async function requireRecentRecord(projectPath: string): Promise<RecentProjectRecord> {
+  if (typeof projectPath !== 'string' || !path.isAbsolute(projectPath)) throw new Error('项目路径无效')
+  const record = (await readRecentRecords()).find(entry => sameProjectPath(entry.path, projectPath))
+  if (!record) throw new Error('项目已从最近列表移除，请先重新打开')
+  return record
+}
+
+async function requireRecentProject(projectPath: string): Promise<ProjectInfo> {
+  const project = await readRecentProject(await requireRecentRecord(projectPath))
+  if (!project) throw new Error('项目路径不可用，请先重新定位项目')
+  return project
+}
+
+async function runProjectStorageOperation<Result>(operation: () => Promise<Result>): Promise<Result> {
+  if (projectRelocationInProgress) throw new Error('已有项目位置或备份操作正在进行')
+  projectRelocationInProgress = true
+  try {
+    return await operation()
+  } finally {
+    projectRelocationInProgress = false
+  }
+}
+
+async function chooseProjectLocation(title: string, defaultPath?: string): Promise<string | null> {
+  const result = await dialog.showOpenDialog(mainWindow!, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] })
+  return !result.canceled && result.filePaths[0] ? result.filePaths[0] : null
+}
+
+function assertProjectStorageReady(projectPath: string, action: string): void {
+  assertProjectSwitchAllowed()
+  assertProjectMutationAllowed(projectPath, action)
+  if (optionalTestingService()?.minecraftRuntime?.getState().running) throw new Error(`Minecraft 测试实例正在运行，请先停止后再${action}`)
+}
+
+async function transferProjectData(source: ProjectDataEndpoint, target: ProjectDataEndpoint, rollback: string[]): Promise<void> {
+  await workbenchDataStore.copyProjectMirror(source, target, rollback)
+  await projectKnowledgeStore().copyProject(source, target, rollback)
+  await projectInspirationWorkflowStore().copyProject(source, target, rollback)
+  if (typeof source === 'string' && typeof target === 'string') await copyLocalMinecraftSource(app.getPath('userData'), source, target, rollback)
+}
+
+async function replaceRecentProject(source: string, project: ProjectInfo): Promise<void> {
+  await updateRecentRecords(recent => {
+    if (!recent.some(entry => sameProjectPath(entry.path, source))) throw new Error('原项目已从项目列表移除，请重新打开后重试')
+    if (recent.some(entry => sameProjectPath(entry.path, project.path))) throw new Error('目标位置已在项目列表中，请先解除目标位置的关联')
+    return recent.map(entry => sameProjectPath(entry.path, source) ? relocateProjectRecord(entry, project) : entry)
+  })
+  if (currentProject && sameProjectPath(currentProject.path, source)) {
+    currentProject = project
+    emitProjectChanged()
+  }
+}
+
+async function cleanCopiedProject(project: ProjectInfo, duplicate: boolean): Promise<ProjectInfo> {
+  const data = path.join(project.path, '.modmind')
+  if ((await fs.lstat(data).catch(() => null))?.isDirectory()) {
+    const bridge = path.join(data, 'external-agents')
+    if ((await fs.lstat(bridge).catch(() => null))?.isDirectory()) await fs.rm(path.join(bridge, 'mcp-bridge.json'), { force: true })
+    if (duplicate) await fs.rm(path.join(data, 'collaboration-checkout'), { force: true })
+  }
+  const manifest = { ...project, ...(duplicate ? { projectId: randomUUID(), createdAt: new Date().toISOString() } : {}) }
+  await writeSettingsFile(path.join(project.path, currentProjectManifest), manifest)
+  const verified = await readProjectInfo(project.path)
+  if (!verified) throw new Error('无法从新位置读取项目')
+  return verified
+}
+
+async function copyRecentProject(projectPath: string, mode: 'default' | 'choose' | 'duplicate'): Promise<ProjectInfo | null> {
+  return runProjectStorageOperation(async () => {
+    const selected = await requireRecentProject(projectPath)
+    const duplicate = mode === 'duplicate'
+    const action = duplicate ? '复制' : '迁移'
+    assertProjectStorageReady(selected.path, action)
+    const directory = mode === 'default' ? await getProjectDirectory() : await chooseProjectLocation(duplicate ? '选择新项目的保存位置' : '选择项目迁移目标位置', await getProjectDirectory().catch(() => undefined))
+    if (!directory) return null
+    const source = await fs.realpath(selected.path)
+    if (!duplicate && sameProjectPath(path.dirname(source), await fs.realpath(directory).catch(() => directory))) throw new Error('项目已经在所选位置，请选择其他文件夹')
+    if (!duplicate && !await requestRendererDialog({
+      kind: 'confirm',
+      title: '迁移项目',
+      message: selected.name,
+      detail: `项目将迁移到 ${directory}，原文件夹保留为备份。`,
+      confirmLabel: '迁移项目'
+    })) return null
+    assertProjectStorageReady(selected.path, action)
+
+    const destination = await reserveProjectDirectory(directory, `${path.basename(source)}${duplicate ? '-copy' : ''}`, source)
+    const rollback = [destination]
+    try {
+      await workbenchDataStore.flush()
+      await copyProjectDirectory(source, destination)
+      const project = await readProjectInfo(destination) ?? (await convertLegacyModtoolProject(destination)).project
+      if (!project) throw new Error('新位置缺少项目文件')
+      const copied = await cleanCopiedProject(duplicate ? { ...project, name: `${Array.from(project.name).slice(0, 97).join('')} 副本` } : project, duplicate)
+      await transferProjectData(selected.path, destination, rollback)
+      assertProjectStorageReady(selected.path, action)
+      if (duplicate) await rememberRecentProject(copied)
+      else await replaceRecentProject(selected.path, copied)
+      return copied
+    } catch (error) {
+      await Promise.allSettled(rollback.map(target => fs.rm(target, { recursive: true, force: true })))
+      throw error
+    }
+  })
+}
+
+async function relinkRecentProject(projectPath: string): Promise<ProjectInfo | null> {
+  return runProjectStorageOperation(async () => {
+    const record = await requireRecentRecord(projectPath)
+    assertProjectStorageReady(record.path, '重新定位')
+    const directory = await chooseProjectLocation('选择原项目的新位置', path.dirname(record.path))
+    if (!directory) return null
+    const nextPath = await fs.realpath(directory)
+    if (sameProjectPath(await fs.realpath(record.path).catch(() => record.path), nextPath)) throw new Error('所选位置和原项目路径相同')
+    const project = await readProjectInfo(nextPath) ?? await readLegacyModtoolProject(nextPath)
+    if (!project) throw new Error('所选文件夹缺少有效的 ModMind 项目清单')
+    const match = projectIdentityMatch(record, project)
+    if (match === 'mismatch') throw new Error('所选项目与原记录的身份不同，请选择原项目的新位置')
+    if (!await requestRendererDialog({ kind: 'confirm', title: '重新定位项目', message: project.name,
+      detail: `${match === 'unknown' ? '旧记录缺少身份信息，请核对这两个位置属于同一个项目。\n' : ''}${record.path}\n→ ${nextPath}\n将保留工作台记录和项目知识。`, confirmLabel: '更新项目位置' })) return null
+    assertProjectStorageReady(record.path, '重新定位')
+    assertProjectStorageReady(nextPath, '重新定位')
+    if ((await readRecentRecords()).some(entry => sameProjectPath(entry.path, nextPath))) throw new Error('目标位置已在项目列表中，请先解除目标位置的关联')
+    const verified = await readProjectInfo(nextPath) ?? await readLegacyModtoolProject(nextPath)
+    if (!verified || projectIdentityMatch(rememberProjectRecord(project), verified) === 'mismatch') throw new Error('目标项目已变化，请重新选择')
+    const rollback: string[] = []
+    try {
+      await transferProjectData(record.path, nextPath, rollback)
+      assertProjectStorageReady(record.path, '重新定位')
+      await replaceRecentProject(record.path, verified)
+      return verified
+    } catch (error) {
+      await Promise.allSettled(rollback.map(target => fs.rm(target, { recursive: true, force: true })))
+      throw error
+    }
+  })
+}
+
+async function exportRecentProjectBackup(projectPath: string): Promise<string | null> {
+  return runProjectStorageOperation(async () => {
+    const project = await requireRecentProject(projectPath)
+    assertProjectStorageReady(project.path, '备份')
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: '导出项目备份',
+      defaultPath: path.join(app.getPath('downloads'), `${path.basename(project.path)}.modmind-backup.zip`),
+      filters: [{ name: 'ModMind 项目备份', extensions: ['zip'] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    assertProjectStorageReady(project.path, '备份')
+    const backupDirectory = await fs.mkdtemp(path.join(app.getPath('temp'), 'modmind-backup-data-'))
+    try {
+      await transferProjectData(project.path, { backupDirectory }, [])
+      await exportProjectBackup(project, backupDirectory, result.filePath)
+      return result.filePath
+    } finally {
+      await fs.rm(backupDirectory, { recursive: true, force: true })
+    }
+  })
+}
+
+async function restoreRecentProjectBackup(): Promise<ProjectInfo | null> {
+  return runProjectStorageOperation(async () => {
+    const selection = await dialog.showOpenDialog(mainWindow!, { title: '选择 ModMind 项目备份', properties: ['openFile'], filters: [{ name: 'ModMind 项目备份', extensions: ['zip'] }] })
+    if (selection.canceled || !selection.filePaths[0]) return null
+    const directory = await chooseProjectLocation('选择项目恢复位置', await getProjectDirectory().catch(() => undefined))
+    if (!directory) return null
+    const parent = await fs.realpath(directory)
+    const staging = await fs.mkdtemp(path.join(parent, '.modmind-restore-'))
+    const rollback: string[] = []
+    try {
+      await extractProjectBackup(selection.filePaths[0], staging)
+      const source = await readProjectInfo(path.join(staging, 'project'))
+      if (!source || !source.name || !source.loader || typeof source.namespace !== 'string') throw new Error('备份中的项目清单无效')
+      const duplicate = (await readRecentRecords()).some(entry => projectIdentityMatch(entry, source) === 'match')
+      const folder = source.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/^[. ]+|[. ]+$/g, '').slice(0, 64).replace(/[. ]+$/, '') || 'project'
+      const destination = await reserveProjectDirectory(parent, folder)
+      rollback.push(destination)
+      await copyProjectDirectory(source.path, destination)
+      const restored = await cleanCopiedProject({ ...source, path: destination }, duplicate)
+      await transferProjectData({ backupDirectory: path.join(staging, 'data') }, destination, rollback)
+      await rememberRecentProject(restored)
+      return restored
+    } catch (error) {
+      await Promise.allSettled(rollback.map(target => fs.rm(target, { recursive: true, force: true })))
+      throw error
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })
+}
+
+async function checkRecentProjectLocation(projectPath: string): Promise<import('../shared/types').ProjectLocationCheck> {
+  const record = await requireRecentRecord(projectPath)
+  const project = await requireRecentProject(projectPath)
+  const preflight = await inspectProjectPreflight(project, projectManifest(project))
+  const issues = preflight.logs.filter(line => line.startsWith('FAIL')).map(line => line.replace(/^FAIL\s*/, ''))
+  if (record.previousPaths?.length) {
+    const root = await fs.realpath(project.path)
+    const files = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties',
+      'local.properties', 'pom.xml', 'modmind.pack.json', '.vscode/settings.json', '.vscode/launch.json', '.vscode/tasks.json']
+    for (const file of files) {
+      const target = await fs.realpath(path.join(root, file)).catch(() => null)
+      if (!target) continue
+      const relative = path.relative(root, target)
+      if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) continue
+      const stat = await fs.stat(target).catch(() => null)
+      if (!stat?.isFile() || stat.size > 1024 * 1024) continue
+      const content = await fs.readFile(target, 'utf8').catch(() => '')
+      for (const previous of record.previousPaths) {
+        if (findProjectPathReferences(content, root, previous).length) issues.push(`${file} 仍引用旧项目路径：${previous}`)
+      }
+    }
+  }
+  return { success: preflight.success && issues.length === 0, issues }
 }
 
 async function removeProjectAssociation(projectPath: string): Promise<ProjectInfo[]> {
@@ -4508,9 +4822,8 @@ async function removeProjectAssociation(projectPath: string): Promise<ProjectInf
   }
   // Stop accepting external operations without removing bridge files in the
   // user's original instance. A future open replaces its stale bridge config.
-  if (publicMcpBridge && sameProjectPath(publicMcpBridgeProjectPath, resolved)) await stopPublicMcpBridge(true)
-  const remaining = (await readRecentProjects()).filter(entry => !sameProjectPath(entry.path, resolved))
-  await writeRecentProjects(remaining)
+  if (publicMcpBridge && sameProjectPath(publicMcpBridgeProjectPath, resolved)) await queuePublicMcp(() => stopProjectMcpBridge(true))
+  const remaining = await updateRecentProjects(recent => recent.filter(entry => !sameProjectPath(entry.path, resolved)))
   if (currentProject && sameProjectPath(currentProject.path, resolved)) {
     currentProject = null
     emitProjectChanged()
@@ -4519,6 +4832,7 @@ async function removeProjectAssociation(projectPath: string): Promise<ProjectInf
 }
 
 async function deleteProjectDirectory(projectPath: string): Promise<ProjectInfo[]> {
+  if (projectRelocationInProgress) throw new Error('项目正在迁移，请完成后再删除')
   if (typeof projectPath !== 'string' || !projectPath.trim()) throw new Error('项目路径无效')
   const resolved = path.resolve(projectPath)
   if (resolved === path.parse(resolved).root) throw new Error('不能删除文件系统根目录')
@@ -4531,8 +4845,7 @@ async function deleteProjectDirectory(projectPath: string): Promise<ProjectInfo[
   assertProjectSwitchAllowed()
   if (optionalTestingService()?.minecraftRuntime?.getState().running) throw new Error('Minecraft 测试实例正在运行，请先停止后再删除项目')
   const recent = await readRecentProjects()
-  const key = resolved.toLowerCase()
-  if (!recent.some((entry) => path.resolve(entry.path).toLowerCase() === key)) throw new Error('项目不在最近项目列表中')
+  if (!recent.some(entry => sameProjectPath(entry.path, resolved))) throw new Error('项目不在最近项目列表中')
 
   try {
     await shell.trashItem(resolved)
@@ -4542,8 +4855,7 @@ async function deleteProjectDirectory(projectPath: string): Promise<ProjectInfo[
     failure.cause = error
     throw failure
   }
-  const remaining = recent.filter((entry) => path.resolve(entry.path).toLowerCase() !== key)
-  await writeRecentProjects(remaining)
+  const remaining = await updateRecentProjects(projects => projects.filter(entry => !sameProjectPath(entry.path, resolved)))
   if (currentProject && sameProjectPath(currentProject.path, resolved)) currentProject = null
   await workbenchDataStore.clearProjectMirror(resolved)
   await projectKnowledgeStore().clearProject(resolved)
@@ -4573,7 +4885,10 @@ async function migrateLegacyUserData(): Promise<void> {
 }
 
 async function readSettings(strict = false): Promise<AgentSettings> {
+  const hasLegacyWorkbenchSelection = async () => await fs.stat(beginnerAiPreferencesFile()).then(() => true, () => false) ||
+    Boolean((await readDeviceCredentials().catch(() => null))?.sync?.bindings?.workspace)
   const defaults: AgentSettings = {
+    ...workflowPreferences({}),
     codingBackend: 'quota',
     allowLongerContext: false,
     codexApprovalMode: 'yolo',
@@ -4697,7 +5012,9 @@ async function readSettings(strict = false): Promise<AgentSettings> {
     }
     settings = {
       externalAgents,
+      ...workflowPreferences(stored, stored.workbenchModelMode === undefined && (stored.codingBackend === 'codex' || await hasLegacyWorkbenchSelection())),
       allowLongerContext: stored.allowLongerContext === true,
+      allowAutomaticFeatureInstall: stored.allowAutomaticFeatureInstall === 'beginner' || typeof stored.allowAutomaticFeatureInstall === 'boolean' ? stored.allowAutomaticFeatureInstall : undefined,
       codexProfiles,
       activeCodexProfileId,
       codexApprovalMode: normalizeAgentApprovalMode(stored.codexApprovalMode),
@@ -4718,7 +5035,7 @@ async function readSettings(strict = false): Promise<AgentSettings> {
     }
   } catch (error) {
     if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('原配置当前无法读取，已保留原文件；请重试保存', { cause: error })
-    settings = defaults
+    settings = (error as NodeJS.ErrnoException).code === 'ENOENT' && await hasLegacyWorkbenchSelection() ? { ...defaults, workbenchModelMode: 'manual' } : defaults
   }
   if (settings.externalAgents?.codex?.mode !== 'hosted' && !settings.externalAgents?.codex?.model) {
     const local = await readLocalCodexConfig().catch(() => null)
@@ -4849,6 +5166,7 @@ async function scanConfiguredCodex(): Promise<import('../shared/types').LocalCod
 }
 
 async function permanentlyDeleteProjectDirectory(projectPath: string): Promise<ProjectInfo[]> {
+  if (projectRelocationInProgress) throw new Error('项目正在迁移，请完成后再删除')
   if (typeof projectPath !== 'string' || !projectPath.trim()) throw new Error('项目路径无效')
   const resolved = path.resolve(projectPath)
   const info = await readProjectInfo(resolved)
@@ -4859,8 +5177,7 @@ async function permanentlyDeleteProjectDirectory(projectPath: string): Promise<P
   const recent = await readRecentProjects()
   if (!recent.some((entry) => sameProjectPath(entry.path, resolved))) throw new Error('项目不在最近项目列表中')
   await fs.rm(resolved, { recursive: true, force: true })
-  const remaining = recent.filter((entry) => !sameProjectPath(entry.path, resolved))
-  await writeRecentProjects(remaining)
+  const remaining = await updateRecentProjects(projects => projects.filter(entry => !sameProjectPath(entry.path, resolved)))
   if (currentProject && sameProjectPath(currentProject.path, resolved)) currentProject = null
   await workbenchDataStore.clearProjectMirror(resolved)
   await projectKnowledgeStore().clearProject(resolved)
@@ -4889,7 +5206,9 @@ async function listBeginnerModels(force = false): Promise<AiModelInfo[]> {
 
 async function discoverAvailableModels(baseUrl: string, apiKey: string, errorMessage: string): Promise<{ baseUrl: string; models: AiModelInfo[] }> {
   const revision = quotaConfiguration.current()
-  await modelReasoningCatalog.refresh()
+  // The bundled reasoning reference is already usable; an unrelated catalog
+  // outage must not delay the account's own /models request.
+  void modelReasoningCatalog.refresh()
   const normalized = normalizeApiBaseUrl(baseUrl)
   const url = new URL(normalized)
   const bases = [normalized]
@@ -4905,7 +5224,7 @@ async function discoverAvailableModels(baseUrl: string, apiKey: string, errorMes
       endpoint.pathname = `${endpoint.pathname.replace(/\/$/, '')}/${suffix}`
       let response: Response
       try {
-        response = await networkFetch(endpoint.toString(), { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(20_000) })
+        response = await requestModelCatalog(endpoint.toString(), apiKey)
       } catch (error) {
         const failure = error as { name?: string; code?: string; cause?: { code?: string } } | null
         const code = failure?.cause?.code ?? failure?.code ?? ''
@@ -5176,7 +5495,7 @@ async function previewProjectMigration(input: ProjectMigrationInput): Promise<Pr
   const project = requireProject()
   if (!input || !isJavaLoader(input.loader)) throw new Error('版本迁移目前只支持 Java Loader 项目')
   if (!isJavaLoader(project.loader)) throw new Error(`${platformLabel(project.loader)} 不能迁移为 Java Loader；请新建对应平台工程`)
-  const target = await requireLoaderCatalog().resolve(input.loader, input.minecraftVersion.trim())
+  const target = await requireLoaderCatalog().resolve(input.loader, input.minecraftVersion.trim(), project.kind)
   const automaticChanges = [
     '创建源项目快照并复制到新的项目目录',
     '更新 ModMind 项目清单、Gradle 配置和加载器描述文件',
@@ -5192,6 +5511,7 @@ async function previewProjectMigration(input: ProjectMigrationInput): Promise<Pr
   const blockers = project.loader === target.loader && project.minecraftVersion === target.minecraftVersion
     ? ['目标加载器和 Minecraft 版本与当前项目相同']
     : []
+  if (project.loaderDistribution || target.loaderDistribution) blockers.push('Ornithe 使用独立映射，版本迁移需要手动调整源码和 Gradle 配置')
   return {
     source: { loader: project.loader, minecraftVersion: project.minecraftVersion },
     target,
@@ -5413,8 +5733,7 @@ let aiOutputLogWrite = Promise.resolve()
 function writeAiAttemptAudit(audit: ExternalAgentAttemptAudit, sessionId?: string, projectPath?: string): void {
   const payload = { time: new Date().toISOString(), ...(sessionId ? { sessionId } : {}), ...(projectPath ? { projectPath } : {}), ...audit }
   aiOutputLogWrite = aiOutputLogWrite.then(async () => {
-    await fs.mkdir(app.getPath('logs'), { recursive: true })
-    await fs.appendFile(path.join(app.getPath('logs'), 'ai-attempt-audit.jsonl'), `${redactDiagnosticText(JSON.stringify(payload))}\n`, 'utf8')
+    await appendDiagnosticJsonl(path.join(app.getPath('logs'), 'ai-attempt-audit.jsonl'), `${redactDiagnosticText(JSON.stringify(payload))}\n`)
   }).catch((error) => {
     diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'ai-audit-write', phase: 'error', message: 'Unable to persist AI attempt audit', error })
   })
@@ -5454,8 +5773,7 @@ function sendAiOutput(
   if (!streaming) {
     const logPayload = { ...payload, content: safeContent.slice(-64_000) }
     aiOutputLogWrite = aiOutputLogWrite.then(async () => {
-      await fs.mkdir(app.getPath('logs'), { recursive: true })
-      await fs.appendFile(path.join(app.getPath('logs'), 'ai-output-events.jsonl'), `${redactDiagnosticText(JSON.stringify(logPayload))}\n`, 'utf8')
+      await appendDiagnosticJsonl(path.join(app.getPath('logs'), 'ai-output-events.jsonl'), `${redactDiagnosticText(JSON.stringify(logPayload))}\n`)
     }).catch((error) => {
       diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'ai-output-write', phase: 'error', message: 'Unable to persist AI output log', error })
     })
@@ -5484,7 +5802,17 @@ interface AgentTodoItem {
 
 const MAX_READ_ONLY_AI_TASKS_PER_PROJECT = 4
 
+const workbenchInbox = new WorkbenchInbox()
+const dispatchingFollowups = new Map<string, { project: string; conversation: string; controller: AbortController; sessionId?: string }>()
+const projectWriters = new ProjectWriterQueue()
+const conversationTurns = new ProjectWriterQueue()
+let runRevision = 0
+
 interface ActiveAiRun {
+  status?: 'queued' | 'running'
+  followupRoute?: WorkbenchQueuedTurn['route']
+  explicitSelection?: boolean
+  liveSelection?: LiveAiSelection
   inspirationFeatures?: import('../shared/inspirationFeatures').InspirationFeatures
   id: string
   senderId: number
@@ -5507,7 +5835,8 @@ const aiCancelRequests = new Set<string | number>()
 const activeAiRuns = new Map<string, ActiveAiRun>()
 const recentAiRunRoutes = new Map<string, ActiveAiRun>()
 const aiBackendSwitchCoordinator = new BackendSwitchCoordinator<AgentSettings, { backend: AgentSettings['codingBackend']; switchId?: number }>()
-const activeAiBackendSwitches = new Map<string, { sequence: number; controller: AbortController }>()
+const activeAiBackendSwitches = new Map<string, { sequence: number; controller: AbortController; sessionScope?: string }>()
+const conversationArchiveOperations = new Map<string, Promise<ConversationDocument>>()
 const REMOTE_SENDER_ID = -1
 const AI_CANCEL_CONFIRM_TIMEOUT_MS = 8_000
 const AI_BACKEND_START_TIMEOUT_MS = 2 * 60_000
@@ -5515,31 +5844,60 @@ const AI_BACKEND_START_TIMEOUT_MS = 2 * 60_000
 function aiRunId(senderId: number, projectPath: string, sessionId?: string): string {
   const normalizedPath = process.platform === 'win32' ? path.resolve(projectPath).toLowerCase() : path.resolve(projectPath)
   const projectKey = createHash('sha256').update(normalizedPath).digest('hex').slice(0, 16)
-  return `${senderId}:${projectKey}:${sessionId?.trim() || randomUUID()}`
+  return `${senderId}:${projectKey}:${sessionId?.trim() || 'run'}:${randomUUID()}`
 }
 
 function runsForProject(projectPath: string): ActiveAiRun[] {
   return [...activeAiRuns.values()].filter((run) => sameProjectPath(run.projectPath, projectPath))
 }
 
-function activeWorkspaceRun(projectPath: string): ActiveAiRun | undefined {
-  return runsForProject(projectPath).find((run) => run.surface === 'workspace')
+function activeWorkspaceRun(projectPath: string, scope?: string): ActiveAiRun | undefined {
+  return runsForProject(projectPath).find(run => run.surface === 'workspace' && (!scope || run.sessionScope === scope))
+}
+
+function hasProjectWritingRun(projectPath: string): boolean {
+  return runsForProject(projectPath).some(run => run.surface === 'workspace' && run.workbenchPhase !== 'discussion' && run.status !== 'queued')
 }
 
 function aiProjectKey(projectPath: string): string {
   return process.platform === 'win32' ? path.resolve(projectPath).toLowerCase() : path.resolve(projectPath)
 }
 
-function abortWorkspaceRuns(projectPath: string): void {
+async function stopConversationRuns(projectPath: string, conversationId: string, sessionId?: string, expectedRunId?: string): Promise<AiCancellationResult> {
+  const runs = runsForProject(projectPath).filter(run => run.conversationId === conversationId && (!sessionId || run.sessionId === sessionId) && (!expectedRunId || expectedRunId === run.id))
+  const key = JSON.stringify([aiProjectKey(projectPath), `workspace/${conversationId}`])
+  if (expectedRunId && !runs.length) return { status: 'idle', matched: 0, remaining: 0 }
+  const dispatches = [...dispatchingFollowups.values()].filter(item =>
+    sameProjectPath(item.project, projectPath) && item.conversation === conversationId
+    && (!sessionId || item.sessionId === sessionId))
+  for (const dispatch of dispatches) dispatch.controller.abort()
+  aiBackendSwitchCoordinator.invalidatePending(key)
+  const switching = activeAiBackendSwitches.get(key)
+  const ownsSwitch = Boolean(switching && (switching.sessionScope === `workspace/${conversationId}` || runs.some(run => aiAbortControllers.get(run.id) === switching.controller)))
+  if (switching && ownsSwitch) switching.controller.abort()
+  for (const run of runs) {
+    aiCancelRequests.add(run.id)
+    aiAbortControllers.get(run.id)?.abort()
+  }
+  const preparing = () => dispatches.filter(dispatch => [...dispatchingFollowups.values()].includes(dispatch) && !runs.some(run => run.sessionId === dispatch.sessionId)).length
+  const count = () => preparing() + runs.filter(run => activeAiRuns.get(run.id) === run).length + Number(ownsSwitch && activeAiBackendSwitches.get(key) === switching)
+  const matched = preparing() + runs.length + Number(ownsSwitch && !runs.some(run => aiAbortControllers.get(run.id) === switching?.controller))
+  if (!matched) return { status: 'idle', matched, remaining: 0 }
+  publishRunState(projectPath)
+  const stopped = await waitForCondition(() => count() === 0, AI_CANCEL_CONFIRM_TIMEOUT_MS)
+  return { status: stopped ? 'stopped' : 'timed_out', matched, remaining: count() }
+}
+
+function abortWorkspaceRuns(projectPath: string, scope?: string): void {
   for (const run of runsForProject(projectPath)) {
-    if (run.surface !== 'workspace') continue
+    if (run.surface !== 'workspace' || (scope && run.sessionScope !== scope)) continue
     aiCancelRequests.add(run.id)
     aiAbortControllers.get(run.id)?.abort()
   }
 }
 
-async function waitForWorkspaceRunsToStop(projectPath: string, timeoutMs = 12_000): Promise<void> {
-  const stopped = await waitForCondition(() => !activeWorkspaceRun(projectPath), timeoutMs)
+async function waitForWorkspaceRunsToStop(projectPath: string, scope?: string, timeoutMs = 12_000): Promise<void> {
+  const stopped = await waitForCondition(() => !activeWorkspaceRun(projectPath, scope), timeoutMs)
   if (!stopped) throw new Error('旧 Agent 未能在超时前完全停止，已保留统一恢复点')
 }
 
@@ -5563,17 +5921,27 @@ async function assertBackendSwitchTargetReady(backend: AgentSettings['codingBack
 
 }
 
+function publishRunState(projectPath: string): void {
+  runRevision++
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:taskStateChanged', projectPath, runRevision)
+  }
+}
+
 function registerAiRun(run: ActiveAiRun): void {
   const projectRuns = runsForProject(run.projectPath)
-  if (run.surface === 'workspace' && projectRuns.some((item) => item.surface === 'workspace')) {
-    throw new Error('该项目已有工作台任务正在运行；请等待当前任务完成后再发送新消息')
-  }
+  const sameThread = projectRuns.filter(item => item.surface === run.surface && (item.conversationId ?? item.sessionScope) === (run.conversationId ?? run.sessionScope))
+  if (sameThread.some(item => run.turnId && item.turnId === run.turnId)) throw new Error('此轮次已经提交，可在原对话查看进度')
+  if (run.workbenchPhase === 'discussion' && projectRuns.filter(item => item.workbenchPhase === 'discussion').length >= MAX_READ_ONLY_AI_TASKS_PER_PROJECT) throw new Error('工作台只读任务已满，请稍后再试')
   if (run.surface === 'inspiration' && projectRuns.filter((item) => item.surface === 'inspiration').length >= MAX_READ_ONLY_AI_TASKS_PER_PROJECT) {
     throw new Error(`该项目同时最多允许 ${MAX_READ_ONLY_AI_TASKS_PER_PROJECT} 个只读任务`)
   }
   if (run.surface === 'inspiration' && run.sessionScope && projectRuns.some((item) => item.surface === 'inspiration' && item.sessionScope === run.sessionScope)) {
     throw new Error('该灵感对话已有处理中的任务，请先等待当前回答完成')
   }
+  run.liveSelection = new LiveAiSelection()
+  if (run.backend === 'quota') run.liveSelection.refresh(quotaConfiguration.current().ready)
+  run.status = sameThread.length || run.surface === 'workspace' && run.workbenchPhase !== 'discussion' ? 'queued' : 'running'
   activeAiRuns.set(run.id, run)
   recentAiRunRoutes.set(run.id, run)
 }
@@ -5581,15 +5949,34 @@ function registerAiRun(run: ActiveAiRun): void {
 async function withAiRun<T>(run: ActiveAiRun, controller: AbortController, operation: () => Promise<T>): Promise<T> {
   if (quitRequested) throw new Error('应用正在退出，不能开始新任务')
   registerAiRun(run)
+  const unsubscribeConfiguration = run.backend === 'quota' ? quotaConfiguration.subscribe(revision => run.liveSelection!.refresh(revision.ready)) : () => undefined
   aiAbortControllers.set(run.id, controller)
+  publishRunState(run.projectPath)
+  let releaseWriter: (() => void) | undefined
+  let releaseTurn: (() => void) | undefined
   try {
+    releaseTurn = await conversationTurns.acquire(JSON.stringify([aiProjectKey(run.projectPath), run.surface, run.conversationId ?? run.sessionScope]), controller.signal)
+    if (run.surface === 'workspace' && run.workbenchPhase !== 'discussion') {
+      releaseWriter = await projectWriters.acquire(aiProjectKey(run.projectPath), controller.signal)
+      controller.signal.throwIfAborted()
+    }
+    if (run.status !== 'running') { run.status = 'running'; publishRunState(run.projectPath) }
     const project = await readProjectInfo(run.projectPath)
     if (!project) throw new Error('AI 任务所属项目不存在或已不再有效')
+    if (run.conversationId) {
+      const document = await conversationStore.readContext(project.path, run.conversationId)
+      if (document?.archived || document?.archiving) throw new Error('这条对话已请求归档')
+    }
+    controller.signal.throwIfAborted()
     return await aiProjectContext.run(project, operation)
   } finally {
+    unsubscribeConfiguration()
     aiAbortControllers.delete(run.id)
     aiCancelRequests.delete(run.id)
     activeAiRuns.delete(run.id)
+    releaseWriter?.()
+    releaseTurn?.()
+    publishRunState(run.projectPath)
     if (run.surface === 'workspace') {
       void publishSnapshotStorage(run.projectPath).catch(() => undefined)
     }
@@ -5607,13 +5994,20 @@ async function resolveAiProject(options?: AiCreateCodeOptions): Promise<ProjectI
   return project
 }
 
-function aiProjectTaskState(projectPath: string): AiProjectTaskState {
+function aiProjectTaskState(projectPath: string, targetConversationId?: string): AiProjectTaskState {
   const runs = runsForProject(projectPath)
-  const workspaceRun = runs.find((run) => run.surface === 'workspace')
-  const conversationId = workspaceRun?.sessionScope?.startsWith('workspace/')
+  const workspaceRun = runs.find((run) => run.surface === 'workspace' && (!targetConversationId || run.conversationId === targetConversationId))
+  const conversationId = workspaceRun?.conversationId ?? (workspaceRun?.sessionScope?.startsWith('workspace/')
     ? workspaceRun.sessionScope.slice('workspace/'.length) || undefined
-    : undefined
+    : undefined)
   return {
+    revision: runRevision,
+    runs: runs.map(run => ({
+      runId: run.id, projectPath: run.projectPath, conversationId: run.conversationId,
+      generation: run.generation, turnId: run.turnId, sessionId: run.sessionId,
+      backend: run.backend, surface: run.surface, startedAt: run.startedAt, status: aiAbortControllers.get(run.id)?.signal.aborted ? 'stopping' : workbenchApprovals.forRun(run.id) ? 'approval' : run.status ?? 'running',
+      access: run.surface === 'workspace' && run.workbenchPhase !== 'discussion' ? 'write' : 'read'
+    })),
     ...(workspaceRun?.sessionId ? { codingSessionId: workspaceRun.sessionId } : {}),
     ...(workspaceRun?.startedAt ? { startedAt: workspaceRun.startedAt } : {}),
     ...(conversationId ? { activeConversationId: conversationId } : {}),
@@ -5645,7 +6039,7 @@ function remoteInvokeEvent(onActivity: (text: string, progress?: number) => void
 
 async function runModpackModuleWorkbench(
   pack: ProjectInfo, input: Record<string, unknown>, backend: AgentSettings['codingBackend'], signal: AbortSignal,
-  callbacks: { beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; workbenchFeatures?: WorkbenchFeatures } = {}
+  callbacks: { beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; onChild?: (child: ModuleChildReference) => Promise<void>; workbenchFeatures?: WorkbenchFeatures; backgroundLink?: boolean } = {}
 ) {
   return delegateModpackModule(pack, input, {
     signal,
@@ -5668,6 +6062,7 @@ async function runModpackModuleWorkbench(
         conversationId, generation: 0, turnId
       }
       try {
+        await callbacks.onChild?.({ projectPath: module.path, conversationId, turnId, sessionId })
         callbacks.onActivity?.(`已将需求交给「${module.name}」的独立工作台`)
         const result = await withAiRun(run, controller, async () => {
           throwIfAborted(controller.signal)
@@ -5678,7 +6073,7 @@ async function runModpackModuleWorkbench(
             remoteInvokeEvent(text => callbacks.onActivity?.(`[${module.name}] ${text}`)),
             request, sessionId, backend, 'standard', undefined,
             { ...prepared.options, runId: run.id, surface: 'workspace', workbenchFeatures: callbacks.workbenchFeatures }, controller.signal,
-            { onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
+            { backgroundLink: callbacks.backgroundLink, onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
           )
         })
         // A child answer is separate from build evidence and pack integration.
@@ -5690,7 +6085,7 @@ async function runModpackModuleWorkbench(
           status: delivery?.status ?? 'completed', namespace: module.namespace, projectPath: module.path, conversationId,
           summary: result.finalResponse ?? result.summary, changedFiles: result.changedFiles,
           tests: result.tests, warnings: result.warnings, remaining: delivery?.remaining ?? [],
-          buildVerified: await feedback.verifyLatestBuild(), packIntegrationVerified: false,
+          buildVerified: await feedback.verifyLatestBuild(turnId), packIntegrationVerified: false,
           nextStep: '检查委派结果和未完成事项。完成源码任务后调用 modmind_build_project 编译并同步整合包；再按改动进行整合包运行验证。'
         }
       } finally { parentSignal.removeEventListener('abort', abort) }
@@ -5698,69 +6093,329 @@ async function runModpackModuleWorkbench(
   })
 }
 
-async function runRemoteWorkbenchTask(prompt: string, callbacks: { signal?: AbortSignal; onActivity?: (text: string, progress?: number) => void }): Promise<{ summary: string; result?: Record<string, unknown>; changedFiles?: string[] }> {
-  const project = requireProject()
-  const settings = await readSettings()
-  const backend = settings.codingBackend
-  const workbenchAgent = backend === 'quota' ? 'codex' : backend
-  const workbenchModel = backend === 'quota'
-    ? (await readBeginnerAiPreferences()).model
-    : settings.externalAgents?.[backend]?.model
-  const controller = new AbortController()
-  const signal = callbacks.signal
-  const abortFromRemote = (): void => controller.abort()
-  signal?.addEventListener('abort', abortFromRemote, { once: true })
-  const run: ActiveAiRun = { id: aiRunId(REMOTE_SENDER_ID, project.path), senderId: REMOTE_SENDER_ID, startedAt: new Date().toISOString(), projectPath: project.path, executionProfile: 'standard', backend, surface: 'workspace' }
-  try {
-    callbacks.onActivity?.(`已打开工作台，使用 Agent：${workbenchAgent}${backend === 'quota' ? '（ModMind 额度）' : ''}${workbenchModel ? `，模型：${workbenchModel}` : ''}`, 0.22)
-    callbacks.onActivity?.('工作台已接收任务，正在启动项目 Agent', 0.25)
-    const result = await withAiRun(run, controller, () => runExternalCodingAgent(
-      remoteInvokeEvent((text, progress) => callbacks.onActivity?.(text, progress)), prompt, undefined, backend, 'standard', undefined, { sessionScope: 'workspace/remote' }, controller.signal
-    ))
-    return { summary: result.summary, result: { tasks: result.tasks, tests: result.tests, intent: result.intent, workbenchAgent, ...(workbenchModel ? { workbenchModel } : {}) }, changedFiles: result.changedFiles }
-  } finally {
-    signal?.removeEventListener('abort', abortFromRemote)
-  }
-}
-
-async function startRemoteClientIfPossible(force = false): Promise<RemoteConnectionState> {
-  if (!force && !(await readRemoteEnabled())) return { status: 'disabled', enabled: false }
-  const credentials = await readDeviceCredentials()
-  if (credentials?.provider === 'custom') return { status: 'disabled', enabled: false, lastError: '自定义 API 模式暂不支持远程工作台' }
-  if (force) await writeRemoteEnabled(true)
-  if (!credentials) return { status: 'disabled', enabled: false, lastError: '请先连接 ModMind 账号' }
-  if (remoteClient) return remoteClient.start()
-  const endpoint = remoteEndpoint()
-  if (!endpoint) return { status: 'disabled', enabled: false }
-  const deviceId = remoteDeviceId ??= await readRemoteDeviceId()
-  const controller = new RemoteControllerAgent(
-    remoteQuotaConfig,
-    { getState: remoteAppState, execute: executeRemoteAppAction },
-    { run: runRemoteWorkbenchTask }
-  )
-  remoteClient = new RemoteClientService(endpoint, deviceId, os.hostname().slice(0, 100), app.getVersion(), {
-    getCredential: async () => (await readDeviceCredentials())?.apiKey ?? null,
-    onCommand: (command, context) => diagnosticIpcOperations.run('remote', 'command', { remoteRequestId: command.requestId, input: diagnosticValue(command) }, () => controller.handle(command.text, { signal: context.signal, onActivity: context.activity })),
-    onCancel: async (_message: RemoteServerCancel) => {
-      for (const run of activeAiRuns.values()) if (run.senderId === REMOTE_SENDER_ID) aiAbortControllers.get(run.id)?.abort()
-      return '取消请求已处理'
+function linkProjectJobs(): LinkProjectJobs {
+  return new LinkProjectJobs({
+    creationOptions: async (kind, requestedLoader) => {
+      const definition = studios().list().find(studio => studio.available && studio.definition.projectKind === kind && studio.definition.creation)?.definition
+      if (!definition) throw new LinkError('CAPABILITY_UNAVAILABLE', '电脑尚未启用对应工作台')
+      const platforms = definition.creation!.fields.find(field => field.bind === 'loader')?.options?.map(({ value, title }) => ({ value, title })) ?? []
+      const loader = requestedLoader || definition.defaultTarget.loader
+      if (!platforms.some(platform => platform.value === loader)) throw new LinkError('CAPABILITY_UNAVAILABLE', '电脑不支持所选平台')
+      const options = await requireLoaderCatalog().listProjectTargets({ kind, loader })
+      return { platforms, loader, defaultVersion: definition.defaultTarget.version,
+        versions: options.map(option => ({ value: option.minecraftVersion,
+          title: option.loaderDistribution ? `${option.minecraftVersion} · Ornithe（实验）`
+            : option.minecraftVersion.includes('snapshot') ? `${option.minecraftVersion}（实验）` : option.minecraftVersion })) }
     },
-    onState: (state) => {
-      diagnosticJournal.record({ subsystem: 'remote', operation: 'connection', phase: state.status, level: state.status === 'error' ? 'error' : state.status === 'backoff' ? 'warning' : 'info', message: state.lastError || `Remote state: ${state.status}`, data: state })
-      if (state.status === 'disabled' && state.lastError) void writeRemoteEnabled(false)
-      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-      mainWindow.webContents.send('remote:state', state)
+    projects: async () => {
+      const listed = await readRecentProjects(false)
+      if (currentProject && !listed.some(project => sameProjectPath(project.path, currentProject!.path))) listed.unshift(currentProject)
+      const projects: ProjectInfo[] = []
+      for (const item of listed) {
+        const project = await readProjectInfo(item.path).catch(() => null)
+        if (project) projects.push(project)
+      }
+      return projects
+    },
+    create: input => createProject(input, false),
+    operations: async project => {
+      const operations = ['list_conversations', 'get_history', 'create_conversation']
+      if (project.draft || !studios().resolve(project)) return operations
+      const settings = await readSettings()
+      if (settings.codingBackend !== 'quota' || await readDeviceCredentials()) operations.push('edit', 'continue_conversation')
+      if (studios().resolve(project)?.definition.tasks?.build || isJavaLoader(project.loader) || isServerPluginPlatform(project.loader)) operations.push('build')
+      if (optionalTestingService() && project.kind !== 'server-plugin' && isJavaLoader(project.loader)) operations.push('test')
+      return operations
+    },
+    assertIdle: project => {
+      if (hasProjectWritingRun(project.path)) throw new LinkError('PROJECT_BUSY', '工程已有运行中的工作台写入任务')
+    },
+    conversations: conversationStore,
+    code: runLinkCoding,
+    build: (project, job, context) => runLinkVerification(project, job, context, false),
+    test: (project, job, context) => runLinkVerification(project, job, context, true),
+    deliverArtifact: async (job, context) => {
+      const { artifact, file } = await linkArtifacts().get(job.id)
+      await linkExchange().deliverArtifact(job, context, artifact, file)
     }
   })
-  return remoteClient.start()
 }
 
-async function stopRemoteClient(persist = false): Promise<RemoteConnectionState> {
-  if (persist) await writeRemoteEnabled(false)
-  if (!remoteClient) return { status: 'disabled', enabled: false }
-  const client = remoteClient
-  remoteClient = null
-  return client.stop()
+function runLinkProjectOperation<T>(project: ProjectInfo, job: LinkJob, context: LinkRun, action: (run: ActiveAiRun, signal: AbortSignal) => Promise<T>, chat?: ConversationSummary): Promise<T> {
+  const controller = new AbortController()
+  const stop = () => controller.abort(context.signal.reason)
+  const surface = chat?.surface ?? 'workspace'
+  const sessionId = (surface === 'inspiration' ? 'inspiration-link-' : 'link-') + job.id
+  return (async () => {
+    context.signal.throwIfAborted()
+    const { codingBackend } = await readSettings()
+    context.signal.throwIfAborted()
+    context.signal.addEventListener('abort', stop, { once: true })
+    const run: ActiveAiRun = {
+      id: aiRunId(REMOTE_SENDER_ID, project.path, sessionId), senderId: REMOTE_SENDER_ID,
+      startedAt: new Date().toISOString(), sessionId, sessionScope: chat && surface + '/' + chat.id,
+      projectPath: project.path, executionProfile: 'standard', backend: codingBackend, surface,
+      conversationId: chat?.id, generation: chat?.generation, turnId: chat ? 'turn-link-' + job.id : undefined
+    }
+    try { return await withAiRun(run, controller, () => action(run, controller.signal)) }
+    finally { context.signal.removeEventListener('abort', stop) }
+  })()
+}
+
+async function runLinkCoding(project: ProjectInfo, chat: ConversationSummary, job: LinkJob, context: LinkRun): Promise<{ answer: string }> {
+  return runLinkProjectOperation(project, job, context, async (run, signal) => {
+    const prompt = job.instruction!.trim()
+    const inspiration = chat.surface === 'inspiration'
+    const previous = inspiration ? (await visibleLinkHistory(conversationStore, project.path, chat, undefined, 8, 4600)).messages : []
+    const fallbackPrompt = previous.length ? `最近的灵感对话（供参考）：\n${previous.map(message => `${message.role === 'user' ? '用户' : '助手'}：${message.text}`).join('\n')}\n\n用户最新消息：\n${prompt}` : prompt
+    const prepared = await prepareConversationRequest(project, prompt, chat.surface, {
+      runId: run.id, conversationId: chat.id, generation: chat.generation, turnId: run.turnId,
+      sessionScope: run.sessionScope, projectPath: project.path, surface: chat.surface,
+      ...(inspiration ? { resumeSession: true, fallbackPrompt, inspirationQuestion: prompt,
+        inspirationFeatures: normalizeInspirationFeatures({ imageGeneration: false, knowledgeOrganization: false, autoSaveKnowledge: false, promptOptimization: false }) } : {})
+    })
+    if (prepared.userEvent) {
+      for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send('conversations:remoteUser', { projectPath: project.path, surface: chat.surface, record: prepared.userEvent })
+      }
+    }
+    const event = remoteInvokeEvent(text => context.emit({ type: 'log', message: linkText(text) }))
+    const progress = (item: PipelineEvent) => context.emit({ type: 'step', message: linkText(item.title), data: { status: item.status, detail: linkText(item.detail) } })
+    const native = prepared.document?.native[run.backend]
+    const branch = prepared.document?.nativeForkPending && prepared.document.parent
+    const options = branch && native
+      ? { ...prepared.options, forkFrom: { sessionId: native.sessionId, nativeMode: branch.nativeMode,
+          ...(branch.boundary === 'before' ? { beforeTurnId: branch.nativeTurnId } : { lastTurnId: branch.nativeTurnId ?? native.lastTurnId }) } }
+      : prepared.options
+    const result = await runExternalCodingAgent(event, inspiration && !native ? fallbackPrompt : prompt, run.sessionId, run.backend, 'standard', undefined, options, signal, {
+      onProgress: progress, backgroundLink: true
+    })
+    return { answer: result.finalResponse ?? result.summary }
+  }, chat)
+}
+
+function linkArtifacts(): LinkArtifacts {
+  const link = desktopLink()
+  const identity = link.api.identity
+  if (!identity) throw new LinkError('NOT_ENROLLED', '请先登记这台电脑')
+  const owner = sha256([link.api.origin, identity.accountId, identity.deviceId].join('\n'))
+  return new LinkArtifacts(path.join(app.getPath('userData'), 'device-link-v1', 'artifacts', owner))
+}
+
+async function runLinkVerification(project: ProjectInfo, job: LinkJob, context: LinkRun, test: boolean): Promise<LinkJobEvent | undefined> {
+  return runLinkProjectOperation(project, job, context, async (_run, signal) => {
+    const archive = async (artifact: MinecraftManagedMod): Promise<LinkJobEvent | undefined> => {
+      try {
+        const saved = await linkArtifacts().record(job.id, project.path, artifact.path, signal)
+        return { type: 'artifact', message: '构建产物已保存在电脑', data: { ...saved, transport: 'pending' } }
+      } catch (error) {
+        signal.throwIfAborted()
+        context.emit({ type: 'log', message: error instanceof LinkError ? error.message : '构建产物暂存失败' })
+        return undefined
+      }
+    }
+    let previous = ''
+    const progress = (event: MinecraftRuntimeEvent) => {
+      const message = linkText(event.message)
+      if (!message || message === previous) return
+      previous = message
+      context.emit({ type: 'log', message, data: { stage: event.stage, level: event.level } })
+    }
+    return aiRuntimeActivityContext.run(progress, async () => {
+      if (!test) {
+        context.emit({ type: 'step', message: '开始构建指定版本' })
+        const artifact = await buildProjectWithLock(signal)
+        signal.throwIfAborted()
+        return archive(artifact)
+      }
+      const selected = job.instruction?.trim() || 'client'
+      if (selected !== 'client' && (selected !== 'gametest' || isModpackProject(project))) {
+        throw new LinkError('CAPABILITY_UNAVAILABLE', '此工程仅支持已列出的本机测试目标')
+      }
+      context.emit({ type: 'step', message: selected === 'client' ? '开始客户端启动验证' : '开始 GameTest' })
+      const result = await runProjectTestMatrix([selected], signal)
+      for (const item of result.results) {
+        context.emit({ type: 'log', message: linkText(item.summary), data: { target: item.target, status: item.status, durationMs: item.durationMs } })
+      }
+      if (!result.results.length || result.results.some(item => item.status !== 'passed')) throw new LinkError('TEST_NOT_PASSED', '指定测试未通过，请查看任务日志')
+      if (selected === 'client') {
+        const artifact = (await requireMinecraftRuntime().listMods().catch(() => [])).find(item => item.projectArtifact)
+        if (artifact) return archive(artifact)
+      }
+      return undefined
+    })
+  })
+}
+
+function desktopLink(): DesktopLink {
+  if (remoteClient) return remoteClient
+  const site = configuredDeviceSiteUrl() ?? 'https://ether-studio.top'
+  const seal = {
+    encrypt: (text: string) => {
+      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+        throw new LinkError('SECURE_STORAGE_UNAVAILABLE', '系统安全存储不可用')
+      }
+      return safeStorage.encryptString(text)
+    },
+    decrypt: (bytes: Buffer) => {
+      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+        throw new LinkError('SECURE_STORAGE_UNAVAILABLE', '系统安全存储不可用')
+      }
+      return safeStorage.decryptString(bytes)
+    }
+  }
+  remoteClient = new DesktopLink(site, app.getPath('userData'), seal, app.getVersion(), linkProjectJobs(), state => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('remote:state', state)
+  }, signal => linkExchange().pollPhoneTransfers(signal, value => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+    if (value && (app.isPackaged || process.env.MODMIND_UI_QA_OFFSCREEN !== '1')) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      if (!mainWindow.isVisible()) mainWindow.showInactive()
+    }
+    mainWindow.webContents.send('remote:project-transfer', value)
+  }))
+  return remoteClient
+}
+
+function requireLinkWindow(event: Electron.IpcMainInvokeEvent): void {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('设备联动仅可在 ModMind 主窗口中管理')
+}
+
+let communityService: CommunityService | undefined
+function community(): CommunityService {
+  return communityService ??= new CommunityService(desktopLink().api, path.join(app.getPath('userData'), 'community-v1', createHash('sha256').update(desktopLink().api.origin).digest('hex').slice(0,24)), app.getVersion(), {
+    changed: job => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('community:job', job) },
+    installed: (id, kind) => kind === 'legacy' ? Boolean(getPluginService()?.getSnapshot().plugins.some(record => record.manifest.id === id)) : featurePluginService.list().some(record => record.id === id),
+    install: async (file, download, assertCurrent) => {
+      if (!mainWindow || mainWindow.isDestroyed()) throw new Error('请在主窗口安装社区功能')
+      if (download.packageId === 'community' || reservedCommunityFeatures.some(entry => entry.id === download.packageId)) throw new Error('此包使用了官方保留的功能 ID，请作者修改包 ID 后重新发布')
+      if (download.kind === 'legacy') {
+        await waitForPluginRegistry()
+        const service = getPluginService()
+        if (!service) throw new Error('旧版功能服务未就绪')
+        const preview = await service.previewZipImport(file, 'global')
+        try {
+          const decision = await dialog.showMessageBox(mainWindow, { type: 'question', title: '安装旧版功能', message: `${preview.manifest.name} ${preview.manifest.version}`,
+            detail: `来源：社区作品 ${download.workId}\n权限：${preview.manifest.permissions.join('、') || '无'}${preview.conflictsWith ? '\n将更新同 ID 的已安装旧版功能。' : ''}`, buttons: ['取消', '信任并安装'], defaultId: 0, cancelId: 0 })
+          if (decision.response !== 1) return false
+          assertCurrent()
+          await service.confirmImport(preview.stagedDirectory, 'global'); await refreshPluginRegistry(); return true
+        } finally { await service.cancelImport(preview.stagedDirectory) }
+      }
+      const prepared = await prepareFeaturePlugin(file)
+      const trusted = await requestWindowConfirmation(mainWindow.webContents, randomUUID(), { name: prepared.manifest.name, version: prepared.manifest.version,
+        fileName: `${download.packageId}${download.kind === 'studio' ? '.mmstudio' : '.mmfeature'}` }, 'feature-plugins:installPreview', 'feature-plugins:confirmInstall')
+      if (!trusted) return false
+      assertCurrent()
+      for (const id of prepared.manifest.dependencies ?? []) {
+        if (featurePluginService.enabled(id)) continue
+        const dependency = featureStoreService.snapshot().entries.find(entry => entry.id === id)
+        if (!dependency?.release || dependency.incompatible) throw new Error(`请先安装此功能的依赖：${id}`)
+        if (dependency.installed && !dependency.error) await featurePluginService.setEnabled(id, true)
+        else await featureStoreService.installOfficial(id)
+        assertCurrent()
+      }
+      await importLocalFeaturePlugin(featurePluginService, prepared); return true
+    }
+  })
+}
+async function prepareCommunityProject(projectPath: string): Promise<import('../shared/community').CommunitySource> {
+  const project = requireProject()
+  if (typeof projectPath !== 'string' || !sameProjectPath(project.path, projectPath)) throw new Error('项目已切换，请重新打开发布页面')
+  const release = requireReleaseService(), settings = await release.getSettings(project), preflight = await release.preflight(project, settings)
+  if (!preflight.ready || !preflight.artifactPath) throw new Error(preflight.checks.filter(check => check.status === 'fail').map(check => check.detail).join('；') || '请先构建当前平台的可发布产物')
+  const artifact = await scopedFilePath(project.path, path.relative(project.path, preflight.artifactPath))
+  const source = await archiveCommunityArtifact(community(), artifact, await fs.realpath(project.path), project.kind === 'modpack' ? 'MODPACK' : 'MOD', {
+    name: project.name, version: settings.version, summary: settings.summary ?? '', description: settings.summary || settings.changelog || project.name, releaseNotes: settings.changelog
+  })
+  if (!sameProjectPath(requireProject().path, project.path)) throw new Error('项目已切换，请重新准备发布包')
+  return source
+}
+
+function linkExchange(): LinkExchange {
+  const client = desktopLink()
+  return linkExchangeService ??= new LinkExchange(client.api, client.workbench, path.join(app.getPath('userData'), 'device-link-v1', 'packages'), {
+    jobs: linkProjectJobs(),
+    transferError: error => diagnosticJournal.record({ subsystem: 'device-link', operation: 'project-transfer', phase: 'failed',
+      level: 'warning', message: error instanceof Error ? error.message : '工程传输失败' }),
+    projectParent: getProjectDirectory,
+    allocate: allocateProjectDirectory,
+    assertCanApply: project => {
+      if (currentProject && sameProjectPath(project.path, currentProject.path)) throw new LinkError('PROJECT_OPEN', '请先关闭原工程，保留编辑器中的修改，再回来应用')
+      assertProjectSwitchAllowed()
+    },
+    install: async directory => {
+      const project = await readProjectInfo(directory)
+      if (!project) throw new LinkError('INVALID_PROJECT', '无法读取接收的工程')
+      await rememberRecentProject(project)
+      return project
+    }
+  })
+}
+
+let cloudStorageService: LinkCloudStorage | undefined
+let cloudProjectsService: CloudProjectService | undefined
+function cloudStorage(): LinkCloudStorage {
+  return cloudStorageService ??= new LinkCloudStorage(desktopLink().api, path.join(app.getPath('userData'), 'device-link-v1', 'cloud'),
+    async open => desktopLink().register(os.hostname(), open, (await readDeviceCredentials())?.username))
+}
+function cloudProjects(): CloudProjectService {
+  return cloudProjectsService ??= new CloudProjectService(cloudStorage(), linkExchange())
+}
+
+function registerLinkExchangeIpc(): void {
+  const handle = (channel: string, action: (exchange: LinkExchange, ...args: any[]) => unknown): void => {
+    // Recovery keys and object transfer arguments never enter diagnostic IPC logs.
+    ipcMain.handle('remote:exchange:' + channel, (event, ...args) => {
+      requireLinkWindow(event)
+      return action(linkExchange(), ...args)
+    })
+  }
+  handle('overview', exchange => exchange.overview(true))
+  handle('activePhoneTransfer', exchange => exchange.getPhoneTransfer())
+  handle('cancelPhoneTransfer', (exchange, id) => exchange.cancelPhoneTransfer(id))
+  handle('progress', exchange => exchange.getProgress())
+  handle('projects', exchange => exchange.projects())
+  handle('conversations', (exchange, projectId) => exchange.conversations(projectId))
+  handle('prepare', (exchange, id, chats, baseRevision) => exchange.prepare(id, chats, baseRevision))
+  handle('localPackages', exchange => exchange.localPackages(true))
+  handle('previewReceived', (exchange, id) => exchange.previewReceived(id))
+  handle('removeLocal', (exchange, id) => exchange.removeLocal(id))
+  handle('pause', exchange => exchange.stop())
+  handle('saveStorage', async (exchange, id, kind, key, days) => {
+    const version = await exchange.saveStorage(id, kind, key, days)
+    try { await cloudStorage().rememberKey(version.projectId, key, version.id); return version }
+    catch { return { ...version, warning: '加密版本已上传；恢复密钥未能保存到本机，请保留密钥以便取回。' } }
+  })
+  handle('restoreStorage', (exchange, id, key) => exchange.restoreStorage(id, key))
+  handle('installCopy', (exchange, id) => exchange.installCopy(id))
+  handle('apply', (exchange, id, localRevision) => exchange.applyToProject(id, localRevision))
+  handle('openStorage', () => shell.openExternal(desktopLink().api.origin + '/auth/storage'))
+  const cloudHandle = (name: string, run: (...args: any[]) => unknown) => ipcMain.handle('remote:cloud:' + name, (event, ...args) => { requireLinkWindow(event); return run(...args) })
+  cloudHandle('overview', () => cloudStorage().overview())
+  cloudHandle('connect', () => cloudStorage().connect(url => shell.openExternal(url)))
+  cloudHandle('prices', () => cloudStorage().prices())
+  cloudHandle('quote', spec => cloudStorage().quote(spec))
+  cloudHandle('orders', cursor => cloudStorage().orders(cursor))
+  cloudHandle('order', id => cloudStorage().getOrder(id))
+  cloudHandle('openOrder', async id => shell.openExternal(await cloudStorage().confirmationUrl(id)))
+  cloudHandle('openSite', destination => {
+    if (destination !== 'storage' && destination !== 'redeem') throw new Error('云空间目标页面无效')
+    return shell.openExternal(desktopLink().api.origin + (destination === 'storage' ? '/auth/storage' : '/redeem'))
+  })
+  cloudHandle('rememberKey', (projectId, key, versionId) => cloudStorage().rememberKey(projectId, key, versionId))
+}
+
+async function stopRemoteClient(): Promise<RemoteConnectionState> {
+  return remoteClient?.stop() ?? { status: 'disabled', enabled: false }
+}
+
+function assertProjectNavigationAllowed(): void {
+  if (!featurePluginService.hasBusyRuntime()) return
+  const testing = optionalTestingService()
+  if (featurePluginService.hasBusyRuntime('testing') || (testing?.blocksProjectNavigation?.() ?? testing?.isBusy())) {
+    throw new Error('功能测试会话正在准备或运行，请先停止后再切换项目')
+  }
 }
 
 function assertProjectSwitchAllowed(): void {
@@ -5770,10 +6425,12 @@ function assertProjectSwitchAllowed(): void {
   if (optionalTestingService()?.localServerManager?.isBusy()) throw new Error('本机服务端正在准备或运行，请先停止后再切换项目')
 }
 
-function assertProjectMutationAllowed(projectPath: string, action: string): void {
+function assertProjectMutationAllowed(projectPath: string, action: string, allowReaders = false): void {
   const agentProject = aiProjectContext.getStore()
   if (agentProject && sameProjectPath(agentProject.path, projectPath)) return
-  if (runsForProject(projectPath).length) throw new Error(`该项目存在运行中的 AI 任务，暂时不能${action}`)
+  if (allowReaders ? hasProjectWritingRun(projectPath) : runsForProject(projectPath).length > 0) {
+    throw new Error(`该项目存在运行中的 AI 任务，暂时不能${action}`)
+  }
 }
 
 interface SnapshotManifest extends SnapshotInfo {
@@ -5784,17 +6441,18 @@ interface SnapshotManifest extends SnapshotInfo {
   projectPath?: string
 }
 
-async function prepareConversationRequest(project: ProjectInfo, prompt: string, surface: AiSurface, options: AiCreateCodeOptions, recovery?: ActiveAiTask): Promise<{ options: AiCreateCodeOptions; document: Awaited<ReturnType<typeof conversationStore.read> >; turnId: string }> {
+async function prepareConversationRequest(project: ProjectInfo, prompt: string, surface: AiSurface, options: AiCreateCodeOptions, recovery?: ActiveAiTask): Promise<{ options: AiCreateCodeOptions; document: Awaited<ReturnType<typeof conversationStore.read> >; turnId: string; userEvent?: ConversationEventRecord }> {
   const conversationId = options.conversationId?.trim() || recovery?.conversationId || `${surface === 'workspace' ? 'ws' : 'idea'}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
   const created = await conversationStore.readContext(project.path, conversationId) ?? await conversationStore.create(project.path, { id: conversationId, surface, agentMode: options.agentMode ?? recovery?.agentMode })
+  if (created.archived || created.archiving) throw new Error('这条对话已请求归档')
   const generation = options.generation ?? created.generation
   const turnId = options.turnId?.trim() || `turn-${randomUUID()}`
   const nextOptions = { ...options, ...(created.agentMode ? { agentMode: created.agentMode } : {}), conversationId, generation, turnId }
   // The user turn is the recovery boundary. Native provider output is appended
   // later, but the request itself is durable before the provider is spawned.
   const existing = Boolean(options.turnId) && await conversationStore.hasUserTurn(project.path, conversationId, generation, turnId)
-  if (!existing) await conversationStore.appendUser(project.path, conversationId, generation, turnId, { prompt }, options.runId)
-  return { options: nextOptions, document: await conversationStore.readContext(project.path, conversationId), turnId }
+  const userEvent = existing ? undefined : await conversationStore.appendUser(project.path, conversationId, generation, turnId, { prompt: options.displayPrompt ?? prompt }, options.runId)
+  return { options: nextOptions, document: await conversationStore.readContext(project.path, conversationId), turnId, userEvent }
 }
 
 type AiWorkflowStage = 'project_info' | 'intent' | 'plan' | 'implementation' | 'validate' | 'build' | 'runtime_test' | 'managed_download' | 'todo_complete'
@@ -5822,6 +6480,11 @@ interface AiWorkflowState {
 }
 
 interface ActiveAiTask {
+  creationTaskId?: string
+  workflowRoutingRequest?: string
+  workflowTurnId?: string
+  workflowPreferences?: ReturnType<typeof workflowPreferences>
+  managedEscalation?: boolean
   agentMode?: 'beginner'
   modelSelection?: AiModelSelection
   workbenchFeatures?: WorkbenchFeatures
@@ -5831,6 +6494,7 @@ interface ActiveAiTask {
   snapshotId: string
   startedAt: string
   changedFiles: string[]
+  pausedHashes?: Record<string, string | null>
   prompt: string
   fallbackPrompt?: string
   surface?: AiSurface
@@ -5850,6 +6514,7 @@ interface ActiveAiTask {
     nextAttemptAt?: string
   }
   workflow?: AiWorkflowState
+  moduleTasks?: ModpackModuleTaskSnapshot<Awaited<ReturnType<typeof runModpackModuleWorkbench>>>[]
   state: {
     lastBuildSucceeded: boolean
     summary: string
@@ -6044,15 +6709,18 @@ async function deleteProjectSnapshots(ids: unknown, projectPath?: string): Promi
   const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
   if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
   return withProjectMutation(project.path, async () => {
-    assertProjectMutationAllowed(project.path, '删除快照')
     const migrations = await listModpackMigrationRecords(project)
-    const active = await readActiveAiTask(project)
+    const active = await readActiveAiTasks(project)
     const result = await deleteSnapshotSelection(project.path, ids, {
-      read: async id => { const selected = await readSnapshotManifest(project, id); return { id: selected.manifest.id, directory: path.dirname(selected.root) } },
+      read: async id => {
+        const selected = await readSnapshotManifest(project, id)
+        if (selected.manifest.taskId && hasProjectWritingRun(project.path)) throw new Error('工作台正在使用恢复点，请在任务结束后清理自动快照')
+        return { id: selected.manifest.id, directory: path.dirname(selected.root) }
+      },
       protectedReason: id => {
         const migration = migrations.find(record => (record.status !== 'undone' && record.sourceSnapshotId === id) || record.preUndoSnapshotId === id)
         if (migration) return '该快照是迁移 ' + migration.id + ' 的恢复依据，不能从普通快照列表删除'
-        if (active?.snapshotId === id) return '不能删除当前 AI 恢复任务依赖的快照'
+        if (active.some(task => task.snapshotId === id)) return '不能删除当前 AI 恢复任务依赖的快照'
         return undefined
       },
       onDeleted: id => { invalidateSnapshotCatalog(project.path, id); invalidateSnapshotStorage(project.path, id) }
@@ -6086,6 +6754,13 @@ function publicMcpTodoTasks(input: unknown): AgentTodoItem[] {
   })
 }
 
+async function readPublicMcpTodo(project: ProjectInfo): Promise<AgentTodoItem[] | undefined> {
+  try {
+    const file = await scopedFilePath(project.path, path.join(project.toolDataDirectory ?? '.modmind', 'external-agents', 'todo.json'))
+    return publicMcpTodoTasks(JSON.parse(await fs.readFile(file, 'utf8')))
+  } catch { return undefined }
+}
+
 function publicMcpOutputDirectory(project: ProjectInfo, input: Record<string, unknown>, fallback: string): string {
   const raw = typeof input.outputDirectory === 'string' && input.outputDirectory.trim() ? input.outputDirectory.trim() : fallback
   const target = path.resolve(project.path, raw)
@@ -6107,7 +6782,20 @@ async function previewModpackMigrationForAgent(project: ProjectInfo, input: Reco
 async function applyModpackMigrationForAgent(project: ProjectInfo, input: Record<string, unknown>): Promise<ModpackMigrationCreateResult> { return featurePluginService.service<ReturnType<typeof import('../../feature-plugins/modpack-migration/main').activate>>('modpack-migration').applyModpackMigrationForAgent(project, input) }
 
 
-function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?: import('electron').IpcMainInvokeEvent, automaticFeatures = false): Pick<ExternalAgentBridgeHandlers, 'featureCatalog' | 'featureTools' | 'featureInvoke' | 'featureRecommend' | 'featureInstallMode' | 'studioInspect' | 'studioAdopt'> {
+function researchProjectMaterial(project: ProjectInfo, input: Record<string, unknown>, signal: AbortSignal, onProgress?: (detail: string) => void) {
+  return runInspirationResearch(project, input, {
+    backend: () => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/decompile/main').activate>>('decompile'),
+    cacheRoot: path.join(app.getPath('userData'), 'decompile'), signal,
+    ensureJava: () => requireMinecraftRuntime().ensureJavaRuntimeForTools(decompileMinimumJava(), undefined, undefined, signal),
+    onProgress
+  })
+}
+
+function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?: import('electron').IpcMainInvokeEvent, automaticFeatures = false, editedItems?: Set<string>, submissionTurn?: { surface: 'workbench' | 'inspiration'; request: string; autoApprove?: boolean; progress?: (title: string, detail: string) => void }): Pick<ExternalAgentBridgeHandlers, 'featureCatalog' | 'featureTools' | 'featureInvoke' | 'featureRecommend' | 'featureInstallMode' | 'projectTargets' | 'studioInspect' | 'studioAdopt'> {
+  const progress = submissionTurn?.progress
+  const autoApproveSubmission = submissionTurn?.autoApprove === true && submissionTurn.surface === 'workbench'
+  let approvedSubmission: { payload: string; accountId: string; id: string } | undefined
+  let confirmingSubmission = false
   const source = async (input: Record<string, unknown>): Promise<string> => {
     signal.throwIfAborted()
     if (typeof input.sourcePath !== 'string' || !input.sourcePath.trim() || path.isAbsolute(input.sourcePath)) throw new Error('请提供当前项目内的相对目录')
@@ -6129,21 +6817,80 @@ function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?:
       const projectInfo = await studioAdoptionBackground.run(true, () => adoptStudioProject({ ...analysis.inferred, ...input, sourcePath } as ExistingProjectAdoptInput))
       return { status: 'verified', project: projectInfo, activeProjectPath: project.path }
     },
-    featureCatalog: async () => (featureStoreService?.agentCatalog() ?? featurePluginService.catalog()).filter(entry => featureDefinitionApplies(entry.manifest, project)),
+    featureCatalog: async () => [...(featureStoreService?.agentCatalog() ?? featurePluginService.catalog()).filter(entry => featureDefinitionApplies(entry.manifest, project)), communityCatalog],
+    projectTargets: input => requireLoaderCatalog().listProjectTargets(input),
     featureInstallMode: automaticFeatures ? 'automatic' : 'manual',
-    featureRecommend: input => featureStoreService.recommend(input, automaticFeatures, signal),
-    featureTools: async surface => featurePluginService.tools(surface, project),
+    featureRecommend: input => featureStoreService.recommend(input, automaticFeatures, signal, project),
+    featureTools: async surface => [...featurePluginService.tools(surface, project), ...communityTools],
     featureInvoke: (id, action, input, context) => aiProjectContext.run(project, async () => {
       signal.throwIfAborted()
+      if (id === 'community') return invokeCommunityTool({ service: community, projectPath: project.path,
+        assertActive: () => { if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('项目已切换，社区工具已失效') },
+        prepare: () => prepareCommunityProject(project.path),
+        confirmPublish: async (_sourceId, draft) => {
+          if (!mainWindow || mainWindow.isDestroyed()) throw new Error('请在主窗口确认社区发布')
+          const result = await dialog.showMessageBox(mainWindow, { type: 'question', title: '上传社区', message: `${draft.name} ${draft.version}`, detail: `${draft.summary}\n\n将上传当前项目的已准备发布包。提交后默认冻结 24 小时并等待认证。`, buttons: ['取消','上传社区'], defaultId: 0, cancelId: 0 })
+          return result.response === 1
+        } }, action, input, { ...context, signal })
       const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents === event?.sender) ?? mainWindow
-      const invoke = () => featurePluginService.invoke(id, action, input, { ...context, signal, windowId: window?.id })
-      return event ? nativeFeatureEvent.run(event, invoke) : invoke()
+      let authorization: { id: string; accountId: string } | undefined
+      const descriptor = featurePluginService.manifest(id)?.actions?.find(candidate => candidate.id === action)
+      if (descriptor?.stagedSubmission && input.mode !== 'draft') {
+        if (!submissionTurn) throw new Error('请在项目的工作台或灵感台授权本次提交')
+        const { review, fingerprint } = featurePluginService.describeSubmission(id, action, input, project)
+        if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('项目已切换，请重新提交')
+        const api = desktopLink().api
+        await api.initialize()
+        const accountId = api.identity?.accountId
+        if (!accountId) throw new Error('请先连接账号')
+        const { requestId: _requestId, ...proposal } = input
+        const payload = JSON.stringify([id, action, fingerprint, proposal])
+        if (approvedSubmission && (approvedSubmission.payload !== payload || approvedSubmission.accountId !== accountId)) throw new Error('本轮已有一份授权提交。请保存新的草稿，或在下一条消息授权')
+        if (confirmingSubmission) throw new Error('请先处理本轮的提交确认')
+        if (!approvedSubmission) {
+          confirmingSubmission = true
+          try {
+            const command = review.userCommand
+            const words = submissionTurn.request.trimStart().split(/\s+/u)
+            const explicit = typeof command === 'string' && /^\/[\p{L}\p{N}_-]{1,40}(?: [\p{L}\p{N}_-]{1,30})?$/u.test(command)
+              && command.split(' ').every((word, index) => words[index] === word)
+            if (!explicit && !autoApproveSubmission) {
+              if (!window || window.isDestroyed()) throw new Error('请在桌面窗口确认提交')
+              const confirmed = await requestRendererDialog({
+                kind: 'confirm', title: review.title, confirmLabel: review.confirmLabel.slice(0, 30), cancelLabel: '取消',
+                message: `${project.name} · ${featurePluginService.manifest(id)?.name ?? id}`,
+                ...(review.subjectLabel ? { subjectLabel: review.subjectLabel } : {}),
+                ...(review.subject ? { subject: review.subject } : {}),
+                ...(review.items?.length ? { items: review.items.slice(0, 200) } : { detail: review.detail.slice(0, 4000) }),
+                ...(review.note ? { note: review.note } : {})
+              })
+              if (!confirmed) throw new Error('用户取消了本次提交，可以保留为草稿')
+            } else if (!explicit) {
+              progress?.('已按 YOLO 审批模式授权本次提交', review.subject ?? review.title)
+            }
+            signal.throwIfAborted()
+            if (!currentProject || !sameProjectPath(currentProject.path, project.path) || api.identity?.accountId !== accountId
+              || featurePluginService.fingerprint(id) !== fingerprint) throw new Error('项目、账号或功能已变更，请重新授权')
+            approvedSubmission = { payload, accountId, id: randomUUID() }
+          } finally { confirmingSubmission = false }
+        }
+        authorization = { id: approvedSubmission.id, accountId: approvedSubmission.accountId }
+      }
+      const invoke = () => featurePluginService.invoke(id, action, input, { ...context, signal, windowId: window?.id, submissionSurface: submissionTurn?.surface, submissionAuthorization: authorization })
+      const result = await (event ? nativeFeatureEvent.run(event, invoke) : invoke())
+      if (editedItems && id === 'item-editor' && action === 'manage' && result && typeof result === 'object' && 'editedId' in result && typeof result.editedId === 'string') {
+        editedItems.delete(result.editedId)
+        if (input.operation !== 'remove') editedItems.add(result.editedId)
+      }
+      return result
     })
   }
 }
 
 async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: AbortSignal): Promise<ExternalAgentBridgeHandlers> {
-  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal))
+  let publicMcpIntent: 'engineering' | 'informational' = 'informational'
+  let todoWrites: Promise<unknown> = Promise.resolve()
+  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal, { onChild: childContext.attachChild }))
   const testOwnerSignal = signal
   const buildTasks = new ManagedBuildTasks(signal, async buildSignal => {
     moduleTasks.assertCollected()
@@ -6156,15 +6903,33 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
     projectPath: project.path
   }
   const handlers: ExternalAgentBridgeHandlers = {
+    assertProjectScope: () => {
+      signal.throwIfAborted()
+      if (!currentProject || !sameProjectPath(project.path, currentProject.path)) throw new Error('项目已切换，请重新选择目标项目')
+    },
+    projectSetup: async input => {
+      const updated = await initializeDraftProject(project.path, {
+        resolve: (loader, version, kind) => requireLoaderCatalog().resolve(loader, version, kind),
+        scaffold: async candidate => { signal.throwIfAborted(); await scaffoldStudioProject(candidate) }
+      }, input as Pick<Required<ProjectCreateInput>, 'kind' | 'loader' | 'minecraftVersion'>)
+      Object.assign(project, updated)
+      delete project.draft
+      await rememberRecentProject(project)
+      if (currentProject && sameProjectPath(currentProject.path, project.path)) { currentProject = project; emitProjectChanged() }
+      return { project, next: 'Read the applicable skills and inspect the live tool catalog.' }
+    },
     ...featureAgentHandlers(project, signal),
+    research: input => researchProjectMaterial(project, input, signal),
     modpackModules: input => inspectModpackModules(project, input),
-    modpackDelegateModule: async input => moduleTasks.start(input),
+    modpackDelegateModule: async input => { const task = moduleTasks.start(input); await moduleTasks.flush(); return task },
     modpackModuleTask: input => moduleTasks.read(input),
     get projectInfo() { return { ...project, studio: studios().context(project, 'workbench'), integrationDirectory: path.join(project.path, project.toolDataDirectory ?? '.modmind', 'external-agents') } },
     serverOperation: input => localServerAgentOperation(project, input, signal),
     creationContext: input => creationContextOperation(project, input),
-    projectKnowledgeRead: () => projectKnowledgeStore().read(project.path),
+    projectKnowledgeRead: () => projectKnowledgeForAi(project.path),
     snapshotQuery: async input => snapshotListPage(project.path, await listSnapshotSummaries(project.path), input),
+    cloudQuery: input => cloudProjects().query(project, input),
+    cloudProject: input => cloudProjects().manage(project, input),
     snapshotDelete: async input => { if (input.operation !== 'deleteSnapshots' || input.confirmed !== true || Object.keys(input).some(key => !['operation', 'ids', 'confirmed'].includes(key))) throw new Error('请确认删除所选快照'); const result = await deleteProjectSnapshots(input.ids, project.path); return { projectPath: project.path, deletedIds: result.deletedIds, failed: result.failed, remainingCount: result.snapshots.length } },
     projectKnowledgeSave: input => projectKnowledgeStore().save(project.path, input),
     playerTest: (category, input) => requireTestingService().playerTestService.execute(project, category, input, signal),
@@ -6185,10 +6950,10 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
       for (const value of values) {
         if (!value || typeof value !== 'object') throw new Error('edit format is invalid')
         const source = value as Record<string, unknown>
-        const normalized = normalizeCodingPath(String(source.path ?? ''), settings.allowBuildScriptChanges)
+        const normalized = normalizeCodingPath(String(source.path ?? ''), settings.allowBuildScriptChanges, true, project)
         if (typeof source.newText !== 'string') throw new Error(`edit ${normalized} is missing newText`)
         const oldText = typeof source.oldText === 'string' ? source.oldText : ''
-        const target = await resolveSafeCodingTarget(normalized)
+        const target = await resolveSafeCodingTarget(normalized, project)
         const stagedFile = staged.get(normalized)
         const exists = stagedFile !== undefined || await pathExists(target)
         if (!oldText) {
@@ -6206,6 +6971,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
         staged.set(normalized, { target, content: current.replace(matchText, replacement) })
       }
       for (const file of staged.values()) {
+        signal.throwIfAborted()
         await fs.mkdir(path.dirname(file.target), { recursive: true })
         await fs.writeFile(file.target, file.content, 'utf8')
       }
@@ -6213,10 +6979,21 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
     },
     updateTodo: async (values) => {
       const tasks = publicMcpTodoTasks(values)
-      return { success: true, tasks, intent: publicMcpIntent }
+      const publish = todoWrites.then(async () => {
+        signal.throwIfAborted()
+        const target = await scopedFilePath(project.path, path.join(project.toolDataDirectory ?? '.modmind', 'external-agents', 'todo.json'))
+        await writeMcpFile(target, JSON.stringify(tasks))
+        const progress = { ...pipelineEvent('planning', '外部 MCP 待办已更新', tasks.filter(item => item.status === 'completed').length + '/' + tasks.length, 'success', tasks), projectPath: project.path }
+        for (const window of BrowserWindow.getAllWindows()) {
+          if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:progress', progress)
+        }
+        return { success: true, tasks, intent: publicMcpIntent }
+      })
+      todoWrites = publish.catch(() => undefined)
+      return publish
     },
     testOwnerSignal,
-    testMatrix: (targets, taskSignal) => { moduleTasks.assertCollected(); buildTasks.assertCollected(); return runProjectTestMatrix(targets.filter((target): target is TestTarget => ['build', 'client', 'server', 'gametest'].includes(target)), taskSignal ? AbortSignal.any([signal, taskSignal]) : signal) },
+    testMatrix: (targets, taskSignal) => { moduleTasks.assertCollected(); buildTasks.assertCollected(); return aiProjectContext.run(project, () => runProjectTestMatrix(targets.filter((target): target is TestTarget => ['build', 'client', 'server', 'gametest'].includes(target)), taskSignal ? AbortSignal.any([signal, taskSignal]) : signal)) },
     testRendered: (taskSignal) => { moduleTasks.assertCollected(); buildTasks.assertCollected(); return runManagedRenderedTest(project, taskSignal ? AbortSignal.any([signal, taskSignal]) : signal) },
     build: input => buildTasks.invoke(input),
     testMinecraft: async (taskSignal) => {
@@ -6232,7 +7009,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
     javaHomeScan: () => scanConfiguredJavaHomes(),
     javaHomeProbe: (home) => probeJavaHomeInfo(home),
     appSettingsRead: async () => publicAgentSettings(await readSettings()),
-        diagnosticsRead: input => Promise.resolve(readDiagnosticState(project.path, input)),
+        diagnosticsRead: input => Promise.resolve({ ...(readDiagnosticState(project.path, input) as Record<string, unknown>), appUpdate: appUpdateService?.snapshot() }),
         modpackLock: input => manageModpackLock(project, input),
     quotaModelsRead: (force) => getQuotaModelCatalog(force),
     quotaModelsDiscover: () => {
@@ -6284,19 +7061,8 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
   return handlers
 }
 
-async function startPublicMcpBridge(projectPath?: string): Promise<{ projectPath: string; bridgeConfigPath: string; mcpConfigPath: string; serverPath: string }> {
-  const requestedPath = projectPath?.trim() ? path.resolve(projectPath.trim()) : undefined
-  const project = requestedPath ? await readProjectInfo(requestedPath) : currentProject
-  if (!project) throw new Error('a ModMind project is required; pass --project <path>')
+async function startProjectMcpBridge(project: ProjectInfo): Promise<void> {
   if (!project.draft) studios().require(project)
-  if (publicMcpBridge && sameProjectPath(publicMcpBridgeProjectPath, project.path)) {
-    const directory = path.join(project.path, project.toolDataDirectory ?? '.modmind', 'external-agents')
-    return { projectPath: project.path, bridgeConfigPath: path.join(directory, 'bridge.json'), mcpConfigPath: path.join(directory, 'mcp-config.json'), serverPath: path.join(directory, 'modmind-mcp-server.mjs') }
-  }
-  await stopPublicMcpBridge()
-  currentProject = project
-  await rememberRecentProject(project)
-  await refreshExternalAgentContext(project, featurePluginService.enabled('image-studio')).catch(() => undefined)
   const controller = new AbortController()
   const handlers = await createPublicMcpBridgeHandlers(project, controller.signal)
   const bridge = new ModMindBridge(project, handlers, app.getVersion(), bundledCodexSkillsDirectory(), false, undefined, createPluginBridgeTarget(project.path), undefined, undefined, userSkillStore)
@@ -6308,13 +7074,8 @@ async function startPublicMcpBridge(projectPath?: string): Promise<{ projectPath
     await fs.writeFile(statusPath, `${JSON.stringify({ schemaVersion: 1, projectPath: project.path, bridgeConfigPath: path.join(directory, 'bridge.json'), mcpConfigPath, serverPath: path.join(directory, 'modmind-mcp-server.mjs'), contextPath, startedAt: new Date().toISOString() }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     publicMcpBridge = bridge
     publicMcpBridgeProjectPath = project.path
-    publicMcpBridgeProjectName = project.name
-    publicMcpBridgeConfigPath = mcpConfigPath
-    publicMcpBridgeStartedAt = new Date().toISOString()
     publicMcpBridgeAbort = controller
     broadcastMcpBridgeState()
-    emitProjectChanged()
-    return { projectPath: project.path, bridgeConfigPath: path.join(directory, 'bridge.json'), mcpConfigPath, serverPath: path.join(directory, 'modmind-mcp-server.mjs') }
   } catch (error) {
     controller.abort()
     await bridge.stop().catch(() => undefined)
@@ -6322,15 +7083,12 @@ async function startPublicMcpBridge(projectPath?: string): Promise<{ projectPath
   }
 }
 
-async function stopPublicMcpBridge(preserveFiles = false): Promise<void> {
+async function stopProjectMcpBridge(preserveFiles = false): Promise<void> {
   const bridge = publicMcpBridge
   const projectPath = publicMcpBridgeProjectPath
   const wasRunning = Boolean(bridge)
   publicMcpBridge = null
   publicMcpBridgeProjectPath = ''
-  publicMcpBridgeProjectName = ''
-  publicMcpBridgeConfigPath = ''
-  publicMcpBridgeStartedAt = null
   publicMcpBridgeAbort?.abort()
   publicMcpBridgeAbort = null
   if (wasRunning) broadcastMcpBridgeState()
@@ -6342,19 +7100,114 @@ async function stopPublicMcpBridge(preserveFiles = false): Promise<void> {
   }
 }
 
-/** 设置页「外部 MCP 接入」开关：持久化偏好，并立即启动/停止桥接（需要已打开项目）。 */
-async function setMcpBridgeEnabledFromSettings(enabled: boolean): Promise<McpBridgeState> {
-  await persistMcpBridgePreference(enabled)
-  if (enabled) {
-    if (currentProject && !publicMcpBridge) {
-      await startPublicMcpBridge(currentProject.path).catch((error) => {
-        console.warn('[mcp-bridge] failed to start from settings', error)
-      })
-    }
-  } else {
-    await stopPublicMcpBridge()
+function queuePublicMcp<T>(operation: () => Promise<T>): Promise<T> {
+  const next = publicMcpChanges.then(operation)
+  publicMcpChanges = next.catch(() => undefined)
+  return next
+}
+
+function reportPublicMcpError(error: unknown): void {
+  publicMcpError = error instanceof Error ? error.message : String(error)
+  broadcastMcpBridgeState()
+}
+
+function publicProjectSummary(project: ProjectInfo) {
+  return { name: project.name, path: project.path, kind: project.kind, draft: Boolean(project.draft),
+    ...(project.draft ? {} : { loader: project.loader, minecraftVersion: project.minecraftVersion }) }
+}
+
+async function dispatchPublicMcp(action: string, input: Record<string, unknown>): Promise<unknown> {
+  if (!mcpBridgePreferenceEnabled || !publicMcpGateway) throw new Error('外部 MCP 已关闭')
+  const project = currentProject
+  if (action === 'version') return { version: app.getVersion() }
+  if (action === 'context') return { project: project ? publicProjectSummary(project) : null,
+    config: project && publicMcpBridge && sameProjectPath(project.path, publicMcpBridgeProjectPath) ? { ...publicMcpBridge.connectionConfig, transportRevision: publicMcpGateway.transportRevision } : null }
+  if (action === 'todo') {
+    if (!project || input.projectPath !== project.path) throw new Error('先选择项目再读取待办')
+    return { tasks: await readPublicMcpTodo(project) ?? [] }
   }
-  return mcpBridgeState()
+  if (action === 'projects') return { projects: (await readRecentProjects()).map(publicProjectSummary), current: project && publicProjectSummary(project) }
+  if (action === 'skills') {
+    if (input.projectPath !== (project?.path ?? null)) throw new Error('项目已切换，请重新查询 skill')
+    if (!['list','get','manifest','read'].includes(String(input.operation))) throw new Error('未知 Skill 操作')
+    const names = workbenchSkillNames(project ?? undefined, featurePluginService.enabled('image-studio')) ?? []
+    const roots = [bundledCodexSkillsDirectory(), ...(project && !project.draft ? studios().skillDirectories(project) : [])]
+    const bundled = new Map<string, McpSkillSource>()
+    for (const root of roots) {
+      if (!root) continue
+      for (const entry of await fs.readdir(root, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return []; throw e })) {
+        if (entry.isDirectory() && names.includes(entry.name)) bundled.set(entry.name, { root, name: entry.name, origin: 'bundled' })
+      }
+    }
+    const user = (await userSkillStore.list()).filter(s => s.enabled).map(s => ({ root: path.join(app.getPath('userData'), 'workbench-skills'), name: s.name, origin: 'user' as const }))
+    return publicMcpSkills([...bundled.values(), ...user], String(input.operation), input.uri)
+  }
+  if (action !== 'select' && action !== 'create') throw new Error('未知 MCP 操作')
+  return queuePublicMcp(async () => {
+    if (!mcpBridgePreferenceEnabled || !publicMcpGateway) throw new Error('外部 MCP 已关闭')
+    assertProjectSwitchAllowed()
+    let next: ProjectInfo | null
+    if (action === 'create') {
+      if (typeof input.idea !== 'string' || !input.idea.trim() || input.idea.length > 32000 || Object.keys(input).length !== 1) throw new Error('请提供项目构想（最多 32000 字符）')
+      next = await createDraftProject(await getProjectDirectory(), input.idea.trim())
+    } else {
+      if (typeof input.path !== 'string' || !path.isAbsolute(input.path) || Object.keys(input).length !== 1) throw new Error('请提供 ModMind 项目的绝对路径')
+      assertAgentProjectAllowed(path.resolve(input.path))
+      next = await readAvailableProjectForOpening(path.resolve(input.path))
+      if (!next) throw new Error('该目录没有有效的 ModMind 项目')
+      next = await offerProjectVersionMigration(next)
+    }
+    await activatePublicMcpProject(next)
+    return publicProjectSummary(next)
+  })
+}
+
+async function activatePublicMcpProject(project: ProjectInfo): Promise<void> {
+  assertAgentProjectAllowed(project.path)
+  await rememberRecentProject(project)
+  currentProject = project
+  emitProjectChanged()
+  await syncPublicMcp()
+}
+
+async function syncPublicMcp(): Promise<void> {
+  if (!mcpBridgePreferenceEnabled) return
+  if (!publicMcpGateway) {
+    const gateway = new PublicMcpGateway(path.join(app.getPath('userData'), 'external-mcp'), dispatchPublicMcp)
+    try {
+      const root = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
+      await gateway.start(await fs.readFile(path.join(root, 'external-mcp', 'app-server.mjs'), 'utf8'), MCP_SERVER_SOURCE, mcpRuntime(), app.getVersion())
+      publicMcpGateway = gateway
+    } catch (error) { await gateway.stop(); throw error }
+  }
+  if (publicMcpBridge && (!currentProject || !sameProjectPath(publicMcpBridgeProjectPath, currentProject.path))) await stopProjectMcpBridge()
+  if (currentProject && !publicMcpBridge) await startProjectMcpBridge(currentProject)
+  publicMcpError = undefined
+  broadcastMcpBridgeState()
+}
+
+async function closePublicMcp(): Promise<void> {
+  const gateway = publicMcpGateway
+  publicMcpGateway = null
+  await gateway?.stop()
+  await stopProjectMcpBridge()
+  broadcastMcpBridgeState()
+}
+
+async function setMcpBridgeEnabledFromSettings(enabled: boolean): Promise<McpBridgeState> {
+  return queuePublicMcp(async () => {
+    await persistMcpBridgePreference(enabled)
+    publicMcpError = undefined
+    try { if (enabled) await syncPublicMcp(); else await closePublicMcp() }
+    catch (error) { reportPublicMcpError(error); throw error }
+    return mcpBridgeState()
+  })
+}
+
+async function handlePublicMcpCommand(request: ReturnType<typeof mcpBridgeRequest>): Promise<void> {
+  if (request.stop) { await setMcpBridgeEnabledFromSettings(false); return }
+  await setMcpBridgeEnabledFromSettings(true)
+  if (request.projectPath) await dispatchPublicMcp('select', { path: path.resolve(request.projectPath) })
 }
 
 function activeAiTaskPath(project: ProjectInfo = requireProject()): string {
@@ -6363,63 +7216,104 @@ function activeAiTaskPath(project: ProjectInfo = requireProject()): string {
 
 const activeTaskWrites = new Map<string, Promise<void>>()
 
-async function readActiveAiTask(project: ProjectInfo = requireProject()): Promise<ActiveAiTask | null> {
-  await migrateMovedProjectMetadata(project)
-  try {
-    const value = JSON.parse(await fs.readFile(activeAiTaskPath(project), 'utf8')) as ActiveAiTask
-    if (!value.taskId || !value.snapshotId || !value.prompt || !value.state
-      || typeof value.projectPath !== 'string' || !sameProjectPath(value.projectPath, project.path)) return null
-    if (value.surface === 'inspiration') return null
-    if (!value.nativeSessions && value.sessionId && value.backend) {
-      value.nativeSessions = { [value.backend]: value.sessionId }
-    }
-    value.contextRevision = Number.isSafeInteger(value.contextRevision) && Number(value.contextRevision) >= 0
-      ? Number(value.contextRevision)
-      : 0
-    return value
-  } catch {
-    // A truncated checkpoint must not keep reopening a broken recovery modal.
-    await fs.rm(activeAiTaskPath(project), { force: true }).catch(() => undefined)
-    return null
+function checkpointDirectory(project: ProjectInfo): string {
+  return path.join(path.dirname(activeAiTaskPath(project)), 'active-ai-tasks')
+}
+
+function checkpointPath(project: ProjectInfo, taskId: string): string {
+  return path.join(checkpointDirectory(project), createHash('sha256').update(taskId).digest('hex') + '.json')
+}
+
+async function withCheckpointLock<T>(project: ProjectInfo, action: () => Promise<T>): Promise<T> {
+  const key = aiProjectKey(project.path)
+  const next = (activeTaskWrites.get(key) ?? Promise.resolve()).then(action)
+  const settled = next.then(() => undefined, () => undefined)
+  activeTaskWrites.set(key, settled)
+  try { return await next }
+  finally { if (activeTaskWrites.get(key) === settled) activeTaskWrites.delete(key) }
+}
+
+async function loadCheckpoint(file: string, project: ProjectInfo): Promise<ActiveAiTask | null> {
+  const raw = await fs.readFile(file, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+  if (!raw) return null
+  let value: ActiveAiTask
+  try { value = JSON.parse(raw) } catch { return null }
+  if (!value?.taskId || !value.snapshotId || !value.prompt || !value.state || value.surface === 'inspiration'
+    || typeof value.projectPath !== 'string' || !sameProjectPath(value.projectPath, project.path)) return null
+  if (!value.nativeSessions && value.sessionId && value.backend) value.nativeSessions = { [value.backend]: value.sessionId }
+  value.contextRevision = Number.isSafeInteger(value.contextRevision) && Number(value.contextRevision) >= 0 ? Number(value.contextRevision) : 0
+  return value
+}
+
+async function migrateLegacyCheckpoint(project: ProjectInfo): Promise<void> {
+  const legacy = activeAiTaskPath(project)
+  const task = await loadCheckpoint(legacy, project)
+  if (!task) return
+  const target = checkpointPath(project, task.taskId)
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  if (!await pathExists(target)) {
+    const tmp = target + '.tmp-' + randomUUID()
+    try { await fs.copyFile(legacy, tmp); await fs.rename(tmp, target) }
+    finally { await fs.rm(tmp, { force: true }).catch(() => undefined) }
   }
+  await fs.rename(legacy, legacy + '.migrated')
+}
+
+async function readActiveAiTasks(project: ProjectInfo): Promise<ActiveAiTask[]> {
+  await migrateMovedProjectMetadata(project)
+  return withCheckpointLock(project, async () => {
+    await migrateLegacyCheckpoint(project)
+    const dir = checkpointDirectory(project)
+    const files = await fs.readdir(dir).catch(error => {
+      if (error.code === 'ENOENT') return [] as string[]
+      throw error
+    })
+    const tasks = await Promise.all(files.filter(file => /^[a-f0-9]{64}\.json$/.test(file)).map(file => loadCheckpoint(path.join(dir, file), project)))
+    return tasks.filter((task): task is ActiveAiTask => Boolean(task)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  })
+}
+
+async function readActiveAiTask(project: ProjectInfo, conversationId?: string): Promise<ActiveAiTask | null> {
+  return (await readActiveAiTasks(project)).find(task => !conversationId || aiConversationIdForSession(task) === conversationId) ?? null
 }
 
 async function writeActiveAiTask(task: ActiveAiTask, project: ProjectInfo): Promise<void> {
-  const target = activeAiTaskPath(project)
-  const previous = activeTaskWrites.get(target) ?? Promise.resolve()
-  const next = previous.then(async () => {
+  const target = checkpointPath(project, task.taskId)
+  const content = JSON.stringify(task, null, 2)
+  await withCheckpointLock(project, async () => {
+    await migrateLegacyCheckpoint(project)
     await fs.mkdir(path.dirname(target), { recursive: true })
-    const temporary = `${target}.tmp-${randomUUID()}`
+    const temporary = target + '.tmp-' + randomUUID()
     try {
-      await fs.writeFile(temporary, JSON.stringify(task, null, 2), 'utf8')
+      await fs.writeFile(temporary, content, 'utf8')
       await fs.rename(temporary, target)
-    } finally {
-      await fs.rm(temporary, {force: true}).catch(() => undefined)
-    }
+    } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
   })
-  activeTaskWrites.set(target, next)
-  try {
-    await next
-  } finally {
-    if (activeTaskWrites.get(target) === next) activeTaskWrites.delete(target)
-  }
 }
 
-async function clearActiveAiTask(project: ProjectInfo, taskId?: string): Promise<void> {
-  if (taskId) {
-    const active = await readActiveAiTask(project)
-    if (active && active.taskId !== taskId) return
-  }
-  const target = activeAiTaskPath(project)
-  await activeTaskWrites.get(target)?.catch(() => undefined)
-  await fs.rm(target, { force: true })
+async function clearActiveAiTask(project: ProjectInfo, taskId: string): Promise<void> {
+  await withCheckpointLock(project, async () => {
+    await migrateLegacyCheckpoint(project)
+    await fs.rm(checkpointPath(project, taskId), { force: true })
+  })
 }
 
-async function getAiRecoveryInfo(projectPath?: string): Promise<AiRecoveryInfo> {
+async function getAiRecoveryInfo(projectPath?: string, targetConversationId?: string): Promise<AiRecoveryInfo> {
   const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
   if (!project) return { pending: false, snapshot: null }
-  if (activeWorkspaceRun(project.path)) return { pending: false, snapshot: null }
-  const active = await readActiveAiTask(project)
+  const running = runsForProject(project.path).filter(run => run.surface === 'workspace')
+  let active: ActiveAiTask | undefined
+  for (const candidate of await readActiveAiTasks(project)) {
+    const owner = aiConversationIdForSession(candidate)
+    if ((targetConversationId && owner !== targetConversationId) || running.some(run => run.conversationId === owner)) continue
+    const doc = owner ? await conversationStore.readContext(project.path, owner) : undefined
+    if (doc?.archived || doc?.archiving) continue
+    active = candidate
+    break
+  }
   if (!active) return { pending: false, snapshot: null }
   const manifestPath = path.join(project.path, projectDataDirectory(project), 'snapshots', active.snapshotId, 'snapshot.json')
   const snapshot = await fs.readFile(manifestPath, 'utf8').then((value) => JSON.parse(value) as SnapshotManifest).catch(() => null)
@@ -6445,11 +7339,18 @@ async function getAiRecoveryInfo(projectPath?: string): Promise<AiRecoveryInfo> 
   }
 }
 
-async function restoreAiRecovery(): Promise<SnapshotInfo | null> {
+async function restoreAiRecovery(conversationId?: string): Promise<SnapshotInfo | null> {
   const project = requireProject()
-  const active = await readActiveAiTask(project)
+  if (hasProjectWritingRun(project.path)) throw new Error('请等待当前工程写入完成后恢复')
+  const active = await readActiveAiTask(project, conversationId)
   if (!active) return null
-  const recovery = await getAiRecoveryInfo()
+  if (active.pausedHashes) {
+    const current = await managedCodingHashes(project)
+    if (Object.entries(active.pausedHashes).some(([file, hash]) => (current.get(file) ?? null) !== hash)) {
+      throw new Error('暂停后工程文件已有新修改，请先在快照中审查差异')
+    }
+  }
+  const recovery = await getAiRecoveryInfo(project.path, conversationId)
   if (!recovery.snapshot || recovery.snapshot.id !== active.snapshotId) return null
   const selected = await readSnapshotManifest(project, active.snapshotId)
   if (!selected.manifest.files) throw new Error('恢复快照缺少文件清单，当前项目和恢复点已保留')
@@ -6484,7 +7385,7 @@ function normalizeReadablePath(value: string, project: ProjectInfo = requireProj
 }
 
 function describeAgentRunError(error: unknown): string {
-  if (error instanceof Error && error.name === 'ExternalAgentContextStallError') return error.message
+  if (error instanceof Error && ['ExternalAgentContextStallError', 'ModuleDelegationPendingError', 'QuotaChargeAnomalyError', 'TaskRouteChangedError', 'WorkbenchTaskPausedError'].includes(error.name)) return error.message
   diagnosticJournal.record({ subsystem: 'ai', operation: 'task-error', phase: 'error', level: 'error', message: 'AI task failed before user-facing translation', error })
   if (error instanceof Error && error.name === 'AbortError') return 'Agent 任务已停止，停止前完成的修改已保留'
   if (error instanceof Error && error.name === 'TimeoutError') return describeAiFailureForUser('上游模型响应超时')
@@ -6492,19 +7393,48 @@ function describeAgentRunError(error: unknown): string {
 }
 
 function isRecoverableAgentRunError(error: unknown, message: string): boolean {
-  if (error instanceof Error && ['AbortError', 'ExternalAgentContextStallError', 'ExternalAgentTransientFailureError', 'ExternalAgentNoOutputTimeoutError', 'ExternalAgentEmptyResponseError', 'ResumedPromptRejectionError'].includes(error.name)) return true
+  if (error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError) return true
+  if (error instanceof Error && ['AbortError', 'WorkbenchTaskPausedError', 'ModuleDelegationPendingError', 'ExternalAgentContextStallError', 'ExternalAgentTransientFailureError', 'ExternalAgentNoOutputTimeoutError', 'ExternalAgentEmptyResponseError', 'ResumedPromptRejectionError'].includes(error.name)) return true
   return /Review Agent rejected completion|Mandatory workflow incomplete|ModMind 完成检查未通过|recovery snapshot|recovery point|session.{0,40}reject|no-output-timeout|timed out|timeout|stream disconnected|connection (?:reset|closed|refused)|ECONNRESET|ETIMEDOUT|ENOTFOUND|(?:^|\D)(?:401|402|403|404|429|500|502|503|504)(?:\D|$)|API Key|审计|工作流未完成|恢复(?:点|快照)|线路繁忙|连接中断|响应超时|没有返回任何内容|会话.{0,20}拒绝|凭证已失效|额度不足|模型接口或所选模型不存在/i.test(message)
 }
 
-async function managedCodingHashes(project: ProjectInfo): Promise<Map<string, string>> {
-  return managedCodingHashesAt(project.path)
+/**
+ * Post-answer bookkeeping must never hold the turn open. The renderer leaves
+ * 正在处理 only when the AI IPC call settles, so a stuck snapshot write or state
+ * file would hide a finished answer. Log the stall and continue.
+ */
+const BOOKKEEPING_TIMEOUT_MS = 20_000
+
+async function settleWithin<T>(operation: Promise<T>, timeoutMs: number, label: string): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs) })
+    ])
+  } catch (error) {
+    diagnosticJournal.record({
+      subsystem: 'ai', operation: 'post-answer-bookkeeping', phase: 'error', level: 'warning',
+      message: `${label}失败，答复已先行发布`, error
+    })
+    return undefined
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
-async function managedCodingHashesAt(root: string): Promise<Map<string, string>> {
+async function managedCodingHashes(project: ProjectInfo, signal?: AbortSignal): Promise<Map<string, string>> {
+  return managedCodingHashesAt(project.path, signal)
+}
+async function managedCodingHashesAt(root: string, signal?: AbortSignal): Promise<Map<string, string>> {
   const files = await listManagedFiles(root, ignoreSnapshotDirectory)
   const hashes = new Map<string, string>()
   for (const relative of files) {
-    const content = await fs.readFile(path.join(root, relative)).catch(() => Buffer.alloc(0))
+    if (signal) throwIfAborted(signal)
+    const content = await fs.readFile(path.join(root, relative), { signal }).catch(error => {
+      if (signal) throw error
+      return Buffer.alloc(0)
+    })
     hashes.set(relative, createHash('sha256').update(content).digest('hex'))
   }
   return hashes
@@ -6679,6 +7609,44 @@ function auditWorkflow(workflow: AiWorkflowState, changedFiles: string[], buildU
   return { required: [...workflow.required], completed: normalized, missing, evidence }
 }
 
+async function resolveManagedWorkbenchRoute(owner: string, tier: WorkbenchTier, plan: ReturnType<typeof planWorkbenchTurn>, signal: AbortSignal, run?: ActiveAiRun) {
+  return managedWorkbenchRouting.run(async () => {
+    let refresh = false
+    for (;;) {
+      const revision = await quotaConfiguration.acquire(signal)
+      const catalog = await awaitWithAbort(getQuotaModelCatalog(refresh), signal, '选模已停止')
+      if (revision !== quotaConfiguration.current()) continue
+      if (catalog.recoveryRequired && !refresh) { refresh = true; continue }
+      if (catalog.recoveryRequired) throw new Error('暂时无法确认当前线路，请稍后重试。')
+      const route = managedWorkbenchSelection(catalog, tier, plan)
+      if (!route) {
+        if (catalog.stale) throw new Error(catalog.message || '暂时无法读取模型列表，请稍后重试。')
+        if (!catalog.canSwitch) throw new Error('付费线路暂时无法切换，请稍后重试')
+        throw new Error('当前账号暂无可用的 GPT 模型，请选择其他模型。')
+      }
+      const managedRoute = { owner, group: route.group }
+      if (!route.current) {
+        if (quotaModelSwitchInProgress) throw new Error('连接正在更新，请稍后重试')
+        if ([...activeAiRuns.values()].some(other => other !== run && other.backend === 'quota' && other.quotaAccount && !other.quotaAccount.startsWith('trial:'))) {
+          throw new Error('其他付费任务正在使用当前线路，完成后可重试这条消息')
+        }
+        quotaModelSwitchInProgress = true
+        try { await providerSync().activateWorkbenchRoute(route.selection, owner, signal) }
+        finally { quotaModelSwitchInProgress = false }
+      }
+      throwIfAborted(signal)
+      try {
+        const config = await awaitWithAbort(readBeginnerAgentServerConfig(route.selection, managedRoute), signal, '选模已停止')
+        if (run) run.quotaAccount = route.selection.account
+        return { selection: route.selection, managedRoute, config, revision }
+      } catch (error) {
+        if (refresh || !(error instanceof ManagedWorkbenchRouteChangedError)) throw error
+        refresh = true
+      }
+    }
+  })
+}
+
 async function runExternalCodingAgent(
   event: Electron.IpcMainInvokeEvent,
   prompt: string,
@@ -6688,23 +7656,53 @@ async function runExternalCodingAgent(
   recovery?: ActiveAiTask,
   context: AiCreateCodeOptions = {},
   taskSignal?: AbortSignal,
-  lifecycle: { onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void } = {}
+  lifecycle: { onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void; backgroundLink?: boolean } = {}
 ): Promise<CodingResult> {
   const project = requireProject()
-  const signal = taskSignal ?? new AbortController().signal
+  const guardAbort = new AbortController()
+  const signal = taskSignal ? AbortSignal.any([taskSignal, guardAbort.signal]) : guardAbort.signal
   throwIfAborted(signal, 'Agent 任务已停止')
   const surface: AiSurface = context.surface === 'inspiration' ? 'inspiration' : 'workspace'
   const beginnerAgent = surface === 'workspace' && (context.agentMode === 'beginner' || recovery?.agentMode === 'beginner')
   const isInspiration = usesInspirationWorkflow({ ...context, ...(beginnerAgent ? { agentMode: 'beginner' } : {}) })
   if (!project.draft && !isInspiration) studios().require(project)
   const initialCredentials = backend === 'quota' ? await readDeviceCredentials() : null
-  const modelSelection = normalizeAiModelSelection(context.modelSelection ?? recovery?.modelSelection ?? initialCredentials?.sync?.bindings?.[surface])
-  const frozenQuotaConfig = initialCredentials?.sync ? await readBeginnerAgentServerConfig(modelSelection) : undefined
-  const quotaRunConfig = (): Promise<CodexServerConfig> => frozenQuotaConfig ? Promise.resolve(frozenQuotaConfig) : readBeginnerAgentServerConfig(modelSelection)
-  if (initialCredentials?.sync) {
-    const run = context.runId ? activeAiRuns.get(context.runId) : [...activeAiRuns.values()].find(r => r.sessionId === sessionId && r.projectPath === project.path)
-    if (run) run.quotaAccount = modelSelection?.account ?? (await readBeginnerAiPreferences()).account ?? initialCredentials.sync.defaultAccount
+  const run = context.runId ? activeAiRuns.get(context.runId) : undefined
+  const liveSelection = run?.liveSelection ?? new LiveAiSelection()
+  const savedSettings = await awaitWithAbort(readSettings(), signal, 'Agent 任务已停止')
+  const preferences = { ...(recovery?.workflowPreferences ?? workflowPreferences(savedSettings)), smartWorkflow: savedSettings.smartWorkflow !== false }
+  const smart = surface === 'workspace' && !isInspiration && preferences.smartWorkflow
+  const currentWorkflowSkills = () => smart ? allowedWorkflowSkills(workbenchSkillNames(project, featurePluginService.enabled('image-studio')) ?? [], beginnerAgent ? undefined : context.workbenchFeatures ?? recovery?.workbenchFeatures) : []
+  const allowedSkills = currentWorkflowSkills()
+  const creation = new CreationFeedbackService(project)
+  const latestRequest = workflowRequestText(typeof context.routingRequest === 'string' ? context.routingRequest : recovery?.workflowRoutingRequest ?? prompt).slice(0, 16000)
+  const pendingInstall = smart && project.kind === 'modpack' && context.conversationId && continuesModpackInstall(latestRequest)
+    ? await creation.pendingModpackInstall(context.conversationId, context.turnId) : undefined
+  const routingRequest = pendingInstall || latestRequest
+  let plan = planWorkbenchTurn(routingRequest, project, allowedSkills)
+  let delegation: ReturnType<typeof workbenchDelegation> = smart ? workbenchDelegation(routingRequest, project, allowedSkills) : { coordinator: false, requiredSkills: [], lightSkills: [] }
+  const firstModelDraft = smart && requestsEditableDraft(routingRequest)
+  let initialSelection = normalizeAiModelSelection(context.modelSelection ?? (recovery?.backend === backend ? recovery.modelSelection : undefined) ?? initialCredentials?.sync?.bindings?.[surface])
+  const managed = surface === 'workspace' && !context.modelSelection && preferences.workbenchModelMode === 'managed' && initialCredentials?.sync && (initialSelection?.billing ?? (isFreeDeviceAccount(initialCredentials) ? 'free' : 'quota')) === 'quota' && !recovery
+    ? await resolveManagedWorkbenchRoute(providerOwnerKey(initialCredentials), preferences.workbenchTier, plan, signal, run) : undefined
+  if (managed) initialSelection = managed.selection
+  liveSelection.initialize(initialSelection)
+  const modelSelection = liveSelection.selection
+  const autoModel = managed && JSON.stringify(modelSelection) === JSON.stringify(normalizeAiModelSelection(managed.selection))
+  const recoveredManagedRoute = initialCredentials?.sync && recovery?.workflowPreferences?.workbenchModelMode === 'managed' && recovery.modelSelection?.billing === 'quota' && JSON.stringify(modelSelection) === JSON.stringify(recovery.modelSelection)
+    ? { owner: providerOwnerKey(initialCredentials), group: recovery.modelSelection.group ?? null } : undefined
+  const managedRouteFor = (selection: AiModelSelection | undefined) => selection === modelSelection ? autoModel ? managed.managedRoute : recoveredManagedRoute : undefined
+  let runningRoute = context.preparedPaidRoute
+  const quotaRunConfig = async () => {
+    const selection = liveSelection.selection
+    try { return await readBeginnerAgentServerConfig(selection, managedRouteFor(selection), false, runningRoute, signal) }
+    catch (error) {
+      if (error instanceof TaskRouteChangedError) guardAbort.abort(error)
+      throw error
+    }
   }
+  if (autoModel) diagnosticJournal.record({ subsystem: 'ai', operation: 'workbench-model-route', phase: 'prepared', message: '工作台自动选模已通过线路预检', data: { runId: context.runId, tier: preferences.workbenchTier, model: managed.selection.model, account: managed.selection.account, group: managed.managedRoute.group } })
+  if (initialCredentials?.sync && run) run.quotaAccount = modelSelection?.account ?? (await readBeginnerAiPreferences()).account ?? initialCredentials.sync.defaultAccount
   const selectedFeatures = beginnerAgent ? undefined : context.workbenchFeatures ?? recovery?.workbenchFeatures
   const workbenchFeatures = selectedFeatures === undefined ? undefined : normalizeWorkbenchFeatures(selectedFeatures)
   if (project.draft && !isInspiration && !beginnerAgent) throw new Error('当前项目仅用于对话，请先补齐版本和平台信息，再开始制作')
@@ -6726,13 +7724,15 @@ async function runExternalCodingAgent(
   const usesQuota = backend === 'quota'
   const externalBackend: ExternalAgentKind = backend === 'quota' ? 'codex' : backend
   const agentLabel = externalAgentLabel(externalBackend)
-  const creation = new CreationFeedbackService(project)
-  const creationTaskId = context.turnId ?? `turn-${sessionId ?? Date.now()}`
+  const creationTaskId = recovery?.creationTaskId ?? recovery?.workflowTurnId ?? context.turnId ?? `turn-${sessionId ?? Date.now()}`
   if (!isInspiration) {
     prompt = await creation.begin(creationTaskId, prompt, context.conversationId)
     context = { ...context, fallbackPrompt: await creation.recover(prompt, context.conversationId, context.fallbackPrompt) }
   }
-  const settings = settingsForAiSelection(await awaitWithAbort(readSettings(), signal, 'Agent 任务已停止'), backend, modelSelection)
+  const settings = settingsForAiSelection(savedSettings, backend, modelSelection)
+  const automaticFeatures = settings.allowAutomaticFeatureInstall === 'beginner'
+    ? beginnerAgent && !isInspiration
+    : settings.allowAutomaticFeatureInstall !== false
   const sendCodingProgress = (item: PipelineEvent): void => {
     sendAiProgress(event, item, sessionId, project.path, context.runId)
     lifecycle.onProgress?.(item)
@@ -6765,9 +7765,13 @@ async function runExternalCodingAgent(
     }
   }
   const inspirationFeatures = surface === 'inspiration' ? normalizeInspirationFeatures(context.inspirationFeatures) : undefined
-  const inspirationKnowledgeBaseline = inspirationFeatures?.knowledgeOrganization ? await projectKnowledgeStore().read(project.path) : []
+  const inspirationKnowledgeBaseline = inspirationFeatures?.knowledgeOrganization || inspirationFeatures?.projectKnowledge
+    ? await projectKnowledgeForAi(project.path) : []
+  const inspirationRecall = inspirationFeatures?.projectKnowledge
+    ? inspirationRecallContext(inspirationKnowledgeBaseline.filter(note => knowledgeInConversation(note, context.conversationId)), context.inspirationQuestion ?? prompt)
+    : ''
   const savedExternalConfiguration = settings.externalAgents?.[externalBackend] ?? {}
-  const runExternalConfiguration = savedExternalConfiguration
+  let runExternalConfiguration = savedExternalConfiguration
   const localCodexConfig = !usesQuota && runExternalConfiguration.mode !== 'hosted'
     ? await readLocalCodexConfig().catch(() => null) : null
   const localCodexModel = !usesQuota && runExternalConfiguration.mode !== 'hosted'
@@ -6789,9 +7793,12 @@ async function runExternalCodingAgent(
       const preparingSignal = AbortSignal.any([signal, revision.signal])
       try {
         await awaitWithAbort(ensureQuotaAccountReady(), preparingSignal, 'Agent 任务已停止')
+        const selection = liveSelection.selection
+        const config = autoModel && selection === modelSelection && revision === managed.revision ? managed.config : await readBeginnerAgentServerConfig(selection, managedRouteFor(selection), !runningRoute, runningRoute, preparingSignal)
+        runningRoute = config.paidRoute
         codexSetup = await prepareQuotaCodex(project, sessionScope, (progress) => {
           if (!preparingSignal.aborted) sendCodingProgress(pipelineEvent('planning', progress.title, progress.detail, progress.status))
-        }, preparingSignal, frozenQuotaConfig ?? (modelSelection ? await quotaRunConfig() : undefined), isInspiration ? 'inspiration' : 'workbench')
+        }, preparingSignal, config, isInspiration ? 'inspiration' : 'workbench')
         throwIfAborted(preparingSignal)
         break
       } catch (error) {
@@ -6825,6 +7832,7 @@ async function runExternalCodingAgent(
   if (!snapshot) {
     throw new Error('无法创建外部代理任务快照')
   }
+  const editedItems = new Set<string>()
   const before = isInspiration
     ? new Map<string, string>()
     : recovery
@@ -6836,11 +7844,54 @@ async function runExternalCodingAgent(
   let declaredIntent: 'engineering' | 'informational' | null = recovery?.state.intent ?? null
   let lastBuildHashes: Map<string, string> | null = null
   let lastRuntimeHashes: Map<string, string> | null = null
+  // Three states per requested check: not attempted, finished green, or impossible
+  // in this environment. The completion review turns the third into an unverified
+  // delivery instead of an unfinished task.
+  const verificationAttempts: { build?: VerificationAttempt; runtime?: VerificationAttempt } = {}
+  let completionGate: WorkbenchCompletionGate | undefined
+  const verifyBuild = (passed: boolean, detail: string): void => {
+    verificationAttempts.build = { outcome: 'finished', passed, detail, time: new Date().toISOString() }
+    completionGate?.recordVerificationAttempt('build', 'finished', passed, detail)
+  }
+  /**
+   * A managed run can end green, fail for a reason inside the game, or never start
+   * here at all. Only the third is an environment limitation: a start that was
+   * attempted and rejected is a real failure and stays missing work.
+   */
+  const verifyRuntime = (passed: boolean, detail: string, unavailable = false): void => {
+    const outcome: VerificationAttempt['outcome'] = unavailable ? 'unavailable' : 'finished'
+    verificationAttempts.runtime = { outcome, passed, detail, time: new Date().toISOString() }
+    completionGate?.recordVerificationAttempt('runtime', outcome, passed, detail)
+  }
+  /**
+   * A run that could not even start here (no launcher, no Java, unsupported loader)
+   * is an environment limit; one that started and failed is a real failure.
+   */
+  const runtimeUnavailable = (message: string | undefined): boolean =>
+    /(?:HeadlessMC 服务不可用|暂不支持 HeadlessMC|找不到.{0,20}Java 运行时|Java 运行时.{0,16}(?:不可用|缺失|未安装)|没有可用的 Java|无法启动.{0,12}(?:游戏|客户端|无头)|游戏.{0,8}(?:无法|不能)启动|当前环境.{0,10}不支持|运行环境.{0,10}不可用)/i.test(message ?? '')
+
+  /**
+   * Record a managed call that threw. Without this a test that never started here
+   * looks identical to a test the agent never asked for, and the turn is retried
+   * until the gate pauses it.
+   */
+  const recordFailedVerification = (action: string, error: unknown): void => {
+    const detail = (error instanceof Error ? error.message : String(error)).trim().slice(0, 300) || '验证未执行'
+    if (action === 'build_project') verifyBuild(false, detail)
+    else if (['test_matrix', 'test_minecraft', 'test_rendered', 'modpack_verify_server_join', 'modpack_run_server_scenario', 'test_session', 'test_observe', 'test_action', 'test_capture', 'test_scenario'].includes(action)) {
+      verifyRuntime(false, detail, runtimeUnavailable(detail))
+    }
+  }
   const runtime = requireMinecraftRuntime()
   const conversationId = context.conversationId ?? aiConversationIdForSession(recovery ?? { sessionScope })
   const generation = context.generation ?? storedConversation?.generation ?? 0
   const turnId = context.turnId ?? `turn-${taskId}`
   const activeTask: ActiveAiTask = {
+    creationTaskId,
+    workflowPreferences: preferences,
+    workflowRoutingRequest: routingRequest,
+    workflowTurnId: recovery?.workflowTurnId ?? turnId,
+    managedEscalation: recovery?.managedEscalation,
     ...(beginnerAgent ? { agentMode: 'beginner' as const } : {}),
     workbenchFeatures,
     taskId,
@@ -6861,6 +7912,7 @@ async function runExternalCodingAgent(
     contextRevision: (recovery?.contextRevision ?? 0) + (recovery ? 1 : 0),
     executionProfile,
     lifecycle: 'running',
+    moduleTasks: recovery?.moduleTasks ?? [],
     workflow: recovery?.workflow ?? {
       required: isInspiration ? [] : requiredWorkflowStages(project, declaredIntent),
       completed: [],
@@ -6889,6 +7941,10 @@ async function runExternalCodingAgent(
   }
   activeTask.workflow = workflow
   const writeTask = (): Promise<void> => isInspiration ? Promise.resolve() : writeActiveAiTask(activeTask, project)
+  liveSelection.onSelection = selection => {
+    activeTask.modelSelection = selection
+    workflowWrite = workflowWrite.then(writeTask).catch(() => undefined)
+  }
   updateManagedDownloadAudit(workflow, project, prompt, activeTask.changedFiles, activeTask.state.managedDownloads ?? [], activeTask.state.managedDownloadFailures ?? [], activeTask.state.nativeCoveredDownloads ?? [])
   const missingRecoveryStages = recovery
     ? auditWorkflow(workflow, recovery.changedFiles, buildUsed, runtimeUsed, recovery.state.todo).missing
@@ -6953,13 +8009,21 @@ async function runExternalCodingAgent(
     sendCodingProgress(pipelineEvent('planning', '恢复外部代理 Todo', `${activeTask.state.todo.length} 个任务已恢复`, 'running', activeTask.state.todo))
   }
   sendCodingProgress(pipelineEvent('planning', `${agentLabel} 正在接管任务`, '已创建快照并启动 ModMind MCP 桥', 'running'))
-  const moduleTasks = new ModpackModuleTasks(signal, (input, childSignal) => runModpackModuleWorkbench(project, input, backend, childSignal, {
+  const moduleTasks = new ModpackModuleTasks(signal, (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, backend, childSignal, {
     workbenchFeatures,
+    backgroundLink: lifecycle.backgroundLink,
+    onChild: childContext.attachChild,
     beforeRun: async module => { await creation.target(creationTaskId, module.path) },
     onActivity: text => sendCodingProgress(pipelineEvent('writing', '自制模组工作台正在处理委派', text, 'running'))
-  }))
+  }), {
+    restore: activeTask.moduleTasks,
+    onChange: async tasks => { activeTask.moduleTasks = tasks; await writeTask() }
+  })
+  const turnAdapterRoutes = new Set<string>()
+  let specialists: WorkbenchSpecialists | undefined
   const testOwnerSignal = signal
   const buildTasks = new ManagedBuildTasks(signal, async buildSignal => {
+    await specialists?.settle()
     moduleTasks.assertCollected()
     buildCount += 1
     activeTask.state.buildCount = buildCount
@@ -6968,15 +8032,30 @@ async function runExternalCodingAgent(
     runtimeUsed = false
     lastBuildHashes = null
     activeTask.state.lastBuildSucceeded = false
-    const artifact = await aiProjectContext.run(project, () => buildProjectWithLock(buildSignal))
-    buildUsed = await creation.verifyLatestBuild()
+    const artifact = await aiProjectContext.run(project, () => buildProjectWithLock(buildSignal, { taskId: creationTaskId, runId: context.runId }))
+    buildUsed = await creation.verifyLatestBuild(creationTaskId)
     recordWorkflow('build', 'modmind_build_project completed successfully')
     lastBuildHashes = await managedCodingHashes(project)
     activeTask.state.lastBuildSucceeded = buildUsed
     await writeTask()
     return { success: true, artifact }
   }, () => ({ ...requireMinecraftRuntime().buildRecoveryState(), buildDiagnostics: gradleDiagnosticState(project.path) }))
+  const chargeMonitor = usesQuota ? new QuotaChargeMonitor({
+    signal,
+    history: quotaChargeHistory,
+    target: async () => quotaChargeTarget(await readDeviceCredentials(), codexSetup?.environment.MODMIND_THIRD_PARTY_API_KEY),
+    readUsage: (target, usageSignal) => queryDeviceUsage(target.siteUrl, target.apiKey, usageSignal),
+    onAnomaly: error => {
+      diagnosticJournal.record({ subsystem: 'ai', operation: 'quota-charge-guard', phase: 'paused', level: 'warning',
+        message: error.message, data: { runId: context.runId, projectPath: project.path, thresholdCredits: 30, rule: error.rule } })
+      guardAbort.abort(error)
+    }
+  }) : undefined
+  const routeWatch = initialCredentials?.sync ? providerSync().watchTaskRoute(() => runningRoute, () => guardAbort.abort(new TaskRouteChangedError())) : undefined
   try {
+    await chargeMonitor?.start()
+    throwIfAborted(signal)
+    await moduleTasks.flush()
     let managedExternalEnvironment = usesQuota
       ? codexSetup?.environment
       : codexSetup?.environment ?? await awaitWithAbort(externalAgentRunEnvironment(externalBackend, {
@@ -6992,37 +8071,99 @@ async function runExternalCodingAgent(
     const unifiedHandoff = recovery && backendChanged
       ? `\n\nUNIFIED CONTEXT HANDOFF (revision ${activeTask.contextRevision ?? 0}). The user switched the execution backend from ${recoveryBackend} to ${backend}. This is the same conversation and the same task, not a new request.\nOriginal request: ${recovery.prompt}\nLast summary: ${recovery.state.summary || '(none)'}\nTodo: ${JSON.stringify(recovery.state.todo ?? [])}\nChanged files: ${JSON.stringify(recovery.changedFiles ?? [])}\nCompleted workflow stages: ${JSON.stringify(recovery.workflow?.completed ?? [])}\nTests: ${JSON.stringify(recovery.state.tests ?? [])}\nWarnings: ${JSON.stringify(recovery.state.warnings ?? [])}\nContinue from this unified state. Inspect current project files before editing and do not repeat completed work.`
       : ''
+    const moduleRecovery = recovery && moduleTasks.snapshot().length
+      ? '\nSaved module delegation tasks are available through modmind_modpack_module_task operation=list. Query each uncollected task with operation=get before pack build or completion. Interrupted/cancelled/failed tasks retain their child conversation and partial edits; inspect these before delegating remaining work. Use operation=cancel for a running task and wait until cleanup finishes before replacement.'
+      : ''
     const initialExternalPrompt = recovery
-      ? `${prompt}${unifiedHandoff}\n\nContinue the unfinished action from the unified conversation context. Do not recap context or announce preparation; proceed with the next substantive action.${missingRecoveryStages.length ? ` Suggested unfinished checks: ${missingRecoveryStages.join(', ')}.` : ''} Do not repeat completed work.`
+      ? `${prompt}${unifiedHandoff}${moduleRecovery}\n\nContinue the unfinished action from the unified conversation context. Do not recap context or announce preparation; proceed with the next substantive action.${missingRecoveryStages.length ? ` Suggested unfinished checks: ${missingRecoveryStages.join(', ')}.` : ''} Do not repeat completed work.`
       : prompt
+    const fallbackPrompt = context.fallbackPrompt ?? recovery?.fallbackPrompt
+    const turnPrompts = isInspiration
+      ? await creation.inspirationPrompts(initialExternalPrompt, fallbackPrompt, surface === 'workspace' ? conversationId ?? '' : undefined).catch(error => {
+        diagnosticJournal.record({ subsystem: 'ai', operation: 'inspiration-workbench-sync', level: 'warning', message: '灵感台读取工作台任务记录失败', data: { projectPath: project.path }, error })
+        const unavailable = '\n\n工作台任务同步暂时读取失败；涉及最新工作进度时，使用 modmind_creation_context 的 state 查询。'
+        return { prompt: initialExternalPrompt + unavailable, ...(fallbackPrompt ? { fallbackPrompt: fallbackPrompt + unavailable } : {}) }
+      })
+      : { prompt: initialExternalPrompt, fallbackPrompt }
     const studioProfile = studios().context(project, isInspiration ? 'inspiration' : 'workbench')
-    const platformPrompt = `${initialExternalPrompt}\n\n${studioProfile.instructions}`
+    if (autoModel) {
+      const now = new Date().toISOString()
+      const model = codexSetup?.model ?? modelSelection?.model ?? '当前模型'
+      const tier = preferences.workbenchTier
+      const detail = [WORKBENCH_TIERS[tier], model, modelSelection?.account, modelSelection?.group].filter(Boolean).join(' · ')
+      publishActivity({ kind: 'tool', title: '托管选模', status: 'completed', startedAt: now, completedAt: now, detail }, { itemId: 'routing-' + turnId, streamId: 'routing-' + turnId })
+    }
+    const publishWorkflowRoute = () => {
+      const now = new Date().toISOString()
+      const detail = project.draft ? '先确认工程设置，再按任务分工' : delegation.requiredSkills.length ? '主代理负责分工与验收，专员执行' : delegation.coordinator ? '主代理协调，按需分派' : plan.skill ? '主代理按托管服务处理' : '主代理直接处理'
+      publishActivity({ kind: 'tool', tool: 'workbench_workflow', title: '智能工作流', status: 'completed', startedAt: now, completedAt: now, detail }, { itemId: 'workflow-' + turnId, streamId: 'workflow-' + turnId })
+    }
+    if (smart) publishWorkflowRoute()
+    let packGuidance = ''
+    const startPackPreparation = async () => {
+      if (delegation.prepareModpack && !project.draft && specialists) packGuidance = await specialists.prepareModpack(project, routingRequest)
+    }
+    const manualSkills = () => delegation.requiredSkills.filter(skill => !packGuidance || skill !== 'diagnosis')
+    const workflowGuidance = () => smart ? [
+      SMART_WORKFLOW_GUIDANCE,
+      packGuidance,
+      pendingInstall && '继续原任务，沿用当前项目已完成的操作。原请求为：' + pendingInstall,
+      project.kind === 'modpack' && isModpackInstallRequest(routingRequest) && MODPACK_INSTALL_GUIDANCE,
+      !project.draft && manualSkills().length > 0 && '另需派出：' + manualSkills().join('、') + '。用 modmind_workflow_delegate 的 operation=batch 按交付物派工，写清输入、输出和验收。未知文件可提供只读 sourceDirectory；有依赖的工作等前项回执再派。',
+      delegation.lightSkills.length > 0 && '只改数值或文案的工作（' + delegation.lightSkills.join('、') + '）派工时带 light:true，专员不加载专项 skill，按约定的值直接改并回读。',
+      !project.draft && !delegation.requiredSkills.length && delegation.coordinator && '本轮没有必须派出的专项。回答、读取和项目内置服务自己做；需要编写代码、制作素材或跨文件调查时再派专员。',
+      delegation.coordinator && '直接回答问题或协调项目内置服务；需要编写代码、制作素材、跨文件调查时，先分派给适合的专员。只发送任务要求、相关路径及验收标准。可用专项：' + [...allowedSkills, 'diagnosis'].join('、'),
+      recovery && '先用 modmind_workflow_delegate list 收取已存回执，继续原专项时用 resume。',
+      !project.draft && delegation.requiredSkills.includes('modmind-blockbench-modeling') && '将原图和可编辑模型输出路径交给建模专员，主会话处理其他事项。',
+      plan.small && !delegation.requiredSkills.length && '单项配方改值，核对目标配方与改动值即可收尾。'
+    ].filter(Boolean).join('\n') : ''
+    const gate = isInspiration ? undefined : new WorkbenchCompletionGate(routingRequest)
+    // The verification helpers above run before this declaration; keep the same gate
+    // reachable from both places instead of duplicating attempt state.
+    completionGate = gate
+    const completionInstructions = isInspiration ? '' : workbenchCompletionGuidance(creationTaskId)
+    const platformPrompt = [turnPrompts.prompt + inspirationRecall, completionInstructions, delegation.coordinator ? '' : studioProfile.instructions].filter(Boolean).join('\n\n')
     const externalRunOptions: ExternalAgentRunOptions = {
+      workflowSkill: smart && !project.draft && !delegation.coordinator ? plan.skill : undefined,
+      workflowGuidance: workflowGuidance(),
+      ...(smart ? { forceCodexAppServer: true } : {}),
       inspirationFeatures,
       workbenchFeatures,
       kind: externalBackend,
-      approvalMode: isInspiration ? 'yolo' : normalizeAgentApprovalMode(settings.codexApprovalMode),
+      approvalMode: isInspiration ? 'yolo' : lifecycle.backgroundLink ? 'auto-review' : normalizeAgentApprovalMode(settings.codexApprovalMode),
       onReasoning: (reasoning, content, identity) => sendAiOutput(event, 'reasoning', content, sessionId, project.path, activeTask.runId, { ...identity, reasoning }),
       onUserInput: (questions, signal, interaction) => {
-        if (isInspiration && !inspirationFeatures?.autoQuestions) return false
-        const sender = event.sender.id === REMOTE_SENDER_ID ? mainWindow?.webContents : event.sender
+        if (lifecycle.backgroundLink || isInspiration && !inspirationFeatures?.autoQuestions) return false
+        const sender = event.sender.id === REMOTE_SENDER_ID || event.sender.isDestroyed() ? mainWindow?.webContents : event.sender
         if (!sender || sender.isDestroyed()) return false
-        const owner = sender.id
-        if (!questionOwners.has(owner)) {
-          questionOwners.add(owner)
-          sender.once('destroyed', () => { questionOwners.delete(owner); workbenchQuestions.cancelOwner(owner) })
+        const owner = sender.id, runId = activeTask.runId ?? sessionId ?? randomUUID()
+        const onDestroyed = (): void => {
+          if (!quitRequested && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && mainWindow.webContents.id !== owner) {
+            workbenchQuestions.transferRun(owner, mainWindow.webContents.id, runId)
+          } else workbenchQuestions.cancelOwner(owner)
         }
-        return workbenchQuestions.add(owner, { projectPath: project.path, conversationId: activeTask.conversationId, runId: activeTask.runId ?? sessionId ?? randomUUID(), surface: isInspiration ? 'inspiration' : 'workspace' }, questions, signal, interaction)
+        sender.once('destroyed', onDestroyed)
+        signal.addEventListener('abort', () => { if (!sender.isDestroyed()) sender.removeListener('destroyed', onDestroyed) }, { once: true })
+        return workbenchQuestions.add(owner, { projectPath: project.path, conversationId: activeTask.conversationId, runId, surface }, questions, signal, interaction)
       },
-      ...(!isInspiration ? { onApproval: async (request, approvalSignal) => {
-        const sender = event.sender.id === REMOTE_SENDER_ID ? mainWindow?.webContents : event.sender
+      ...(!isInspiration && !lifecycle.backgroundLink ? { onApproval: async (request, approvalSignal) => {
+        const sender = event.sender.id === REMOTE_SENDER_ID || event.sender.isDestroyed() ? mainWindow?.webContents : event.sender
         if (!sender || sender.isDestroyed()) return 'deny' as const
-        const owner = sender.id
-        const onDestroyed = (): void => workbenchApprovals.cancelOwner(owner)
+        const owner = sender.id, runId = activeTask.runId ?? sessionId ?? randomUUID()
+        const onDestroyed = (): void => {
+          if (!quitRequested && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && mainWindow.webContents.id !== owner) {
+            workbenchApprovals.transferRun(owner, mainWindow.webContents.id, runId)
+          } else workbenchApprovals.cancelOwner(owner)
+        }
         sender.once('destroyed', onDestroyed)
         try {
-          return await workbenchApprovals.request(owner, { projectPath: project.path, conversationId: activeTask.conversationId, runId: activeTask.runId ?? sessionId ?? randomUUID() }, request, approvalSignal)
-        } finally { if (!sender.isDestroyed()) sender.removeListener('destroyed', onDestroyed) }
+          const pending = workbenchApprovals.request(owner, { projectPath: project.path, conversationId: activeTask.conversationId, runId }, request, approvalSignal)
+          publishRunState(project.path)
+          return await pending
+        } finally {
+          if (!sender.isDestroyed()) sender.removeListener('destroyed', onDestroyed)
+          publishRunState(project.path)
+        }
       } } satisfies Pick<ExternalAgentRunOptions, 'onApproval'> : {}),
       runId: activeTask.runId,
       appVersion: app.getVersion(),
@@ -7030,48 +8171,85 @@ async function runExternalCodingAgent(
       env: managedExternalEnvironment,
       sessionHome: codexSetup?.home,
       adapterRouteId: codexSetup?.adapterRouteId,
-      ...(frozenQuotaConfig ? { model: frozenQuotaConfig.model, modelProvider: 'thirdparty', reasoningEffort: frozenQuotaConfig.reasoningEffort } : {}),
       ...(!usesQuota && runExternalConfiguration.model ? { model: runExternalConfiguration.model, reasoningEffort: runExternalConfiguration.reasoningEffort, ...(runExternalConfiguration.mode === 'hosted' ? { modelProvider: 'thirdparty' } : {}) } : {}),
       ...(!usesQuota && runExternalConfiguration.mode !== 'hosted' ? { providerConfig: {
         ...(runExternalConfiguration.modelContextWindows?.[runExternalConfiguration.model ?? ''] ? { model_context_window: runExternalConfiguration.modelContextWindows[runExternalConfiguration.model ?? ''] } : {}),
         ...(localCodexAutoCompactLimit !== undefined ? { model_auto_compact_token_limit: localCodexAutoCompactLimit } : {})
       } } : {}),
-      ...(usesQuota ? {
-        ...(!frozenQuotaConfig ? { liveConfiguration: quotaConfiguration } : {}),
-        refreshConfiguration: async (configurationSignal: AbortSignal) => {
-          const revision = quotaConfiguration.current()
-          const config = await awaitWithAbort(quotaRunConfig(), configurationSignal)
-          const prepared = await prepareQuotaCodex(project, sessionScope, undefined, configurationSignal, config, isInspiration ? 'inspiration' : 'workbench')
-          codexSetup = prepared
+      liveConfiguration: liveSelection.configuration,
+      refreshConfiguration: async (configurationSignal: AbortSignal, specialistId?: string) => {
+        const revision = liveSelection.configuration.current()
+        const selection = liveSelection.selection
+        const currentSettings = settingsForAiSelection(await readSettings(), backend, selection)
+        runExternalConfiguration = currentSettings.externalAgents?.[externalBackend] ?? {}
+        const configured = runExternalConfiguration
+        if (usesQuota) {
+          await quotaConfiguration.acquire(configurationSignal)
+          if (run) run.quotaAccount = selection?.account ?? (await readBeginnerAiPreferences()).account
+        }
+        const config = usesQuota ? await quotaRunConfig()
+          : configured.mode === 'hosted' ? await configuredCodexServerConfig(configured) : undefined
+        throwIfAborted(configurationSignal)
+        if (config) {
+          const prepared = usesQuota
+            ? await prepareQuotaCodex(project, sessionScope, undefined, configurationSignal, config, isInspiration ? 'inspiration' : 'workbench')
+            : await prepareConfiguredCodex(project, sessionScope, configured, undefined, configurationSignal, isInspiration ? 'inspiration' : 'workbench')
           throwIfAborted(configurationSignal)
-          const adapterUrl = await chatCompletionsAdapter.baseUrl(config.baseUrl, `${codexProviderIdentity(config)}:${revision.sequence}`, revision.signal, config.model, config.model, config.reasoningEffort ?? null)
+          codexSetup = prepared
+          runningRoute = 'paidRoute' in config ? config.paidRoute as PaidTaskRoute | undefined : undefined
+          externalRunOptions.sessionHome = prepared.home
+          externalRunOptions.model = config.model
+          const adapterUrl = await chatCompletionsAdapter.baseUrl(config.baseUrl, `${codexProviderIdentity(config)}:${specialistId ?? activeTask.runId}:${revision.sequence}`, revision.signal, config.model, config.model, config.reasoningEffort ?? null, smart && !specialistId ? items => creation.compactToolHistory(items) : undefined)
+          const adapterRouteId = adapterUrl.match(/\/adapter\/([a-f0-9]{32})\/v1\/?$/)?.[1]
+          if (adapterRouteId) turnAdapterRoutes.add(adapterRouteId)
+          throwIfAborted(configurationSignal)
           diagnosticJournal.record({ subsystem: 'ai', operation: 'execution-configuration', phase: 'prepared', message: `执行模型 ${config.model}`, data: { runId: activeTask.runId, revision: revision.sequence, baseUrl: config.baseUrl, model: config.model } })
+          activeTask.modelSelection = selection ?? { model: config.model, reasoningLevel: config.reasoningEffort ?? 'auto' }
+          await writeTask()
           return {
-            executable: prepared.executable, env: prepared.environment, sessionHome: prepared.home, adapterRouteId: prepared.adapterRouteId,
+            executable: prepared.executable, env: prepared.environment, sessionHome: prepared.home,
+            adapterRouteId,
             model: config.model, modelProvider: 'thirdparty', reasoningEffort: config.reasoningEffort,
             providerConfig: {
               'model_providers.thirdparty.base_url': adapterUrl,
               'model_providers.thirdparty.env_key': 'MODMIND_THIRD_PARTY_API_KEY',
               'model_providers.thirdparty.wire_api': 'responses',
-              'model_providers.thirdparty.requires_openai_auth': false
+              'model_providers.thirdparty.requires_openai_auth': false,
+              ...(prepared.contextWindow ? { model_context_window: prepared.contextWindow } : {}),
+              model_auto_compact_token_limit: resolveCodexAutoCompactTokenLimit(config.model, config, config.autoCompactTokenLimit)
             },
             retryScope: createHash('sha256').update(`${config.baseUrl}\n${codexProviderIdentity(config)}\n${revision.sequence}`).digest('hex').slice(0, 24)
           }
         }
-      } : {}),
+        const local = await readLocalCodexConfig().catch(() => null)
+        const detected = await detectInstalledCodex(configured)
+        if (!detected.installed) throw new Error('Codex CLI 未安装或不在 PATH 中')
+        const model = configured.model || local?.model
+        const contextWindow = configured.modelContextWindows?.[model ?? ''] ?? configured.declaredModelContextWindows?.[model ?? ''] ?? (local?.model === model ? local?.contextWindow : undefined)
+        const compactLimit = model ? resolveCodexAutoCompactTokenLimit(model, { baseUrl: local?.baseUrl, contextWindow, allowLongerContext: currentSettings.allowLongerContext }, configured.modelAutoCompactTokenLimits?.[model] ?? (local?.model === model ? local?.autoCompactTokenLimit : undefined)) : undefined
+        throwIfAborted(configurationSignal)
+        codexSetup = undefined
+        externalRunOptions.sessionHome = undefined
+        externalRunOptions.model = model
+        activeTask.modelSelection = selection ?? (model ? { model, reasoningLevel: configured.reasoningEffort ?? 'auto' } : undefined)
+        await writeTask()
+        return { executable: detected.executable, env: undefined, sessionHome: undefined, adapterRouteId: undefined, model, modelProvider: undefined, reasoningEffort: configured.reasoningEffort,
+          providerConfig: { ...(contextWindow ? { model_context_window: contextWindow } : {}), ...(compactLimit !== undefined ? { model_auto_compact_token_limit: compactLimit } : {}) },
+          retryScope: `${backend}:${revision.sequence}` }
+      },
       project,
       workflowSourceDirectory: bundledCodexSkillsDirectory(),
       userSkillStore: isInspiration ? undefined : userSkillStore,
       pluginTarget: createPluginBridgeTarget(project.path),
       systemPrompt: isInspiration
         ? `你处于灵感台讨论与研究模式，使用本次对话选择的模型及推理设置。不得修改项目源码、安装项目依赖、构建或测试。${context.onboarding === 'moko-inspiration' ? mokoInspirationSystemPrompt(codexSetup?.model ?? runExternalConfiguration.model ?? '') : ''}${inspirationFeatures ? inspirationFeaturePrompt(inspirationFeatures, featurePluginService.enabled('image-studio')) + '\n' + inspirationWorkflowInstruction() : ''}${project.draft ? `\n${draftProjectContext(project)}` : ''}`
-        : `${WORKBENCH_REQUEST_GUIDANCE}\n\n${beginnerAgent ? BEGINNER_AGENT_WORKFLOW_GUIDANCE : ''}\n\n${project.draft ? `当前工程尚未创建。已记录的选择：${JSON.stringify(project.draft.target)}。结合本次对话补齐必要信息后使用 modmind_project_setup；不要手写模板或修改占位项目配置。` : codingWorkflowPrompt(project)}`,
+        : `${WORKBENCH_REQUEST_GUIDANCE}\n\n${beginnerAgent ? BEGINNER_AGENT_WORKFLOW_GUIDANCE : ''}\n\n${project.draft ? `当前工程尚未创建。已记录的选择：${JSON.stringify(project.draft.target)}。结合本次对话补齐必要信息后使用 modmind_project_setup；不要手写模板或修改占位项目配置。` : delegation.coordinator ? WORKBENCH_COORDINATOR_GUIDANCE : codingWorkflowPrompt(project)}`,
       sessionScope,
       sessionLane: backend,
       // A conversation owns its native CLI thread. Inspiration may resume
       // that thread for context, but never gets workspace recovery sessions.
       resumeSession: context.resumeSession === true || (!isInspiration && Boolean(nativeSessionId)),
-      ...(context.fallbackPrompt || recovery?.fallbackPrompt ? { fallbackPrompt: context.fallbackPrompt ?? recovery?.fallbackPrompt } : {}),
+      ...(turnPrompts.fallbackPrompt ? { fallbackPrompt: [turnPrompts.fallbackPrompt + inspirationRecall, completionInstructions].filter(Boolean).join('\n\n') } : {}),
       readOnly: isInspiration,
       ...(nativeSessionId ? { sessionId: nativeSessionId } : {}),
       ...(context.forkFrom ? { forkFrom: context.forkFrom } : {}),
@@ -7115,7 +8293,9 @@ async function runExternalCodingAgent(
         }
         workflowWrite = workflowWrite.then(writeTask).catch(() => undefined)
       },
-      onAttemptAudit: (audit) => writeAiAttemptAudit(audit, sessionId, project.path),
+      onAttemptAudit: (audit) => {
+        writeAiAttemptAudit(audit, sessionId, project.path)
+      },
       onContextRecovery: recovery => diagnosticJournal.record({ subsystem: 'ai', operation: 'native-context-recovery', phase: recovery.phase, level: recovery.phase.endsWith('failure') ? 'warning' : 'info', message: recovery.reason ?? recovery.phase, data: { ...recovery, runId: context.runId, conversationId: context.conversationId } }),
       retryScope,
       sessionFingerprint,
@@ -7185,12 +8365,42 @@ async function runExternalCodingAgent(
         { ...(status === 'error' ? { terminal: false, recoverable: true } : {}), ...(notice ? { notice } : {}) }
       )),
       bridge: {
-        ...featureAgentHandlers(project, signal, event, beginnerAgent && !isInspiration),
-        research: input => runInspirationResearch(project, input, {
-          backend: () => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/decompile/main').activate>>('decompile'),
-          cacheRoot: path.join(app.getPath('userData'), 'decompile'), signal,
-          ensureJava: () => requireMinecraftRuntime().ensureJavaRuntimeForTools(decompileMinimumJava(), undefined, undefined, signal),
-          onProgress: detail => { sendCodingProgress(pipelineEvent('planning', '分析材料', detail, 'running')); if (isInspiration) sendAiOutput(event, 'tool', detail, sessionId, project.path, context.runId) }
+        ...featureAgentHandlers(project, signal, event, automaticFeatures, editedItems, !lifecycle.backgroundLink ? {
+          surface: surface === 'inspiration' ? 'inspiration' : 'workbench',
+          request: recovery ? '' : context.inspirationQuestion ?? context.routingRequest ?? prompt,
+          autoApprove: autoApproveFeatureSubmission(settings.codexApprovalMode, surface === 'inspiration' ? 'inspiration' : 'workbench'),
+          progress: (title, detail) => sendCodingProgress(pipelineEvent('planning', title, detail, 'success'))
+        } : undefined),
+        ...(autoModel && preferences.workbenchTier === 'balanced' && modelSelection?.model === 'gpt-6.2-sol' ? {
+          workflowEscalate: async (input: Record<string, unknown>) => {
+            const revision = liveSelection.configuration.current()
+            if (!repeatedSemanticFailure(await creation.state(), input.checks, activeTask.startedAt)) throw new Error('请提供定向修正前后同一交互失败的两条已有验收记录')
+            const catalog = await getQuotaModelCatalog()
+            const next = managedWorkbenchSelection(catalog, 'craft', plan, modelSelection)?.selection
+            if (next?.model !== 'gpt-6.2-astra' || revision !== liveSelection.configuration.current() ||
+              liveSelection.selection?.model !== modelSelection.model || activeTask.managedEscalation) throw new Error('当前线路或任务不满足升档条件')
+            activeTask.managedEscalation = true
+            await writeTask()
+            return { model: next.model, apply: () => { if (!signal.aborted && revision === liveSelection.configuration.current()) liveSelection.update(next) } }
+          }
+        } : {}),
+        ...(smart ? {
+          workflowPlan: () => ({ ...delegation, skill: delegation.coordinator ? undefined : plan.skill }),
+          workflowUndispatched: () => specialists?.missingDispatches(delegation.requiredSkills) ?? [],
+          beforeModpackApply: () => specialists?.requirePackPreparation(),
+          workflowDelegate: async (input: Record<string, unknown>) => {
+            if (project.draft) throw new Error('请先完成工程设置，再分派专项。')
+            if (project.kind === 'modpack' && input.operation === 'start' && input.skill === 'minecraft-modpack-authoring' && isModpackInstallRequest(String(input.request ?? ''))) {
+              return { status: 'use-project-tools', guidance: MODPACK_INSTALL_GUIDANCE }
+            }
+            return specialists!.call(input)
+          },
+          workflowReceipt: (input: Record<string, unknown>) => creation.readToolReceipt(input),
+          compactWorkflowResult: (action: string, value: unknown) => creation.compactToolResult(action, value)
+        } : {}),
+        research: input => researchProjectMaterial(project, input, signal, detail => {
+          sendCodingProgress(pipelineEvent('planning', '分析材料', detail, 'running'))
+          if (isInspiration) sendAiOutput(event, 'tool', detail, sessionId, project.path, context.runId)
         }),
         modpackModules: input => inspectModpackModules(project, input),
         modpackDelegateModule: async input => {
@@ -7200,12 +8410,12 @@ async function runExternalCodingAgent(
           lastRuntimeHashes = null
           activeTask.state.lastBuildSucceeded = false
           const result = moduleTasks.start(input)
-          await writeTask()
+          await moduleTasks.flush()
           return result
         },
         modpackModuleTask: async input => {
           const task = await moduleTasks.read(input)
-          if (task.result?.changedFiles.length) recordWorkflow('implementation', `Module workbench completed edits for ${task.namespace}`)
+          if ('result' in task && task.result?.changedFiles.length) recordWorkflow('implementation', `Module workbench completed edits for ${task.namespace}`)
           return task
         },
         get projectInfo() { return { ...project, studio: studios().context(project, isInspiration ? 'inspiration' : 'workbench'), integrationDirectory: path.join(project.path, project.toolDataDirectory ?? '.modmind', 'external-agents') } },
@@ -7214,7 +8424,7 @@ async function runExternalCodingAgent(
           const wasDraft = Boolean(project.draft)
           const updated = await initializeDraftProject(project.path, {
             suggestNamespace: candidate => suggestProjectNamespace(candidate, backend, modelSelection),
-            resolve: (loader, version) => requireLoaderCatalog().resolve(loader, version),
+            resolve: (loader, version, kind) => requireLoaderCatalog().resolve(loader, version, kind),
             scaffold: async candidate => {
               signal.throwIfAborted()
               await scaffoldStudioProject(candidate)
@@ -7229,6 +8439,15 @@ async function runExternalCodingAgent(
             if (!event.sender.isDestroyed()) event.sender.send('project:changed', project)
           }
           await rememberRecentProject(project)
+          if (wasDraft && smart) {
+            allowedSkills.splice(0, allowedSkills.length, ...currentWorkflowSkills())
+            plan = planWorkbenchTurn(routingRequest, project, allowedSkills)
+            delegation = workbenchDelegation(routingRequest, project, allowedSkills)
+            await startPackPreparation()
+            externalRunOptions.workflowSkill = delegation.coordinator ? undefined : plan.skill
+            externalRunOptions.workflowGuidance = workflowGuidance()
+            publishWorkflowRoute()
+          }
           if (wasDraft) {
             declaredIntent = 'engineering'
             activeTask.state.intent = 'engineering'
@@ -7236,12 +8455,23 @@ async function runExternalCodingAgent(
             await writeTask()
           }
           sendCodingProgress(pipelineEvent('writing', '项目已创建', `${project.name} · ${project.loader} ${project.minecraftVersion}`, 'success'))
-          return { project: { ...project }, guidance: codingWorkflowPrompt(project), next: '项目已创建。需求明确就直接继续制作；否则询问一个必要问题并给出选项和推荐。无需再次确认开始，也不要重建工程。' }
+          return { project: { ...project }, guidance: [delegation.coordinator ? WORKBENCH_COORDINATOR_GUIDANCE : codingWorkflowPrompt(project), smart && !delegation.coordinator && plan.skill ? '本轮请先读取 ' + plan.skill + ' 的 SKILL.md。' : '', packGuidance, manualSkills().length ? '本轮由你派工：用 modmind_workflow_delegate 一次派出 ' + manualSkills().join('、') + '（operation=batch），收齐回执后再交付。' : '', delegation.coordinator && '可用专项 ' + [...allowedSkills, 'diagnosis'].join('、')].filter(Boolean).join('\n'), next: '项目已创建。需求明确就直接继续制作；否则询问一个必要问题并给出选项和推荐。无需再次确认开始，也不要重建工程。' }
         },
         serverOperation: input => localServerAgentOperation(project, input, signal),
-        creationContext: input => creationContextOperation(project, input),
-        projectKnowledgeRead: () => projectKnowledgeStore().read(project.path),
+        creationContext: input => {
+          if (['delivery', 'hypothesis', 'target'].includes(String(input.operation))) {
+            if (input.taskId !== undefined && input.taskId !== creationTaskId) throw new Error('请使用当前任务 ID：' + creationTaskId)
+            return creationContextOperation(project, { ...input, taskId: creationTaskId })
+          }
+          return creationContextOperation(project, input)
+        },
+        projectKnowledgeRead: async () => {
+          const notes = await projectKnowledgeForAi(project.path)
+          return inspirationFeatures ? notes.filter(note => knowledgeInConversation(note, context.conversationId)) : notes
+        },
         snapshotQuery: async input => snapshotListPage(project.path, await listSnapshotSummaries(project.path), input),
+        cloudQuery: input => cloudProjects().query(project, input),
+        cloudProject: input => cloudProjects().manage(project, input),
         snapshotDelete: async input => { if (input.operation !== 'deleteSnapshots' || input.confirmed !== true || Object.keys(input).some(key => !['operation', 'ids', 'confirmed'].includes(key))) throw new Error('请确认删除所选快照'); const result = await deleteProjectSnapshots(input.ids, project.path); return { projectPath: project.path, deletedIds: result.deletedIds, failed: result.failed, remainingCount: result.snapshots.length } },
         projectKnowledgeSave: input => projectKnowledgeStore().save(project.path, input),
         ...(isInspiration && inspirationFeatures && context.conversationId && context.turnId ? {
@@ -7264,7 +8494,9 @@ async function runExternalCodingAgent(
         projectFiles: async () => {
           return projectSearchFiles(project)
         },
-        toolCalled: (action) => {
+        toolFailed: (action, error) => recordFailedVerification(action, error),
+        toolCalled: (action, input, value) => {
+          gate?.recordToolResult(action, input, value)
           if (action === 'project_info') recordWorkflow('project_info', 'modmind_project_info returned active project metadata')
           if (action === 'set_intent') recordWorkflow('intent', 'modmind_set_intent recorded task intent')
           if (action === 'update_todo') recordWorkflow('plan', 'modmind_update_todo published the ordered plan')
@@ -7346,6 +8578,7 @@ async function runExternalCodingAgent(
             ids.add(id)
             return { id, title, status }
           })
+          gate?.assertPlanUpdate(activeTask.state.todo ?? [], next)
           activeTask.state.todo = next
           activeTask.state.tasks = next.map((todo) => todo.title)
           if (next.length > 0) recordWorkflow('plan', `Todo plan contains ${next.length} item(s)`)
@@ -7375,6 +8608,7 @@ async function runExternalCodingAgent(
           const outputDirectory = typeof input.outputDirectory === 'string' && input.outputDirectory.trim() ? input.outputDirectory : path.join(project.path, projectDataDirectory(project), 'server-pack')
           const result = await withMinecraftResourceLock(() => managedServerJoin({ project, outputDirectory, port, acceptEula: true, onlineMode: input.onlineMode === true, javaPath, headless: requireHeadlessMc(), gameDirectory: path.join(project.path, projectDataDirectory(project), 'headlessmc', 'server-join'), onEvent: forwardMinecraftRuntimeEvent }))
            runtimeUsed = result.success
+           verifyRuntime(result.success, result.message || '服务器联机验证')
            if (result.success) lastRuntimeHashes = await managedCodingHashes(project)
            if (result.success) recordWorkflow('runtime_test', 'modmind_modpack_verify_server_join completed successfully')
            return result
@@ -7395,6 +8629,7 @@ async function runExternalCodingAgent(
           const outputDirectory = typeof input.outputDirectory === 'string' && input.outputDirectory.trim() ? input.outputDirectory : path.join(project.path, projectDataDirectory(project), 'server-scenario')
           const result = await withMinecraftResourceLock(() => managedServerScenario({ project, outputDirectory, port, acceptEula: true, onlineMode: input.onlineMode === true, javaPath, steps, onEvent: forwardMinecraftRuntimeEvent }))
            runtimeUsed = result.success
+           verifyRuntime(result.success, result.success ? '服务器场景验证通过' : '服务器场景验证失败')
            if (result.success) lastRuntimeHashes = await managedCodingHashes(project)
            if (result.success) recordWorkflow('runtime_test', 'modmind_modpack_run_server_scenario completed successfully')
            return result
@@ -7432,9 +8667,10 @@ async function runExternalCodingAgent(
           moduleTasks.assertCollected()
           buildTasks.assertCollected()
           const result = await runManagedRenderedTest(project, signal)
-          buildUsed = await creation.verifyLatestBuild()
+          buildUsed = await creation.verifyLatestBuild(creationTaskId)
           if (buildUsed) { lastBuildHashes = await managedCodingHashes(project); recordWorkflow('build', 'Visible client test completed the managed build') }
           runtimeUsed = result.success
+          verifyRuntime(result.success, result.message || '可见客户端启动测试')
           if (runtimeUsed) { lastRuntimeHashes = await managedCodingHashes(project); recordWorkflow('runtime_test', 'Visible client startup test passed; visual/gameplay behavior remains unverified') }
           activeTask.state.lastBuildSucceeded = buildUsed
           await writeTask()
@@ -7456,8 +8692,8 @@ async function runExternalCodingAgent(
             runtimeUsed = false
             lastBuildHashes = null
             activeTask.state.lastBuildSucceeded = false
-            await buildProjectWithLock(signal)
-            buildUsed = await creation.verifyLatestBuild()
+            await buildProjectWithLock(signal, { taskId: creationTaskId, runId: context.runId })
+            buildUsed = await creation.verifyLatestBuild(creationTaskId)
             recordWorkflow('build', 'modmind_test_minecraft completed the managed build')
             lastBuildHashes = await managedCodingHashes(project)
             activeTask.state.lastBuildSucceeded = buildUsed
@@ -7465,6 +8701,9 @@ async function runExternalCodingAgent(
           }
           const smokeArtifact = (await runtime.listMods()).find((mod) => mod.projectArtifact)
           const smoke = await runHeadlessMinecraftSmoke(project, signal, { artifact: smokeArtifact, stableWindowMs: 20_000, offline: true })
+          // A smoke test that never started here is an environment limit, not
+          // unfinished work; a start that ran and failed stays a real failure.
+          verifyRuntime(smoke.success, smoke.message || 'HeadlessMC 冒烟测试', runtimeUnavailable(smoke.message))
           if (!smoke.success) throw new Error(smoke.message || 'HeadlessMC smoke test failed')
           runtimeUsed = true
           recordWorkflow('runtime_test', 'modmind_test_minecraft completed a HeadlessMC smoke test')
@@ -7475,7 +8714,7 @@ async function runExternalCodingAgent(
         javaHomeScan: () => scanConfiguredJavaHomes(),
         javaHomeProbe: (home) => probeJavaHomeInfo(home),
         appSettingsRead: async () => publicAgentSettings(await readSettings()),
-        diagnosticsRead: input => Promise.resolve(readDiagnosticState(project.path, input)),
+        diagnosticsRead: input => Promise.resolve({ ...(readDiagnosticState(project.path, input) as Record<string, unknown>), appUpdate: appUpdateService?.snapshot() }),
         modpackLock: input => manageModpackLock(project, input),
         quotaModelsRead: (force) => getQuotaModelCatalog(force),
         quotaModelsDiscover: () => {
@@ -7484,7 +8723,14 @@ async function runExternalCodingAgent(
         },
         quotaModelSelect: (model, selection) => {
           if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('项目已切换，请从当前项目重新操作')
-          return selectQuotaModel(model, selection)
+          const choose = () => context.conversationId && selection?.scope === surface
+            ? selectConversationQuotaModel(model, selection, { projectPath: project.path, conversationId: context.conversationId })
+            : selectQuotaModel(model, selection)
+          if (usesQuota) return Promise.resolve(deferOwnModelSwitch(choose, (result, error) => {
+            if (signal.aborted) return
+            sendAiOutput(event, error || result?.status !== 'ok' ? 'warning' : 'retry', error ? describeAgentRunError(error) : result!.message, sessionId, project.path, activeTask.runId)
+          }))
+          return choose()
         },
         appSettingsWrite: (input) => applyAppSettingWrite(input)
         ,
@@ -7497,30 +8743,241 @@ async function runExternalCodingAgent(
         }
       }
     }
-    const completedAnswer = (candidate: Awaited<ReturnType<typeof runExternalAgent>>): string => candidate.finalAnswer?.text
+    if (smart) {
+      const route = () => {
+        const selected = liveSelection.selection
+        return [backend, selected?.account, selected?.group, selected?.model ?? codexSetup?.model ?? runExternalConfiguration.model ?? '本地默认'].filter(Boolean).join(' / ')
+      }
+      specialists = new WorkbenchSpecialists(project.path, (conversationId ?? sessionScope) + '/' + generation, activeTask.workflowTurnId!, route, allowedSkills, signal,
+        async (order, directory, childSignal, expectedModel, checkpoint) => {
+          if (route() !== expectedModel) throw new Error('专项派工期间线路已切换，请核对后继续')
+          const revision = liveSelection.configuration.current()
+          const childLifetime = AbortSignal.any([childSignal, revision.signal])
+          const childId = randomUUID()
+          const configuration = await externalRunOptions.refreshConfiguration!(childLifetime, childId)
+          const stage: ProjectInfo = { path: directory, name: project.name, kind: project.kind, loader: project.loader, minecraftVersion: project.minecraftVersion, namespace: project.namespace, createdAt: project.createdAt, studioId: project.studioId }
+          await writeSettingsFile(path.join(directory, currentProjectManifest), stage)
+          const features = featureAgentHandlers(stage, childLifetime, event)
+          const packResearch = order.skill === 'diagnosis' && order.key === MODPACK_PREPARATION_KEY && project.kind === 'modpack'
+          const studio = packResearch ? 'modpack-mods' : ({ 'modmind-blockbench-modeling': 'model-studio', 'modmind-image-assets': 'image-studio', 'minecraft-sound-authoring': 'sound-studio' } as Record<string,string>)[order.skill]
+          let usage: import('../shared/types').AiTokenUsage | undefined
+          let previewDraft: string | undefined
+          const modelOutputs = order.outputs.filter(file => /\.bbmodel$/i.test(file))
+          const unreadReferences = new Set(order.inputs.filter(file => /\.(png|jpe?g|webp)$/i.test(file)))
+          const canInspectDraft = () => firstModelDraft && !unreadReferences.size
+          const newModelTarget = modelOutputs.length === 1 && !await fs.stat(path.join(directory, modelOutputs[0])).then(() => true, () => false)
+          const unavailable = async (): Promise<never> => { throw new Error('专项工作区未开放工程构建和运行验证，请交回主工作台验证') }
+          const result = await aiProjectContext.run(stage, () => runExternalAgent({
+            ...configuration, kind: externalBackend, project: stage, appVersion: app.getVersion(), runId: childId,
+            sessionScope: 'workspace/specialist', sessionLane: backend, resumeSession: true,
+            forceCodexAppServer: true, specialistSandbox: 'read-only',
+            readOnly: order.skill === 'diagnosis', approvalMode: externalRunOptions.approvalMode, onApproval: externalRunOptions.onApproval,
+            completedDelivery: async () => order.outputs.length ? (order.projectFile ? '专项会话已结束，已写项目文件仍待验收。' : '专项会话已结束，宿主将检查可编辑草稿。') + '\nMODMIND_DRAFT' : undefined,
+            signal: childLifetime, workbenchFeatures, workflowSkill: order.light ? undefined : order.skill, workflowSourceDirectory: bundledCodexSkillsDirectory(),
+            prompt: [order.request, '验收要求 ' + order.acceptance, '输入 ' + JSON.stringify(order.inputs), order.sourceDirectory && '只读源目录 ' + order.sourceDirectory + '。用 list-source 列目录，用 read 读项目相对路径。', '交付路径 ' + JSON.stringify(order.outputs),
+              order.projectFile && '你负责直接实施。用 modmind_specialist_file 的 read 查看现有内容，write 立即保存到当前真实项目的约定输出。逐项回读再验收。已写文件在中断后保留。',
+              firstModelDraft && studio === 'model-studio' ? '用户只要第一版可编辑草稿。先用 modmind_specialist_file read 查看每张参考图，再一次制作完整轮廓。完整候选成功预览，或写入并 preview-model 重开后，把草稿回执交给主代理。' : ''].filter(Boolean).join('\n'),
+            systemPrompt: order.skill === 'diagnosis'
+              ? '你提供只读调查结果。用简短要点回传证据、冲突候选、缺少的材料和建议的下一步。区分当前可见的底座与用户指定的目标清单。材料缺失时列出具体缺项，把安装、进一步派工和整单交付判断留给主代理。'
+              : '在独立现场完成约定的产出，交回文件与验证结果。可交给主代理使用的成果在最后单独写 MODMIND_ACCEPTED，草稿写 MODMIND_DRAFT。',
+            onUsage: u => { usage = u },
+            // The specialist's own trajectory is recorded so it can be opened as a
+            // page later. It never becomes part of the main conversation.
+            onOutput: (kind, content, identity) => {
+              if (signal.aborted) return
+              specialists?.recordTrail(order.id, { kind: 'output', payload: {
+                kind, content, time: new Date().toISOString(), itemId: identity?.itemId, streamId: identity?.streamId,
+                ...(identity?.notice ? { notice: identity.notice } : {})
+              } })
+            },
+            onProgress: (title, detail, status, notice) => {
+              if (signal.aborted) return
+              specialists?.recordTrail(order.id, { kind: 'progress', payload: pipelineEvent(
+                status === 'error' ? 'error' : status === 'success' ? 'checking' : 'writing', title, detail, status,
+                undefined, { ...(status === 'error' ? { terminal: false, recoverable: true } : {}), ...(notice ? { notice } : {}) }
+              ) })
+            },
+            onActivity: (activity, identity) => {
+              if (signal.aborted) return
+              specialists?.recordTrail(order.id, { kind: 'output', payload: {
+                kind: 'tool', content: activity.title, time: new Date().toISOString(), activity,
+                itemId: identity.itemId, streamId: identity.streamId
+              } })
+            },
+            bridge: {
+              ...(packResearch ? { projectKnowledgeRead: externalRunOptions.bridge.projectKnowledgeRead } : {}),
+              workspaceContext: order.projectFile ? '当前专项可读工单输入，直接读写真实项目的约定输出。使用 modmind_specialist_file；保存后回读验证，回执列出路径与验证结果。'
+                : packResearch
+                ? '整合包只读调研。用 modmind_specialist_file 读取工单的清单和锁文件。用 modmind_modpack_discover 查询和核对候选，需要时用 modmind_project_knowledge_read 读取用户引用的项目笔记。把版本、侧别、依赖、冲突及待查项写入回执。'
+                : '当前目录是本专项的工作副本。使用 modmind_specialist_file 读材料和写入指定草稿，并回读验收。模型、图片及声音可用已开放的工坊工具。保存 .bbmodel 后可用 preview-model 重开模型卡，返回实际部件数。用户只要第一版时，以约定的草稿标准验收后直接交付。引用的 skill 材料从 skill:references/ 读取。直接通过专项工具完成文件操作。',
+              specialistFile: async (input, references) => {
+                const result = await specialistFile(order, directory, input, childLifetime, references, project)
+                if (input.operation === 'read' && 'dataUrl' in result && result.dataUrl) unreadReferences.delete(String(input.path))
+                if (input.operation === 'write' && String(input.path).endsWith('.bbmodel')) await checkpoint()
+                if (input.operation === 'preview-model' && studio === 'model-studio' && featurePluginService.enabled(studio)) {
+                  const modelStudio = featurePluginService.service<ReturnType<typeof import('../../feature-plugins/model-studio/main').activate>>(studio)
+                  if (modelStudio.withSpecialistWorkspace) {
+                    const file = String(input.path)
+                    assertAgentWriteAllowed(directory, file)
+                    const source = await fs.readFile(path.join(directory, file), 'utf8')
+                    const model = JSON.parse(source)
+                    const reopened = await modelStudio.withSpecialistWorkspace(stage, childLifetime, async () => {
+                      const bridge = modelStudio.requireBlockbenchForProject(stage)
+                      await bridge.loadSourceDocument({ name: path.basename(file, '.bbmodel'), format: 'project', model, textures: [], animations: [] })
+                      const state = await bridge.getProjectState()
+                      return { ...result, editor: 'Blockbench', counts: state.counts, valid: (await bridge.validateProject()).valid }
+                    })
+                    if (canInspectDraft() && reopened.valid) await checkpoint(undefined, inspectModelDraft(file, source))
+                    return reopened
+                  }
+                }
+                return result
+              },
+              build: unavailable, testMatrix: unavailable, testMinecraft: unavailable,
+              projectInfo: { project: stage }, setIntent: async () => ({}), applyEdits: async () => { throw new Error('请在专项副本内编辑') },
+              updateTodo: async () => ({}), runtimeState: async () => ({}),
+              featureCatalog: async () => (await features.featureCatalog!()).filter(f => f.id === studio),
+              featureTools: async surface => (await features.featureTools!(surface)).filter(f => f.pluginId === studio &&
+                (!packResearch || f.permission === 'read' && modpackResearchActions.has(f.action))),
+              featureInvoke: async (id, action, input, context) => {
+                if (!studio || id !== studio) throw new Error('该工具不在本专项的工作范围内')
+                if (packResearch && !modpackResearchActions.has(action)) throw new Error('整合包调研仅可查询模组目录')
+                const invoke = () => features.featureInvoke!(id, action, input, context)
+                if (studio === 'model-studio') {
+                  const modelStudio = featurePluginService.service<ReturnType<typeof import('../../feature-plugins/model-studio/main').activate>>(studio)
+                  if (!modelStudio.withSpecialistWorkspace) throw new Error('更新模型工坊后可在专项副本内使用 Blockbench。已存草稿可通过工作台模型卡预览')
+                  let candidate: ModelDraftInspection | undefined
+                  let previews = 0
+                  const response = await modelStudio.withSpecialistWorkspace(stage, childLifetime, async () => {
+                    const result = await invoke()
+                    const outcome = result as { validation?: { valid: boolean }; execution?: unknown; comparisonVersion?: number } | undefined
+                    if (canInspectDraft() && outcome?.comparisonVersion === 1 && candidate) {
+                      const comparison = result as AdvancedAssetComparison
+                      const best = comparison.candidates.find(item => item.variantId === comparison.selectedCandidateId)
+                      if (!best?.validation.valid) candidate = undefined
+                      else if (previews > 1) {
+                        // Scoring can select an earlier iteration. Serialize that exact candidate into a temporary document.
+                        candidate = undefined
+                        await modelStudio.requireBlockbenchForProject(stage).previewCandidateActions(best.actions, { views: ['south'] }, childLifetime)
+                      }
+                    } else if (outcome?.validation?.valid === false) candidate = undefined
+                    const models = modelOutputs
+                    if (models.length === 1 && (action === 'blockbench_actions' || action.startsWith('asset_apply_') || firstModelDraft && action === 'blockbench_capture_views')) {
+                      try {
+                        const editor = modelStudio.requireBlockbenchForProject(stage)
+                        const state = await editor.getProjectState()
+                        if (state.counts.cubes || state.counts.meshes) {
+                          const source = await editor.serializeSourceDocument(state.project.uuid, true)
+                          const saved = await checkpoint({ file: models[0], content: source })
+                          if (saved.includes(models[0])) {
+                            if (canInspectDraft() && (action === 'blockbench_capture_views' || action.startsWith('asset_apply_') && outcome?.execution) &&
+                                (await editor.validateProject()).valid) candidate = inspectModelDraft(models[0], source)
+                            return { result, editableDraft: models[0], nextCheck: 'modmind_specialist_file preview-model' }
+                          }
+                        }
+                      } catch (error) {
+                        childLifetime.throwIfAborted()
+                        return { result, draftSaveError: error instanceof Error ? error.message : String(error) }
+                      }
+                    }
+                    await checkpoint()
+                    if (previewDraft && action.startsWith('asset_preview_') && result && typeof result === 'object') return { ...result, editableDraft: previewDraft, nextCheck: 'modmind_specialist_file preview-model' }
+                    return result
+                  }, async serialize => {
+                    previews++
+                    if (!newModelTarget || previewDraft && !firstModelDraft) return
+                    const file = modelOutputs[0]
+                    assertAgentWriteAllowed(directory, file)
+                    const content = await serialize()
+                    if (content && (await checkpoint({ file, content })).includes(file)) {
+                      previewDraft = file
+                      candidate = inspectModelDraft(file, content)
+                    }
+                  })
+                  // Let Blockbench finish cleaning up its temporary document before stopping this worker.
+                  if (candidate && canInspectDraft()) await checkpoint(undefined, candidate)
+                  return response
+                }
+                return invoke()
+              },
+              reviewAction: externalRunOptions.bridge.reviewAction
+            }
+          })).finally(() => featurePluginService.stopForSignal(childLifetime))
+          const answer = (result.finalAnswer?.text ?? result.summary).trim()
+          const accepted = /(?:^|\n)MODMIND_ACCEPTED$/.test(answer)
+          return { summary: answer.replace(/(?:^|\n)MODMIND_(?:ACCEPTED|DRAFT)$/, '').trim(), draftOnly: order.outputs.length > 0 && !accepted, usage: usage ?? result.usage }
+        }, (activity, id) => publishActivity(activity, { itemId: 'specialist-' + id, streamId: 'specialist-' + id }), firstModelDraft)
+    }
+    if (recovery && specialists) await specialists.restoreTurn()
+    await startPackPreparation()
+    if (packGuidance) externalRunOptions.workflowGuidance = workflowGuidance()
+    type TurnAnswer = Pick<Awaited<ReturnType<typeof runExternalAgent>>, 'summary' | 'finalAnswer' | 'sessionId' | 'nativeTurnId' | 'usage' | 'deliveryVerification'>
+    const completedAnswer = (candidate: TurnAnswer): string => candidate.finalAnswer?.text
       ?? selectFinalAiAnswer(bufferedFinalResponse, candidate.summary, deliveredResponseContents)
-    const result = await aiRuntimeActivityContext.run(reportRuntimeActivity, () => runExternalAgent(externalRunOptions)
+    let reviewedHashes: Map<string, string> | undefined
+    let targetChanges: Awaited<ReturnType<typeof creation.finishTargets>> = []
+    if (gate) {
+      externalRunOptions.pauseOnExhaustedRetryBatch = gate.requireDelivery
+      externalRunOptions.reviewWorkbenchTurn = async (candidate, attemptSignal, undispatched) => {
+        if (specialists) await awaitWithAbort(specialists.settle(), attemptSignal)
+        throwIfAborted(attemptSignal)
+        const timeout = AbortSignal.timeout(BOOKKEEPING_TIMEOUT_MS)
+        const reviewSignal = AbortSignal.any([attemptSignal, timeout])
+        try {
+          const [hashes, targets] = await awaitWithAbort(Promise.all([managedCodingHashes(project, reviewSignal), creation.finishTargets(creationTaskId, reviewSignal)]), reviewSignal)
+          const state = await awaitWithAbort(creation.state(), reviewSignal)
+          const task = state.tasks.find(item => item.id === creationTaskId)
+          if (!task) throw new WorkbenchTaskPausedError('找不到当前任务的交付记录，请检查恢复点。')
+          if (packGuidance) {
+            gate.assertCanContinue(task.delivery)
+            const followUp = specialists?.remainingPackPreparation()
+            if (followUp) return { kind: 'continue' as const, followUp }
+          }
+          if (undispatched.length) {
+            gate.assertCanContinue(task.delivery)
+            return { kind: 'delivered' as const }
+          }
+          const buildVerified = currentVerification(buildUsed, lastBuildHashes, hashes) && await awaitWithAbort(creation.verifyLatestBuild(creationTaskId), reviewSignal)
+          throwIfAborted(reviewSignal)
+          reviewedHashes = hashes
+          activeTask.changedFiles = [...new Set([...before.keys(), ...hashes.keys()])].filter(file => before.get(file) !== hashes.get(file))
+          targetChanges = targets
+          return gate.reviewProject({ root: project.path, task, targets, checks: state.checks, before, current: hashes,
+            buildVerified, runtimeVerified: currentVerification(runtimeUsed, lastRuntimeHashes, hashes), buildCount, verification: verificationAttempts,
+            answer: completedAnswer(candidate), todo: activeTask.state.todo ?? [], engineering: declaredIntent === 'engineering' })
+        } catch (error) {
+          throwIfAborted(attemptSignal)
+          if (error instanceof WorkbenchTaskPausedError) throw error
+          if (timeout.aborted) throw new WorkbenchTaskPausedError('交付核对超时，已保留当前进度。请检查项目文件是否可读，再继续任务。')
+          throw new WorkbenchTaskPausedError('读取交付证据失败：' + (error instanceof Error ? error.message : String(error)))
+        }
+      }
+    }
+    const result: TurnAnswer = await aiRuntimeActivityContext.run(reportRuntimeActivity, () => runExternalAgent(externalRunOptions)
       .catch(async (error: unknown) => { throw await adaptContextWindowAfterOverflow(error, externalRunOptions.model) }))
+    await specialists?.settle()
+    chargeMonitor?.stop()
+    if (!signal.aborted) await routeWatch?.check()
+    routeWatch?.stop()
+    throwIfAborted(signal)
+    // A coordinator turn never completes on work it was supposed to dispatch.
+    if (delegation.coordinator) specialists?.assertDispatched(delegation.requiredSkills)
     if (!completedAnswer(result)) {
       throw Object.assign(new Error('本轮已结束，但未收到完整回复。已保留当前修改和会话，请检查后再继续。'), { name: 'ExternalAgentOutputError' })
     }
     moduleTasks.assertCollected()
     buildTasks.assertCollected()
     optionalTestingService()?.playerTestService?.assertReadyForSignal(signal)
-    const targetChanges = isInspiration ? [] : await creation.finishTargets(creationTaskId)
-    if (!isInspiration) await creation.mutate(state => {
-      const task = state.tasks.find(item => item.id === creationTaskId)
-      if (task) { task.answer = result.summary.slice(0, 4000); task.elapsedMs = Date.now() - new Date(task.createdAt).getTime() }
-    })
     if (activeTask.conversationId && result.sessionId) {
       await conversationStore.setNativeState(project.path, activeTask.conversationId, generation, backend, result.sessionId, result.nativeTurnId, turnId, externalRunOptions.sessionHome).catch(() => undefined)
     }
     updateManagedDownloadAudit(workflow, project, prompt, activeTask.changedFiles, activeTask.state.managedDownloads ?? [], activeTask.state.managedDownloadFailures ?? [], activeTask.state.nativeCoveredDownloads ?? [])
     let finalWorkflowAudit = auditWorkflow(workflow, [], buildUsed, runtimeUsed, activeTask.state.todo)
     if (isInspiration) finalWorkflowAudit = { ...finalWorkflowAudit, missing: [] }
-    const after = isInspiration ? before : await managedCodingHashes(project)
-    buildUsed = !isInspiration && currentVerification(buildUsed, lastBuildHashes, after) && await creation.verifyLatestBuild()
+    const after = reviewedHashes ?? before
+    buildUsed = !isInspiration && currentVerification(buildUsed, lastBuildHashes, after) && await creation.verifyLatestBuild(creationTaskId)
     runtimeUsed = !isInspiration && currentVerification(runtimeUsed, lastRuntimeHashes, after)
+    const deliveryVerification = result.deliveryVerification
     const changedFiles = [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file))
     ensureEngineeringRequirements(changedFiles)
     updateManagedDownloadAudit(workflow, project, prompt, changedFiles, activeTask.state.managedDownloads ?? [], activeTask.state.managedDownloadFailures ?? [], activeTask.state.nativeCoveredDownloads ?? [])
@@ -7528,7 +8985,7 @@ async function runExternalCodingAgent(
     const hasTargetChanges = targetChanges.some(target => target.changedFiles?.length)
     const finalIntent = hasTargetChanges ? 'engineering' : declaredIntent ?? (changedFiles.length ? 'engineering' : 'informational')
     activeTask.changedFiles = changedFiles
-    const finalResponse = completedAnswer(result).slice(-120_000)
+    const finalResponse = (specialists?.delivery(completedAnswer(result)) ?? completedAnswer(result)).slice(-120_000)
     if (surface === 'inspiration' && inspirationFeatures && context.conversationId && context.turnId) {
       try {
         throwIfAborted(signal, '灵感任务已停止')
@@ -7553,11 +9010,32 @@ async function runExternalCodingAgent(
     }
 
     const summary = finalResponse.slice(0, 4_000)
+    if (deliveryVerification && !isInspiration) {
+      // Record the distinction the reader needs: the work is delivered, one
+      // requested demonstration did not happen in this environment.
+      await settleWithin(creation.delivery(creationTaskId, deliveryVerification), BOOKKEEPING_TIMEOUT_MS, '记录未完成的验证')
+      const note = '交付已完成，以下验证未能运行（不影响成果）：' + deliveryVerification.remaining.join('；')
+      if (!activeTask.state.warnings.includes(note)) activeTask.state.warnings.push(note)
+    }
     const tests = [
       ...(buildUsed ? ['已使用 ModMind 托管构建'] : []),
       ...(runtimeUsed ? ['已使用 ModMind Minecraft 测试'] : [])
     ]
-    const creationState = isInspiration ? undefined : await creation.state()
+    // Publish the completed task result as one dedicated event *before* the
+    // bookkeeping below. The last candidate response is intentionally withheld
+    // from the ordinary stream so consumers cannot render it once as progress
+    // and once as the answer. Publishing first matters because the renderer only
+    // leaves 正在处理 when this IPC call returns: a slow or stuck snapshot write
+    // must not hide an answer that is already finished.
+    bufferedFinalResponse = undefined
+    const finalIdentity = result.finalAnswer
+      ? { itemId: result.finalAnswer.itemId, streamId: result.finalAnswer.streamId }
+      : bufferedFinalIdentity
+    const finalUsage = executionUsage ?? result.usage
+    const answerOptions = finalUsage ? { usage: finalUsage, ...(finalIdentity ?? {}) } : finalIdentity
+    bufferedFinalIdentity = undefined
+    sendAiOutput(event, 'answer', finalResponse, sessionId, project.path, context.runId, answerOptions)
+    const creationState = isInspiration ? undefined : await settleWithin(creation.state(), BOOKKEEPING_TIMEOUT_MS, '读取本轮创建状态')
     const report = {
       prompt,
       sessionId: activeTask.sessionId,
@@ -7567,7 +9045,7 @@ async function runExternalCodingAgent(
       finalResponse,
       intent: finalIntent,
       tasks: activeTask.state.tasks,
-      files: changedFiles.map((file) => ({ path: file, purpose: '外部代理修改' })),
+      files: changedFiles.map((file) => ({ path: file, purpose: '本轮期间检测到变更' })),
       ...(targetChanges.length ? { projects: targetChanges } : {}),
       tests,
       warnings: activeTask.state.warnings,
@@ -7575,7 +9053,7 @@ async function runExternalCodingAgent(
       buildVerified: buildUsed,
       runtimeVerified: runtimeUsed,
       buildEvidence: creationState?.builds.at(-1),
-      delivery: creationState?.tasks.find(task => task.id === creationTaskId)?.delivery,
+      delivery: deliveryVerification ?? creationState?.tasks.find(task => task.id === creationTaskId)?.delivery,
       workflow: finalWorkflowAudit
     }
     // Guided questions stay in conversation storage instead of changing the
@@ -7585,44 +9063,48 @@ async function runExternalCodingAgent(
       await fs.mkdir(path.join(project.path, 'docs'), { recursive: true })
       await fs.writeFile(resolveProjectPath('docs/last-ai-change.json'), JSON.stringify(report, null, 2), 'utf8')
     }
+    if (saveProjectReport) await fs.writeFile(resolveProjectPath('docs/last-ai-response.txt'), sanitizeAiUserText(finalResponse), 'utf8')
+    if (!isInspiration) {
+      const saved = await settleWithin(workflowWrite.then(() => creation.finish(creationTaskId, {
+        status: 'completed', changedFiles, buildVerified: buildUsed, runtimeVerified: runtimeUsed, warnings: activeTask.state.warnings
+      }, sanitizeAiUserText(finalResponse))).then(() => true), BOOKKEEPING_TIMEOUT_MS, '保存本轮完成状态')
+      if (!saved) throw new WorkbenchTaskPausedError('成果已交付，完成记录保存失败或超时。已保留恢复点，请核对成果后继续。')
+      await clearActiveAiTask(project, taskId)
+    }
     if (!changedFiles.length) {
       await fs.rm(path.join(project.path, projectDataDirectory(project), 'snapshots', snapshot.id), { recursive: true, force: true }).catch(() => undefined)
     }
-    if (saveProjectReport) await fs.writeFile(resolveProjectPath('docs/last-ai-response.txt'), sanitizeAiUserText(finalResponse), 'utf8')
-    if (!isInspiration) await clearActiveAiTask(project, taskId)
-    // Publish the completed task result as one dedicated event. The last
-    // candidate response is intentionally withheld from the ordinary stream
-    // so consumers cannot render it once as progress and once as the answer.
-    bufferedFinalResponse = undefined
-    const finalIdentity = result.finalAnswer
-      ? { itemId: result.finalAnswer.itemId, streamId: result.finalAnswer.streamId }
-      : bufferedFinalIdentity
-    const finalUsage = executionUsage ?? result.usage
-    const answerOptions = finalUsage ? { usage: finalUsage, ...(finalIdentity ?? {}) } : finalIdentity
-    bufferedFinalIdentity = undefined
-    sendAiOutput(event, 'answer', finalResponse, sessionId, project.path, context.runId, answerOptions)
-    sendCodingProgress({ ...pipelineEvent('complete', `${agentLabel} 本轮结束`, changedFiles.length ? `检测到 ${changedFiles.length} 个文件变化` : '已回复，本轮未检测到文件变化', 'success'), changedFiles })
+    // The completion card is where the reader learns what this turn produced. A
+    // check that could not run here belongs there too, as a fact about the delivery.
+    const completionDetail = deliveryVerification
+      ? `交付完成 · ${deliveryVerification.remaining.join('；')}`
+      : changedFiles.length ? `检测到 ${changedFiles.length} 个文件变化` : '已回复，本轮未检测到文件变化'
+    sendCodingProgress({ ...pipelineEvent('complete', `${agentLabel} 本轮结束`, completionDetail, 'success'), changedFiles })
     return {
       summary,
       finalResponse,
       tasks: activeTask.state.tasks,
-      files: changedFiles.map((file) => ({ path: file, purpose: '外部代理修改' })),
+      files: changedFiles.map((file) => ({ path: file, purpose: '本轮期间检测到变更' })),
       tests,
       warnings: activeTask.state.warnings,
       snapshot,
+      ...(editedItems.size ? { itemEditorIds: [...editedItems] } : {}),
       changedFiles,
       intent: finalIntent,
       todo: activeTask.state.todo
     }
   } catch (error) {
+    if (!signal.aborted) await routeWatch?.check()
+    error = signal.reason instanceof Error ? signal.reason : error
     await workflowWrite.catch(() => undefined)
+    await specialists?.close()
     // Stop managed writers before hashing the parent's failure checkpoint.
     await buildTasks.close()
     await moduleTasks.close()
     if (!isInspiration) {
       const message = error instanceof Error ? error.message : String(error)
-      const cancelled = error instanceof Error && error.name === 'AbortError'
-      const actionRequired = error instanceof Error && ['AutomaticApprovalUnavailableError', 'ExternalAgentContextStallError'].includes(error.name)
+      const cancelled = error instanceof Error && ['AbortError', 'QuotaChargeAnomalyError', 'TaskRouteChangedError'].includes(error.name)
+      const actionRequired = !cancelled && error instanceof WorkbenchTaskPausedError ? error.needsUser : error instanceof Error && ['AutomaticApprovalUnavailableError', 'ExternalAgentContextStallError'].includes(error.name)
         || /(?:401|402|403|API Key|凭证|额度|余额|权限|模型.*不存在|CLI 未安装)/i.test(message)
       activeTask.lifecycle = cancelled ? 'paused' : actionRequired ? 'action_required' : 'paused'
       activeTask.recovery = {
@@ -7630,18 +9112,29 @@ async function runExternalCodingAgent(
         attempt: activeTask.recovery?.attempt ?? 0,
         message: message.slice(0, 4_000)
       }
-      const failedHashes = await managedCodingHashes(project).catch(() => null)
+      const failedHashes = !cancelled && error instanceof WorkbenchTaskPausedError ? undefined : await managedCodingHashes(project).catch(() => null)
       if (failedHashes) {
         activeTask.changedFiles = [...new Set([...before.keys(), ...failedHashes.keys()])]
           .filter((file) => before.get(file) !== failedHashes.get(file))
+        activeTask.pausedHashes = Object.fromEntries(activeTask.changedFiles.map(file => [file, failedHashes.get(file) ?? null]))
       }
-      await writeTask().catch(() => undefined)
+      await writeTask().catch(error => diagnosticJournal.recordCritical({ subsystem: 'ai', operation: 'save-paused-checkpoint', phase: 'error', message: '保存暂停任务失败', error }))
+      const saveOutcome = creation.finish(creationTaskId, {
+        status: cancelled ? 'cancelled' : error instanceof WorkbenchTaskPausedError ? 'blocked' : 'failed', changedFiles: activeTask.changedFiles,
+        buildVerified: false, runtimeVerified: false, warnings: activeTask.state.warnings, error: message
+      }).catch(() => undefined)
+      if (!cancelled && error instanceof WorkbenchTaskPausedError) await settleWithin(saveOutcome, BOOKKEEPING_TIMEOUT_MS, '保存受阻状态')
+      else await saveOutcome
     }
     if (isInspiration) await fs.rm(path.join(project.path, projectDataDirectory(project), 'snapshots', snapshot.id), { recursive: true, force: true }).catch(() => undefined)
     // Keep the snapshot and active task for automatic or manual recovery in the workspace.
     flushBufferedProgress()
     throw error
   } finally {
+    routeWatch?.stop()
+    chargeMonitor?.stop()
+    await specialists?.close()
+    for (const id of turnAdapterRoutes) chatCompletionsAdapter.releaseRoute(id)
     await buildTasks.close()
     await moduleTasks.close()
     await optionalTestingService()?.playerTestService?.stopNativeForSignal(signal)
@@ -7825,7 +9318,8 @@ function registerIpc(): void {
   ipcMain.handle('contributions:enable', (event, token: unknown, version: unknown) => contributionFor(event.sender).enable(event.sender.id, token, version))
   ipcMain.handle('contributions:disable', event => contributionFor(event.sender).disable())
   ipcMain.handle('contributions:preview', event => contributionFor(event.sender).preview())
-  registerDeveloperIpc({ appearance: async () => normalizeAppearance(await readSettings()), run: async (options, backend, sender, selection) => {
+  registerCommunityIpc({ service: community, assertWindow: requireLinkWindow, prepareProject: prepareCommunityProject })
+  registerDeveloperIpc({ community, appearance: async () => normalizeAppearance(await readSettings()), run: async (options, backend, sender, selection) => {
     const settings = settingsForAiSelection(await readSettings(), backend, normalizeAiModelSelection(selection))
     const scope = options.sessionScope!, configured = settings.externalAgents?.codex ?? {}
     const onProgress = (progress: CodexSetupProgress): void => options.onProgress(progress.title, progress.detail, progress.status)
@@ -7884,6 +9378,7 @@ function registerIpc(): void {
   diagnosticHandle('app:reinstallLatest', async (_event, confirmed: unknown) => {
     if (app.getVersion().endsWith('-plugintest')) throw new Error('插件测试版请使用 1.5.0-plugintest 安装包重装，不接入正式版更新通道')
     if (confirmed !== true) throw new Error('请先确认重装')
+    const reinstallTarget = await checkPublishedAppVersion(app.getVersion())
     if (!appUpdateService) throw new Error('自动更新服务尚未就绪')
     const options = {
       executablePath: process.execPath,
@@ -7891,7 +9386,7 @@ function registerIpc(): void {
       localAppDataPath: process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local'),
       homePath: app.getPath('home'), tempPath: app.getPath('temp'),
       protectedPaths: [...(await readRecentProjects()).map(project => project.path), ...(currentProject ? [currentProject.path] : []), app.getPath('desktop'), app.getPath('documents'), app.getPath('downloads')],
-      updateUrl: configuredAppUpdateUrl(), helperScriptPath: path.join(process.resourcesPath, 'reinstall-app.ps1')
+      currentVersion: app.getVersion(), releaseFeedUrl: reinstallTarget.feedUrl, signedRelease: reinstallTarget.signedRelease, updateUrl: configuredAppUpdateUrl(), helperScriptPath: path.join(process.resourcesPath, 'reinstall-app.ps1')
     }
     return appUpdateService.reinstallLatest(async () => confirmed === true,
       report => prepareCleanReinstall({ ...options, report }),
@@ -7908,6 +9403,7 @@ function registerIpc(): void {
   diagnosticHandle('downloads:clearFinished', () => downloadActivities.clearFinished())
   diagnosticHandle('device:getState', () => readDeviceState())
   diagnosticHandle('device:authorize', () => beginDeviceAuthorization())
+  diagnosticHandle('device:getProfile', (_event, force?: boolean) => readAccountProfile(force === true))
   diagnosticHandle('device:cancelAuthorization', () => cancelDeviceAuthorization())
   diagnosticHandle('device:disconnectLocal', () => disconnectDeviceLocally())
   diagnosticHandle('device:refreshUsage', (_event, options?: { force?: boolean; account?: string }) => refreshDeviceUsage(options))
@@ -7926,11 +9422,38 @@ function registerIpc(): void {
     if ((await readDeviceCredentials())?.sync) await providerSync().resetBinding(surface)
     emitAiSelection(surface)
   })
-  diagnosticHandle('device:selectModel', (_event, model: unknown, selection?: unknown) => selectQuotaModel(model, selection))
+  diagnosticHandle('device:selectModel', (_event, model: unknown, selection?: unknown, target?: { projectPath: string; conversationId: string }) => target ? selectConversationQuotaModel(model, selection, target) : selectQuotaModel(model, selection))
+  diagnosticHandle('device:prepareModelForSend', async (_event, selection: unknown) => {
+    const intent = normalizeAiModelSelection(selection)
+    const credentials = await readDeviceCredentials()
+    if (!intent || !credentials || credentials.provider === 'custom') return undefined
+    if (!credentials.sync) {
+      await getQuotaModelCatalog()
+      const upgraded = await readDeviceCredentials()
+      if (!upgraded || providerOwnerKey(upgraded) !== providerOwnerKey(credentials)) throw new Error('账号已切换，请重新发送')
+      if (!upgraded.sync) return undefined
+    }
+    const service = providerSync()
+    const { owner, connection } = await service.resolve(intent, undefined, true)
+    return service.taskRoute(owner, connection)
+  })
   diagnosticHandle('device:openSite', (_event, relativePath?: string) => openConfiguredDeviceSite(relativePath))
-  diagnosticHandle('remote:getState', () => remoteClient?.getState() ?? { status: 'disabled', enabled: false })
-  diagnosticHandle('remote:start', () => startRemoteClientIfPossible(true))
-  diagnosticHandle('remote:stop', () => stopRemoteClient(true))
+  diagnosticHandle('remote:getState', event => { requireLinkWindow(event); return desktopLink().state() })
+  diagnosticHandle('remote:start', event => { requireLinkWindow(event); return desktopLink().setEnabled(true) })
+  diagnosticHandle('remote:stop', async event => {
+    requireLinkWindow(event)
+    const state = await desktopLink().setEnabled(false)
+    linkExchangeService?.stop()
+    return state
+  })
+  diagnosticHandle('remote:overview', (event, refresh?: boolean) => { requireLinkWindow(event); return desktopLink().overview(refresh === true) })
+  diagnosticHandle('remote:register', async (event, reauthorize?: boolean) => { requireLinkWindow(event); return desktopLink().register(os.hostname(), url => shell.openExternal(url), (await readDeviceCredentials())?.username, reauthorize === true) })
+  diagnosticHandle('remote:disconnect', async event => {
+    requireLinkWindow(event)
+    linkExchangeService?.stop()
+    return desktopLink().disconnect()
+  })
+  registerLinkExchangeIpc()
   diagnosticHandle('mcp-bridge:getState', () => mcpBridgeState())
   diagnosticHandle('mcp-bridge:setEnabled', (_event, enabled: unknown) => setMcpBridgeEnabledFromSettings(enabled === true))
   diagnosticHandle('feature-plugins:list', () => featurePluginService.list())
@@ -7942,6 +9465,10 @@ function registerIpc(): void {
     return studios().context(project, surface)
   })
   diagnosticHandle('feature-plugins:catalog', () => featurePluginService.catalog())
+  diagnosticHandle('feature-plugins:recentProjectStatuses', async event => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('请在主窗口读取最近项目状态')
+    return featurePluginService.recentProjectStatuses(await readRecentProjects(false))
+  })
   diagnosticHandle('feature-plugins:store', () => featureStoreService.snapshot())
   diagnosticHandle('feature-plugins:refreshStore', () => featureStoreService.refresh(true))
   diagnosticHandle('feature-plugins:installOfficial', (event, id: unknown) => {
@@ -7952,11 +9479,14 @@ function registerIpc(): void {
     if (event.sender !== mainWindow?.webContents) throw new Error('请在主窗口管理下载')
     featureStoreService.cancel()
   })
-  diagnosticHandle('feature-plugins:invoke', (event, id: unknown, action: unknown, input: unknown) => {
+  diagnosticHandle('feature-plugins:invoke', (event, id: unknown, action: unknown, input: unknown, expectedProjectPath?: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed() || window !== mainWindow && !isDetachedWindow(window)) throw new Error('请在应用窗口调用功能插件')
     if (typeof id !== 'string' || typeof action !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) throw new Error('功能插件调用参数无效')
-    return nativeFeatureEvent.run(event, () => featurePluginService.invoke(id, action, input as Record<string, unknown>, { projectPath: currentProject?.path, windowId: window.id }))
+    const projectPath = currentProject?.path
+    if (expectedProjectPath !== undefined && (typeof expectedProjectPath !== 'string' || !projectPath
+      || !sameProjectPath(projectPath, expectedProjectPath))) throw new Error('当前项目已切换，请重新打开页面')
+    return nativeFeatureEvent.run(event, () => featurePluginService.invoke(id, action, input as Record<string, unknown>, { projectPath, windowId: window.id }))
   })
   diagnosticHandle('feature-plugins:install', async (event, expectedId?: unknown) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('请在主窗口安装应用功能插件')
@@ -7999,7 +9529,7 @@ function registerIpc(): void {
   diagnosticHandle('window:openDetached', (_event, view: unknown, title: unknown) => {
     const target = typeof view === 'string' ? view : ''
     const pluginView = featurePluginService.list().some(plugin => featurePluginService.enabled(plugin.id) && plugin.manifest?.views?.some(view => view.id === target))
-    if (!sidebarViewIds.has(target as SidebarViewId) && !pluginView && !/^group:(?:\d{1,3}|custom-[a-z0-9-]{1,64}|ungrouped)$/.test(target)) throw new Error('Unsupported detached window target')
+    if (!sidebarViewIds.has(target as SidebarViewId) && !pluginView) throw new Error('Unsupported detached window target')
     const window = createDetachedWindow(target as DetachedWindowTarget, typeof title === 'string' ? title : '')
     return { alwaysOnTop: window.isAlwaysOnTop() }
   })
@@ -8019,6 +9549,7 @@ function registerIpc(): void {
   diagnosticHandle('minecraft:buildProject', async (_event, projectPath?: string) => {
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
+    assertProjectMutationAllowed(project.path, '构建项目', true)
     return invokeMinecraftOperation(() => aiProjectContext.run(project, () => requireMinecraftRuntime().buildProject()))
   })
 
@@ -8054,9 +9585,9 @@ function registerIpc(): void {
   diagnosticHandle('project:adoptExisting', (_event, input: ExistingProjectAdoptInput) => adoptStudioProject(input))
 
   diagnosticHandle('project:createDraft', async (_event, message: string) => {
-    assertProjectSwitchAllowed()
+    assertProjectNavigationAllowed()
     if (typeof message !== 'string' || !message.trim() || message.length > 100_000) throw new Error('请先描述你的想法')
-    const project = await createDraftProject(app.getPath('documents'), message)
+    const project = await createDraftProject(await getProjectDirectory(), message)
     currentProject = project
     await rememberRecentProject(project)
     return project
@@ -8078,7 +9609,7 @@ function registerIpc(): void {
     assertProjectMutationAllowed(project.path, '创建完整工程')
     const updated = await initializeDraftProject(project.path, {
       suggestNamespace: candidate => suggestProjectNamespace(candidate, backend, modelSelection),
-      resolve: (loader, version) => requireLoaderCatalog().resolve(loader, version),
+      resolve: (loader, version, kind) => requireLoaderCatalog().resolve(loader, version, kind),
       scaffold: async project => {
         await scaffoldStudioProject(project)
       }
@@ -8088,69 +9619,25 @@ function registerIpc(): void {
     return updated
   })
 
-  diagnosticHandle('project:create', async (_event, input: ProjectCreateInput) => {
-    assertProjectSwitchAllowed()
-    if (!input || typeof input.loader !== 'string') throw new Error('项目平台无效')
-    const kind = input.kind ?? (isServerPluginPlatform(input.loader) ? 'server-plugin' : 'mod')
-    const selectedStudio = studios().select({ ...input, kind })
-    if (kind === 'modpack' && !isJavaLoader(input.loader)) throw new Error('整合包目前仅支持 Java 版的 Fabric、Quilt、Forge 和 NeoForge')
-    const name = validateProjectNameInput(input.name)
-    const minecraftVersion = input.minecraftVersion.trim()
-    const compatibility: Partial<import('../shared/types').LoaderVersionOption> = (PROJECT_PLATFORMS as readonly string[]).includes(input.loader) ? await requireLoaderCatalog().resolve(input.loader, minecraftVersion) : {}
-    const result = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory', 'createDirectory'] })
-    if (result.canceled || !result.filePaths[0]) return null
-    const namespace = slugify(name)
-    const projectPath = path.join(result.filePaths[0], namespace)
-    if (await pathExists(projectPath)) throw new Error('项目目录已经存在，请修改项目名称或选择其他位置')
-    const project: ProjectInfo = {
-      ...input,
-      kind,
-      studioId: selectedStudio.definition.id,
-      studioName: selectedStudio.definition.name,
-      name,
-      minecraftVersion,
-      namespace,
-      namespaceSource: 'generated',
-      path: projectPath,
-      createdAt: new Date().toISOString(),
-      loaderVersion: compatibility.loaderVersion,
-      apiVersion: compatibility.apiVersion,
-      qslVersion: compatibility.qslVersion,
-      javaVersion: compatibility.javaVersion,
-      projectVersion: CURRENT_PROJECT_VERSION,
-      toolDataDirectory: '.modmind'
-    }
-    await fs.mkdir(projectPath)
-    try {
-      await projectKnowledgeStore().clearProject(projectPath)
-      Object.assign(project, await assignDefaultProjectNamespace(project, candidate => suggestProjectNamespace(candidate)))
-      await scaffoldStudioProject(project)
-      await fs.mkdir(path.join(projectPath, '.modmind'), { recursive: true })
-    } catch (error) {
-      await fs.rm(projectPath, { recursive: true, force: true })
-      throw error
-    }
-    currentProject = project
-    await rememberRecentProject(project)
-    return project
-  })
+  diagnosticHandle('project:create', (_event, input: ProjectCreateInput) => createProject(input))
 
   diagnosticHandle('project:rename', async (_event, input: ProjectRenameInput) => {
     const requestedPath = typeof input?.projectPath === 'string' ? input.projectPath.trim() : ''
     const project = requestedPath ? await readProjectInfo(path.resolve(requestedPath)) : currentProject
     if (!project) throw new Error('未找到要重命名的 ModMind 项目')
-    if (currentProject && sameProjectPath(currentProject.path, project.path)) assertProjectSwitchAllowed()
     return renameProjectRecord(project, input)
   })
 
   diagnosticHandle('project:open', async () => {
-    assertProjectSwitchAllowed()
     const result = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory'] })
     if (result.canceled || !result.filePaths[0]) return null
+    assertProjectNavigationAllowed()
     const info = await readAvailableProjectForOpening(result.filePaths[0])
       if (!info) throw new Error('所选目录不是 ModMind 项目，缺少 modmind.project.json')
       if (!info.draft) studios().require(info)
-      currentProject = await offerProjectVersionMigration(info)
+      const opened = await offerProjectVersionMigration(info)
+      assertProjectNavigationAllowed()
+      currentProject = opened
       await rememberRecentProject(currentProject)
       emitProjectChanged()
       return currentProject
@@ -8159,18 +9646,47 @@ function registerIpc(): void {
   diagnosticHandle('project:openRecent', async (_event, projectPath: string) => {
     if (typeof projectPath !== 'string' || !projectPath.trim()) throw new Error('项目路径无效')
     const resolvedProjectPath = path.resolve(projectPath)
-    assertProjectSwitchAllowed()
+    assertProjectNavigationAllowed()
+    const record = (await readRecentRecords(false)).find(entry => sameProjectPath(entry.path, resolvedProjectPath))
+    if (record && !await readRecentProject(record)) throw new Error('项目路径不可用，请先重新定位项目')
     const info = await readAvailableProjectForOpening(resolvedProjectPath)
       if (!info) throw new Error('最近项目不存在或已经不再是有效的 ModMind 项目')
       if (!info.draft) studios().require(info)
-      currentProject = await offerProjectVersionMigration(info)
+      const opened = await offerProjectVersionMigration(info)
+      assertProjectNavigationAllowed()
+      currentProject = opened
       await rememberRecentProject(currentProject)
       emitProjectChanged()
       return currentProject
   })
 
   diagnosticHandle('project:listRecent', () => readRecentProjects())
-  diagnosticHandle('project:removeRecent', (_event, projectPath: string) => removeProjectAssociation(projectPath))
+  diagnosticHandle('project:listLibrary', () => readProjectLibrary())
+  diagnosticHandle('project:pinRecent', async (_event, projectPath: string, pinned: boolean) => {
+    if (typeof pinned !== 'boolean') throw new Error('项目置顶状态无效')
+    const selected = await requireRecentRecord(projectPath)
+    await updateRecentRecords(recent => recent.map(entry => sameProjectPath(entry.path, selected.path) ? { ...entry, pinned } : entry))
+  })
+  diagnosticHandle('project:getDirectory', () => getProjectDirectory())
+  diagnosticHandle('project:chooseDirectory', async () => {
+    const current = await getProjectDirectory().catch(() => undefined)
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择项目默认保存位置', defaultPath: current, properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return saveProjectDirectory(projectDirectoryPreferenceFile(), result.filePaths[0])
+  })
+  diagnosticHandle('project:relocate', (_event, projectPath: string) => copyRecentProject(projectPath, 'default'))
+  diagnosticHandle('project:relocateTo', (_event, projectPath: string) => copyRecentProject(projectPath, 'choose'))
+  diagnosticHandle('project:relink', (_event, projectPath: string) => relinkRecentProject(projectPath))
+  diagnosticHandle('project:duplicate', (_event, projectPath: string) => copyRecentProject(projectPath, 'duplicate'))
+  diagnosticHandle('project:checkLocation', (_event, projectPath: string) => checkRecentProjectLocation(projectPath))
+  diagnosticHandle('project:exportBackup', (_event, projectPath: string) => exportRecentProjectBackup(projectPath))
+  diagnosticHandle('project:restoreBackup', () => restoreRecentProjectBackup())
+  diagnosticHandle('project:removeRecent', (_event, projectPath: string) => {
+    if (projectRelocationInProgress) throw new Error('请等待项目位置或备份操作完成')
+    return removeProjectAssociation(projectPath)
+  })
   diagnosticHandle('project:delete', (_event, projectPath: string) => deleteProjectDirectory(projectPath))
   diagnosticHandle('project:deletePermanent', (_event, projectPath: string) => permanentlyDeleteProjectDirectory(projectPath))
 
@@ -8190,7 +9706,12 @@ function registerIpc(): void {
   })
 
 
-  registerServerPluginIpc({ project: requireProject, window: () => mainWindow!, busy: () => Boolean(optionalTestingService()?.localServerManager?.isBusy() || runsForProject(requireProject().path).length) })
+  registerServerPluginIpc({ project: requireProject, window: () => mainWindow!, busy: () => {
+    const project = requireProject()
+    const server = optionalTestingService()?.localServerManager
+    const owner = server?.getState().projectPath
+    return hasProjectWritingRun(project.path) || Boolean(server?.isBusy() && (!owner || sameProjectPath(owner, project.path)))
+  } })
 
 
   diagnosticHandle('project:listFiles', async (_event, projectPath?: string) => {
@@ -8246,6 +9767,14 @@ function registerIpc(): void {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return conversationStore.list(project.path, surface, includeArchived === true)
+  })
+  /** A specialist trajectory is read-only and lives beside the conversation data. */
+  diagnosticHandle('specialists:session', async (_event, projectPath: string, taskId: string, offset?: number, limit?: number) => {
+    const project = await readProjectInfo(path.resolve(projectPath))
+    if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
+    const page = await findSpecialistSession(project.path, taskId, offset, limit)
+    if (!page) throw new Error('本会话未找到该专项任务')
+    return page
   })
   diagnosticHandle('conversations:read', async (_event, projectPath: string, conversationId: string) => {
     const project = await readProjectInfo(path.resolve(projectPath))
@@ -8313,7 +9842,24 @@ function registerIpc(): void {
   diagnosticHandle('conversations:archive', async (_event, projectPath: string, conversationId: string, archived: boolean) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
-    return conversationStore.archive(project.path, conversationId, archived === true)
+    const key = JSON.stringify([aiProjectKey(project.path), conversationId])
+    const previous = conversationArchiveOperations.get(key)
+    const operation = (previous ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      if (archived) {
+        await conversationStore.beginArchive(project.path, conversationId)
+        const queuedDoc = await conversationStore.readContext(project.path, conversationId)
+        if (queuedDoc) await workbenchInbox.update(path.join(project.path, projectDataDirectory(project)), conversationId, queuedDoc.generation, state => { state.entries = [] })
+        const result = await stopConversationRuns(project.path, conversationId)
+        if (result.remaining) throw new Error('仍有任务正在停止，请重试归档')
+      }
+      const result = await conversationStore.archive(project.path, conversationId, archived === true)
+        publishRunState(project.path)
+        return result
+    })
+    conversationArchiveOperations.set(key, operation)
+    try { return await operation } finally {
+      if (conversationArchiveOperations.get(key) === operation) conversationArchiveOperations.delete(key)
+    }
   })
   diagnosticHandle('conversations:rename', async (_event, projectPath: string, conversationId: string, title: string) => {
     const project = await readProjectInfo(path.resolve(projectPath))
@@ -8461,8 +10007,12 @@ function registerIpc(): void {
     }
     return false
   })
-  diagnosticHandle('project:exportArtifact', async () => {
+  diagnosticHandle('project:exportArtifact', async (_event, input?: { existing: true; projectPath: string }) => {
     const project = requireProject()
+    if (input?.existing === true) {
+      if (typeof input.projectPath !== 'string' || !sameProjectPath(input.projectPath, project.path)) throw new Error('项目已切换，请重新选择构建文件')
+      return savePreviousBuild(project)
+    }
     if (studios().resolve(project)?.definition.tasks?.export) {
       const result = await studios().invokeTask(project, 'export', {}, { projectPath: project.path, surface: 'workbench', windowId: mainWindow?.id }) as { path?: string } | null
       return result?.path ?? null
@@ -8509,29 +10059,25 @@ function registerIpc(): void {
     }
     if (featurePluginService.enabled('publishing')) await requireReleaseService().prepareExport()
     await requireMinecraftRuntime().buildProject()
-    const buildDirectory = path.join(project.path, 'build', 'libs')
-    const entries = await fs.readdir(buildDirectory, { withFileTypes: true }).catch(() => [])
-    const candidates = await Promise.all(entries
-      .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.jar') && !/(sources|javadoc|dev|shadow)/i.test(entry.name))
-      .map(async (entry) => {
-        const source = path.join(buildDirectory, entry.name)
-        return { source, stat: await fs.stat(source) }
-      }))
-    const latest = candidates.sort((left, right) => right.stat.mtimeMs - left.stat.mtimeMs)[0]
-    if (!latest || latest.stat.size <= 0) throw new Error('尚未找到可导出的 Mod JAR，请先成功构建项目')
+    const latest = await findBuiltArtifact(project)
     const result = await dialog.showSaveDialog(mainWindow!, {
       title: '导出 Mod JAR',
-      defaultPath: path.join(app.getPath('downloads'), path.basename(latest.source)),
+      defaultPath: path.join(app.getPath('downloads'), latest.name),
       filters: [{ name: 'Minecraft Mod JAR', extensions: ['jar'] }]
     })
     if (result.canceled || !result.filePath) return null
-    if (path.resolve(result.filePath) !== path.resolve(latest.source)) await fs.copyFile(latest.source, result.filePath)
+    if (!sameProjectPath(result.filePath, latest.path)) await fs.copyFile(latest.path, result.filePath)
     if (featurePluginService.enabled('publishing')) await requireReleaseService().markExported()
     return result.filePath
   })
-  diagnosticHandle('project:prepareIde', () => prepareProjectIde(requireProject()))
-  diagnosticHandle('project:openIde', async () => {
+  diagnosticHandle('project:prepareIde', () => {
     const project = requireProject()
+    assertProjectMutationAllowed(project.path, '准备编辑器', true)
+    return prepareProjectIde(project)
+  })
+  diagnosticHandle('project:openIde', async (_event, projectPath?: string) => {
+    const project = projectPath === undefined ? requireProject() : await requireRecentProject(projectPath)
+    assertProjectMutationAllowed(project.path, '准备编辑器', true)
     await prepareProjectIde(project)
     const result = await new Promise<{ error?: Error }>((resolve) => {
       const invocation = process.platform === 'win32'
@@ -8626,7 +10172,7 @@ function registerIpc(): void {
     if (!Array.isArray(edits) || edits.length > 8 || typeof undo !== 'boolean') throw new Error('知识变更参数无效')
     return projectInspirationWorkflowStore().commit(project.path, identity, edits, undo)
   })
-  diagnosticHandle('inspiration:updateKnowledge', async (_event, projectPath: string, input: { id?: string; title?: string; content?: string; remove?: boolean }) => {
+  diagnosticHandle('inspiration:updateKnowledge', async (_event, projectPath: string, input: import('../shared/inspirationKnowledge').InspirationKnowledgeUpdate) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!input || typeof input !== 'object') throw new Error('知识条目无效')
     if (!project) throw new Error('项目不存在')
@@ -8729,6 +10275,7 @@ function registerIpc(): void {
     return manageModpackLock(project, input)
   })
   diagnosticHandle('diagnostics:readState', (_event, limit: unknown) => readDiagnosticState(currentProject?.path, { limit }))
+  diagnosticHandle('diagnostics:savePageSnapshot', (event, page: DiagnosticPageSnapshot) => diagnosticPages.save(event.sender.id, page))
   diagnosticHandle('diagnostics:pickAttachments', async event => {
     const selected = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) ?? mainWindow!, { title: '选择日志、账单或现场附件', properties: ['openFile', 'multiSelections'] })
     return selected.canceled ? [] : diagnosticAttachments.register(event.sender.id, selected.filePaths)
@@ -8839,17 +10386,12 @@ function registerIpc(): void {
     return validateAiAttachments(copied, project.path)
   })
   diagnosticHandle('ai:validateAttachments', (_event, attachments: AiAttachment[], projectPath?: string) => validateAiAttachments(attachments, projectPath))
-  diagnosticHandle('ai:createCode', async (event, prompt: string, sessionId?: string, backend?: AgentSettings['codingBackend'], executionProfile?: AiExecutionProfile, options?: AiCreateCodeOptions) => {
-    if (false) {
-      aiCancelRequests.delete(event.sender.id)
-      const error = new Error('AI 编程已停止')
-      error.name = 'AbortError'
-      throw error
-    }
+  const runCodingRequest = async (event: Electron.IpcMainInvokeEvent, prompt: string, sessionId?: string, backend?: AgentSettings['codingBackend'], executionProfile?: AiExecutionProfile, options?: AiCreateCodeOptions, dispatchSignal?: AbortSignal) => {
+    dispatchSignal?.throwIfAborted()
     const requestedSurface: AiSurface = options?.surface === 'inspiration' ? 'inspiration' : 'workspace'
     const project = await resolveAiProject(options)
     if (requestedSurface === 'workspace' && !usesInspirationWorkflow(options ?? {}) && isAiAbandonmentRequest(prompt)) {
-      const recovery = await readActiveAiTask(project)
+      const recovery = await readActiveAiTask(project, options?.conversationId ?? options?.sessionScope?.replace(/^workspace\//, ''))
       const ownsRecovery = Boolean(recovery && aiRecoveryMatchesSessionScope(recovery, options?.sessionScope))
       if (recovery && ownsRecovery) await clearActiveAiTask(project, recovery.taskId)
       const response = recovery && !ownsRecovery
@@ -8858,7 +10400,7 @@ function registerIpc(): void {
       return { summary: response, finalResponse: response, tasks: [], files: [], tests: [], warnings: [], snapshot: { id: '', label: '', createdAt: new Date().toISOString(), fileCount: 0 }, changedFiles: [], intent: 'informational' }
     }
     const recoveryCandidate = requestedSurface === 'workspace' && !usesInspirationWorkflow(options ?? {}) && isAiContinuationRequest(prompt)
-      ? await readActiveAiTask(project)
+      ? await readActiveAiTask(project, options?.conversationId ?? options?.sessionScope?.replace(/^workspace\//, ''))
       : undefined
     const recovery = recoveryCandidate && aiRecoveryMatchesSessionScope(recoveryCandidate, options?.sessionScope)
       ? recoveryCandidate
@@ -8868,48 +10410,211 @@ function registerIpc(): void {
       : recovery?.backend === 'quota' || recovery?.backend === 'codex'
         ? recovery.backend
         : (await readSettings()).codingBackend
-    const preparedConversation = await prepareConversationRequest(project, prompt, requestedSurface, options ?? {}, recovery)
-    pluginChatBridge.syncRecords(getPluginService()?.getSnapshot().plugins ?? [])
-    const pluginContext = !recovery && requestedSurface === 'workspace' && preparedConversation.options.conversationId
-      ? pluginChatBridge.contextFor({ projectPath: project.path, conversationId: preparedConversation.options.conversationId }) : ''
-    if (pluginContext) {
-      prompt += pluginContext
-      if (preparedConversation.options.fallbackPrompt) preparedConversation.options.fallbackPrompt += pluginContext
-    }
-    const branchNative = preparedConversation.document?.native[selectedBackend]
-    const conversationOptions: AiCreateCodeOptions = branchNative && preparedConversation.document?.parent && preparedConversation.document.nativeForkPending
-      ? { ...preparedConversation.options, forkFrom: { sessionId: branchNative.sessionId, ...(preparedConversation.document.parent.nativeTurnId ? preparedConversation.document.parent.boundary === 'before' ? { beforeTurnId: preparedConversation.document.parent.nativeTurnId } : { lastTurnId: preparedConversation.document.parent.nativeTurnId } : branchNative.lastTurnId ? { lastTurnId: branchNative.lastTurnId } : {}), nativeMode: preparedConversation.document.parent.nativeMode } }
-      : preparedConversation.options
+    const conversationId = options?.conversationId?.trim() || recovery?.conversationId || (requestedSurface === 'workspace' ? 'ws-' : 'idea-') + randomUUID()
+    const document = await conversationStore.readContext(project.path, conversationId)
+    if (document && (document.surface !== requestedSurface || document.archived || document.archiving || (options?.generation !== undefined && document.generation !== options.generation))) throw new Error('对话已变更，请重新打开')
+    let conversationOptions: AiCreateCodeOptions = { ...options, conversationId, sessionScope: options?.sessionScope || requestedSurface + '/' + conversationId }
     const normalizedExecutionProfile: AiExecutionProfile = recovery?.executionProfile === 'beginner-unlimited' || executionProfile === 'beginner-unlimited'
       ? 'beginner-unlimited'
       : 'standard'
     const run: ActiveAiRun = {
-      id: aiRunId(event.sender.id, project.path, sessionId), senderId: event.sender.id, startedAt: recovery?.startedAt ?? new Date().toISOString(), sessionId, sessionScope: conversationOptions.sessionScope, projectPath: project.path,
-      executionProfile: normalizedExecutionProfile, backend: selectedBackend, surface: requestedSurface,
+      id: aiRunId(event.sender.id, project.path, sessionId), senderId: event.sender.id, startedAt: new Date().toISOString(), sessionId, sessionScope: conversationOptions.sessionScope, projectPath: project.path,
+      followupRoute: { backend: selectedBackend, profile: normalizedExecutionProfile, workbenchPhase: conversationOptions.workbenchPhase,
+        modelSelection: normalizeAiModelSelection(options?.modelSelection), workbenchFeatures: options?.workbenchFeatures && normalizeWorkbenchFeatures(options.workbenchFeatures) },
+      executionProfile: normalizedExecutionProfile, backend: selectedBackend, surface: requestedSurface, explicitSelection: Boolean(options?.modelSelection),
       ...(requestedSurface === 'inspiration' ? { inspirationFeatures: normalizeInspirationFeatures(conversationOptions.inspirationFeatures) } : {}),
-      ...(conversationOptions.agentMode !== 'beginner' && options?.workbenchPhase === 'discussion' ? { workbenchPhase: 'discussion' as const } : {}),
+      ...((document?.agentMode ?? conversationOptions.agentMode) !== 'beginner' && options?.workbenchPhase === 'discussion' ? { workbenchPhase: 'discussion' as const } : {}),
       conversationId: conversationOptions.conversationId,
-      generation: conversationOptions.generation,
-      turnId: conversationOptions.turnId
+      generation: conversationOptions.generation ?? document?.generation,
+      turnId: conversationOptions.turnId ?? 'turn-' + randomUUID()
     }
     const controller = new AbortController()
+    const cancelDispatch = (): void => controller.abort(dispatchSignal?.reason)
+    dispatchSignal?.throwIfAborted()
+    dispatchSignal?.addEventListener('abort', cancelDispatch, { once: true })
+    let recordFailure = false
     try {
-      return await withAiRun(run, controller, () => recovery
+      const result = await withAiRun(run, controller, async () => {
+        if (options?.requestId && document && run.turnId && await conversationStore.hasUserTurn(project.path, conversationId, document.generation, run.turnId)) throw new Error('此请求已经提交，请查看原对话或继续未完成的任务')
+        recordFailure = true
+        const preparedConversation = await prepareConversationRequest(project, prompt, requestedSurface, { ...conversationOptions, turnId: run.turnId, runId: run.id }, recovery)
+        pluginChatBridge.syncRecords(getPluginService()?.getSnapshot().plugins ?? [])
+        const pluginContext = !recovery && requestedSurface === 'workspace' && preparedConversation.options.conversationId
+          ? pluginChatBridge.contextFor({ projectPath: project.path, conversationId: preparedConversation.options.conversationId }) : ''
+        if (pluginContext) {
+          prompt += pluginContext
+          if (preparedConversation.options.fallbackPrompt) preparedConversation.options.fallbackPrompt += pluginContext
+        }
+        const branchNative = preparedConversation.document?.native[selectedBackend]
+        conversationOptions = branchNative && preparedConversation.document?.parent && preparedConversation.document.nativeForkPending
+          ? { ...preparedConversation.options, forkFrom: { sessionId: branchNative.sessionId, ...(preparedConversation.document.parent.nativeTurnId ? preparedConversation.document.parent.boundary === 'before' ? { beforeTurnId: preparedConversation.document.parent.nativeTurnId } : { lastTurnId: preparedConversation.document.parent.nativeTurnId } : branchNative.lastTurnId ? { lastTurnId: branchNative.lastTurnId } : {}), nativeMode: preparedConversation.document.parent.nativeMode } }
+          : preparedConversation.options
+        run.generation = conversationOptions.generation
+        if (preparedConversation.userEvent && sessionId?.startsWith('queued-')) {
+          for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('conversations:remoteUser', { projectPath: project.path, surface: requestedSurface, record: preparedConversation.userEvent })
+        }
+        if (!recovery && project.draft && conversationOptions.draftRequest && run.surface === 'workspace') {
+          const draft = conversationOptions.draftRequest
+          const release = run.workbenchPhase === 'discussion' ? await projectWriters.acquire(aiProjectKey(project.path), controller.signal) : undefined
+          try {
+            controller.signal.throwIfAborted()
+            let updated = await recordDraftMessage(project.path, draft.message)
+            if (draft.initialize && run.workbenchPhase !== 'discussion' && updated.draft) {
+              updated = await initializeDraftProject(project.path, {
+                suggestNamespace: candidate => suggestProjectNamespace(candidate, selectedBackend, conversationOptions.modelSelection),
+                resolve: (loader, version, kind) => requireLoaderCatalog().resolve(loader, version, kind),
+                scaffold: scaffoldStudioProject
+              })
+            }
+            const context = aiProjectContext.getStore()
+            for (const target of [project, context]) if (target) {
+              Object.assign(target, updated)
+              if (!updated.draft) delete target.draft
+            }
+            if (currentProject && sameProjectPath(currentProject.path, project.path)) {
+              currentProject = updated
+              if (!event.sender.isDestroyed()) event.sender.send('project:changed', updated)
+            }
+            await rememberRecentProject(updated)
+          } finally { release?.() }
+        }
+        if (!recovery && run.surface === 'workspace' && run.workbenchPhase !== 'discussion' && conversationOptions.captureRequest) {
+          await captureCreationRequest(project, conversationOptions.captureRequest)
+          controller.signal.throwIfAborted()
+        }
+        return recovery
         ? runExternalCodingAgent(event, recovery.prompt, sessionId, selectedBackend, normalizedExecutionProfile, recovery, { ...conversationOptions, runId: run.id, surface: 'workspace', projectPath: project.path }, controller.signal)
-        : createAiCode(event, prompt, sessionId, selectedBackend, normalizedExecutionProfile, { ...conversationOptions, runId: run.id, surface: requestedSurface, projectPath: project.path }, controller.signal))
+        : createAiCode(event, prompt, sessionId, selectedBackend, normalizedExecutionProfile, { ...conversationOptions, runId: run.id, surface: requestedSurface, projectPath: project.path }, controller.signal)
+      })
+      if (run.surface === 'workspace' && run.conversationId && run.generation !== undefined && !quitRequested) {
+        void drainInbox(event, project, run.conversationId, run.generation, selectedBackend, normalizedExecutionProfile, conversationOptions).catch(error => {
+          diagnosticJournal.record({ subsystem: 'ai', operation: 'followup', phase: 'error', message: describeAgentRunError(error) })
+        })
+      }
+      return result
     } catch (error) {
       const message = describeAgentRunError(error)
       const cancellation = error instanceof Error && error.name === 'AbortError'
       const recoverable = cancellation || isRecoverableAgentRunError(error, message)
-      // This execution has ended, even when its saved task can be resumed later.
-      sendAiOutput(event, cancellation || message.includes('连续整理上下文') ? 'warning' : 'error', message, sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
+      // Only an admitted turn owns a durable terminal event.
+      if (recordFailure) sendAiOutput(event, cancellation || error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError || error instanceof WorkbenchTaskPausedError || message.includes('连续整理上下文') ? 'warning' : 'error', message, sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
       throw new Error(message)
+    } finally {
+      dispatchSignal?.removeEventListener('abort', cancelDispatch)
     }
-
+  }
+  const incomingRequests = new Map<string, ReturnType<typeof runCodingRequest>>()
+  diagnosticHandle('ai:createCode', (event, prompt: string, sessionId?: string, backend?: AgentSettings['codingBackend'], profile?: AiExecutionProfile, options?: AiCreateCodeOptions) => {
+    if (!options?.requestId) return runCodingRequest(event, prompt, sessionId, backend, profile, options)
+    if (typeof options.requestId !== 'string' || options.requestId.length > 180 || !options.projectPath || !options.conversationId || !options.turnId) throw new Error('会话请求标识无效')
+    const key = JSON.stringify([aiProjectKey(options.projectPath), options.conversationId, options.generation, options.turnId])
+    const pending = incomingRequests.get(key)
+    if (pending) return pending
+    const operation = runCodingRequest(event, prompt, sessionId, backend, profile, options).finally(() => incomingRequests.delete(key))
+    incomingRequests.set(key, operation)
+    return operation
   })
-  diagnosticHandle('ai:cancelCode', async (event, sessionId?: string, projectPath?: string): Promise<AiCancellationResult> => {
+
+  async function drainInbox(event: Electron.IpcMainInvokeEvent, project: ProjectInfo, id: string, generation: number,
+    backend?: AgentSettings['codingBackend'], profile?: AiExecutionProfile, previous?: AiCreateCodeOptions, explicitId?: string): Promise<void> {
+    if (quitRequested || runsForProject(project.path).some(run => run.conversationId === id)) return
+    const key = JSON.stringify([aiProjectKey(project.path), id, generation])
+    if (dispatchingFollowups.has(key)) return
+    const dispatch = { project: project.path, conversation: id, controller: new AbortController(), sessionId: explicitId }
+    dispatchingFollowups.set(key, dispatch)
+    try {
+      const doc = await conversationStore.readContext(project.path, id)
+      if (!doc || doc.archived || doc.archiving || doc.generation !== generation) return
+      const directory = path.join(project.path, projectDataDirectory(project))
+      const entry = await workbenchInbox.update(directory, id, generation, state => {
+        const first = state.entries[0]
+        if (!first || first.status === 'sending' || (explicitId ? first.id !== explicitId : first.status !== 'waiting')) return
+        first.status = 'sending'
+        delete first.detail
+        return { ...first }
+      })
+      if (!entry) return
+      dispatch.sessionId = entry.id
+      publishRunState(project.path)
+      try {
+        dispatch.controller.signal.throwIfAborted()
+        const files = await validateAiAttachments(entry.attachments ?? [], project.path)
+        if (files.length !== (entry.attachments?.length ?? 0)) throw new Error('附件已变更，请撤回后重新添加')
+        const text = entry.text.trim() || '请分析我上传的附件'
+        const request = text + formatAiAttachmentContext(files)
+        const page = await conversationStore.historyPage(project.path, id, { limit: 80 })
+        const context = [page?.dialoguePrefix ?? '', ...(page?.items ?? []).map(item => {
+          const row = item as { kind?: string; content?: string }
+          return ['user', 'answer', 'response'].includes(row.kind ?? '') ? row.content ?? '' : ''
+        })].filter(Boolean).join('\n').slice(-120_000)
+        const route = entry.route
+        const readOnly = doc.agentMode !== 'beginner' && (Boolean(project.draft) || (route?.workbenchPhase ?? previous?.workbenchPhase) === 'discussion')
+        const prompt = readOnly ? discussionPrompt(request, context, project) : request
+        await runCodingRequest(event, prompt, entry.id, route?.backend ?? backend, route?.profile ?? profile, {
+          surface: 'workspace', conversationId: id, generation, turnId: 'turn-' + entry.id,
+          sessionScope: 'workspace/' + id, projectPath: project.path, resumeSession: true,
+          requestId: entry.id, displayPrompt: text, routingRequest: request, captureRequest: readOnly ? undefined : request, fallbackPrompt: [context, prompt].filter(Boolean).join('\n\n'),
+          workbenchPhase: readOnly ? 'discussion' : undefined, agentMode: doc.agentMode, modelSelection: route?.modelSelection ?? previous?.modelSelection, workbenchFeatures: route?.workbenchFeatures ?? previous?.workbenchFeatures
+        }, dispatch.controller.signal)
+        await workbenchInbox.update(directory, id, generation, state => { state.entries = state.entries.filter(row => row.id !== entry.id) })
+      } catch (error) {
+        await workbenchInbox.update(directory, id, generation, state => {
+          const row = state.entries.find(row => row.id === entry.id)
+          if (row) { row.status = 'paused'; row.detail = describeAgentRunError(error) }
+        })
+        throw error
+      } finally { publishRunState(project.path) }
+    } finally { dispatchingFollowups.delete(key) }
+    await drainInbox(event, project, id, generation, backend, profile, previous)
+  }
+
+  diagnosticHandle('ai:followups', async (event, projectPath: string, id: string, generation: number, action: string, value?: WorkbenchQueuedTurn | string) => {
+    const project = await resolveAiProject({ projectPath })
+    const doc = await conversationStore.readContext(project.path, id)
+    if (!doc || doc.surface !== 'workspace' || doc.generation !== generation || doc.archived || doc.archiving) throw new Error('会话已变更，请重新打开')
+    const directory = path.join(project.path, projectDataDirectory(project))
+    if (!['add', 'remove', 'list', 'send'].includes(action)) throw new Error('未知队列操作')
+    if (action === 'add') {
+      if (!value || typeof value !== 'object' || !/^queued-[a-f0-9-]{36}$/.test(value.id) || typeof value.text !== 'string' || value.text.length > 120000 || (!value.text.trim() && !value.attachments?.length)) throw new Error('追加消息无效')
+      const route = runsForProject(project.path).find(run => run.conversationId === id && run.status === 'running')?.followupRoute
+      const files = await validateAiAttachments(value.attachments ?? [], project.path)
+      if (files.length !== (value.attachments?.length ?? 0)) throw new Error('附件已变更，请重新添加')
+      await workbenchInbox.update(directory, id, generation, state => {
+        if (state.accepted.includes(value.id)) return
+        if (state.entries.length >= 100) throw new Error('待发消息已满')
+        state.entries.push({ id: value.id, text: value.text, attachments: files, status: 'waiting', route }); state.accepted.push(value.id)
+      })
+    } else if (action === 'remove') {
+      await workbenchInbox.update(directory, id, generation, state => {
+        state.entries = state.entries.filter(row => row.id !== value || row.status === 'sending' && (dispatchingFollowups.get(JSON.stringify([aiProjectKey(project.path), id, generation]))?.sessionId === row.id || runsForProject(project.path).some(run => run.sessionId === row.id)))
+      })
+    } else if (action === 'send' && typeof value === 'string') {
+      const exists = await conversationStore.hasUserTurn(project.path, id, generation, 'turn-' + value)
+      if (exists) throw new Error('该轮次已提交，请查看原回答或使用继续任务')
+      await workbenchInbox.update(directory, id, generation, state => {
+        const row = state.entries.find(entry => entry.id === value)
+        if (row?.status === 'sending' && !dispatchingFollowups.has(JSON.stringify([aiProjectKey(project.path), id, generation])) && !runsForProject(project.path).some(run => run.sessionId === row.id)) row.status = 'paused'
+      })
+      void drainInbox(event, project, id, generation, undefined, undefined, undefined, value).catch(() => undefined)
+    }
+    if (action !== 'list') publishRunState(project.path)
+    return workbenchInbox.update(directory, id, generation, state => state.entries)
+  })
+  diagnosticHandle('ai:cancelCode', async (event, sessionId?: string, projectPath?: string, conversationId?: string, expectedRunId?: string): Promise<AiCancellationResult> => {
+    if (conversationId !== undefined) {
+      if (!projectPath || !conversationId.trim()) throw new Error('停止任务需要项目与会话')
+      return stopConversationRuns(projectPath, conversationId, sessionId, expectedRunId)
+    }
     const inspirationCancellation = Boolean(sessionId?.startsWith('inspiration-'))
     const switchKey = !inspirationCancellation && projectPath ? aiProjectKey(projectPath) : undefined
+    if (switchKey && projectPath) {
+      for (const [key, active] of activeAiBackendSwitches) {
+        if (active.sessionScope && key === JSON.stringify([aiProjectKey(projectPath), active.sessionScope])) {
+          aiBackendSwitchCoordinator.invalidatePending(key)
+          active.controller.abort()
+        }
+      }
+    }
     const activeSwitch = switchKey ? activeAiBackendSwitches.get(switchKey) : undefined
     if (switchKey) aiBackendSwitchCoordinator.invalidatePending(switchKey)
     if (activeSwitch && !activeSwitch.controller.signal.aborted) {
@@ -8953,13 +10658,26 @@ function registerIpc(): void {
     return result
   })
   diagnosticHandle('ai:clearQuotaCredentials', () => clearPreparedCodexCredentials())
-  diagnosticHandle('ai:getRecovery', (_event, projectPath?: string) => getAiRecoveryInfo(projectPath))
-  diagnosticHandle('ai:getProjectTaskState', async (_event, projectPath?: string): Promise<AiProjectTaskState> => {
+  diagnosticHandle('ai:getRecovery', (_event, projectPath?: string, conversationId?: string) => getAiRecoveryInfo(projectPath, conversationId))
+  diagnosticHandle('ai:getProjectTaskState', async (_event, projectPath?: string, conversationId?: string): Promise<AiProjectTaskState> => {
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('项目不存在或不是有效 ModMind 项目')
-    return aiProjectTaskState(project.path)
+    return { ...aiProjectTaskState(project.path, conversationId), externalTodo: conversationId ? undefined : await readPublicMcpTodo(project) }
   })
-  diagnosticHandle('ai:resumeRecovery', async (event, projectPath?: string, conversationId?: string, features?: WorkbenchFeatures) => {
+  diagnosticHandle('ai:updateModelSelection', async (event, selection: import('../shared/aiSelection').SurfaceAiSelection, target: { projectPath: string; surface: 'workspace' | 'inspiration'; conversationId: string }) => {
+    if (!selection || !['codex', 'quota'].includes(selection.backend) || !target || !['workspace', 'inspiration'].includes(target.surface) || typeof target.projectPath !== 'string' || typeof target.conversationId !== 'string' || !target.conversationId) throw new Error('模型切换参数无效')
+    const normalized = normalizeAiModelSelection(selection)!
+    const project = await resolveAiProject({ projectPath: target.projectPath })
+    let updated = false
+    for (const run of runsForProject(project.path)) {
+      if (run.senderId !== event.sender.id || run.backend !== selection.backend || run.surface !== target.surface || run.conversationId !== target.conversationId) continue
+      run.explicitSelection = true
+      run.liveSelection?.update(normalized)
+      updated = true
+    }
+    return { updated }
+  })
+  diagnosticHandle('ai:resumeRecovery', async (event, projectPath?: string, conversationId?: string, features?: WorkbenchFeatures, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection) => {
     if (false) {
       aiCancelRequests.delete(event.sender.id)
       const error = new Error('AI 编程已停止')
@@ -8968,40 +10686,57 @@ function registerIpc(): void {
     }
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('继续任务所属的项目不存在或已不再有效')
-    const recovery = await readActiveAiTask(project)
+    const recovery = await readActiveAiTask(project, conversationId)
     if (!recovery) throw new Error('没有找到可继续的 AI 任务')
     if (features !== undefined) recovery.workbenchFeatures = normalizeWorkbenchFeatures(features)
     if (conversationId !== undefined && aiConversationIdForSession(recovery) !== conversationId) throw new Error('该未完成任务属于另一个对话，请切换到原对话继续')
     const executionProfile = recovery.executionProfile === 'beginner-unlimited' ? 'beginner-unlimited' : 'standard'
     const backend = recovery.backend === 'quota' || recovery.backend === 'codex' ? recovery.backend : 'codex'
+    const modelSelection = await resolveRecoveryAiSelection(backend, requestedSelection, async () => {
+      if (backend === 'quota') {
+        if (recovery.workflowPreferences?.workbenchModelMode === 'managed' && (await readSettings()).workbenchModelMode === 'managed' && recovery.modelSelection) return recovery.modelSelection
+        const credentials = await readDeviceCredentials()
+        const binding = credentials?.sync?.bindings?.workspace
+        if (binding) return binding
+        return readBeginnerAiPreferences()
+      }
+      const configured = (await readSettings()).externalAgents?.[backend]
+      return configured?.model?.trim() ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? 'auto' } : undefined
+    }, recovery.modelSelection)
     const recoveryConversation = recovery.conversationId ? await conversationStore.readContext(project.path, recovery.conversationId).catch(() => null) : null
     const recoveryTurnId = `turn-${recovery.taskId}`
-    const run: ActiveAiRun = { id: aiRunId(event.sender.id, project.path, recovery.sessionId), senderId: event.sender.id, startedAt: recovery.startedAt, sessionId: recovery.sessionId, sessionScope: recovery.sessionScope, projectPath: project.path, executionProfile, backend, surface: 'workspace', ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }
+    // The UI's elapsed timer reads the *current attempt*, not the age of the
+    // whole task. Reusing the interrupted attempt's start time made a resumed
+    // run show the hours spent paused (for example "已用时 16465 秒" right after
+    // pressing 继续). The persisted task keeps its own startedAt for auditing.
+    const run: ActiveAiRun = { id: aiRunId(event.sender.id, project.path, recovery.sessionId), senderId: event.sender.id, startedAt: new Date().toISOString(), sessionId: recovery.sessionId, sessionScope: recovery.sessionScope, projectPath: project.path, executionProfile, backend, surface: 'workspace', ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }
     const controller = new AbortController()
     try {
-      return await withAiRun(run, controller, () => runExternalCodingAgent(event, recovery.prompt, recovery.sessionId, backend, executionProfile, recovery, { runId: run.id, surface: 'workspace', projectPath: project.path, fallbackPrompt: recovery.fallbackPrompt ?? recovery.prompt, ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }, controller.signal))
+      return await withAiRun(run, controller, () => runExternalCodingAgent(event, recovery.prompt, recovery.sessionId, backend, executionProfile, recovery, { modelSelection, runId: run.id, surface: 'workspace', projectPath: project.path, fallbackPrompt: recovery.fallbackPrompt ?? recovery.prompt, ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }, controller.signal))
     } catch (error) {
       const message = describeAgentRunError(error)
       const cancellation = error instanceof Error && error.name === 'AbortError'
       const recoverable = cancellation || isRecoverableAgentRunError(error, message)
-      sendAiOutput(event, cancellation || message.includes('连续整理上下文') ? 'warning' : 'error', message, recovery.sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
+      sendAiOutput(event, cancellation || error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError || error instanceof WorkbenchTaskPausedError || message.includes('连续整理上下文') ? 'warning' : 'error', message, recovery.sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
       throw new Error(message)
     }
 
   })
-  diagnosticHandle('ai:switchBackend', async (event, requestedBackend: AgentSettings['codingBackend'], projectPath?: string, sessionScope?: string, switchId?: number): Promise<AiBackendSwitchResult> => {
+  diagnosticHandle('ai:switchBackend', async (event, requestedBackend: AgentSettings['codingBackend'], projectPath?: string, sessionScope?: string, switchId?: number, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection): Promise<AiBackendSwitchResult> => {
+    if (requestedSelection && requestedSelection.backend !== requestedBackend) throw new Error('模型与目标引擎不匹配')
+    const targetSelection = normalizeAiModelSelection(requestedSelection)
     if (!['quota', 'codex'].includes(requestedBackend)) throw new Error('不支持的 AI 内核')
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('项目不存在或无效')
-    if (activeWorkspaceRun(project.path)?.workbenchPhase === 'discussion') throw new Error('请先停止快速问答或等待回答完成后再切换引擎')
-    const key = aiProjectKey(project.path)
+    if (activeWorkspaceRun(project.path, sessionScope)?.workbenchPhase === 'discussion') throw new Error('请先停止快速问答或等待回答完成后再切换引擎')
+    const key = sessionScope ? JSON.stringify([aiProjectKey(project.path), sessionScope]) : aiProjectKey(project.path)
     const ticket = aiBackendSwitchCoordinator.request(key)
     const previousSettings = await readSettings()
     try {
       await assertBackendSwitchTargetReady(requestedBackend, previousSettings)
     } catch (error) {
       if (!aiBackendSwitchCoordinator.isLatestRequest(ticket)) return { status: 'superseded', backend: requestedBackend }
-      const activeRun = activeWorkspaceRun(project.path)
+      const activeRun = activeWorkspaceRun(project.path, sessionScope)
       const activeSwitch = aiBackendSwitchCoordinator.current(key)
       const matchesActiveRun = Boolean(activeRun && activeSwitch?.target.backend === activeRun.backend)
       return {
@@ -9023,10 +10758,7 @@ function registerIpc(): void {
     let backendReady = false
     const controller = new AbortController()
     const previousSwitch = activeAiBackendSwitches.get(key)
-    if (previousSwitch && !previousSwitch.controller.signal.aborted) {
-      previousSwitch.controller.abort(Object.assign(new Error('Agent 切换已被后续选择取代'), { name: 'AbortError' }))
-    }
-    const activeSwitch = { sequence: switchState.sequence, controller }
+    const activeSwitch = { sequence: switchState.sequence, controller, sessionScope }
     activeAiBackendSwitches.set(key, activeSwitch)
     startupTimer = setTimeout(() => {
       if (backendReady || controller.signal.aborted) return
@@ -9037,11 +10769,17 @@ function registerIpc(): void {
     }, AI_BACKEND_START_TIMEOUT_MS)
     startupTimer.unref?.()
     try {
-      abortWorkspaceRuns(project.path)
-      await awaitWithAbort(waitForWorkspaceRunsToStop(project.path), controller.signal, 'Agent 切换已停止')
+      const switchingRuns = runsForProject(project.path).filter(run => run.surface === 'workspace' && (!sessionScope || run.sessionScope === sessionScope))
+      const revisions = switchingRuns.map(run => ({ live: run.liveSelection!.configuration, revision: run.liveSelection!.configuration.begin() }))
+      try {
+        await Promise.all(revisions.map(({ live }) => live.waitForIdle(controller.signal)))
+        if (previousSwitch && !previousSwitch.controller.signal.aborted) previousSwitch.controller.abort(Object.assign(new Error('Agent 切换已被后续选择取代'), { name: 'AbortError' }))
+        abortWorkspaceRuns(project.path, sessionScope)
+      } finally { for (const { live, revision } of revisions) live.finish(revision) }
+      await awaitWithAbort(waitForWorkspaceRunsToStop(project.path, sessionScope), controller.signal, 'Agent 切换已停止')
       if (!aiBackendSwitchCoordinator.isCurrent(switchState)) return { status: 'superseded', backend: requestedBackend }
-      recovery = await awaitWithAbort(readActiveAiTask(project), controller.signal, 'Agent 切换已停止')
-      if (previousSettings.codingBackend !== requestedBackend) {
+      recovery = await awaitWithAbort(readActiveAiTask(project, sessionScope?.replace(/^workspace\//, '')), controller.signal, 'Agent 切换已停止')
+      if (!sessionScope && previousSettings.codingBackend !== requestedBackend) {
         await awaitWithAbort(saveAgentSettings(current => ({ ...current, codingBackend: requestedBackend })), controller.signal, 'Agent 切换已停止')
       }
       if (!recovery) {
@@ -9054,7 +10792,8 @@ function registerIpc(): void {
       run = {
         id: aiRunId(event.sender.id, project.path, recovery.sessionId ?? `switch-${generation}`),
         senderId: event.sender.id,
-        startedAt: recovery.startedAt,
+        // A backend switch starts a new attempt; see the resume path above.
+        startedAt: new Date().toISOString(),
         sessionId: recovery.sessionId,
         sessionScope: scope,
         projectPath: project.path,
@@ -9075,7 +10814,7 @@ function registerIpc(): void {
         requestedBackend,
         activeRun.executionProfile,
         activeRecovery,
-        { runId: activeRun.id, surface: 'workspace', projectPath: project.path, sessionScope: scope, resumeSession: true, fallbackPrompt: activeRecovery.fallbackPrompt ?? activeRecovery.prompt, ...(activeRecovery.conversationId ? { conversationId: activeRecovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId },
+        { modelSelection: targetSelection, runId: activeRun.id, surface: 'workspace', projectPath: project.path, sessionScope: scope, resumeSession: true, fallbackPrompt: activeRecovery.fallbackPrompt ?? activeRecovery.prompt, ...(activeRecovery.conversationId ? { conversationId: activeRecovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId },
         controller.signal,
         {
           onBackendReady: () => {
@@ -9083,14 +10822,14 @@ function registerIpc(): void {
             backendReady = true
             if (startupTimer) clearTimeout(startupTimer)
             if (event.sender.isDestroyed()) return
-            event.sender.send('ai:backendReady', { backend: requestedBackend, projectPath: project.path, ...(switchId !== undefined ? { switchId } : {}) })
+            event.sender.send('ai:backendReady', { backend: requestedBackend, projectPath: project.path, conversationId: recovery?.conversationId, ...(switchId !== undefined ? { switchId } : {}) })
           }
         }
       ))
       return { status: 'completed', backend: requestedBackend, result }
     } catch (error) {
       if (!backendReady && aiBackendSwitchCoordinator.isCurrent(switchState)) {
-        if (switchState.rollbackValue.codingBackend !== requestedBackend) {
+        if (!sessionScope && switchState.rollbackValue.codingBackend !== requestedBackend) {
           await awaitWithAbort(saveAgentSettings(current => current.codingBackend === requestedBackend
             ? { ...current, codingBackend: switchState.rollbackValue.codingBackend } : current), AbortSignal.timeout(10_000)).catch(() => undefined)
         }
@@ -9103,14 +10842,18 @@ function registerIpc(): void {
       const message = describeAgentRunError(effectiveError)
       const cancellation = effectiveError instanceof Error && effectiveError.name === 'AbortError'
       const recoverable = cancellation || isRecoverableAgentRunError(effectiveError, message)
-      if (recovery && run) sendAiOutput(event, cancellation || message.includes('连续整理上下文') ? 'warning' : 'error', message, recovery.sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
+      if (recovery && run) sendAiOutput(event, cancellation || error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError || effectiveError instanceof WorkbenchTaskPausedError || message.includes('连续整理上下文') ? 'warning' : 'error', message, recovery.sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
       throw new Error(message)
     } finally {
       if (startupTimer) clearTimeout(startupTimer)
       if (activeAiBackendSwitches.get(key) === activeSwitch) activeAiBackendSwitches.delete(key)
     }
   })
-  diagnosticHandle('ai:restoreRecovery', () => restoreAiRecovery())
+  diagnosticHandle('ai:restoreRecovery', async (_event, conversationId?: string, projectPath?: string) => {
+    const project = await resolveAiProject({ projectPath })
+    const release = await projectWriters.acquire(aiProjectKey(project.path), AbortSignal.timeout(12_000))
+    try { return await aiProjectContext.run(project, () => restoreAiRecovery(conversationId)) } finally { release() }
+  })
 
   // --- 用户插件系统 ---------------------------------------------------------
   diagnosticHandle('plugins:list', async () => {
@@ -9243,6 +10986,7 @@ app.whenReady().then(async () => {
     return
   }
   if (!hasSingleInstanceLock) return
+  await initializeWorkbenchPreferences().catch(error => diagnosticJournal.record({ subsystem: 'ai', operation: 'workbench-preferences', level: 'warning', message: '工作流设置暂未迁移', error }))
   contributionService = new ContributionService(path.join(app.getPath('userData'), 'contributions.json'), {
     appVersion: app.getVersion(), platform: process.platform, arch: process.arch,
     fetch: (url, options) => networkFetch(url, options)
@@ -9257,7 +11001,7 @@ app.whenReady().then(async () => {
     requireFrom: path.join(app.getAppPath(), 'package.json'),
     projectRoot: () => (aiProjectContext.getStore() ?? currentProject)?.path ?? null,
     project: () => aiProjectContext.getStore() ?? currentProject,
-    capabilities: { downloadActivities, runtime: featureHostRuntime, diagnosticsV1: true, testingV1: true, testingV2: true, studioV1: true, modpackExportV2: true, snapshotBatchDeleteV1: true },
+    capabilities: { downloadActivities, runtime: featureHostRuntime, diagnosticsV1: true, testingV1: true, testingV2: true, studioV1: true, modpackExportV2: true, snapshotBatchDeleteV1: true, collaborationV1: true, projectContributionsV1: true },
     busy: () => activeAiRuns.size > 0 || Boolean(buildRuntime?.isBusy() || optionalTestingService()?.isBusy()),
     changed: () => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('feature-plugins:changed'); featureStoreService?.publish() },
     event: (id, event, value, windowId) => {
@@ -9271,20 +11015,21 @@ app.whenReady().then(async () => {
       getHostedImageProvider: async () => {
         const { credentials, routingToken } = await hostedImageAuthorization()
         const service = await queryDeviceImageProvider(credentials.siteUrl, routingToken, AbortSignal.timeout(12_000), undefined, [credentials.apiKey])
-        if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) throw new Error('账号已切换，请刷新生图配置')
+        if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) throw new Error('账号已切换，请重新打开生图设置')
         return service
       },
       getSyncedImageApi: async () => {
         const credentials = await readDeviceCredentials()
-        return { customMode: credentials?.provider === 'custom', imageApi: credentials?.provider === 'custom' ? credentials.localImageApi ?? null : null }
+        return { accountIdentity: imageAccountIdentity(credentials), customMode: credentials?.provider === 'custom', imageApi: credentials?.provider === 'custom' ? credentials.localImageApi ?? null : null }
       }
     })
   })
   await featurePluginService.initialize(await builtinStudioDirectories(
     app.isPackaged ? path.join(process.resourcesPath, 'bundled-studios') : path.join(app.getAppPath(), 'resources', 'bundled-studios')
   ).then(entries => entries.filter(entry => entry.id !== developerHostConfig?.pluginId)))
-  if (featureDevelopment) {
-    featureDevelopmentLoader = new FeatureDevelopmentLoader(featureDevelopment.root, featurePluginService)
+  if (featureDevelopment || packagedFeatureDirectory) {
+    featureDevelopmentLoader = new FeatureDevelopmentLoader(featureDevelopment?.root ?? packagedFeatureDirectory!, featurePluginService,
+      console.log, featureDevelopment ? 'index' : 'archives')
     await featureDevelopmentLoader.start()
     app.once('quit', () => featureDevelopmentLoader?.stop())
   }
@@ -9411,26 +11156,15 @@ app.whenReady().then(async () => {
     onDiagnosticsChanged: broadcastPluginDiagnostics
   })
   const initialPluginRegistry = diagnosticIpcOperations.run('startup', 'plugin-registry', {}, () => refreshPluginRegistry())
+  mcpBridgePreferenceEnabled = await loadMcpBridgePreference()
   createWindow()
   void initialPluginRegistry.then((snapshot) => {
     reconcilePluginOverlayWindows(snapshot)
     broadcastPluginSnapshot(snapshot)
   }).catch(() => undefined)
-  await loadMcpBridgePreference().catch(() => undefined)
   const bridgeRequest = mcpBridgeRequest()
-  if (bridgeRequest.stop) {
-    void stopPublicMcpBridge().catch((error) => console.error('[mcp-bridge] failed to stop', error))
-  } else if (bridgeRequest.enabled) {
-    // 命令行 --mcp-bridge 视同用户显式开启，偏好随本次启动记住
-    mcpBridgePreferenceEnabled = true
-    void startPublicMcpBridge(bridgeRequest.projectPath).then((result) => {
-      console.info(`[mcp-bridge] listening for ${result.projectPath}; config: ${result.bridgeConfigPath}`)
-    }).catch((error) => console.error('[mcp-bridge] failed to start', error))
-  }
-  void readDeviceCredentials().then((credentials) => {
-    if (credentials) return startRemoteClientIfPossible()
-    return undefined
-  }).catch((error) => console.warn('[remote] startup failed', error))
+  if (bridgeRequest.stop || bridgeRequest.enabled) await handlePublicMcpCommand(bridgeRequest).catch(reportPublicMcpError)
+  else await queuePublicMcp(syncPublicMcp).catch(reportPublicMcpError)
   pendingDeviceDeepLinks.setReady()
   if (process.argv.includes('--macos-smoke-check') && process.env.MODMIND_SMOKE_ROOT && mainWindow) {
     void import('./packagedNativeSmoke').then(({ runPackagedNativeSmoke }) => runPackagedNativeSmoke(mainWindow!, process.env.MODMIND_SMOKE_ROOT!))
@@ -9450,6 +11184,9 @@ app.on('window-all-closed', () => {
 
 const nativeFeatureEvent = new AsyncLocalStorage<import('electron').IpcMainInvokeEvent>()
 export function nativeFeatureHost() { return {
+get collaborationApi() { return () => desktopLink().api },
+get collaborationLocalKnowledge() { return (root: string) => projectKnowledgeStore().read(root) },
+get assertCollaborationMutation() { return (root: string) => { assertProjectMutationAllowed(root, '同步协作项目', true); if (projectBuildOrTestActive(root)) throw new Error('请先停止当前项目的构建或测试，再同步协作项目') } },
 get publicMcpOutputDirectory() { return publicMcpOutputDirectory },
 get aiProjectContext() { return aiProjectContext },
 get forwardMinecraftRuntimeEvent() { return forwardMinecraftRuntimeEvent },
@@ -9476,6 +11213,7 @@ get applyModpackMigrationForAgent() { return applyModpackMigrationForAgent },
 get analyzeExistingProject() { return analyzeExistingProject },
 get inspectBuiltinStudio() { return inspectBuiltinStudio },
 get adoptBuiltinStudio() { return adoptBuiltinStudio },
+get allocateProjectDirectory() { return allocateProjectDirectory },
 get applyModpackMigrationInPlace() { return applyModpackMigrationInPlace },
 get assertProjectMutationAllowed() { return assertProjectMutationAllowed },
 get assertProjectSwitchAllowed() { return assertProjectSwitchAllowed },
@@ -9515,6 +11253,7 @@ get requireProject() { return requireProject },
 get restoreProjectSnapshot() { return restoreProjectSnapshot },
 get runDiagnosticOperation() { return runDiagnosticOperation },
 get runsForProject() { return runsForProject },
+get hasProjectWritingRun() { return hasProjectWritingRun },
 get sendDecompileEvent() { return sendDecompileEvent },
 get slugify() { return slugify },
 get undoModpackMigration() { return undoModpackMigration },

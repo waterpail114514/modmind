@@ -11,7 +11,7 @@ export function activate(options: { host: NativeFeatureHost }) {
   const host = options.host
   const { actions, handle } = nativeActions(host)
   registerSoundLibraryIpc({ project: host.requireProject, window: () => host.mainWindow!,
-    busy: () => Boolean(host.runsForProject(host.requireProject().path).length),
+    busy: () => Boolean(host.hasProjectWritingRun(host.requireProject().path)),
     minecraftRoot: () => host.requireMinecraftRuntime().managedMinecraftDirectory(),
     cacheRoot: path.join(app.getPath('userData'), 'sound-library'), handle })
   const mcp = (project: ProjectInfo, signal?: AbortSignal) => createSoundMcpHandlers({

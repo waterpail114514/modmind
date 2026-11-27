@@ -1,0 +1,50 @@
+.cloud-storage { min-width:0; }
+.cloud-heading,.cloud-inline-actions { display:flex;align-items:center;gap:10px; }
+.cloud-heading { justify-content:space-between; }
+.cloud-feedback { min-height:24px;line-height:1.6;color:var(--theme-muted);overflow-wrap:anywhere; }
+.cloud-spaces { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;min-height:180px; }
+.cloud-space { min-width:0;padding:16px 0; }
+.cloud-space h3 { display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:14px;font-weight:600; }
+.cloud-space h3 svg { color:var(--theme-accent); }
+.cloud-capacity { font-size:14px; }
+.cloud-capacity strong { font-size:22px;font-weight:600; }
+.cloud-capacity > span { color:var(--theme-muted); }
+.cloud-space progress,.cloud-progress-placeholder { display:block;width:100%;height:6px;margin:12px 0 16px;appearance:none;border:0;border-radius:6px;overflow:hidden;background:var(--theme-line); }
+.cloud-space progress::-webkit-progress-bar { background:var(--theme-line); }
+.cloud-space progress::-webkit-progress-value { background:var(--theme-accent);border-radius:6px; }
+.cloud-storage dl { display:grid;gap:9px;margin:0; }
+.cloud-storage dl > div { display:flex;justify-content:space-between;gap:12px; }
+.cloud-storage dt { color:var(--theme-muted); }
+.cloud-storage dd { margin:0;text-align:right;overflow-wrap:anywhere; }
+.cloud-account-row { display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0;border-block:1px solid var(--theme-line); }
+.cloud-account-row strong { margin-left:8px; }
+.cloud-history { border-bottom:1px solid var(--theme-line);margin-bottom:24px;padding:14px 0; }
+.cloud-history summary { cursor:pointer;width:fit-content; }
+.cloud-history-rows { max-height:260px;overflow:auto; }
+.cloud-history-row { display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--theme-line); }
+.cloud-history-row > span { display:grid;gap:5px; }
+.cloud-history-row > span:last-child { text-align:right;justify-items:end; }
+.cloud-history-row time,.cloud-history-row > span > span { color:var(--theme-muted); }
+.cloud-empty { display:flex;align-items:center;gap:12px;min-height:130px;color:var(--theme-muted); }
+.cloud-empty .primary-button { margin-left:auto; }
+.cloud-purchase-dialog[open] { width:min(460px,calc(100vw - 48px));max-height:calc(100dvh - 48px);overflow:auto;margin:auto;color:var(--theme-text);background:var(--theme-surface); }
+.cloud-purchase-dialog::backdrop { background:color-mix(in srgb,var(--theme-scrim) 45%,transparent); }
+.cloud-purchase-dialog form,.cloud-checkout { display:grid;gap:18px; }
+.cloud-spec-row { display:flex;justify-content:space-between;align-items:center;gap:16px; }
+.cloud-spec-row > span { display:grid;gap:5px; }
+.cloud-spec-row > span > span { color:var(--theme-muted); }
+.cloud-spec-row input { width:78px;min-width:0;padding:7px 9px;border:1px solid var(--theme-line);border-radius:5px;background:var(--theme-surface);color:var(--theme-text); }
+.cloud-price-feedback { min-height:22px;color:var(--theme-muted); }
+.cloud-quote-total { font-size:15px; }
+.cloud-quote-total strong { font-size:25px;font-weight:600;color:var(--theme-accent); }
+.cloud-checkout > p { margin:0; }
+.cloud-storage .cloud-files .device-link-files-scroll { max-height:none;overflow:visible;border-top:0; }
+.cloud-storage .cloud-files .device-link-status { font-size:13px; }
+.cloud-files-heading,.cloud-version-filters { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
+.cloud-files-heading h3 { margin:0;font-size:14px; }
+.cloud-version-filters input { flex:1;min-width:150px; }
+.cloud-version-filters input,.cloud-version-filters select { color:var(--theme-text);background:var(--theme-surface);padding:6px 8px;border:1px solid var(--theme-line);border-radius:5px; }
+.cloud-version-row { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:10px 0;border-bottom:1px solid var(--theme-line); }
+.cloud-version-row strong { font-weight:500; }
+.cloud-version-list { width:100%;max-height:360px;overflow:auto; }
+.cloud-inline-actions .text-button { font-size:12px; }

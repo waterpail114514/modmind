@@ -6,6 +6,7 @@ interface FrameMetrics {
   view: string
   heightToWidth: number | null
   occupancy: number
+  longestAxisCoverage: number
   contrast: number
   edgeDensity: number
   symmetry: number
@@ -14,8 +15,8 @@ interface FrameMetrics {
 
 export async function reviewAssetCaptures(captures: BlockbenchCaptureFrame[], referenceHeightToWidth?: number): Promise<AssetVisualReview> {
   if (!Array.isArray(captures) || captures.length < 1 || captures.length > 6) throw new Error('Visual review requires 1 to 6 captures')
-  if (referenceHeightToWidth !== undefined && (!Number.isFinite(referenceHeightToWidth) || referenceHeightToWidth < 0.2 || referenceHeightToWidth > 8)) {
-    throw new Error('Reference height-to-width ratio must be between 0.2 and 8')
+  if (referenceHeightToWidth !== undefined && (!Number.isFinite(referenceHeightToWidth) || referenceHeightToWidth < 1/32 || referenceHeightToWidth > 32)) {
+    throw new Error('Reference height-to-width ratio must be between 1/32 and 32')
   }
   const frames = await Promise.all(captures.map(analyzeFrame))
   const occupancy = average(frames.map((frame) => frame.occupancy))
@@ -24,15 +25,17 @@ export async function reviewAssetCaptures(captures: BlockbenchCaptureFrame[], re
   const symmetryFrame = frames.find((frame) => frame.view === 'north' || frame.view === 'south') ?? frames[0]
   const symmetry = symmetryFrame.symmetry
   const clippingRisk = Math.max(...frames.map((frame) => frame.clippingRisk))
-  const viewConsistency = consistency(frames.map((frame) => frame.occupancy))
-  const occupancyScore = clamp(1 - Math.abs(occupancy - 0.34) / 0.34)
+  const slender = referenceHeightToWidth !== undefined && (referenceHeightToWidth >= 4 || referenceHeightToWidth <= 0.25)
+  const span = average(frames.map(frame => frame.longestAxisCoverage))
+  const viewConsistency = consistency(frames.map(frame => slender ? frame.longestAxisCoverage : frame.occupancy))
+  const occupancyScore = slender ? clamp(span / 0.78) : clamp(1 - Math.abs(occupancy - 0.34) / 0.34)
   const detailScore = clamp(edgeDensity / 0.12)
   const score = Math.round(100 * (
     occupancyScore * 0.2 + contrast * 0.2 + detailScore * 0.14 + symmetry * 0.13
     + (1 - clippingRisk) * 0.18 + viewConsistency * 0.15
   ))
   const findings: AssetVisualReview['findings'] = []
-  if (occupancy < 0.14) findings.push({severity: 'warning', checkId: 'low-occupancy', message: 'The model occupies too little of the review frame', metric: occupancy})
+  if (slender ? span < 0.55 : occupancy < 0.14) findings.push({severity: 'warning', checkId: 'low-occupancy', message: 'The model occupies too little of the review frame', metric: slender ? span : occupancy})
   if (occupancy > 0.7) findings.push({severity: 'warning', checkId: 'high-occupancy', message: 'The model is too close to the review frame edges', metric: occupancy})
   if (contrast < 0.2) findings.push({severity: 'warning', checkId: 'low-contrast', message: 'Shape and texture contrast are too weak for reliable visual reading', metric: contrast})
   if (edgeDensity < 0.015) findings.push({severity: 'warning', checkId: 'low-detail', message: 'The rendered silhouette has very little structural detail', metric: edgeDensity})
@@ -92,6 +95,7 @@ async function analyzeFrame(frame: BlockbenchCaptureFrame): Promise<FrameMetrics
     view: frame.view,
     heightToWidth: foregroundCount ? (maxY - minY + 1) / (maxX - minX + 1) * frame.height / frame.width : null,
     occupancy: foregroundCount / mask.length,
+    longestAxisCoverage: foregroundCount ? Math.max((maxX-minX+1)/info.width, (maxY-minY+1)/info.height) : 0,
     contrast: clamp(deviation / 64),
     edgeDensity: edgeCount / Math.max(1, comparisons),
     symmetry: 1 - symmetryError / Math.max(1, symmetrySamples),

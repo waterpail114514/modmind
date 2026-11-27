@@ -82,7 +82,7 @@ export async function setShaderOptions(project: ProjectInfo, revision: string, v
   assertShaderProject(project)
   return serial(project.path, async () => {
     const inventory = await shaderInventory(project)
-    if (inventory.revision !== revision) throw new Error('工程已变化，请刷新选项后重试')
+    if (inventory.revision !== revision) throw new Error('工程在读取选项期间被改动，请重新打开选项面板')
     if (!values || typeof values !== 'object' || Array.isArray(values) || !programValues || typeof programValues !== 'object' || Array.isArray(programValues)) throw new Error('选项参数无效')
     if (Object.keys(values).length > 128 || Object.keys(programValues).length > 128) throw new Error('一次最多修改 128 个选项或程序')
     const documents = new Map<string, ShaderDocument>()
@@ -96,7 +96,7 @@ export async function setShaderOptions(project: ProjectInfo, revision: string, v
       for (const [name, value] of Object.entries(programValues)) if (!programName.test(name) || typeof value !== 'boolean' || !inventory.programs.some(program => program.name === `shaders/${name}`)) throw new Error(`程序开关无效：${name}`)
       documents.set('shaders/shaders.properties', await readShaderFile(project, 'shaders/shaders.properties'))
     }
-    if ((await shaderInventory(project)).revision !== revision) throw new Error('读取选项时工程已变化，请刷新后重试')
+    if ((await shaderInventory(project)).revision !== revision) throw new Error('工程在读取选项期间被改动，请重新打开选项面板')
     const updates = [...documents.values()].map(document => {
       const lines = document.content.split('\n')
       for (const [name, value] of Object.entries(values)) for (const file of inventory.options.find(option => option.name === name)!.files.filter(file => file.path === document.path)) {

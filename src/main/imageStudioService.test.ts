@@ -16,8 +16,12 @@ vi.mock('electron', () => ({
 
 import { ImageStudioService } from '../../feature-plugins/image-studio/src/main/imageStudioService'
 import { diagnosticJournal } from './diagnosticLog'
+import { EventEmitter } from 'node:events'
+import { manualImageRequest } from './manualImageRequest'
+import { saveGeneratedImages } from './saveGeneratedImages'
 import type { ImageGenerationRequest } from '../shared/imageStudio'
 
+const fixturePng = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWNgaGAAIQgFAA4OAgHj5clFAAAAAElFTkSuQmCC'
 const roots: string[] = []
 
 afterEach(async () => {
@@ -45,6 +49,31 @@ function settings(apiKey: string, clearApiKey = false) {
 function generationRequest(overrides: Partial<ImageGenerationRequest> = {}): ImageGenerationRequest {
   return { prompt: 'A cat', style: 'free', size: '1024x1024', quality: 'low', moderation: 'auto', count: 1, background: 'auto', backgroundColor: '#ffffff', removeBackground: false, source: 'manual', ...overrides }
 }
+
+it.each([
+  ['UND_ERR_CONNECT_TIMEOUT', '连接图片供应商超时'],
+  ['UND_ERR_SOCKET', '与图片供应商的连接中断']
+])('reports the image provider connection failure %s without starting another job', async (code, message) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-connect-')); roots.push(root)
+  const lease = vi.fn(async () => ({ baseUrl: 'https://image.test/v1', apiKey: 'fixture', jobId: 'job', model: 'image-model', reservedCredits: 1 }))
+  const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease: lease })
+  const fetcher = vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: { code } }))
+  vi.stubGlobal('fetch', fetcher)
+  await expect(service.generate(generationRequest({ count: 2 }))).rejects.toThrow(message)
+  expect(lease).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('shows an actionable gateway timeout without rendering the HTML or resubmitting', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-gateway-')); roots.push(root)
+  const lease = vi.fn(async () => ({ baseUrl: 'https://image.test/v1', apiKey: 'fixture', jobId: 'job', model: 'image-model', reservedCredits: 1 }))
+  const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease: lease })
+  const fetcher = vi.fn(async () => new Response('<!DOCTYPE html><html>gateway timeout</html>', { status: 524 }))
+  vi.stubGlobal('fetch', fetcher)
+  await expect(service.generate(generationRequest({ count: 2 }))).rejects.toThrow('图片生成失败（HTTP 524）：图片供应商的网关等待响应超时，请先核对本次任务和额度记录。')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(lease).toHaveBeenCalledTimes(1)
+})
 
 it('records the full bounded image refusal and request ID before formatting the short error', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-diagnostic-')); roots.push(root)
@@ -99,11 +128,11 @@ describe('ImageStudioService hosted credential freshness', () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-history-failure-')); roots.push(root)
     const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease: async () => ({ baseUrl: 'https://image.test/v1', apiKey: 'fixture', jobId: 'job', model: 'image-model', reservedCredits: 1 }) })
     const old = '[{"id":"previous"}]'; await fs.writeFile(path.join(root, 'image-studio-history.json'), old)
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }))))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] }))))
     vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('disk blocked'), { code: 'EACCES' }))
     const result = await service.generate(generationRequest({ count: 3, model: 'images' }))
     expect(result.assets).toHaveLength(1)
-    expect(result.assets[0].dataUrl).toBe('data:image/png;base64,aW1hZ2U=')
+    expect(result.assets[0].dataUrl).toBe('data:image/png;base64,' + fixturePng)
     expect(result.error).toContain('历史记录保存失败')
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(await fs.readFile(path.join(root, 'image-studio-history.json'), 'utf8')).toBe(old)
@@ -122,7 +151,7 @@ describe('ImageStudioService hosted credential freshness', () => {
       expect(url).toBe('https://synced.example.test/v1/images/generations')
       expect(init.headers).toMatchObject({ Authorization: 'Bearer synced-secret' })
       expect(JSON.parse(String(init.body)).model).toBe('synced-model')
-      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('image').toString('base64') }] }))
+      return new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] }))
     })
     vi.stubGlobal('fetch', fetchMock)
     expect((await service.getSettings()).syncedFromDevice).toBe(true)
@@ -166,14 +195,11 @@ describe('ImageStudioService hosted credential freshness', () => {
         expect((init.body as FormData).get('n')).toBe('1')
         expect(await ((init.body as FormData).get('image') as Blob).text()).toBe('\0')
       } else expect(JSON.parse(String(init.body)).n).toBe(1)
-      const response = new Response()
-      response.json = async () => {
-        await Promise.resolve()
-        completed += 1
-        events.push(`complete:${index}`)
-        return { data: [{ b64_json: Buffer.from(`image-${index}`).toString('base64') }] }
-      }
-      return response
+      const sharp = (await import('sharp')).default
+      const png = await sharp({ create: { width: index, height: 1, channels: 3, background: 'green' } }).png().toBuffer()
+      completed += 1
+      events.push(`complete:${index}`)
+      return Response.json({ data: [{ b64_json: png.toString('base64') }] })
     })
     vi.stubGlobal('fetch', fetchMock)
     const result = await service.generate(generationRequest({ count: 5, ...(edit ? { referenceImage: 'data:image/png;base64,AA==' } : {}) }))
@@ -200,11 +226,11 @@ describe('ImageStudioService hosted credential freshness', () => {
     await service.saveSettings(settings(''))
     const fetchMock = vi.fn(async () => leases === 2
       ? new Response(JSON.stringify({ error: { message: 'generation unavailable' } }), { status: 400 })
-      : new Response(JSON.stringify({ data: [{ b64_json: 'AA==' }] })))
+      : new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] })))
     vi.stubGlobal('fetch', fetchMock)
     const result = await service.generate(generationRequest({ count: 5 }))
     expect(result.assets).toHaveLength(1)
-    expect(result.assets[0].dataUrl).toBe('data:image/png;base64,AA==')
+    expect(result.assets[0].dataUrl).toBe('data:image/png;base64,' + fixturePng)
     expect(result.error).toContain('已生成 1/5 张，第 2 张失败')
     expect(result.error).toContain(`${failure} unavailable`)
     expect(result.credits).toBe(1)
@@ -238,7 +264,7 @@ describe('ImageStudioService hosted credential freshness', () => {
       expect(init.headers).toMatchObject({ Authorization: `Bearer temporary-${leaseNumber}` })
       return leaseNumber === 2
         ? new Response(JSON.stringify({ error: 'expired key' }), { status: 401 })
-        : new Response(JSON.stringify({ data: [{ b64_json: 'AA==' }] }))
+        : new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] }))
     })
     vi.stubGlobal('fetch', fetchMock)
     const request = generationRequest({ source, ...(edit ? { referenceImage: 'data:image/png;base64,AA==' } : {}) })
@@ -246,7 +272,7 @@ describe('ImageStudioService hosted credential freshness', () => {
     await expect(service.generate(request)).rejects.toThrow('HTTP 401')
     await expect(service.generate(request)).resolves.toMatchObject({ jobId: 'job-3', hosted: true })
     expect(getHostedLease).toHaveBeenCalledTimes(3)
-    expect(getHostedLease).toHaveBeenNthCalledWith(3, request, undefined)
+    expect(getHostedLease).toHaveBeenNthCalledWith(3, request, undefined, undefined)
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(events).toEqual(['lease:1', 'ready:1', 'fetch:1', 'lease:2', 'ready:2', 'fetch:2', 'lease:3', 'ready:3', 'fetch:3'])
   })
@@ -265,7 +291,7 @@ describe('ImageStudioService hosted credential freshness', () => {
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe(`https://hosted-${leaseNumber}.example.test/v1/images/generations`)
       expect(init.headers).toMatchObject({ Authorization: `Bearer temporary-${leaseNumber}` })
-      return new Response(JSON.stringify({ data: [{ b64_json: 'AA==' }] }))
+      return new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] }))
     })
     vi.stubGlobal('fetch', fetchMock)
     expect((await service.capabilities()).models).toEqual(['server-image-model'])
@@ -285,7 +311,7 @@ describe('ImageStudioService hosted credential freshness', () => {
       .mockRejectedValueOnce(new Error('lease unavailable'))
     const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease })
     await service.saveSettings(settings(''))
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'image-model', b64_json: 'AA==' }] })))
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'image-model', b64_json: fixturePng }] })))
     vi.stubGlobal('fetch', fetchMock)
     const invoke = () => service.generate(generationRequest(operation === 'edits' ? { referenceImage: 'data:image/png;base64,AA==' } : {}))
     await invoke()
@@ -357,11 +383,12 @@ describe('ImageStudioService independent official image context', () => {
   it.each(['\n', '\r\n', '\r'])('parses byte-split SSE frames and the final event at EOF (%j)', async newline => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-sse-chunks-')); roots.push(root)
     const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease: async () => ({ baseUrl: 'https://ls.example.test/v1', apiKey: 'key', model: 'model', provider: 'ls', jobId: 'job', reservedCredits: 1 }) })
-    const bytes = new TextEncoder().encode([': ping', 'event: image_generation.partial_image', 'data: {"b64_json":"AA=="}', '', 'event: image_generation.completed', `data: ${JSON.stringify({ b64_json: 'AQ==', output_format: 'webp', revised_prompt: '完整图片' })}`, ''].join(newline))
+    const webp = 'UklGRjoAAABXRUJQVlA4IC4AAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+82mX/mwIGaH0wf+mkeNI8aR8poAA'
+    const bytes = new TextEncoder().encode([': ping', 'event: image_generation.partial_image', 'data: {"b64_json":"AA=="}', '', 'event: image_generation.completed', `data: ${JSON.stringify({ b64_json: webp, output_format: 'webp', revised_prompt: '完整图片' })}`, ''].join(newline))
     let offset = 0
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ pull(controller) { if (offset < bytes.length) controller.enqueue(bytes.subarray(offset, ++offset)); else controller.close() } }), { headers: { 'Content-Type': 'text/event-stream' } })))
     const result = await service.generate({ prompt: 'stream test' })
-    expect(result.assets[0].dataUrl).toBe('data:image/webp;base64,AQ==')
+    expect(result.assets[0].dataUrl).toBe('data:image/webp;base64,' + webp)
     expect(result.revisedPrompt).toBe('完整图片')
   })
 
@@ -381,7 +408,7 @@ describe('ImageStudioService independent official image context', () => {
       if (!streamed) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })); return }
       res.setHeader('Content-Type', 'text/event-stream')
       const type = references ? 'image_edit' : 'image_generation'
-      const sse = `: connected\r\nevent: ${type}.partial_image\r\ndata: ${JSON.stringify({ type: `${type}.partial_image`, b64_json: 'AA==', partial_image_index: 0 })}\r\n\r\nevent: ${type}.completed\r\ndata: ${JSON.stringify({ type: `${type}.completed`, b64_json: png.toString('base64'), revised_prompt: '完整图片' })}\r\n\r\ndata: [DONE]\r\n\r\n`
+      const sse = `: connected\r\nevent: ${type}.partial_image\r\ndata: ${JSON.stringify({ type: `${type}.partial_image`, b64_json: fixturePng, partial_image_index: 0 })}\r\n\r\nevent: ${type}.completed\r\ndata: ${JSON.stringify({ type: `${type}.completed`, b64_json: png.toString('base64'), revised_prompt: '完整图片' })}\r\n\r\ndata: [DONE]\r\n\r\n`
       // Break every line and UTF-8 sequence across arbitrary stream chunks.
       const bytes = Buffer.from(sse)
       for (let index = 0; index < bytes.length; index += 7) res.write(bytes.subarray(index, index + 7))
@@ -533,7 +560,7 @@ describe('Image Studio workbench and UI parity', () => {
       expect(references.map(file => file.type)).toEqual(['image/png', 'image/jpeg'])
       expect(references.map(file => file.name)).toEqual(['reference-1.png', 'reference-2.jpg'])
       expect(await Promise.all(references.map(async file => [...new Uint8Array(await file.arrayBuffer())]))).toEqual([[0], [1]])
-      return new Response(JSON.stringify({ data: [{ b64_json: 'Ag==' }] }))
+      return new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] }))
     })
     vi.stubGlobal('fetch', fetchMock)
     for (const source of ['manual', 'agent'] as const) {
@@ -591,7 +618,7 @@ describe('Image Studio workbench and UI parity', () => {
     const getHostedLease = vi.fn(async () => ({ baseUrl: 'https://hosted.example.test/v1', apiKey: 'hosted-key', jobId: 'job', model: 'image-model', reservedCredits: 1 }))
     const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease })
     await service.saveSettings(settings(hosted ? '' : 'own-key'))
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ data: [{ b64_json: 'AA==' }] })))
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] })))
     vi.stubGlobal('fetch', fetchMock)
     const input = generationRequest({ model: 'override-model', size: '1536x1024', quality: 'high', moderation: 'low', count: 2, background: 'solid', backgroundColor: '#123456', referenceImage: 'data:image/png;base64,AA==' })
     for (const source of ['manual', 'agent'] as const) {
@@ -616,7 +643,7 @@ describe('Image Studio workbench and UI parity', () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-preset-parity-')); roots.push(root)
     const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease: vi.fn() })
     await service.saveSettings(settings('own-key'))
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ data: [{ b64_json: 'AA==' }] })))
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ data: [{ b64_json: fixturePng }] })))
     vi.stubGlobal('fetch', fetchMock)
     const data = { kind: 'generate' as const, title: '生成', subtitle: '', presetId: 'creature-views', presetPrompt: '三视图红色机器人', count: 1 }
     await service.generate(generationRequest({ prompt: imageWorkflowPrompt(data), quality: 'medium' }), 'manual')
@@ -663,8 +690,49 @@ describe('Image Studio workbench and UI parity', () => {
     await service.saveSettings(settings(''))
     await expect(service.describe()).resolves.toMatchObject({ credentialSource: 'hosted', settings: { model: 'image-model' }, presets: expect.any(Array) })
     expect(getHostedLease).not.toHaveBeenCalled()
-    await expect(service.describe(true)).resolves.toMatchObject({ settings: { model: 'image-model' }, capabilitiesError: '请刷新账号连接后读取生图配置' })
+    await expect(service.describe(true)).resolves.toMatchObject({ settings: { model: 'image-model' }, capabilitiesError: '请重新连接账号后读取生图配置' })
     await service.saveSettings(settings('own-secret-key'))
     expect(JSON.stringify(await service.describe())).not.toContain('own-secret-key')
+  })
+})
+
+describe('image batch cancellation and delivery', () => {
+  it.each(['explicit', 'navigation', 'destroyed', 'render-process-gone'])('stops the next lease on %s for the originating renderer', async reason => {
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const owner = sender as unknown as Electron.WebContents
+    const other = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as Electron.WebContents
+    const id = crypto.randomUUID()
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'image-cancel-owner-')); roots.push(root)
+    const getHostedLease = vi.fn(async () => ({ baseUrl: 'https://upstream.test', apiKey: 'fixture', jobId: 'job', model: 'fixture', reservedCredits: 1 }))
+    const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease })
+    const generate = (input: ImageGenerationRequest, signal: AbortSignal) => service.generate(input, 'manual', signal)
+    const cancel = { cancelRequestId: id } as ImageGenerationRequest & { cancelRequestId: string }
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      await manualImageRequest(other, cancel, generate)
+      expect(init.signal?.aborted).toBe(false)
+      if (reason === 'explicit') await manualImageRequest(owner, cancel, generate)
+      else if (reason === 'navigation') sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+      else sender.emit(reason)
+      init.signal!.throwIfAborted()
+      return Response.json({})
+    })
+    vi.stubGlobal('fetch', fetcher)
+    await expect(manualImageRequest(owner, generationRequest({ manualRequestId: id, count: 3 }), generate)).rejects.toThrow()
+    expect(getHostedLease).toHaveBeenCalledOnce()
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(sender.eventNames()).toEqual([])
+  })
+
+  it('preserves delivered files and recovers only failed project writes', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'image-delivery-')); roots.push(root)
+    const asset = { dataUrl: 'data:image/png;base64,' + fixturePng, id: 'one', createdAt: '', model: 'fixture', style: 'free' as const, size: 'auto', quality: 'auto' as const, hosted: true, credits: 1 }
+    await fs.mkdir(path.join(root, 'out'))
+    await fs.writeFile(path.join(root, 'out/job-2.png'), 'existing')
+    const result = await saveGeneratedImages({ assets: [asset, asset, asset], jobId: 'job', credits: 3, hosted: true }, root, 'out', root, false)
+    expect(result.files).toEqual(['out/job-1.png', 'out/job-3.png'])
+    expect(result.success).toBe(false)
+    expect(await fs.readFile(path.join(root, 'out/job-2.png'), 'utf8')).toBe('existing')
+    expect(result.assets[1].dataUrl).toBe(asset.dataUrl)
+    expect(await fs.readFile(result.assets[1].recoveryPath!)).toEqual(Buffer.from(fixturePng, 'base64'))
   })
 })

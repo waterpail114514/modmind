@@ -20,10 +20,11 @@ const fixture = path.join(work, 'app'), install = path.join(work, 'installed')
 await fs.mkdir(path.join(fixture, 'resources'), { recursive: true })
 const productName = 'ModMind Upgrade Regression ' + path.basename(work)
 const executable = path.join(fixture, productName + '.exe')
-const nsis = path.join(os.homedir(), 'AppData/Local/electron-builder/Cache/nsis/nsis-3.0.4.1/Bin/makensis.exe')
+const { getMakeNsisPath } = require('app-builder-lib/out/toolsets/windows')
+const nsis = await getMakeNsisPath('0.0.0')
 const fixtureSource = path.join(work, 'fixture.nsi')
 await fs.writeFile(fixtureSource, `Unicode true\nName "Upgrade fixture"\nOutFile "${executable}"\nRequestExecutionLevel user\nSilentInstall silent\nSection\nSectionEnd\n`)
-await run(nsis, ['-INPUTCHARSET', 'UTF8', '-V2', fixtureSource])
+await run(nsis.path, ['-INPUTCHARSET', 'UTF8', '-V2', fixtureSource], { ...process.env, ...nsis.env })
 const appDirectory = path.join(work, 'project')
 await fs.mkdir(appDirectory)
 await fs.writeFile(path.join(appDirectory, 'package.json'), JSON.stringify({ name: 'modmind-upgrade-regression-' + path.basename(work), version: '1.0.0', description: 'Isolated full installer upgrade test', author: 'ModMind', main: 'index.js' }))
@@ -35,6 +36,7 @@ const inPlace = process.argv.includes('--in-place')
 const installerTemp = path.join(os.homedir(), 'AppData/Local/Temp')
 const installerEnvironment = { ...process.env, TEMP: installerTemp, TMP: installerTemp }
 let uninstallPath
+let uninstallDirectory = install
 try {
   for (const version of ['1.0.0', '1.0.1']) {
     await fs.writeFile(path.join(fixture, 'resources/app.asar'), version)
@@ -68,14 +70,36 @@ try {
     uninstallPath = path.join(install, 'Uninstall ' + productName + '.exe')
     console.log('PASS real installer ' + version)
   }
+  if (!inPlace) {
+    // An interrupted install can leave registration behind after its files are gone.
+    const previous = path.join(work, 'saved-old-install')
+    const newInstall = path.join(work, 'new-install')
+    await fs.rename(install, previous)
+    const installer = path.join(work, '1.0.1', 'fixture-1.0.1.exe')
+    const result = await run(installer, ['/S', '/currentuser', '/no-desktop-shortcut', '/D=' + newInstall], installerEnvironment)
+    uninstallDirectory = newInstall
+    uninstallPath = path.join(newInstall, 'Uninstall ' + productName + '.exe')
+    assert.equal(await fs.readFile(path.join(newInstall, 'resources/app.asar'), 'utf8'), '1.0.1')
+    assert.equal(await fs.readFile(path.join(previous, 'resources/app.asar'), 'utf8'), '1.0.1')
+    await assert.rejects(fs.stat(install), { code: 'ENOENT' })
+    const registry = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-ItemPropertyValue -LiteralPath 'HKCU:\\${installKey}' -Name 'InstallLocation'`])
+    assert.equal(registry.output.trim(), newInstall)
+    const log = await fs.readFile(path.join(installerTemp, `ModMind-install-1.0.1-${result.pid}.log`), 'utf16le')
+    assert.ok(log.includes(`stale installation record; old directory absent=${install} target=${newInstall}`))
+    console.log('PASS real installer reinstall with missing registered directory')
+  }
   const leftovers = (await fs.readdir(work)).filter(name => name.endsWith('-ModMind-upgrade-temp'))
   assert.deepEqual(leftovers, [])
   assert.notEqual(path.parse(installerTemp).root.toLowerCase(), path.parse(install).root.toLowerCase())
-  await fs.writeFile(path.join(work, 'result.json'), JSON.stringify({ success: true, install, installerTemp, inPlace, cases: ['real fresh installer', 'real upgrade installer', inPlace ? 'in-place upgrade preserves extra files without old uninstaller' : 'real old uninstaller', 'registry version', 'same-volume stage cleanup', 'system temporary directory on a different drive'] }, null, 2))
+  const cases = ['real fresh installer', 'real upgrade installer', 'registry version', 'same-volume stage cleanup', 'system temporary directory on a different drive']
+  if (inPlace) cases.push('in-place upgrade preserves extra files without old uninstaller')
+  else cases.push('real old uninstaller', 'reinstall to a new directory with a stale installation record')
+  await fs.writeFile(path.join(work, 'result.json'), JSON.stringify({ success: true, install, installerTemp, inPlace, cases }, null, 2))
   console.log(JSON.stringify({ success: true, work }))
 } finally {
   // Test-only keys and files. Never uninstall a user application.
-  if (uninstallPath) await run(uninstallPath, ['/S', '/currentuser', '/KEEP_APP_DATA', '_?=' + install]).catch(error => console.error(error.message))
+  if (uninstallPath) await run(uninstallPath, ['/S', '/currentuser', '/KEEP_APP_DATA', '_?=' + uninstallDirectory]).catch(error => console.error(error.message))
   await run('reg.exe', ['delete', 'HKCU\\' + installKey, '/f']).catch(() => undefined)
   await run('reg.exe', ['delete', 'HKCU\\' + uninstallKey, '/f']).catch(() => undefined)
   const desktop = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('Desktop')"])

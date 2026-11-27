@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ImagePlus, LoaderCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { AgentSettings } from '../../../shared/types'
-import { getThemePalette, normalizeBackground, normalizeThemePreset, themePresets, type AppBackground } from '../../../shared/appTheme'
+import { builtinBackgrounds, getThemePalette, MAX_BACKGROUND_BLUR, normalizeBackground, normalizeThemePreset, themePresets, type AppBackground } from '../../../shared/appTheme'
 import { backgroundMediaUrl } from './AppBackground'
 
 function AppearanceSlider({ label, value, min = 0, max, step = 1, suffix, onCommit }: { label: string; value: number; min?: number; max: number; step?: number; suffix: string; onCommit: (value: number) => void }): React.JSX.Element {
@@ -66,10 +66,16 @@ export default function AppearanceSettings({ settings, onSave }: { settings: Age
         <button type="button" className="appearance-icon-button" title="恢复当前模式的预设颜色" aria-label="恢复预设颜色" disabled={!custom && !changed} onClick={() => { setCanvas(palette.canvas); setAccent(palette.action); resetColors() }}><RotateCcw size={16} /></button>
       </div>
     </details>
-    <div className="appearance-background-heading"><h3>自定义背景</h3><div className="appearance-background-actions">
+    <div className="appearance-background-heading"><h3>背景</h3><div className="appearance-background-actions">
       <button type="button" className="secondary-button compact" disabled={busy} onClick={() => void chooseBackground()}>{busy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}{media ? '更换背景' : '选择图片或视频'}</button>
       {media && <button type="button" className="appearance-icon-button" title="移除背景" aria-label="移除背景" onClick={() => saveBackground({ media: null })}><Trash2 size={16} /></button>}
     </div></div>
+    <div className="appearance-background-presets" role="group" aria-label="内置背景">
+      {builtinBackgrounds.map(item => <button type="button" key={item.file} aria-label={item.name} aria-pressed={media?.file === item.file} disabled={busy} onClick={() => { setFailedFile(''); setError(''); saveBackground({ media: { ...item } }) }}>
+        <img src={backgroundMediaUrl(item.file)} alt="" loading="lazy" decoding="async" />
+        <span>{item.name}<Check size={14} aria-hidden="true" /></span>
+      </button>)}
+    </div>
     {error && <p className="appearance-error" role="alert">{error}</p>}
     {media && <div className="appearance-background-options">
       <div className="appearance-background-preview">
@@ -80,7 +86,7 @@ export default function AppearanceSettings({ settings, onSave }: { settings: Age
       </div>
       <div className="appearance-background-controls">
         <AppearanceSlider label="背景可见度" value={Math.round(background.opacity * 100)} max={100} suffix="%" onCommit={value => saveBackground({ opacity: value / 100 })} />
-        <AppearanceSlider label="背景模糊" value={background.blur} max={24} suffix="px" onCommit={blur => saveBackground({ blur })} />
+        <AppearanceSlider label="背景模糊" value={background.blur} max={MAX_BACKGROUND_BLUR} suffix="px" onCommit={blur => saveBackground({ blur })} />
         <label className="appearance-fit"><span>图片 / 视频适配</span><select aria-label="背景适配" value={background.fit} onChange={event => saveBackground({ fit: event.target.value as AppBackground['fit'] })}><option value="cover">填满窗口</option><option value="contain">完整显示</option></select></label>
         {media.kind === 'video' && <div className="appearance-row"><strong>播放背景视频</strong><button className={`toggle ${!background.paused ? 'on' : ''}`} type="button" role="switch" aria-label="播放背景视频" aria-checked={!background.paused} onClick={() => saveBackground({ paused: !background.paused })}><span /></button></div>}
       </div>

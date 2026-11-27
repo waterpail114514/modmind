@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -42,12 +43,7 @@ try {
   await page.evaluate(target => window.modmind.project.openRecent(target), projectPath)
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced'))
   await page.reload()
-  const sidebar = page.locator('#main-sidebar')
-  await sidebar.getByRole('button', { name: '切换项目：声音验收', exact: true }).waitFor()
-  const button = sidebar.getByRole('button', { name: '声音', exact: true, includeHidden: true }).and(sidebar.locator('button:not(.nav-caption)'))
-  const caption = button.locator('..').locator('..').locator('.nav-caption')
-  if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-  await button.click()
+  await navigateRail(page, '声音')
   const snapshot = async name => {
     await page.screenshot({ path: path.join(work, name + '.png') })
     const overflow = await page.locator('.main-content').evaluate(element => element.scrollWidth - element.clientWidth)

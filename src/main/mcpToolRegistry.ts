@@ -1,7 +1,15 @@
 import type { ExternalAgentBridgeHandlers } from './externalAgents'
 
 // Tool dispatch and discovery share this registry in both MCP transports.
+//
+// 新增工具时，记得顺手到 ./agentActivity.ts 的 `labels` 表登记中文名。MCP 只下发
+// 英文工具名，活动行和步骤行显示的中文标题就取自那张表；漏登记会退回「调用 <工具名>」，
+// 界面上直接露出 modmind_ 前缀的英文标识。插件声明的工具走同一条回退路径。
+// 写一句能说明动作和对象的短名即可（如「读取文件」「构建项目」），不要照抄 description。
+// 类型检查会指出尚未登记中文名的内置路由。
 export const MCP_TOOL_ROUTES = {
+  modmind_cloud_query: 'cloud_query',
+  modmind_cloud_project: 'cloud_project',
   modmind_version_query: 'snapshot_list',
   modmind_version_manage: 'snapshot_delete',
   modmind_project_knowledge_read: 'project_knowledge_read',
@@ -14,6 +22,10 @@ export const MCP_TOOL_ROUTES = {
   modmind_mcp_probe: 'mcp_probe',
   modmind_project_setup: 'project_setup',
   modmind_modpack_modules: 'modpack_modules',
+  modmind_workflow_escalate: 'workflow_escalate',
+  modmind_specialist_file: 'specialist_file',
+  modmind_workflow_delegate: 'workflow_delegate',
+  modmind_workflow_receipt: 'workflow_receipt',
   modmind_modpack_delegate_module: 'modpack_delegate_module',
   modmind_modpack_module_task: 'modpack_module_task',
   modmind_resource_pack: 'resource_pack_operation',
@@ -112,6 +124,8 @@ export const MCP_TOOL_ROUTES = {
 } as const
 
 export const MCP_TOOL_HANDLERS = {
+  modmind_cloud_query: 'cloudQuery',
+  modmind_cloud_project: 'cloudProject',
   modmind_version_query: 'snapshotQuery',
   modmind_version_manage: 'snapshotDelete',
   modmind_project_knowledge_read: 'projectKnowledgeRead',
@@ -120,6 +134,10 @@ export const MCP_TOOL_HANDLERS = {
   modmind_research: 'research',
   modmind_project_setup: 'projectSetup',
   modmind_modpack_modules: 'modpackModules',
+  modmind_workflow_escalate: 'workflowEscalate',
+  modmind_specialist_file: 'specialistFile',
+  modmind_workflow_delegate: 'workflowDelegate',
+  modmind_workflow_receipt: 'workflowReceipt',
   modmind_modpack_delegate_module: 'modpackDelegateModule',
   modmind_modpack_module_task: 'modpackModuleTask',
   modmind_resource_pack: 'resourcePackOperation',

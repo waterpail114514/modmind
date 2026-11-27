@@ -5,6 +5,8 @@ import type { ProjectInfo } from '../shared/types'
 import { inspectNeteaseEntrypoints } from './neteaseEntrypoints'
 import { scopedFilePath } from './scopedFilePath'
 import { recordDiagnosticArtifact } from './diagnosticArtifacts'
+import { bedrockTargets } from '../shared/addonTargets'
+import { compareMinecraftVersions } from './loaderCompatibility'
 
 const PACK_DIRECTORIES = ['behavior_pack', 'resource_pack'] as const
 
@@ -144,6 +146,12 @@ export async function inspectBedrockAddon(project: ProjectInfo): Promise<{ succe
       for (const dependency of manifest.dependencies ?? []) {
         if (dependency.uuid !== undefined && (!validUuid(dependency.uuid) || !validVersion(dependency.version))) throw new Error('pack dependency UUID and version are invalid')
         if (dependency.module_name !== undefined && (typeof dependency.module_name !== 'string' || typeof dependency.version !== 'string' || !dependency.version)) throw new Error('module dependency name and version are invalid')
+        if (dependency.module_name === '@minecraft/server' && typeof dependency.version === 'string') {
+          const legacyMinimums: Record<string, string> = { '1.13.0': '1.21.20', '2.0.0': '1.21.90' }
+          const minimum = legacyMinimums[dependency.version] ?? bedrockTargets.find(target => target.api === dependency.version)?.engine
+          const engine = manifest.header.min_engine_version.join('.')
+          if (minimum && compareMinecraftVersions(engine, minimum) < 0) logs.push(`WARN  ${directory}/manifest.json 中的 @minecraft/server ${dependency.version} 需要基岩版 ${minimum} 或更高，当前声明最低引擎 ${engine}`)
+        }
       }
       manifests.set(directory, manifest)
       logs.push(`PASS  ${directory}/manifest.json`)

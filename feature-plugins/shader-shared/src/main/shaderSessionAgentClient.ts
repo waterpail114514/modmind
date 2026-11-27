@@ -55,8 +55,9 @@ export class ShaderSessionAgentClient {
     await this.verify(signal)
     const value = await this.request(operation, signal) as ShaderRuntimeObservation
     if (!value || value.gameReady !== true || typeof value.shaderPackLoaded !== 'boolean' || !value.effectiveOptions || typeof value.effectiveOptions !== 'object' || Array.isArray(value.effectiveOptions)
-      || [value.packName, value.pipeline, value.pipelineError, value.profile].some(field => field !== null && typeof field !== 'string') || typeof value.observedAt !== 'string') throw new Error('光影运行状态不完整')
-    return value
+      || [value.packName, value.pipeline, value.pipelineError, value.profile].some(field => field !== null && field !== undefined && typeof field !== 'string') || typeof value.observedAt !== 'string') throw new Error('光影运行状态不完整')
+    // Minecraft's Gson omits null map values unless serializeNulls was enabled.
+    return { ...value, packName: value.packName ?? null, pipeline: value.pipeline ?? null, pipelineError: value.pipelineError ?? null, profile: value.profile ?? null }
   }
   async stop(): Promise<void> { await this.verify(); await this.request('stop') }
 }

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, Copy, Pencil, RotateCcw, X } from 'lucide-react'
 import type { InspirationChatMessage } from '../../../shared/types'
+import { inspirationQuestionContext } from '../../../shared/agentQuestion'
 import type { InspirationFeatures } from '../../../shared/inspirationFeatures'
 import type { InspirationWorkflowRecord } from '../../../shared/inspirationKnowledge'
 import { inspirationPromptHandoff, parseInspirationWorkflow } from '../../../shared/inspirationWorkflow'
@@ -11,9 +12,10 @@ import './inspiration-workflow.css'
 import { splitInspirationFollowups } from '../inspirationFollowups'
 
 export default function InspirationWorkflowReply({ message, features, projectPath, conversationId, generation, latest, busy,
-  attachmentPaths, onSend, onHandoff, onEdit, onSource, onCollect }: {
+  getAttachmentPaths, promptDraft, onPromptDraftChange, onSend, onHandoff, onEdit, onSource, onCollect }: {
   message: InspirationChatMessage; features: InspirationFeatures; projectPath: string; conversationId: string; generation: number
-  latest: boolean; busy: boolean; attachmentPaths: string[]
+  latest: boolean; busy: boolean; getAttachmentPaths: () => string[]
+  promptDraft?: string; onPromptDraftChange: (text: string | undefined) => void
   onSend: (text: string) => void; onHandoff: (text: string) => void; onEdit: (text: string | undefined) => void; onSource: (href: string) => void
   onCollect: (text: string) => void
 }): React.JSX.Element {
@@ -26,8 +28,7 @@ export default function InspirationWorkflowReply({ message, features, projectPat
   } : parseInspirationWorkflow(displayText, selection), [displayText, selection, message.inspirationArtifact])
 
   const complete = preview.complete && message.isFinal && message.status === 'completed'
-  const [editing, setEditing] = useState(false)
-  const [edited, setEdited] = useState(message.promptEdit ?? '')
+  const editing = promptDraft !== undefined
   const [error, setError] = useState('')
   const [record, setRecord] = useState<InspirationWorkflowRecord | null>(null)
   const [knowledgeOpen, setKnowledgeOpen] = useState(false)
@@ -64,14 +65,14 @@ export default function InspirationWorkflowReply({ message, features, projectPat
     {preview.reply ? <ReplyMarkdown className="agent-markdown" content={preview.reply} onSource={onSource} /> : null}
     {preview.promptText || message.promptEdit !== undefined ? <section className="inspiration-prompt-artifact" aria-label="提示词">
       <header><strong>提示词</strong></header>
-      {editing ? <textarea aria-label="编辑提示词" maxLength={20000} value={edited} onChange={event => setEdited(event.target.value)} />
+      {editing ? <textarea aria-label="编辑提示词" maxLength={20000} value={promptDraft} onChange={event => onPromptDraftChange(event.target.value)} />
         : <div className="inspiration-prompt-body"><ReplyMarkdown className="agent-markdown" content={promptText} onSource={onSource} /></div>}
       <footer><div className="inspiration-prompt-tools">
-        <button type="button" title="复制提示词" onClick={() => void navigator.clipboard.writeText(editing ? edited : promptText).catch(() => setError('复制失败，请选择正文复制'))}><Copy size={14} />复制</button>
-        {complete && !busy ? editing ? <><button type="button" disabled={!edited.trim()} onClick={() => { onEdit(edited); setEditing(false) }}>保存编辑</button><button type="button" onClick={() => setEditing(false)}>取消</button></>
-          : <button type="button" onClick={() => { setEdited(promptText); setEditing(true) }}><Pencil size={14} />编辑</button> : null}
+        <button type="button" title="复制提示词" onClick={() => void navigator.clipboard.writeText(promptDraft ?? promptText).catch(() => setError('复制失败，请选择正文复制'))}><Copy size={14} />复制</button>
+        {complete && !busy ? editing ? <><button type="button" disabled={!promptDraft.trim()} onClick={() => { onEdit(promptDraft); onPromptDraftChange(undefined) }}>保存编辑</button><button type="button" onClick={() => onPromptDraftChange(undefined)}>取消</button></>
+          : <button type="button" onClick={() => onPromptDraftChange(promptText)}><Pencil size={14} />编辑</button> : null}
         {message.promptEdit !== undefined && !editing ? <button type="button" title="恢复 AI 版本" onClick={() => onEdit(undefined)}><RotateCcw size={14} /></button> : null}
-      </div><button type="button" className="primary-button" title={reason || '将提示词填入工作台'} disabled={Boolean(reason) || busy || editing || !promptText.trim()} onClick={() => onHandoff(inspirationPromptHandoff(promptText, attachmentPaths))}>交给工作台</button></footer>
+      </div><button type="button" className="primary-button" title={reason || '将提示词填入工作台'} disabled={Boolean(reason) || busy || editing || !promptText.trim()} onClick={() => onHandoff(inspirationPromptHandoff(promptText, getAttachmentPaths()))}>交给工作台</button></footer>
       {reason && message.status !== 'streaming' ? <p className="inspiration-workflow-error" role="status">{reason}</p> : null}
     </section> : null}
     {complete && latest && !busy && preview.value?.questions.length ? <AgentQuestionCard
@@ -80,7 +81,10 @@ export default function InspirationWorkflowReply({ message, features, projectPat
         options: q.options.map(option => ({ label: option.label, description: option.reason ?? '' })) })) }}
       active mode="followup" requiredIds={preview.value.questions.filter(q => q.blocking).map(q => q.id)}
       onAnswer={answers => {
-        const lines = preview.value!.questions.filter(q => answers[q.id]?.trim()).map(q => `${q.text}\n我的选择：${answers[q.id]}`)
+        const lines = preview.value!.questions.filter(q => answers[q.id]?.trim()).map(q => {
+          const answer = answers[q.id]
+          return `${inspirationQuestionContext(q.text, q.options, answer)}\n我的选择：${answer}`
+        })
         if (lines.length) onSend(lines.join('\n\n'))
       }}
     /> : null}

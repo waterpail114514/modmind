@@ -50,4 +50,8 @@ The generation result may already include a project path. Processing tools retur
 
 ## Reporting
 
-Report the selected variant, style and dimensions, reference used, processing performed, visual defects checked, persisted project path or handoff target, and any remaining manual art review.
+When the user asks to show an image, or the task delivers generated/processed pixels, include a ModMind image card in the reply body: `![Description](modmind-image:?path=URL-encoded-project-relative-path)`. The existing `![Description](project-relative-image-path)` syntax is also supported. Use only a confirmed saved file in the current project. Reading pixels with a native tool and reporting a file path are separate from delivering this card; keep the syntax outside code fences and do not use sandbox paths, remote URLs or inline base64.
+
+For a display-only request, reuse the existing file without generating another image. If processing returned only a `dataUrl`, confirm a supported persistence action before referencing a file; otherwise report that the processed image still needs to be saved. A `dataUrl` may be handed to model texture operations, but is not a chat image reference.
+
+Report the selected image card, whether it is a concept, model preview or actual game capture, relevant processing, and any remaining visual defects. Include style, dimensions, references and saved paths when useful to the task.

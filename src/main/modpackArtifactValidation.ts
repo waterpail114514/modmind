@@ -4,10 +4,12 @@ import { parse as parseToml } from 'smol-toml'
 import type { LoaderKind } from '../shared/types'
 import { archiveEntries, archiveRead } from "./archiveInspection"
 
+const MODLAUNCHER_TRANSFORMATION_SERVICE = 'cpw.mods.modlauncher.api.ITransformationService'
+const NEOFORGE_LOCATOR_SERVICE = 'net.neoforged.neoforgespi.locating.IModFileCandidateLocator'
 const FORGE_SERVICES = [
   'net.minecraftforge.forgespi.locating.IModLocator',
   'net.minecraftforge.forgespi.locating.IDependencyLocator',
-  'cpw.mods.modlauncher.api.ITransformationService'
+  MODLAUNCHER_TRANSFORMATION_SERVICE
 ]
 
 async function serviceProviders(filePath: string, files: string[], service: string): Promise<string[]> {
@@ -40,7 +42,7 @@ export async function hasConnectorBridge(filePaths: string[], loader: LoaderKind
     try {
       const files = await archiveEntries(file)
       if (await connectorDescriptor(file, files)) return true
-      const services = loader === 'forge' ? FORGE_SERVICES : ['net.neoforged.neoforgespi.locating.IModFileCandidateLocator']
+      const services = loader === 'forge' ? FORGE_SERVICES : [NEOFORGE_LOCATOR_SERVICE]
       let connectorService = false
       for (const service of services) {
         if ((await serviceProviders(file, files, service)).some(provider => provider.startsWith('org.sinytra.connector.'))) connectorService = true
@@ -58,12 +60,9 @@ export async function hasConnectorBridge(filePaths: string[], loader: LoaderKind
 }
 
 async function isNeoForgeBootstrap(filePath: string, files: string[]): Promise<boolean> {
-  const service = 'META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator'
-  if (!files.includes(service)) return false
-  const providers = (await archiveRead(filePath, service)).toString('utf8').split(/\r?\n/)
-    .map(line => line.split('#')[0].trim()).filter(Boolean)
-  if (!providers.length || !providers.every(provider => /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(provider)
-    && files.includes(`${provider.replaceAll('.', '/')}.class`))) return false
+  // NeoForge's ModLauncher discovers transformation services before mod descriptor scanning.
+  if ((await serviceProviders(filePath, files, MODLAUNCHER_TRANSFORMATION_SERVICE)).length) return true
+  if (!(await serviceProviders(filePath, files, NEOFORGE_LOCATOR_SERVICE)).length) return false
 
   // Connector's full JAR supplies a locator; its actual mod descriptor lives in an embedded JAR.
   for (const nested of files.filter(name => /^META-INF\/jarjar\/[^/]+\.jar$/.test(name))) {
@@ -103,7 +102,7 @@ export async function validateRuntimeModArtifact(filePath: string, loader: Loade
       : loader === 'forge' ? ['META-INF/mods.toml', 'mcmod.info'] : ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']
     const descriptor = descriptors.find(name => files.includes(name))
     const manifest = forge && files.includes('META-INF/MANIFEST.MF') ? (await archiveRead(filePath, 'META-INF/MANIFEST.MF')).toString('utf8') : ''
-    const library = forge && /^FMLModType:\s*(?:LIBRARY|LANGPROVIDER)\s*$/im.test(manifest)
+    const library = forge && /^FMLModType:\s*(?:LIBRARY|GAMELIBRARY|LANGPROVIDER)\s*$/im.test(manifest)
     const bootstrap = (forge && /^MixinConfigs:\s*\S+/im.test(manifest) && files.some(name => /^META-INF\/core\/forge[^/]*\.jar$/.test(name)))
       || (loader === 'forge' && !descriptor && !library && await isForgeBootstrap(filePath, files))
       || (loader === 'neoforge' && !descriptor && !library && await isNeoForgeBootstrap(filePath, files))

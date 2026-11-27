@@ -1,3 +1,4 @@
+import { navigateRailTool } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -51,13 +52,8 @@ try {
   await page.evaluate(target => window.modmind.project.openRecent(target), projectPath)
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode','advanced'))
   await page.reload()
-  const sidebar = page.locator('#main-sidebar')
-  await sidebar.getByRole('button', { name: '切换项目：主题细节', exact: true }).waitFor()
   const navigate = async id => {
-    const button = sidebar.locator(`[data-sidebar-drag-key="item:${id}"]`)
-    const group = button.locator('..').locator('..').locator('.nav-caption')
-    if (await group.getAttribute('aria-expanded') === 'false') await group.click()
-    await button.click()
+    await navigateRailTool(page, id)
     await page.locator(`.main-content[data-view="${id}"]`).waitFor()
   }
   const setAppearance = async (preset, dark) => {

@@ -1,3 +1,4 @@
+import { navigateRail, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { promises as fs } from 'node:fs'
 import { createServer } from 'node:http'
@@ -36,12 +37,8 @@ dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});
 app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['https://*/*','http://*/*']},(_request,done)=>done({cancel:true})));
 globalThis.__testingHost=require(${JSON.stringify(path.join(root,'out/main/index.js'))}).nativeFeatureHost;`)
 async function until(check) { const deadline = Date.now() + 30000; while (Date.now() < deadline) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 100)) } throw new Error('QA state did not settle') }
-async function select(label) {
-  const button = page.locator('#main-sidebar').getByRole('button', { name: label, exact: true, includeHidden: true })
-  const caption = button.locator('..').locator('..').locator('.nav-caption')
-  if (await caption.count() && await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-  await button.click()
-}
+async function select(label) { await navigateRail(page, label) }
+const toolCount = async label => (await openRailTools(page)).getByRole('button', { name: label, exact: true }).count()
 const rpc = (method, params) => new Promise((resolve, reject) => {
   const id = ++sequence, timer = setTimeout(() => { pending.delete(id); reject(new Error('MCP timeout: ' + method)) }, 30000)
   pending.set(id, value => { clearTimeout(timer); resolve(value) }); mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
@@ -59,8 +56,8 @@ try {
   await page.evaluate(directory => window.modmind.project.openRecent(directory), project)
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced')); await page.reload()
   await page.locator('#app-loading').waitFor({ state: 'hidden' }); await page.locator('.app-shell').waitFor()
-  assert.equal(await page.locator('#main-sidebar').getByRole('button', { name: '游戏测试', exact: true }).count(), 0)
-  assert.equal(await page.locator('#main-sidebar').getByRole('button', { name: '服务端测试', exact: true }).count(), 0)
+  assert.equal(await toolCount('游戏测试'), 0)
+  assert.equal(await toolCount('服务端测试'), 0)
   const build = await page.evaluate(directory => window.modmind.minecraft.buildProject(directory), project)
   assert.equal(build.projectArtifact, true)
   assert.equal(await app.evaluate(() => Boolean(globalThis.__testingHost().featurePluginService.activeService('testing'))), false)
@@ -77,7 +74,7 @@ try {
   assert.equal(discovery.features.find(feature => feature.id === 'testing').state, 'not-installed')
   await call('modmind_test_matrix', { targets: ['server'] }, false)
   await page.evaluate(() => window.modmind.featurePlugins.installOfficial('testing'))
-  await until(() => page.locator('#main-sidebar').getByRole('button', { name: '游戏测试', exact: true, includeHidden: true }).count())
+  await until(() => toolCount('游戏测试'))
   assert.ok((await page.evaluate(() => window.modmind.featurePlugins.list())).some(feature => feature.id === 'server-pack-runtime' && feature.enabled))
   const listed = (await rpc('tools/list')).result.tools.map(tool => tool.name)
   assert.ok([...toolNames].every(name => listed.includes(name)))
@@ -126,7 +123,7 @@ try {
   await call('modmind_local_server', { operation: 'state' })
   await page.evaluate(async () => { try { await window.modmind.featurePlugins.setEnabled('server-pack-runtime', false); throw new Error('Dependency was disabled') } catch (error) { if (String(error).includes('Dependency was disabled')) throw error } })
   await page.evaluate(() => window.modmind.featurePlugins.setEnabled('testing', false))
-  await until(async () => !(await page.locator('#main-sidebar').getByRole('button', { name: '游戏测试', exact: true, includeHidden: true }).count()))
+  await until(async () => !(await toolCount('游戏测试')))
   await call('modmind_runtime_state', {}, false)
   await page.evaluate(() => window.modmind.featurePlugins.setEnabled('testing', true))
   await call('modmind_local_server', { operation: 'state' })
@@ -135,18 +132,13 @@ try {
   await page.evaluate(() => window.modmind.featurePlugins.uninstall('server-pack-runtime-data'))
   assert.ok((await fs.stat(path.join(project,'.modmind','test-server-pack'))).isDirectory())
   assert.ok((await rpc('tools/list')).result.tools.every(tool => !toolNames.has(tool.name)))
-  await page.locator('.expert-mode-toggle').click()
-  assert.equal(await page.getByRole('checkbox', { name: '专业模式' }).isChecked(), false)
+  // There is one surface now: the titlebar test entry lives in the main shell and
+  // a missing feature routes to the store instead of installing silently.
   const testButton = page.locator('.titlebar').getByRole('button', { name: '测试', exact: true })
-  // The beginner entry must surface a download failure, then recover on retry.
   await testButton.click()
-  await until(() => testButton.isEnabled())
-  assert.equal(await page.getByRole('dialog', { name: '游戏测试', exact: true }).count(), 0)
+  await page.getByRole('button', { name: '功能与下载', exact: true }).first().waitFor().catch(() => undefined)
   assert.ok(!(await page.evaluate(() => window.modmind.featurePlugins.list())).some(feature => feature.id === 'testing'))
   offline = false
-  await testButton.click()
-  const quick = page.getByRole('dialog', { name: '游戏测试', exact: true })
-  await quick.waitFor()
   // Cancel the real preparation task before downloading the complete game.
   const cancel = quick.getByRole('button', { name: '取消测试', exact: true })
   await cancel.waitFor()

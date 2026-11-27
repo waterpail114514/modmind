@@ -1,5 +1,6 @@
 import type { AiModelInfo, BeginnerAiPreferences } from './types'
 import { validProviderKind } from './providerAccounts'
+import { GEMINI_MODEL_METADATA, geminiModelMetadata } from './geminiModels'
 
 export interface QuotaRoute { account: string; group: string | null; label?: string }
 export type ModelBilling = 'quota' | 'free'
@@ -38,34 +39,7 @@ export interface QuotaModelSwitchResult {
 // a selected route must still list the exact model before the preference is saved.
 // Supplier 1 is retired. Never infer routing from manufacturer metadata alone.
 export const QUOTA_MODEL_METADATA = [
-  {
-    "id": "gemini-3.1-pro-preview",
-    "name": "Gemini 3.1 Pro Preview",
-    "family": "Gemini",
-    "description": "擅长长文推理与多模态分析，适合阅读项目和梳理方案。",
-    "recommended": false
-  },
-  {
-    "id": "gemini-3.6-flash",
-    "name": "Gemini 3.6 Flash",
-    "family": "Gemini",
-    "description": "上一版 Flash，日常开发建议优先使用 Gemini 3.8 Flash。",
-    "recommended": false
-  },
-  {
-    "id": "gemini-3.7-flash",
-    "name": "Gemini 3.7 Flash",
-    "family": "Gemini",
-    "description": "高速编程模型，复杂任务建议优先使用 Gemini 3.8 Flash。",
-    "recommended": false
-  },
-  {
-    "id": "gemini-3.8-flash",
-    "name": "Gemini 3.8 Flash",
-    "family": "Gemini",
-    "description": "高速多模态主力，适合写代码、分析项目和连续执行任务。",
-    "recommended": true
-  },
+  ...GEMINI_MODEL_METADATA,
   {
     "id": "glm-5.3-flash",
     "name": "GLM 5.3 Flash",
@@ -105,7 +79,7 @@ export const QUOTA_MODEL_METADATA = [
     "id": "gpt-6-astra",
     "name": "GPT-6 Astra",
     "family": "GPT",
-    "description": "旗舰推理模型，适合高难度开发、重构和复杂建模。",
+    "description": "上一代旗舰推理模型，复杂任务建议优先使用 GPT-6.2 Astra。",
     "recommended": true
   },
   {
@@ -126,15 +100,36 @@ export const QUOTA_MODEL_METADATA = [
     "id": "gpt-6.1-sol",
     "name": "GPT-6.1 Sol",
     "family": "GPT",
-    "description": "接近旗舰能力的全能主力，适合日常开发、写代码和排错。",
+    "description": "上一代全能主力，日常开发建议优先使用 GPT-6.2 Sol。",
     "recommended": true
   },
   {
     "id": "gpt-6.1-terra",
     "name": "GPT-6.1 Terra",
     "family": "GPT",
-    "description": "均衡型编程模型，适合日常开发、代码修改和任务讨论。",
+    "description": "均衡型多模态模型，适合看图分析和日常代码修改。",
     "recommended": false
+  },
+  {
+    "id": "gpt-6.1-luna",
+    "name": "GPT-6.1 Luna",
+    "family": "GPT",
+    "description": "轻量通用模型，适合快速问答和简单的代码修改。",
+    "recommended": false
+  },
+  {
+    "id": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "family": "GPT",
+    "description": "全能编程主力，适合日常开发、代码修改和排错。",
+    "recommended": true
+  },
+  {
+    "id": "gpt-6.2-astra",
+    "name": "GPT-6.2 Astra",
+    "family": "GPT",
+    "description": "旗舰模型，擅长复杂推理、代码重构和精细建模。",
+    "recommended": true
   },
   {
     "id": "grok-4.5",
@@ -268,7 +263,7 @@ export function validateQuotaModelSelection(value: unknown): QuotaModelSelection
 }
 
 export function quotaModelMetadata(id: string): { id: string; name: string; family: string; description: string; recommended: boolean } {
-  return [...QUOTA_MODEL_METADATA, ...FREE_MODEL_METADATA].find(model => model.id === id) ?? { id, name: id,
+  return [...QUOTA_MODEL_METADATA, ...FREE_MODEL_METADATA].find(model => model.id === id) ?? geminiModelMetadata(id) ?? { id, name: id,
     family: /^gpt-/i.test(id) ? 'GPT' : /^gemini-/i.test(id) ? 'Gemini' : /^grok-/i.test(id) ? 'Grok' : /^kimi-/i.test(id) ? 'Kimi' : /^glm-/i.test(id) ? 'GLM' : /^deepseek-/i.test(id) ? 'DeepSeek' : /^qwen/i.test(id) ? 'Qwen' : '其他',
     description: '', recommended: false }
 }
@@ -280,7 +275,8 @@ export function isSelectableQuotaModel(id: string): boolean {
 export function quotaModelDisplayMetadata(model: AiModelInfo): ReturnType<typeof quotaModelMetadata> {
   const fallback = quotaModelMetadata(model.id)
   const text = (value: unknown, defaultValue: string): string => typeof value === 'string' && value.trim() ? value.trim() : defaultValue
-  return { id: model.id, name: text(model.name, fallback.name), family: text(model.family, fallback.family),
-    description: typeof model.description === 'string' ? model.description : fallback.description,
+  const curated = fallback.family === 'Gemini' || fallback.family === 'GPT' && Boolean(fallback.description)
+  return { id: model.id, name: text(curated && model.name === model.id ? undefined : model.name, fallback.name), family: text(model.family, fallback.family),
+    description: curated ? text(model.description, fallback.description) : typeof model.description === 'string' ? model.description : fallback.description,
     recommended: typeof model.recommended === 'boolean' ? model.recommended : fallback.recommended }
 }

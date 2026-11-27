@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { expect, it, vi } from 'vitest'
 import { ModMindBridge, type ExternalAgentBridgeHandlers } from './externalAgents'
 import { MinecraftRuntimeManager } from '../../feature-plugins/testing/src/main/minecraftRuntime'
@@ -29,7 +29,7 @@ function rpc(child: ChildProcessWithoutNullStreams, id: number, method: string, 
   })
 }
 
-it('builds and synchronizes a linked Forge module through the workbench MCP and returns readable file evidence', async () => {
+it('builds a linked Forge module through workbench MCP and recovers a failed configuration sync', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-pack-build-mcp-'))
   let bridge: ModMindBridge | undefined
   let child: ChildProcessWithoutNullStreams | undefined
@@ -41,6 +41,9 @@ it('builds and synchronizes a linked Forge module through the workbench MCP and 
     await fs.writeFile(path.join(module.path, 'modmind.project.json'), JSON.stringify(module))
     await fs.writeFile(path.join(module.path, 'build.gradle'), '// fixture')
     await addModpackModule(project, { name: module.name, namespace: module.namespace, path: module.path, linked: true, createdAt: '' })
+    const override = path.join(project.path, 'overrides/config/euphoria_patcher/.data.json')
+    await fs.mkdir(path.dirname(override), { recursive: true })
+    await fs.writeFile(override, '{"version":1}')
     const runtime = new MinecraftRuntimeManager({ getProject: () => project, onState: () => {}, onEvent: () => {} })
     const compile = vi.fn(async () => {
       await fs.mkdir(path.join(module.path, 'build/libs'), { recursive: true })
@@ -52,10 +55,12 @@ it('builds and synchronizes a linked Forge module through the workbench MCP and 
     Object.assign(runtime, { runGradleBuild: compile })
     const feedback = new CreationFeedbackService(project)
     const build = vi.fn(async () => ({ success: true, artifact: await feedback.build(() => runtime.buildProject()) }))
-    bridge = new ModMindBridge(project, { build } as unknown as ExternalAgentBridgeHandlers)
+    bridge = new ModMindBridge(project, {
+      build, runtimeState: async () => runtime.getState()
+    } as unknown as ExternalAgentBridgeHandlers)
     const { mcpConfigPath } = await bridge.start(); await bridge.writeMcpConfig(mcpConfigPath)
     const config = JSON.parse(await fs.readFile(mcpConfigPath, 'utf8')).mcpServers.modmind
-    child = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    child = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     const tools = await rpc(child, 1, 'tools/list')
     expect(tools.result.tools.some((tool: { name: string }) => tool.name === 'modmind_build_project')).toBe(true)
     const reply = await rpc(child, 2, 'tools/call', { name: 'modmind_build_project', arguments: {} })
@@ -70,7 +75,29 @@ it('builds and synchronizes a linked Forge module through the workbench MCP and 
     expect(receipt.files).toContain('modmind-local-linked.jar')
     expect(receipt.artifacts).toEqual([expect.objectContaining({ name: 'modmind-local-linked.jar', sha256: expect.stringMatching(/^[a-f0-9]{64}$/) })])
     expect(await feedback.verifyLatestBuild()).toBe(true)
+    const deployed = path.join(project.path, '.modmind/minecraft/config/euphoria_patcher/.data.json')
+    if (process.platform === 'win32') execFileSync('attrib.exe', ['+H', deployed], { windowsHide: true })
+    await fs.writeFile(override, '{"version":2}')
+    const updated = await rpc(child, 3, 'tools/call', { name: 'modmind_build_project', arguments: {} })
+    expect(updated.result.isError).not.toBe(true)
+    expect(await fs.readFile(deployed, 'utf8')).toBe('{"version":2}')
+
+    const failure = Object.assign(new Error('EPERM: config/euphoria_patcher/.data.json'), { code: 'EPERM' })
+    await fs.writeFile(override, '{"version":3}')
+    const copy = vi.spyOn(fs, 'cp').mockRejectedValueOnce(failure)
+    const failed = await rpc(child, 4, 'tools/call', { name: 'modmind_build_project', arguments: {} })
+    expect(failed.result.isError).toBe(true)
+    const status = await rpc(child, 5, 'tools/call', { name: 'modmind_runtime_state', arguments: {} })
+    expect(JSON.parse(status.result.content[0].text)).toMatchObject({ stage: 'error', message: expect.stringContaining('.data.json') })
+    expect(await fs.readFile(deployed, 'utf8')).toBe('{"version":2}')
+    copy.mockRestore()
+    const retried = await rpc(child, 6, 'tools/call', { name: 'modmind_build_project', arguments: {} })
+    expect(retried.result.isError).not.toBe(true)
+    expect(await fs.readFile(deployed, 'utf8')).toBe('{"version":3}')
+    const recovered = await rpc(child, 7, 'tools/call', { name: 'modmind_runtime_state', arguments: {} })
+    expect(JSON.parse(recovered.result.content[0].text).stage).toBe('idle')
   } finally {
+    vi.restoreAllMocks()
     if (child && child.exitCode === null) {
       const exited = new Promise<void>(resolve => child!.once('close', () => resolve()))
       child.kill(); await exited

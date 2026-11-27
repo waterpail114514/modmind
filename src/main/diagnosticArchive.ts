@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { redactDiagnosticText } from './diagnosticLog'
+import { readFileSnapshot } from './diagnosticLogFile'
 
 export interface DiagnosticArchiveEntry {
   name: string
@@ -21,8 +22,8 @@ export interface DiagnosticCollectionItem {
 
 interface DiagnosticArchiveCollectorOptions {
   maxFileBytes?: number
-  maxTotalBytes?: number
   maxFiles?: number
+  excludeFiles?: string[]
 }
 
 interface AddDirectoryOptions {
@@ -47,8 +48,12 @@ export interface DiagnosticDirectorySummary {
 }
 
 const DEFAULT_MAX_FILE_BYTES = 32 * 1024 * 1024
-const DEFAULT_MAX_TOTAL_BYTES = 160 * 1024 * 1024
 const DEFAULT_MAX_FILES = 2_000
+
+function filePathKey(filePath: string): string {
+  const absolute = path.resolve(filePath)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
 
 export async function summarizeDiagnosticDirectory(root: string, maxEntries = 50_000): Promise<DiagnosticDirectorySummary> {
   const summary: DiagnosticDirectorySummary = { exists: false, files: 0, directories: 0, bytes: 0, partialFiles: [], truncated: false }
@@ -117,84 +122,45 @@ function archivePath(value: string): string {
   return normalized
 }
 
-async function readFileSnapshot(filePath: string, maxBytes: number, binary: boolean): Promise<{ data: Buffer; truncated: boolean; originalSize: number; startOffset: number; endOffset: number; capturedAt: string }> {
-  const handle = await fs.open(filePath, 'r')
-  try {
-    const stat = await handle.stat()
-    const capturedAt = new Date().toISOString()
-    if (binary && stat.size > maxBytes) throw new Error(`binary file exceeds ${maxBytes} bytes`)
-    const length = Math.min(maxBytes, stat.size)
-    let startOffset = Math.max(0, stat.size - length)
-    const buffer = Buffer.alloc(length)
-    let bytesRead = 0
-    while (bytesRead < length) {
-      const read = await handle.read(buffer, bytesRead, length - bytesRead, startOffset + bytesRead)
-      if (!read.bytesRead) break
-      bytesRead += read.bytesRead
-    }
-    let data = buffer.subarray(0, bytesRead)
-    let endOffset = startOffset + bytesRead
-    if (!binary && startOffset > 0) {
-      const before = Buffer.alloc(1)
-      await handle.read(before, 0, 1, startOffset - 1)
-      if (before[0] !== 10) {
-        const newline = data.indexOf(10)
-        const skip = newline < 0 ? data.length : newline + 1
-        data = data.subarray(skip)
-        startOffset += skip
-      }
-    }
-    if (!binary && /\.jsonl$/i.test(filePath) && data.length && data[data.length - 1] !== 10) {
-      // A writer may still be appending the final record; export complete records only.
-      const lastNewline = data.lastIndexOf(10)
-      data = data.subarray(0, lastNewline + 1)
-      endOffset = startOffset + data.length
-    }
-    return { data, truncated: startOffset > 0 || endOffset < stat.size, originalSize: stat.size, startOffset, endOffset, capturedAt }
-  } finally {
-    await handle.close()
-  }
-}
-
 export class DiagnosticArchiveCollector {
   private readonly maxFileBytes: number
-  private readonly maxTotalBytes: number
   private readonly maxFiles: number
   private readonly archiveEntries: DiagnosticArchiveEntry[] = []
+  private readonly excludedFiles: Set<string>
   private readonly names = new Set<string>()
   private readonly collectionItems: DiagnosticCollectionItem[] = []
   private totalBytes = 0
   private readonly collectionStartedAt = new Date().toISOString()
 
-  constructor(options: DiagnosticArchiveCollectorOptions = {}) {
+  constructor(options: DiagnosticArchiveCollectorOptions = {}, private readonly writeEntry?: (entry: DiagnosticArchiveEntry) => Promise<void>) {
     this.maxFileBytes = Math.max(64 * 1024, options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES)
-    this.maxTotalBytes = Math.max(this.maxFileBytes, options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES)
     this.maxFiles = Math.max(10, options.maxFiles ?? DEFAULT_MAX_FILES)
+    this.excludedFiles = new Set(options.excludeFiles?.map(filePathKey))
   }
 
-  addBuffer(name: string, data: Buffer, redact = false): void {
+  /** Complete evidence is still redacted and streamed, without dropping it at a size/count budget. */
+  async addBuffer(name: string, data: Buffer, redact = false, complete = false): Promise<void> {
     const safeName = archivePath(name)
     if (this.names.has(safeName)) {
       this.collectionItems.push({ archiveName: safeName, status: 'skipped', reason: 'duplicate archive name' })
       return
     }
     const output = redact ? Buffer.from(redactDiagnosticText(data.toString('utf8')), 'utf8') : data
-    if (output.byteLength > this.maxFileBytes) {
+    if (!complete && output.byteLength > this.maxFileBytes) {
       this.collectionItems.push({ archiveName: safeName, status: 'skipped', size: output.byteLength, reason: 'generated item exceeds per-file limit' })
       return
     }
-    if (!this.canAdd(safeName, output.byteLength)) return
-    this.names.add(safeName)
-    this.archiveEntries.push({ name: safeName, data: output })
-    this.totalBytes += output.byteLength
+    if (!complete && !this.canAdd(safeName, output.byteLength)) return
+    await this.store(safeName, output)
     this.collectionItems.push({ archiveName: safeName, status: 'collected', size: output.byteLength })
   }
 
-  addJson(name: string, value: unknown): void {
-    this.addBuffer(name, Buffer.from(`${JSON.stringify(value, null, 2)}\n`, 'utf8'), true)
+  async addJson(name: string, value: unknown, complete = false): Promise<void> {
+    await this.addBuffer(name, Buffer.from(`${JSON.stringify(value, null, 2)}\n`, 'utf8'), true, complete)
   }
 
   async addFile(filePath: string, name: string, maxBytes = this.maxFileBytes): Promise<void> {
+    if (this.excludedFiles.has(filePathKey(filePath))) return
     const safeName = archivePath(name)
     if (this.names.has(safeName)) {
       this.collectionItems.push({ archiveName: safeName, status: 'skipped', reason: 'duplicate archive name' })
@@ -217,34 +183,33 @@ export class DiagnosticArchiveCollector {
       return
     }
     const binary = isBinaryDiagnostic(filePath, safeName)
+    const byteLimit = Math.min(binary ? 128 * 1024 * 1024 : this.maxFileBytes, Math.max(1, maxBytes))
+    let snapshot: Awaited<ReturnType<typeof readFileSnapshot>>
+    let output: Buffer
     try {
-      const byteLimit = Math.min(binary ? 128 * 1024 * 1024 : this.maxFileBytes, Math.max(1, maxBytes))
-      // Avoid allocating an entire dump when it cannot fit in the archive.
-      if (binary && !this.canAdd(safeName, stat.size)) return
-      const snapshot = await readFileSnapshot(filePath, byteLimit, binary)
+      if (!this.canAdd(safeName, stat.size)) return
+      snapshot = await readFileSnapshot(filePath, byteLimit, binary)
       if (!binary && looksLikeUnknownBinary(snapshot.data)) {
         this.collectionItems.push({ archiveName: safeName, status: 'skipped', size: snapshot.originalSize, modifiedAt: stat.mtime.toISOString(), reason: 'unknown binary content omitted' })
         return
       }
-      const output = binary ? snapshot.data : Buffer.from(redactDiagnosticText(snapshot.data.toString('utf8')), 'utf8')
-      if (!this.canAdd(safeName, output.byteLength)) return
-      this.names.add(safeName)
-      this.archiveEntries.push({ name: safeName, data: output })
-      this.totalBytes += output.byteLength
-      this.collectionItems.push({
-        archiveName: safeName,
-        status: 'collected',
-        size: snapshot.originalSize,
-        modifiedAt: stat.mtime.toISOString(),
-        capturedAt: snapshot.capturedAt,
-        startOffset: snapshot.startOffset,
-        endOffset: snapshot.endOffset,
-        truncated: snapshot.truncated,
-        ...(snapshot.truncated ? { reason: `included complete records within ${byteLimit} bytes; omitted bytes are described by startOffset/endOffset` } : {})
-      })
+      output = binary ? snapshot.data : Buffer.from(redactDiagnosticText(snapshot.data.toString('utf8')), 'utf8')
     } catch (error) {
       this.collectionItems.push({ archiveName: safeName, status: 'error', size: stat.size, modifiedAt: stat.mtime.toISOString(), reason: redactDiagnosticText(error instanceof Error ? error.message : String(error)) })
+      return
     }
+    await this.store(safeName, output)
+    this.collectionItems.push({
+      archiveName: safeName,
+      status: 'collected',
+      size: snapshot.originalSize,
+      modifiedAt: stat.mtime.toISOString(),
+      capturedAt: snapshot.capturedAt,
+      startOffset: snapshot.startOffset,
+      endOffset: snapshot.endOffset,
+      truncated: snapshot.truncated,
+      ...(snapshot.truncated ? { reason: `included complete records within ${byteLimit} bytes; omitted bytes are described by startOffset/endOffset` } : {})
+    })
   }
 
   async addDirectory(directory: string, prefix: string, options: AddDirectoryOptions = {}): Promise<void> {
@@ -307,7 +272,7 @@ export class DiagnosticArchiveCollector {
       generatedAt: new Date().toISOString(),
       collectionStartedAt: this.collectionStartedAt,
       consistency: 'per-file snapshots; timestamps may differ; offsets refer to source bytes before redaction',
-      limits: { maxFileBytes: this.maxFileBytes, maxTotalBytes: this.maxTotalBytes, maxFiles: this.maxFiles },
+      limits: { maxFileBytes: this.maxFileBytes, maxTotalBytes: null, maxFiles: this.maxFiles },
       totals: {
         collected: this.collectionItems.filter((item) => item.status === 'collected').length,
         missing: this.collectionItems.filter((item) => item.status === 'missing').length,
@@ -327,14 +292,18 @@ export class DiagnosticArchiveCollector {
   }
 
   private canAdd(name: string, bytes: number): boolean {
-    if (this.archiveEntries.length >= this.maxFiles) {
+    if (this.names.size >= this.maxFiles) {
       this.collectionItems.push({ archiveName: name, status: 'skipped', size: bytes, reason: 'archive file-count limit reached' })
       return false
     }
-    if (this.totalBytes + bytes > this.maxTotalBytes) {
-      this.collectionItems.push({ archiveName: name, status: 'skipped', size: bytes, reason: 'archive byte limit reached' })
-      return false
-    }
     return true
+  }
+
+  private async store(name: string, data: Buffer): Promise<void> {
+    const entry = { name, data }
+    this.names.add(name)
+    if (this.writeEntry) await this.writeEntry(entry)
+    else this.archiveEntries.push(entry)
+    this.totalBytes += data.byteLength
   }
 }

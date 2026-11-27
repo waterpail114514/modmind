@@ -38,6 +38,8 @@ Use `modmind_set_intent` to mark a coding request as engineering work and `modmi
 
 ## ModMind Integrations
 
+For a request to create or edit a Java item, equipment or a plain placeable block, first inspect the current ModMind tool inventory. If available, call modmind_items_query with {"operation":"list"} and use the returned supported kinds, supportsBlocks and revision. Use modmind_items_manage to save supported objects through the visual editor. Example for a copper coin: {"operation":"save","definition":{"revision":0,"item":{"id":"copper_coin","kind":"item","name":"铜币","englishName":"Copper Coin","stackSize":16,"durability":0,"texture":"minecraft:item/copper_ingot"}}}. Use the actual revision. Verify with modmind_items_query operation=list and the exact id before reporting it editable in 物品与装备. For source-backed entries preserve the source, call modmind_items_manage with operation=edit-source, id, revision, source={path,baseline} and changes containing only name, englishName or a supported stackSize, and point to the source for custom behavior. If the capability is missing, use the current host's feature discovery and installation policy when available. For unsupported targets or behavior, identify the source files and the actual editing route.
+
 Use `modmind_project_info` and `modmind_project_files` for project context when available.
 
 - Use `modmind_mapping_search` and `modmind_mapping_class` for exact-version Minecraft APIs.

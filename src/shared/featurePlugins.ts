@@ -17,8 +17,28 @@ export interface FeaturePluginAction extends FeaturePluginScope {
   projectRequired?: boolean
   surfaces?: FeaturePluginSurface[]
   inspirationOutput?: boolean
+  stagedSubmission?: boolean
 }
 export interface FeaturePluginTool { name: string; action: string; description: string }
+export interface FeatureKnowledgeSource { label: string; read: string; update?: string; changeEvent?: string }
+export interface FeatureKnowledgeEntry { id: string; title: string; content?: string; updatedAt: string; revision?: string; contentError?: string }
+export interface FeatureKnowledgeSnapshot { scope: string; entries: FeatureKnowledgeEntry[]; writable?: boolean; status?: string; detail?: string }
+export function parseFeatureKnowledgeEntry(value: unknown): FeatureKnowledgeEntry {
+  const entry = value as Partial<FeatureKnowledgeEntry> | null
+  if (typeof entry?.id !== 'string' || !entry.id || entry.id.length > 135 || typeof entry.title !== 'string' || typeof entry.updatedAt !== 'string'
+    || (entry.content !== undefined && typeof entry.content !== 'string') || (entry.revision !== undefined && typeof entry.revision !== 'string')) throw new Error('插件返回的知识条目无效')
+  return { id: entry.id, title: entry.title.slice(0, 160), updatedAt: entry.updatedAt, content: entry.content?.slice(0, 20000),
+    revision: entry.revision?.slice(0, 200), contentError: typeof entry.contentError === 'string' ? entry.contentError.slice(0, 1000) : undefined }
+}
+export function parseFeatureKnowledgeSnapshot(value: unknown): FeatureKnowledgeSnapshot | null {
+  if (value === null) return null
+  const source = value as Partial<FeatureKnowledgeSnapshot> | undefined
+  if (typeof source?.scope !== 'string' || !source.scope || source.scope.length > 200 || !Array.isArray(source.entries)) throw new Error('插件返回的知识来源无效')
+  return { scope: source.scope, entries: source.entries.slice(0, 100).map(parseFeatureKnowledgeEntry), writable: source.writable === true,
+    status: typeof source.status === 'string' ? source.status.slice(0, 160) : undefined, detail: typeof source.detail === 'string' ? source.detail.slice(0, 1000) : undefined }
+}
+export interface FeatureProjectStatus { label?: string; attention?: boolean; data?: Record<string, unknown> }
+export type FeatureRecentProjectStatuses = Record<string, Record<string, FeatureProjectStatus>>
 export interface FeaturePluginContributions {
   studios?: import('./studios').StudioDefinition[]
   capabilities?: FeaturePluginCapability[]
@@ -27,6 +47,8 @@ export interface FeaturePluginContributions {
   actions?: FeaturePluginAction[]
   tools?: FeaturePluginTool[]
   events?: string[]
+  projectKnowledge?: FeatureKnowledgeSource
+  recentProjectStatus?: { changeEvent?: string }
 }
 export interface FeaturePluginManifest extends FeaturePluginContributions, FeaturePluginScope {
   format: 'modmind-feature'
@@ -74,10 +96,24 @@ export interface FeaturePluginDiscoveredTool extends FeaturePluginTool {
   permission: FeaturePluginPermission
   projectRequired: boolean
   inspirationOutput?: boolean
+  stagedSubmission?: boolean
 }
-export interface FeaturePluginInvocationContext { projectPath?: string | null; readOnly?: boolean; surface?: FeaturePluginSurface; allowInspirationOutput?: boolean; signal?: AbortSignal; windowId?: number }
+export interface FeatureSubmissionReview {
+  title: string
+  detail: string
+  confirmLabel: string
+  userCommand?: string
+  /** Optional structure so the host can render the submission instead of flat text. */
+  subjectLabel?: string
+  subject?: string
+  items?: string[]
+  note?: string
+}
+export interface FeaturePluginInvocationContext { projectPath?: string | null; readOnly?: boolean; surface?: FeaturePluginSurface; allowInspirationOutput?: boolean; submissionSurface?: FeaturePluginSurface; submissionAuthorization?: { id: string; accountId: string }; signal?: AbortSignal; windowId?: number }
 export interface FeaturePluginRuntime {
   actions?: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown>
+  describeSubmission?: (action: string, input: Record<string, unknown>) => FeatureSubmissionReview
+  recentProjectStatus?: (project: Readonly<import('./types').ProjectInfo>) => Promise<FeatureProjectStatus | null>
   dispose?: () => void | Promise<void>
   projectChanged?: (projectPath: string | null) => void | Promise<void>
   stopForSignal?: (signal: AbortSignal) => void | Promise<void>
@@ -91,7 +127,8 @@ export interface FeaturePluginApi {
   onStoreChanged: (callback: (snapshot: import('./featureStore').FeatureStoreSnapshot) => void) => () => void
   list: () => Promise<FeaturePluginRecord[]>
   catalog: () => Promise<FeaturePluginCatalogEntry[]>
-  invoke: (id: string, action: string, input: Record<string, unknown>) => Promise<unknown>
+  recentProjectStatuses: () => Promise<FeatureRecentProjectStatuses>
+  invoke: (id: string, action: string, input: Record<string, unknown>, expectedProjectPath?: string) => Promise<unknown>
   onEvent: (id: string, event: string, callback: (value: unknown) => void) => () => void
   install: (expectedId?: string) => Promise<FeaturePluginRecord[] | null>
   onInstallPreview: (callback: (requestId: string, preview: FeaturePluginInstallPreview) => void) => () => void

@@ -8,6 +8,8 @@ import { gradleRunDirectory, normalizeProcessExitCode } from '../../../../src/ma
 import { diagnoseAssets,launch,LaunchPrecheck,MinecraftFolder,Version } from '@xmcl/core'
 import { finished } from 'node:stream/promises'
 import {
+DEFAULT_RUNTIME_ALL_URL,
+type JavaRuntimes,
 fetchJavaRuntimeManifest,
 getFabricLoaders,
 getForgeVersionList,
@@ -28,7 +30,7 @@ import { createHash,randomUUID } from 'node:crypto'
 import { createReadStream,createWriteStream,promises as fs } from 'node:fs'
 import path from 'node:path'
 
-import { BuildRuntimeManager,exists,probeJavaHome,projectArtifactName,projectDataDirectory,summarizeGradleFailure,validateModArtifact,type GradleRuntimeSelection } from '../../../../src/main/buildRuntime'
+import { BuildRuntimeManager,detectInstalledJavaHomes,exists,probeJavaHome,projectArtifactName,projectDataDirectory,summarizeGradleFailure,validateModArtifact,type GradleRuntimeSelection } from '../../../../src/main/buildRuntime'
 import { boundedGradleJavaOptions,GRADLE_NETWORK_TIMEOUTS } from '../../../../src/main/gradleNetworkPolicy'
 import { diagnosticJournal } from '../../../../src/main/diagnosticLog'
 import { verifiedDownload } from '../../../../src/main/downloadService'
@@ -40,12 +42,14 @@ import { prepareLoaderApiTestPolicy } from '../../../../src/main/loaderApiTestPo
 import { javaRuntimeTargetForJavaVersion,javaRuntimeTargetForMinecraft,javaVersionForMinecraft } from '../../../../src/main/loaderCompatibility'
 import {
 BMCLAPI_BASE_URL,
+minecraftAssetIndexUrls,
+mirrorVersionJsonUrl,
 MINECRAFT_VERSION_MANIFEST_SOURCES,
 resolveMinecraftVersionFromManifests
 } from '../../../../src/main/minecraftVersionManifest'
 import { modpackModsRoot } from '../../../../src/main/modpackPaths'
 import { assertModpackDependenciesReady,readModpackManifest,readModpackModuleProject,syncModpackOverrides,syncReloadableKubeJsScripts } from '../../../../src/main/modpackService'
-import { spawnManaged,stopProcessTree } from '../../../../src/main/processTree'
+import { spawnManaged, stopProcessTree, terminateProcessTree } from '../../../../src/main/processTree'
 import { sameProjectPath } from '../../../../src/main/projectPath'
 import { findPluginArtifact } from '../../../../src/main/serverPluginService'
 import type {
@@ -61,15 +65,19 @@ import { isJavaLoader,platformLabel } from '../../../../src/shared/projectPlatfo
 import type { LoaderKind,ProjectInfo } from '../../../../src/shared/types'
 import { applyNarratorPreference,gameDirectoryForLaunch,validateJvmArguments } from './minecraftLaunchPreferences'
 import { runMinecraftTaskWithRecovery, minecraftDownloadRecoveryOptions } from './minecraftTaskRecovery'
+import { seedMinecraftLogConfig } from '../../../../src/main/minecraftLogConfig'
 import { minecraftDownloadDispatcher } from '../../../../src/main/minecraftDownloadNetwork'
 import { validManagedJavaCache, MANAGED_JAVA_MANIFEST } from '../../../../src/main/managedJavaIntegrity'
 import { loaderMetadataFetch } from '../../../../src/main/loaderMetadataDownload'
-import { fetchTextWithRetry } from '../../../../src/main/networkRequest'
+import { fetchJsonWithRetry, fetchTextWithRetry } from '../../../../src/main/networkRequest'
 import { downloadFailureText } from '../../../../src/shared/downloadFailure'
 import { prepareLoaderInstaller, loaderLibraryHost } from '../../../../src/main/loaderInstallerDownload'
+import { NEOFORGE_MAVEN_HOSTS } from '../../../../src/main/neoForgeMaven'
 import { managedJavaExecutable,normalizeRuntimeMetadata,type RuntimeMetadata } from './runtimeMetadata'
-import { installedRuntimeCandidates } from './minecraftRuntimeCache'
+import { findLocalLoaderProfiles, localMinecraftCache, localMinecraftRoots, snapshotLocalMinecraft, uniqueLocalLoaderVersion, verifyLocalFmlLibraries } from '../../../../src/main/localMinecraftRuntime'
+import { configuredMinecraftLoader, neoForgeArtifactVersion, sameLoaderVersion } from '../../../../src/main/minecraftLoaderVersion'
 import { BackgroundGameControlSession, backgroundGameWindowsHide } from './gameControlSession'
+import { installOrnitheClient, ornitheProfileId } from './ornitheRuntimeProfile'
 const BMCLAPI = BMCLAPI_BASE_URL
 
 const MINECRAFT_ASSET_HOSTS = [`${BMCLAPI}/assets`, 'https://resources.download.minecraft.net']
@@ -78,24 +86,8 @@ const MINECRAFT_MAVEN_HOSTS = [`${BMCLAPI}/maven`, 'https://libraries.minecraft.
 
 const FORGE_MAVEN_HOSTS = [`${BMCLAPI}/maven`, 'https://maven.minecraftforge.net']
 
-const NEOFORGE_MAVEN_HOSTS = [`${BMCLAPI}/maven`, 'https://maven.neoforged.net/releases']
-
-function mirrorVersionJsonUrl(versionId: string): string {
-  return `${BMCLAPI}/version/${encodeURIComponent(versionId)}/${encodeURIComponent(versionId)}.json`
-}
-
 function mirrorMinecraftJarUrl(versionId: string, side: 'client' | 'server'): string {
   return `${BMCLAPI}/version/${encodeURIComponent(versionId)}/${side}`
-}
-
-function officialAssetIndexUrls(version: { assets?: string; assetIndex?: { sha1?: string } }): string[] {
-  const id = version.assets?.trim()
-  const sha1 = version.assetIndex?.sha1?.trim()
-  if (!id || !sha1) return []
-  return [
-    `https://piston-meta.mojang.com/v1/packages/${sha1}/${encodeURIComponent(id)}.json`,
-    `https://launchermeta.mojang.com/v1/packages/${sha1}/${encodeURIComponent(id)}.json`
-  ]
 }
 
 const MAX_ASSET_INDEX_BYTES = 32 * 1024 * 1024
@@ -158,7 +150,7 @@ async function ensureAssetIndex(
   const pending = `${destination}.pending-${process.pid}-${Date.now()}`
   const pendingHash = `${hashedDestination}.pending-${process.pid}-${Date.now()}`
   const failures: string[] = []
-  for (const url of officialAssetIndexUrls(version)) {
+  for (const url of minecraftAssetIndexUrls(version)) {
     try {
       const response = await domesticMinecraftFetch(url, { signal })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -306,7 +298,22 @@ async function fetchCompatibleJavaRuntimeManifest(target: string, signal?: Abort
   const abort = (): void => { void dispatcher.destroy().catch(() => undefined) }
   signal?.addEventListener('abort', abort, { once: true })
   try {
-    return await fetchJavaRuntimeManifest({ target: target as JavaRuntimeTargetType, dispatcher })
+    const options = { target: target as JavaRuntimeTargetType, dispatcher }
+    try {
+      const indexUrl = new URL(new URL(DEFAULT_RUNTIME_ALL_URL).pathname, BMCLAPI).href
+      const manifestIndex = await fetchJsonWithRetry<JavaRuntimes>(indexUrl, { attempts: 1, timeoutMs: 8000, signal })
+      // Anchor executable file hashes in a Mojang-hosted platform manifest.
+      for (const platform of Object.values(manifestIndex) as JavaRuntimes['linux'][]) {
+        for (const entry of platform[target] ?? []) {
+          if (!/^[a-f0-9]{40}$/i.test(entry.manifest.sha1)) throw new Error('无效的 Java 清单摘要')
+          entry.manifest.url = 'https://piston-meta.mojang.com/v1/packages/' + entry.manifest.sha1 + '/manifest.json'
+        }
+      }
+      return await fetchJavaRuntimeManifest({ ...options, manifestIndex })
+    } catch {
+      signal?.throwIfAborted()
+      return await fetchJavaRuntimeManifest(options)
+    }
   } catch (error) {
     signal?.throwIfAborted()
     throw error
@@ -377,13 +384,6 @@ async function sha1File(filePath: string): Promise<string> {
   return hash.digest('hex')
 }
 
-async function readConfiguredLoaderVersion(project: ProjectInfo): Promise<string | undefined> {
-  const propertiesPath = path.join(project.path, 'gradle.properties')
-  const content = await fs.readFile(propertiesPath, 'utf8').catch(() => '')
-  const value = content.match(/^(?:loader_version|forge_version|neo_version|neoforge_version)\s*=\s*([^\s#]+)\s*$/m)?.[1]
-  return value && /^[0-9A-Za-z.+_-]+$/.test(value) ? value : undefined
-}
-
 async function readConfiguredLoaderApiVersion(project: ProjectInfo): Promise<string | undefined> {
   const content = await fs.readFile(path.join(project.path, 'gradle.properties'), 'utf8').catch(() => '')
   const properties = project.loader === 'quilt' ? ['qfapi_version'] : ['fabric_api_version', 'fabric_version']
@@ -393,6 +393,7 @@ async function readConfiguredLoaderApiVersion(project: ProjectInfo): Promise<str
 
 export class MinecraftRuntimeManager extends BuildRuntimeManager {
   private backgroundGameControl: BackgroundGameControlSession | null = null
+  private preparedResourceRoot?: { project: string; directory: string }
 
   getBackgroundGameControl(): BackgroundGameControlSession {
     const project = this.requireProject()
@@ -430,7 +431,8 @@ export class MinecraftRuntimeManager extends BuildRuntimeManager {
   }
   isBusy(): boolean { return Boolean(this.process || this.preparePromise || this.buildPromise || this.verificationProcess) }
 managedMinecraftDirectory(): string {
-    return this.resourceRoot()
+    const prepared = this.preparedResourceRoot
+    return prepared && prepared.project === this.getProject()?.path ? prepared.directory : this.resourceRoot()
   }
 
 async refresh(): Promise<MinecraftRuntimeState> {
@@ -589,7 +591,7 @@ async launch(options: MinecraftLaunchOptions, signal?: AbortSignal): Promise<Min
           })
         },
         gamePath: gameDirectory,
-        resourcePath: this.resourceRoot(),
+        resourcePath: this.runtimeResourceRoot(project, metadata),
         version: metadata.loaderVersionId,
         javaPath: launchJavaPath,
         gameProfile: { name: username, id: offlineUuid(username) },
@@ -693,17 +695,12 @@ async stop(): Promise<MinecraftRuntimeState> {
     await this.backgroundGameControl?.release().catch(() => undefined)
     await this.cancelPreparation()
     this.buildController?.abort()
-    await this.backgroundGameControl?.release().catch(() => undefined)
     const active = this.process
     const activeBuild = this.buildProcess
     const activeVerification = this.verificationProcess
-    if (active && !active.killed) {
-      this.stopRequested = true
-      this.killProcessTree(active)
-    }
-    if (this.buildProcess && !this.buildProcess.killed) this.killProcessTree(this.buildProcess)
-    if (this.verificationProcess && !this.verificationProcess.killed) this.killProcessTree(this.verificationProcess)
-    await Promise.all([active, activeBuild, activeVerification].filter((child): child is ChildProcess => Boolean(child)).map(stopProcessTree))
+    if (active) this.stopRequested = true
+    const children = [active, activeBuild, activeVerification].filter((child): child is ChildProcess => Boolean(child))
+    await Promise.all(children.map(child => terminateProcessTree(child, { windowsTimeoutMs: 15_000 })))
     const deadline = Date.now() + 5_000
     while (Date.now() < deadline) {
       const minecraftStopping = Boolean(active && this.process === active)
@@ -712,6 +709,7 @@ async stop(): Promise<MinecraftRuntimeState> {
       if (!minecraftStopping && !buildStopping && !verificationStopping) break
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
+    if (children.some(child => child.exitCode === null && child.signalCode === null)) throw new Error('测试进程仍在退出，请再次停止当前会话')
     return this.getState()
   }
 
@@ -727,7 +725,7 @@ async testGradleTask(candidates: string[], stableWindowMs = 0, signal?: AbortSig
   private async testGradleTaskAttempt(project: ProjectInfo, candidates: string[], stableWindowMs: number, signal: AbortSignal | undefined, toolchainRetryAttempt: number, distributionRetryAttempt: number): Promise<GradleVerificationResult> {
     if (signal?.aborted) throw Object.assign(new Error('Gradle 验证已取消'), { name: 'AbortError' })
     await this.prepareGradleMavenFallback(project, signal, distributionRetryAttempt > 0)
-    await this.prepareGradleWrapperDownload(project, 0, signal)
+    if (distributionRetryAttempt === 0) await this.prepareGradleWrapperDownload(project, 0, signal)
     const runtime = await this.gradleRuntime(project, signal)
     const env = this.gradleEnvironment(runtime)
     if (signal?.aborted) throw Object.assign(new Error('Gradle 验证已取消'), { name: 'AbortError' })
@@ -879,6 +877,15 @@ async syncModpack(): Promise<MinecraftRuntimeState> {
     if (!isJavaLoader(project.loader)) throw new Error('Only Java Edition modpacks can use the local test instance')
     if (this.process && this.state.running) throw new Error('Stop the running Minecraft test instance before syncing the modpack')
 
+    try {
+      return await this.syncModpackInternal(project)
+    } catch (error) {
+      this.emit('error', `整合包同步失败：${errorMessage(error)}`, 'error')
+      throw error
+    }
+  }
+
+private async syncModpackInternal(project: ProjectInfo): Promise<MinecraftRuntimeState> {
     const manifest = await assertModpackDependenciesReady(project)
     const directory = this.modsRoot(project)
     const statePath = path.join(this.instanceRoot(project), 'modmind-pack-sync.json')
@@ -973,7 +980,7 @@ async syncModpack(): Promise<MinecraftRuntimeState> {
     const previousOverrides = Array.isArray(previous.overrides)
       ? previous.overrides.filter((value: unknown): value is string => typeof value === 'string')
       : []
-    reportSync('正在同步整合包配置与资源')
+    this.emit('syncing-mod', '正在同步整合包配置与资源')
     const overrides = await syncModpackOverrides(project, this.instanceRoot(project), previousOverrides)
     completedSteps = totalSteps
     reportSync('整合包同步完成')
@@ -1090,40 +1097,41 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
     const project = this.requireProject()
     if (signal?.aborted) throw abortError()
     if (!this.vanillaClient && !isJavaLoader(project.loader)) throw new Error(`${platformLabel(project.loader)} 必须使用对应官方客户端或开发者工作台测试`)
-    const configuredLoaderVersion = this.vanillaClient ? 'vanilla' : (await readConfiguredLoaderVersion(project)) ?? project.loaderVersion
+    let configuredLoaderVersion = this.vanillaClient ? 'vanilla' : await configuredMinecraftLoader(project)
+    this.preparedResourceRoot = undefined
     await fs.mkdir(this.instanceRoot(project), { recursive: true })
     await fs.mkdir(this.resourceRoot(), { recursive: true })
     if (signal?.aborted) throw abortError()
     this.emit('preparing', `正在检查本地 Minecraft ${project.minecraftVersion}`)
-    if (!this.vanillaClient && project.kind !== 'modpack' && (project.loader === 'fabric' || project.loader === 'quilt')) await this.ensureManagedLoaderApi(project, signal)
+    const ornithe = !this.vanillaClient && project.loaderDistribution === 'ornithe-gen2'
+    if (!this.vanillaClient && !ornithe && project.kind !== 'modpack' && (project.loader === 'fabric' || project.loader === 'quilt')) await this.ensureManagedLoaderApi(project, signal)
     let cached = await this.readMetadata(project)
     const cachedVersionId = cached?.loaderVersionId
-    const matchingMetadata = cached && (!configuredLoaderVersion || cached.loaderVersion === configuredLoaderVersion)
-    const cachedDependenciesReady = cached && matchingMetadata && await this.verifyCachedRuntime(cached.loaderVersionId)
-    if (cached && !cachedDependenciesReady) await this.removeInvalidCachedAssetIndex(cached.loaderVersionId)
+    const matchingMetadata = cached && (!configuredLoaderVersion || sameLoaderVersion(project.loader, project.minecraftVersion, cached.loaderVersion, configuredLoaderVersion))
+      && (ornithe ? cached.loaderVersionId === ornitheProfileId(project.minecraftVersion) : !cached.loaderVersionId.endsWith('-ornithe-gen2'))
+      && (!(cached.localRuntime || ornithe) || (await findLocalLoaderProfiles(this.runtimeResourceRoot(project, cached),
+        project.minecraftVersion, project.loader, cached.loaderVersion, false, signal, project.loaderDistribution)).some(profile => profile.id === cached!.loaderVersionId))
+    const cachedDependenciesReady = cached && matchingMetadata && await this.verifyCachedRuntime(cached.loaderVersionId, false, signal, this.runtimeResourceRoot(project, cached))
+    if (cached && matchingMetadata && !cachedDependenciesReady && !cached.localRuntime) await this.removeInvalidCachedAssetIndex(cached.loaderVersionId)
     if (!cachedDependenciesReady) {
       cached = null
-      // Player tests use a new isolated game directory on every run. Its missing
-      // runtime.json does not mean the shared Minecraft/loader needs reinstalling.
-      const candidates = await installedRuntimeCandidates(this.resourceRoot(), project.minecraftVersion, project.loader, configuredLoaderVersion, this.vanillaClient)
-      for (const versionId of candidates) {
-        if (matchingMetadata && versionId === cachedVersionId) continue
-        if (signal?.aborted) throw abortError()
-        if (!await this.verifyCachedRuntime(versionId, true, signal)) continue
+      const found = await this.findReadyRuntime(project, configuredLoaderVersion, signal)
+      if (found) {
+        const { versionId, version, localRuntime } = found
         const java = await this.ensureJava(project, signal, generation)
         if (signal?.aborted) throw abortError()
         cached = {
           minecraftVersion: project.minecraftVersion, loader: project.loader,
-          loaderVersionId: versionId, loaderVersion: configuredLoaderVersion!,
+          loaderVersionId: versionId, loaderVersion: configuredLoaderVersion ?? version,
           fabricVersionId: project.loader === 'fabric' ? versionId : undefined,
           javaPath: java.javaPath, javaTarget: java.target, javaSource: java.source,
-          preparedAt: new Date().toISOString()
+          preparedAt: new Date().toISOString(),
+          ...(localRuntime ? { localRuntime: true } : {})
         }
         await fs.writeFile(this.metadataPath(project), JSON.stringify(cached, null, 2), 'utf8')
         diagnosticJournal.record({ subsystem: 'minecraft-download', operation: 'runtime-cache', phase: 'reused', message: 'Reused installed Minecraft runtime for this instance', data: { versionId, instancePath: this.instanceRoot(project) } })
-        break
       }
-    } else if (cached && !await probeJavaHome(path.dirname(path.dirname(cached.javaPath)), javaVersionForMinecraft(project.minecraftVersion), false)) {
+    } else if (cached && !await probeJavaHome(path.dirname(path.dirname(cached.javaPath)), javaVersionForMinecraft(project.minecraftVersion), false, ornithe ? 8 : undefined)) {
       // Repair Java independently; it must not invalidate a verified game install.
       const java = await this.ensureJava(project, signal, generation)
       if (signal?.aborted) throw abortError()
@@ -1132,6 +1140,7 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
     }
     if (signal?.aborted) throw abortError()
     if (cached) {
+      this.preparedResourceRoot = { project: project.path, directory: this.runtimeResourceRoot(project, cached) }
       this.updateState({
         stage: 'idle',
         minecraftVersion: project.minecraftVersion,
@@ -1146,6 +1155,11 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
         mods: await this.listMods()
       })
       return this.getState()
+    }
+
+    if (!this.vanillaClient && project.loader === 'neoforge') {
+      if (!configuredLoaderVersion) throw new Error(`NeoForge ${project.minecraftVersion} 缺少加载器版本，请在整合包清单中指定版本，或导入含有 NeoForge 的本地游戏实例。`)
+      configuredLoaderVersion = neoForgeArtifactVersion(project.minecraftVersion, configuredLoaderVersion)
     }
 
     this.emit('preparing', `正在准备 Minecraft ${project.minecraftVersion}`)
@@ -1213,6 +1227,7 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
       })
     }
     const versionMeta = resolvedVersion.version
+    await seedMinecraftLogConfig(this.resourceRoot())
     await ensureAssetIndex(versionMeta as unknown as { assets?: string; assetIndex?: { sha1?: string } }, this.resourceRoot(), signal)
     const dispatcher = minecraftDownloadDispatcher()
     let loaderVersion = configuredLoaderVersion
@@ -1228,7 +1243,7 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
           dispatcher,
           json: attempt % 2 === 1 ? [mirrorVersionJsonUrl(project.minecraftVersion), versionMeta.url] : [versionMeta.url, mirrorVersionJsonUrl(project.minecraftVersion)],
           client: attempt % 2 === 1 ? [mirrorMinecraftJarUrl(project.minecraftVersion, 'client')] : [],
-          assetsIndexUrl: (version) => officialAssetIndexUrls(version),
+          assetsIndexUrl: (version) => minecraftAssetIndexUrls(version),
           useHashForAssetsIndex: true,
           assetsHost: minecraftAssetHosts(attempt),
           mavenHost: minecraftMavenHosts(attempt),
@@ -1254,6 +1269,9 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
       if (this.vanillaClient) {
         loaderVersion = 'vanilla'
         loaderVersionId = project.minecraftVersion
+      } else if (ornithe) {
+        if (!loaderVersion) throw new Error('Ornithe Gen2 项目缺少 Loader 版本')
+        loaderVersionId = await installOrnitheClient(this.resourceRoot(), project.minecraftVersion, loaderVersion, signal)
       } else if (project.loader === 'fabric') {
         const fetchMetadata = loaderMetadataFetch('fabric', domesticMinecraftFetch, loaderVersion)
         const loaders = await getFabricLoaders({ signal, fetch: fetchMetadata })
@@ -1333,7 +1351,7 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
           dispatcher,
           assetsHost: minecraftAssetHosts(attempt),
           mavenHost: minecraftMavenHosts(attempt),
-          assetsIndexUrl: (version) => officialAssetIndexUrls(version),
+          assetsIndexUrl: (version) => minecraftAssetIndexUrls(version),
           useHashForAssetsIndex: true,
           fetch: domesticMinecraftFetch
         }),
@@ -1376,20 +1394,60 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
     return this.getState()
   }
 
-protected async verifyCachedRuntime(versionId: string, verifyAssets = false, signal?: AbortSignal): Promise<boolean> {
+  private runtimeResourceRoot(project: ProjectInfo, metadata: RuntimeMetadata): string {
+    return metadata.localRuntime ? localMinecraftCache(app.getPath('userData'), project) : this.resourceRoot()
+  }
+
+  private async findReadyRuntime(project: ProjectInfo, version: string | undefined, signal?: AbortSignal): Promise<{ versionId: string; version: string; localRuntime: boolean } | undefined> {
+    const data = app.getPath('userData')
+    const managed = this.resourceRoot()
+    const local = localMinecraftCache(data, project)
+    const search = (root: string) => findLocalLoaderProfiles(root, project.minecraftVersion, project.loader, version, this.vanillaClient, signal, project.loaderDistribution)
+    for (const root of (project.kind === 'modpack' && !this.vanillaClient ? [managed, local] : [managed])) {
+      const usable = []
+      for (const profile of await search(root)) {
+        if (await this.verifyCachedRuntime(profile.id, true, signal, root)) usable.push(profile)
+        if (version && usable.length) break
+      }
+      const selected = usable[0]
+      if (selected) {
+        if (!version) uniqueLocalLoaderVersion(usable, project.loader, project.minecraftVersion)
+        return { versionId: selected.id, version: selected.version, localRuntime: root === local }
+      }
+    }
+    if (project.kind !== 'modpack' || this.vanillaClient) return undefined
+    for (const root of await localMinecraftRoots(data, project.path, app.getPath('home'), app.getPath('appData'))) {
+      const candidates = await search(root)
+      if (!version) uniqueLocalLoaderVersion(candidates, project.loader, project.minecraftVersion)
+      for (const candidate of candidates) {
+        const verify = async (stage: string): Promise<boolean> => {
+          const matches = await findLocalLoaderProfiles(stage, project.minecraftVersion, project.loader, candidate.version, false, signal)
+          return matches.some(profile => profile.id === candidate.id) && await this.verifyCachedRuntime(candidate.id, true, signal, stage, false)
+        }
+        if (await snapshotLocalMinecraft(candidate, local, verify, signal)) {
+          return { versionId: candidate.id, version: candidate.version, localRuntime: true }
+        }
+      }
+    }
+  }
+
+protected async verifyCachedRuntime(versionId: string, verifyAssets = false, signal?: AbortSignal, root = this.resourceRoot(), extractNatives = true): Promise<boolean> {
     let check = 'version-json'
     try {
-      const folder = MinecraftFolder.from(this.resourceRoot())
+      const folder = MinecraftFolder.from(root)
       const version = await Version.parse(folder, versionId)
-      const precheckOptions = { gamePath: this.resourceRoot(), javaPath: '', version: version.id }
+      const precheckOptions = { gamePath: root, javaPath: '', version: version.id }
       check = 'client-jar'
       await LaunchPrecheck.checkVersion(folder, version, precheckOptions)
       check = 'libraries'
       await LaunchPrecheck.checkLibraries(folder, version, precheckOptions)
-      check = 'natives'
-      await LaunchPrecheck.checkNatives(folder, version, precheckOptions)
+      await verifyLocalFmlLibraries(version, root)
+      if (extractNatives) {
+        check = 'natives'
+        await LaunchPrecheck.checkNatives(folder, version, precheckOptions)
+      }
       check = 'asset-index'
-      if (!await reuseAssetIndex(version, this.resourceRoot())) throw new Error('Minecraft asset index is missing or invalid')
+      if (!await reuseAssetIndex(version, root)) throw new Error('Minecraft asset index is missing or invalid')
       // A profile may have been written by an interrupted installation. Without
       // a completed instance record, verify its objects before adopting it.
       if (verifyAssets) {
@@ -1430,14 +1488,25 @@ protected resourceRoot(): string {
 
 protected async ensureJava(project: ProjectInfo, signal?: AbortSignal, generation?: number): Promise<{ target: string; javaPath: string; source: 'managed' | 'custom' }> {    const minimumMajor = javaVersionForMinecraft(project.minecraftVersion)
     const target = javaRuntimeTargetForMinecraft(project.minecraftVersion)
+    const maximumMajor = !this.vanillaClient && project.loaderDistribution === 'ornithe-gen2' ? 8 : undefined
     const preferredGameJava = await this.preferredJavaHome('game')
     if (preferredGameJava) {
-      const candidate = await probeJavaHome(preferredGameJava, minimumMajor, false)
+      const candidate = await probeJavaHome(preferredGameJava, minimumMajor, false, maximumMajor)
       if (candidate) {
         this.emit('preparing', `使用手动选择的 Java ${candidate.major}：${candidate.javaPath}`)
         return { target, javaPath: candidate.javaPath, source: 'custom' }
       }
-      this.emit('preparing', `手动选择的 Java 不满足 Minecraft ${project.minecraftVersion} 的要求（至少 Java ${minimumMajor}），已回退到自动配置：${preferredGameJava}`, 'warning')
+      this.emit('preparing', `手动选择的 Java 不满足 Minecraft ${project.minecraftVersion} 的要求（${maximumMajor ? '' : '至少 '}Java ${minimumMajor}），已回退到自动配置：${preferredGameJava}`, 'warning')
+    }
+    const managed = path.join(this.runtimeRoot(), target)
+    if (!(await validManagedJavaCache(managed) && await probeJavaHome(managed, minimumMajor, false, maximumMajor))) {
+      const candidate = (await detectInstalledJavaHomes()).find(java => java.major === minimumMajor)
+      signal?.throwIfAborted()
+      if (candidate) {
+        const javaPath = managedJavaExecutable(path.dirname(candidate.home), path.basename(candidate.home))
+        this.emit('preparing', `使用本机 Java ${candidate.major}：${javaPath}`)
+        return { target, javaPath, source: 'custom' }
+      }
     }
     return { ...await this.ensureManagedJava(minimumMajor, target, signal, generation), source: 'managed' }
   }
@@ -1445,7 +1514,8 @@ protected async ensureJava(project: ProjectInfo, signal?: AbortSignal, generatio
 protected async resolveLaunchJava(project: ProjectInfo, metadata: RuntimeMetadata): Promise<string> {
     const preferredGameJava = await this.preferredJavaHome('game')
     if (!preferredGameJava) return metadata.javaPath
-    const candidate = await probeJavaHome(preferredGameJava, javaVersionForMinecraft(project.minecraftVersion), false)
+    const maximumMajor = !this.vanillaClient && project.loaderDistribution === 'ornithe-gen2' ? 8 : undefined
+    const candidate = await probeJavaHome(preferredGameJava, javaVersionForMinecraft(project.minecraftVersion), false, maximumMajor)
     if (candidate) return candidate.javaPath
     this.emit('launching', `手动选择的 Java 当前不可用，已改用实例配置的 Java：${metadata.javaPath}`, 'warning')
     return metadata.javaPath
@@ -1464,7 +1534,7 @@ protected async ensureManagedJava(minimumMajor: number, requestedTarget?: string
       try {
         await runMinecraftTaskWithRecovery({
           signal,
-          createTask: (attempt) => installJavaRuntimeTask({ destination: stagingHome, manifest, dispatcher, ...minecraftDownloadRecoveryOptions(attempt) }),
+          createTask: (attempt) => installJavaRuntimeTask({ destination: stagingHome, manifest, dispatcher, apiHost: attempt === 1 ? new URL(BMCLAPI).hostname : undefined, ...minecraftDownloadRecoveryOptions(attempt) }),
           onUpdate: (task) => this.emitProgress('downloading-java', '正在下载 Java Runtime', task.progress, task.total, generation),
           onRetry: (attempt, error) => this.emit('downloading-java', `${error.message}，正在重新下载 Java Runtime（${attempt}/3）`, 'warning')
         })
@@ -1489,7 +1559,7 @@ protected async ensureManagedJava(minimumMajor: number, requestedTarget?: string
     return { target, javaPath }
   }
 
-protected async ensureManagedLoaderApi(project: ProjectInfo, signal?: AbortSignal): Promise<void> {
+async ensureManagedLoaderApi(project: ProjectInfo, signal?: AbortSignal): Promise<void> {
     if (project.loader !== 'fabric' && project.loader !== 'quilt') return
     if (!await prepareLoaderApiTestPolicy(project.path, project.loader as 'fabric' | 'quilt')) {
       this.emit('installing-loader', '测试配置已禁用完整 API 自动安装，并清理 ModMind 托管的 API；验证无外置 API 时还需检查其余模组与内嵌依赖')
@@ -1543,7 +1613,7 @@ protected async ensureManagedLoaderApi(project: ProjectInfo, signal?: AbortSigna
     this.emit('installing-fabric', `${label} ${version} 已就绪`)
   }
 
-protected instanceRoot(project: ProjectInfo): string {
+instanceRoot(project: ProjectInfo): string {
     return this.instanceDirectory ?? path.join(project.path, projectDataDirectory(project), 'minecraft')
   }
 

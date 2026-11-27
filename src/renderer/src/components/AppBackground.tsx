@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { normalizeBackground } from '../../../shared/appTheme'
+import { isBuiltinBackgroundFile, normalizeBackground } from '../../../shared/appTheme'
 import { setBackgroundReady, useAppAppearance } from '../theme'
 
-export function backgroundMediaUrl(file: string): string { return `modmind-media://background/${file}` }
+export function backgroundMediaUrl(file: string): string {
+  return isBuiltinBackgroundFile(file) ? `./backgrounds/${file}` : `modmind-media://background/${file}`
+}
 
 export default function AppBackground(): React.JSX.Element | null {
   const appearance = useAppAppearance()
@@ -11,6 +13,7 @@ export default function AppBackground(): React.JSX.Element | null {
   const [failedFile, setFailedFile] = useState('')
   const [loadedFile, setLoadedFile] = useState('')
   const file = background.media?.file
+  useEffect(() => { setFailedFile('') }, [file])
   useEffect(() => {
     setBackgroundReady(Boolean(file && file === loadedFile && file !== failedFile))
     return () => setBackgroundReady(false)

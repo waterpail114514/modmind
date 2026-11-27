@@ -16,6 +16,11 @@ import {
 } from './workbenchConversations'
 
 describe('workbench conversations', () => {
+  it('preserves the separate read-only collaboration review purpose across reload and durable-index merge', () => {
+    const stored = normalizeWorkbenchConversations([{ id: 'ws-review', title: '审查', purpose: 'collaboration-review', createdAt: '2026-11-15', updatedAt: '2026-11-15' }])
+    expect(stored[0].purpose).toBe('collaboration-review')
+    expect(mergeWorkbenchConversationIndexes(stored, [{ id: 'ws-review', surface: 'workspace', title: '审查', createdAt: '2026-11-15', updatedAt: '2026-11-15', generation: 0 }])[0].purpose).toBe('collaboration-review')
+  })
   it('merges durable metadata once while keeping legacy-only threads and beginner identity', () => {
     const legacy = normalizeWorkbenchConversations([
       { id: 'ws-shared', title: 'old', createdAt: '2026-01-01', updatedAt: '2026-01-01', agentMode: 'beginner' },

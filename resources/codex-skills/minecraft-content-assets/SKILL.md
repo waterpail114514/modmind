@@ -32,6 +32,8 @@ Invoke `$modmind-image-assets` for generated textures, icons, reference images, 
 
 Keep the handoff explicit: stabilize geometry, establish UV intent, inspect generated pixels, create or assign the texture, save editable sources, then validate paths and references. Use native image, audio, or filesystem tools only when ModMind lacks the required operation.
 
+When delivering or showing visual assets, include confirmed project references in the reply body: `![Image](modmind-image:?path=URL-encoded-project-relative-path)` for images and `[Model](modmind-model:?path=URL-encoded-project-relative-path)` for saved `.bbmodel` or Java block/item `.json` models. A display-only request can use existing files directly. Model self-inspection and text paths are separate from user-visible preview cards.
+
 ## Content Acceptance
 
 - Require valid JSON/SNBT and resolvable model, texture, sound, animation, and tag references.

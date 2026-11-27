@@ -8,6 +8,7 @@ import type { WorkbenchTimelineItem } from './workbenchTimeline'
  * timeline, and prompt history.
  */
 export interface WorkbenchConversation {
+  purpose?: 'review' | 'collaboration-review' | 'discussion'
   agentMode?: 'beginner'
   id: string
   /** The user's first message; the switcher truncates its display only. */
@@ -28,6 +29,7 @@ export function mergeWorkbenchConversationIndexes(legacy: WorkbenchConversation[
     return {
       id: entry.id, title: entry.title, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
       sessionScope: workbenchSessionScope(entry.id), pinned: entry.pinned, titleSource: entry.titleSource,
+      ...(previous?.purpose ? { purpose: previous.purpose } : {}),
       ...(entry.agentMode === 'beginner' || previous?.agentMode === 'beginner' ? { agentMode: 'beginner' as const } : {})
     }
   })
@@ -127,6 +129,7 @@ export function normalizeWorkbenchConversations(value: unknown): WorkbenchConver
   .map((entry) => ({
     id: String(entry.id),
     ...(entry.agentMode === 'beginner' ? { agentMode: 'beginner' as const } : {}),
+    ...(entry.purpose === 'review' || entry.purpose === 'collaboration-review' || entry.purpose === 'discussion' ? { purpose: entry.purpose } : {}),
     title: typeof entry.title === 'string' && entry.title.trim() ? entry.title : '新的对话',
     createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date(0).toISOString(),
     updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date(0).toISOString(),

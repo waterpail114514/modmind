@@ -20,7 +20,7 @@
 | `shader-testing` | 游戏验证：已有 Iris 实例、部署并校验 ZIP、旧包备份、新增日志和最多四张实际截图 |
 | `shader-export` | 检查与导出：容量、文件与 include 边界 / 循环、语法、程序配对、许可证提示、可验证 ZIP |
 
-功能页默认按当前工作台筛选，安装并启用的适用页面才进入侧栏；“全部工作台”可查找其他领域功能，不能直接打开不适用的页面。清单顶层 `studioIds` / `loaders` 和页面 `views.studioIds` 与原页面条件共同生效。光影两份 AI profile 独立，明确区别概念、静态检查、final 预览与实际游戏证据；skills 列表为空。MCP 随所属功能安装和启停，查询与写入沿用同一业务服务。
+功能页始终列出全部功能，安装并启用的适用页面才进入侧栏；不适用于当前项目的功能照常显示、可安装，只在行尾标明「其他工作台」，不能直接打开。清单顶层 `studioIds` / `loaders` 和页面 `views.studioIds` 与原页面条件共同生效。光影两份 AI profile 独立，明确区别概念、静态检查、final 预览与实际游戏证据；skills 列表为空。MCP 随所属功能安装和启停，查询与写入沿用同一业务服务。
 
 ## 新建与接管
 
@@ -56,7 +56,7 @@ test-state 的截图沿用宿主 captures 格式，在真实 MCP 返回图片内
 
 preview-image 回读已打开的当前项目 final 预览画布，返回 PNG 图片内容和展开源码 SHA-256；尚未打开、编译错误、源码变化或截图时切换项目均拒绝。只截取预览画布，不采集其他 UI；不自动切换页面，也不把示例画面标记为游戏验证。
 
-本次增加小型通用协议能力：`navigation.hideCoreViews` 可以隐藏不适用的核心 build 页面，两个 AI 页面及项目编辑器保留；`navigation.compactSidebar` 声明窄窗口优先使用可展开的紧凑导航，不改写用户的桌面导航偏好；`StudioActionBinding.input` 为任务绑定提供默认参数，仍经目标 action schema 校验。宿主 build / export 有声明时路由到领域任务，光影不走 Gradle / Add-on 构建。导航与业务没有按光影名称硬编码分支。
+`navigation.hideCoreViews` 可以隐藏不适用的核心构建页，工作台、灵感台和项目编辑器继续可用。新版侧栏统一使用窄栏。`StudioActionBinding.input` 为任务绑定提供默认参数，并经目标 action schema 校验。有声明的 build / export 由宿主路由到领域任务。
 
 ## 选型与成本
 

@@ -27,7 +27,6 @@
 .onboarding-choice strong { font-size: 14px; font-weight: 600; line-height: 1.5; }
 .onboarding-choice > span > span { color: var(--theme-muted); font-size: 13px; line-height: 1.5; }
 .onboarding-choice.featured { border-color: var(--theme-accent); background: var(--theme-selected); }
-.onboarding-choice:focus-visible, .onboarding-pause:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 3px; }
 .onboarding-question .onboarding-scope { color: var(--theme-muted); font-size: 13px; }
 .onboarding-complete-mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--theme-selected); color: var(--theme-accent); }
 .onboarding-pause { border: 0; padding: 5px 0; color: var(--theme-muted); background: transparent; font: inherit; font-size: 13px; cursor: pointer; }
@@ -41,7 +40,6 @@
 .modmind-tutorial-popover .driver-popover-navigation-btns button { padding: 7px 10px; border: 1px solid var(--theme-line); border-radius: 6px; background: var(--theme-surface); color: var(--theme-text); font: inherit; font-size: 13px; text-shadow: none; }
 .modmind-tutorial-popover .driver-popover-navigation-btns .driver-popover-next-btn { color: var(--theme-on-action); background: var(--theme-action); border-color: var(--theme-action); }
 .modmind-tutorial-popover .driver-popover-navigation-btns button:disabled { opacity: .5; cursor: default; }
-.modmind-tutorial-popover .driver-popover-navigation-btns button:focus-visible, .modmind-tutorial-popover .driver-popover-close-btn:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 3px; }
 .modmind-tutorial-popover .driver-popover-arrow-side-top { border-top-color: var(--theme-raised); }
 .modmind-tutorial-popover .driver-popover-arrow-side-bottom { border-bottom-color: var(--theme-raised); }
 .modmind-tutorial-popover .driver-popover-arrow-side-left { border-left-color: var(--theme-raised); }

@@ -168,7 +168,9 @@ export type BlockbenchAction =
       type: 'update-cube-faces'
       cubeUuid?: string
       cubeName?: string
-      faces: Partial<Record<BlockbenchFace, {uv?: [number, number, number, number]; rotation?: number; textureUuid?: string; textureName?: string; enabled?: boolean}>>
+      boxUv?: boolean
+      uvOffset?: BlockbenchVector2
+      faces?: Partial<Record<BlockbenchFace, {uv?: [number, number, number, number]; rotation?: number; textureUuid?: string; textureName?: string; enabled?: boolean}>>
     }
   | {
       type: 'paint-texture'

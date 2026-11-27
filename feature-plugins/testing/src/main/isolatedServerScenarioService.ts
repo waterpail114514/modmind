@@ -53,7 +53,9 @@ async function unusedPort(): Promise<number> {
 export class IsolatedServerScenarioService {
   private readonly tasks = new Map<string, TaskRecord>()
   constructor(private readonly options: Options) {}
-  isBusy(): boolean { return [...this.tasks.values()].some(task => task.state.status === 'running' || task.server) }
+  isBusy(projectPath?: string): boolean {
+    return [...this.tasks.values()].some(task => (task.state.status === 'running' || task.server) && (!projectPath || sameProjectPath(projectPath, task.project.path)))
+  }
 
   start(project: ProjectInfo, input: Record<string, unknown>, ownerSignal?: AbortSignal): IsolatedServerTask {
     if (project.kind !== 'modpack') throw new Error('隔离服务端场景需要整合包项目')
@@ -127,12 +129,6 @@ export class IsolatedServerScenarioService {
     await Promise.all([...this.tasks.values()].map(task => task.finished))
     for (const task of this.tasks.values()) if (task.server) await this.retryCleanup(task)
   }
-  async projectChanged(projectPath?: string): Promise<void> {
-    for (const task of this.tasks.values()) if (!projectPath || !sameProjectPath(task.project.path, projectPath)) task.controller.abort()
-    await Promise.all([...this.tasks.values()].filter(task => task.controller.signal.aborted).map(task => task.finished))
-    for (const task of this.tasks.values()) if (task.controller.signal.aborted && task.server) await this.retryCleanup(task)
-  }
-
   private async run(task: TaskRecord, fixture: ServerFixtureInput, steps: IsolatedServerStep[], requestedPort?: number): Promise<void> {
     const signal = task.controller.signal
     let directory = ''

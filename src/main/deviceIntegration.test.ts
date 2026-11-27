@@ -22,6 +22,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('device authorization v2', () => {
+  it('keeps the new account avatar fields across the v2 model authorization response', async () => {
+    const sync = providerFixture().owner().sync
+    const helperExpiresAt = new Date(Date.now() + 60_000).toISOString()
+    const result = await pollDeviceCode('https://site.example', 'K7M3QX', new AbortController().signal, async () => jsonResponse({ success: true, data: {
+      status: 'ok', ...sync, username: 'alice', balanceCents: '0', avatarUrl: '/avatars/alice.webp', avatarFrameUrl: 'https://cdn.example/frame.png', helperExpiresAt
+    } }))
+    expect(result).toMatchObject({ status: 'ok', username: 'alice', avatarUrl: 'https://site.example/avatars/alice.webp', avatarFrameUrl: 'https://cdn.example/frame.png', helperExpiresAt })
+  })
   it('declares v2 and consumes all connections instead of the legacy top-level key', async () => {
     const f=providerFixture()
     const fetcher=vi.fn(async()=>jsonResponse({success:true,data:{status:'ok',...f.owner().sync,username:'alice',balanceCents:'0',apiKey:'legacy-ignore',baseUrl:'https://legacy.example'}})) as unknown as typeof fetch

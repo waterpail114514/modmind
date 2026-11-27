@@ -19,7 +19,7 @@ button.mm-primary { color: var(--theme-on-action); background: var(--theme-actio
 button.mm-quiet { background: transparent; border-color: transparent; }
 button:disabled { opacity: .5; cursor: default; }
 button:not(:disabled):active { transform: scale(.98); }
-:is(button, summary, input, select, textarea, a):focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
+:focus { outline: none; }
 a { color: var(--theme-accent); }
 input:not([type=checkbox]):not([type=radio]), select, textarea { width: 100%; min-width: 0; min-height: 34px; padding: 6px 9px; border: 1px solid var(--theme-line); background: var(--theme-surface); }
 textarea { resize: vertical; }

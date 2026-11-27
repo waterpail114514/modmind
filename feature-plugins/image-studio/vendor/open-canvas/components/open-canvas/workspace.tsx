@@ -32,6 +32,7 @@ export default function OpenCanvasWorkspace({ userId, visible, darkMode, onSetti
   const [attempt,setAttempt]=useState(0);
   const [migrationError,setMigrationError]=useState('');
   const {confirm,dialog}=useConfirmDialog();
+  const [modelAttempt, setModelAttempt] = useState(0);
   const [connectionError, setConnectionError] = useState("");
   const [mediaLibrary, setMediaLibrary] = useState<{ kind: "assets" | "history"; canvasId: string; position?: { x: number; y: number } } | null>(null);
   const [preferences] = useCanvasPreferences(userId);
@@ -64,7 +65,6 @@ export default function OpenCanvasWorkspace({ userId, visible, darkMode, onSetti
       const savedId = localStorage.getItem(activeCanvasKey());
       const canvas = canvases.find(item => item.id === savedId) ?? canvases[0];
       setWorkspace({ runtime, canvas, canvases });
-      writeCanvasModelPreferences("image", runtime.settings.models[runtime.settings.route], {});
     })().catch(error => { if (!canceled) setFailure(errorText(error)); });
     return () => { canceled = true; window.removeEventListener("pagehide", pageHide); runtime.dispose(); };
   }, [userId,attempt]);
@@ -141,17 +141,22 @@ export default function OpenCanvasWorkspace({ userId, visible, darkMode, onSetti
   }
 
   useEffect(() => {
+    if (!visible) workspace?.runtime.stopJobs();
+  }, [workspace?.runtime, visible]);
+
+  useEffect(() => {
     if (!workspace || !visible) return;
     let canceled = false;
     void (async () => {
       const saved = await tracedImageStudio().getSettings();
-      let models: string[] = saved.model ? [saved.model] : [];
-      try { models = (await tracedImageStudio().capabilities()).models; if (!canceled) setConnectionError(''); }
-      catch(error) { if (!canceled) setConnectionError(errorText(error)); }
-      if(canceled) return;
+      const { models, sizes, modelSizes, flexibleSizeModels } = await tracedImageStudio().capabilities();
+      if (canceled) return;
+      if (!models.length) throw new Error('图像服务未返回可用模型');
+      setConnectionError('');
       const route = saved.hasStoredKey ? 'custom' : 'official';
-      const model = saved.model || models[0] || '';
-      const settings = {...workspace.runtime.settings, route:route as 'custom'|'official', models:{official:model,ls:model,custom:model}, catalogs:{official:models,ls:models,custom:models}};
+      const model = route === 'custom' && models.includes(saved.model) ? saved.model : models[0];
+      const current = workspace.runtime.settings;
+      const settings = { ...current, sizes, modelSizes, flexibleSizeModels, route: route as 'custom'|'official', models: { ...current.models, [route]: model }, catalogs: { ...current.catalogs, [route]: models } };
       workspace.runtime.updateSettings(settings);
       writeCanvasModelPreferences('image',model,{});
       const store=useCanvasStore.getState();
@@ -159,7 +164,7 @@ export default function OpenCanvasWorkspace({ userId, visible, darkMode, onSetti
       setWorkspace(current=>current?{...current}:current);
     })().catch(error=>{if(!canceled) setConnectionError(errorText(error));});
     return()=>{canceled=true;};
-  },[workspace?.runtime,visible]);
+  },[workspace?.runtime,visible,modelAttempt]);
 
   if (failure) return <div className="oc-loading"><p role="alert">{failure}</p><button className="oc-button" onClick={() => {setFailure('');setWorkspace(null);setAttempt(value=>value+1);}}>重新打开画布</button></div>;
   if (!workspace) return <div className="oc-loading" role="status"><LoaderCircle className="animate-spin" size={24} /><p>正在打开画布…</p></div>;
@@ -176,7 +181,7 @@ export default function OpenCanvasWorkspace({ userId, visible, darkMode, onSetti
         <button className="oc-button oc-provider-button" aria-label="图像服务设置" onClick={onSettings}><Settings2 size={15} /><span>{IMAGE_ROUTE_LABELS[workspace.runtime.settings.route]}</span></button>
       </div>
       <div className="oc-queue" aria-live="polite" data-active={pending.length > 0}>
-        <span>{pending.length ? <><LoaderCircle className="animate-spin" size={14} />{pending.some(run => run.status === "running") ? "正在生成" : "等待执行"} · {pending.length} 个任务</> : (connectionError || migrationError) ? <><span role="status">{connectionError || migrationError}</span>{connectionError&&<button className="oc-button" onClick={onSettings}>检查设置</button>}</> : ""}</span>
+        <span>{pending.length ? <><LoaderCircle className="animate-spin" size={14} />{pending.some(run => run.status === "running") ? "正在生成" : "等待执行"} · {pending.length} 个任务</> : (connectionError || migrationError) ? <><span role="status">{connectionError || migrationError}</span>{connectionError&&<button className="oc-button" onClick={() => setModelAttempt(value => value + 1)}>重新读取模型</button>}</> : ""}</span>
         {pending.filter(run=>run.status === "pending").map(run => <button key={run.id} className="oc-button" title={run.title} onClick={() => void workspace.runtime.cancel(run.id)}><X size={13} />{run.status === "running" ? "取消生成" : "取消排队"}</button>)}
       </div>
       <div className="oc-editor"><CanvasStudioShell key={workspace.canvas.id} initialCanvas={workspace.canvas} darkMode={darkMode} /></div>

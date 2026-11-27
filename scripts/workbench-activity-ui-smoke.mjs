@@ -11,13 +11,14 @@ const bundle = await build({ stdin: { resolveDir: root, loader: 'tsx', contents:
   import React, { useState } from 'react';
   import { createRoot } from 'react-dom/client';
   import AgentActivityList from './src/renderer/src/components/AgentActivityList';
+  import AgentReasoning from './src/renderer/src/components/AgentReasoning';
   import { reduceWorkbenchOutput } from './src/renderer/src/workbenchTimeline';
   import { applyAppearance } from './src/renderer/src/theme';
   import './src/renderer/src/theme-tokens.css';
   import './src/renderer/src/styles.css';
   import './src/renderer/src/palette.css';
   import './src/renderer/src/appearance.css';
-  import './src/renderer/src/minimal-workbench.css';
+  import './src/renderer/src/discussion-choices.css';
   applyAppearance({ themePreset:'modmind', darkMode:false });
   const time = new Date().toISOString();
   const command = (id, cmd) => ({ id, kind:'tool', content:'运行命令', time, status:'done', activity:{ kind:'command', title:'运行命令', command:cmd, status:'completed', startedAt:time, output:'验证完成，退出码 0' } });
@@ -25,11 +26,13 @@ const bundle = await build({ stdin: { resolveDir: root, loader: 'tsx', contents:
   const initial = [command('cmd1',"Get-Content -LiteralPath 'package.json' -Raw"), command('cmd2',"rg -n 'test_session|test_session|operation|stop|cancel' feature-plugins/testing/src/main/minecraftRuntime.ts"), ...files];
   function Harness(){
     const [items,setItems]=useState(initial);const [dark,setDark]=useState(false);const [instance,setInstance]=useState(0);
-    window.__activityQa={ set: value=>setItems(value), remount:value=>{setItems(value);setInstance(current=>current+1)}, update:event=>setItems(current=>reduceWorkbenchOutput(current,event)), theme:value=>{setDark(value);applyAppearance({themePreset:'modmind',darkMode:value});} };
+    const [reasoning,setReasoning]=useState();
+    window.__activityQa={ set: value=>setItems(value), remount:value=>{setItems(value);setInstance(current=>current+1)}, update:event=>setItems(current=>reduceWorkbenchOutput(current,event)), theme:value=>{setDark(value);applyAppearance({themePreset:'modmind',darkMode:value});}, reasoning:setReasoning };
     return <div className={'app-shell'+(dark?' dark-mode':'')}><main className="agent-workbench qa-surface">
       <p className="qa-quiet">运行了命令</p>
       <p className="qa-narration">已找到项目的构建入口。我会保留现有改动，补充最小验证日志，然后执行托管构建，检查生成的 JAR。</p>
       <AgentActivityList key={instance} items={items} onOpenFile={file=>window.__openedFile=file} />
+      {reasoning ? <AgentReasoning {...reasoning} expandWhileRunning /> : null}
       <p className="qa-narration">项目文件已更新，正在准备验证环境。</p>
     </main></div>;
   }
@@ -46,7 +49,7 @@ try {
   await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text + extraCss })
   await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text })
   const heading = page.locator('.agent-activity-heading')
-  await page.getByRole('button', { name:'编辑了 8 个文件并运行了 2 条命令', exact:true }).waitFor()
+  await page.getByRole('button', { name:'编辑了文件并运行了命令', exact:true }).waitFor()
   await page.evaluate(() => document.fonts.ready)
   await page.mouse.move(0,0)
   if(await heading.getAttribute('aria-expanded') !== 'false' || await page.locator('.agent-activity-item').count() !== 0) throw Error('Process groups must start collapsed')
@@ -65,9 +68,9 @@ try {
   await page.screenshot({path:path.join(output,'01b-expanded.png')})
   await page.getByRole('button', {name:'main.ts',exact:true}).click()
   if (await page.evaluate(()=>window.__openedFile) !== 'src/main/main.ts') throw Error('File navigation failed')
-  await page.getByRole('button', {name:/已运行 Get-Content/}).click()
+  await page.getByRole('button', {name:/运行命令 Get-Content/}).click()
   await page.getByText('验证完成，退出码 0',{exact:true}).waitFor()
-  await page.getByRole('button', {name:/已运行 Get-Content/}).click()
+  await page.getByRole('button', {name:/运行命令 Get-Content/}).click()
   checks.push('commands expand, file links invoke the editor callback, long commands truncate')
   await heading.click()
   await page.mouse.move(0,0)
@@ -92,9 +95,9 @@ try {
   if(await page.locator('.agent-activity-item').count()!==2)throw Error('Repeated updates duplicated the row')
   await page.screenshot({path:path.join(output,'02-running-build.png')})
   await send(3,{...activity,status:'failed',completedAt:new Date().toISOString(),detail:'依赖下载超时，可重试',output:'Dependency download timed out'})
-  await page.getByRole('button',{name:/构建项目失败 依赖下载超时/}).waitFor()
-  await page.getByRole('button',{name:/构建项目失败 依赖下载超时/}).click()
-  await page.getByText('Dependency download timed out',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'调用工具',exact:true}).waitFor()
+  await page.getByRole('button',{name:'构建项目',exact:true}).click()
+  await page.getByText(/Dependency download timed out/).waitFor()
   await page.screenshot({path:path.join(output,'03-failure-expanded.png')})
   checks.push('build updates one row, collapsed running status remains visible, failures retain expandable evidence')
   await page.evaluate(()=>window.__activityQa.theme(true))
@@ -117,11 +120,11 @@ try {
   ].map(([kind,content,status],i) => ({ id:'legacy-'+i,kind,content,status,time:new Date().toISOString() }))))
   await page.locator('.agent-activity-heading').click()
   const icons = await page.locator('.agent-activity-line > svg:first-child').evaluateAll(elements => elements.map(element => element.getAttribute('class')))
-  const expected = ['square-terminal','hammer','pencil','file-plus','search','shield-check','wrench','brain','images','scan-line','circle-alert','loader-circle','clock']
+  const expected = ['square-terminal','hammer','pencil','file-plus','search','shield-check','wrench','brain','images','scan-line','square-terminal','loader-circle','clock']
   if(icons.length !== expected.length || icons.some((icon,i) => !icon.includes('lucide-'+expected[i]))) throw Error('Legacy process icons: '+JSON.stringify(icons))
   await page.evaluate(()=>window.__activityQa.theme(false))
   await page.screenshot({path:path.join(output,'05-legacy-icons.png')})
-  checks.push('legacy titles keep distinct command, build, edit, create, search, approval, tool and thinking icons; failures and live states still override them')
+  checks.push('legacy rows keep distinct action icons for completed and failed steps, with a spinner while running')
   // Remount each one-step group so the default state is exercised independently.
   await page.evaluate(() => window.__activityQa.set([]))
   await page.locator('.agent-activity-list').waitFor({state:'detached'})
@@ -132,8 +135,82 @@ try {
   await heading.evaluate(element=>element.blur())
   if(await heading.locator('.agent-activity-chevron').evaluate(element=>getComputedStyle(element).opacity) !== '0') throw Error('Single command chevron is visible at rest')
   await heading.click()
-  await page.getByRole('button',{name:'命令已完成：git status --short',exact:true}).waitFor()
+  await page.getByRole('button',{name:'运行命令 git status --short',exact:true}).waitFor()
   checks.push('single legacy commands also start collapsed and keep a terminal summary icon')
+  await page.evaluate(() => {
+    const time = new Date().toISOString()
+    const step = (id, activity, status = 'done') => ({ id, kind:'tool', content:activity.title, status, time, activity:{ startedAt:time, status:'completed', ...activity } })
+    const first = step('first', { kind:'command', title:'运行命令', command:'rg missing', status:'failed', exitCode:1 }, 'error')
+    const retry = step('retry', { kind:'command', title:'运行命令', command:'rg found', exitCode:0 })
+    const file = step('file', { kind:'file', title:'编辑文件', files:[{ path:'src/main.ts', operation:'edit' }] })
+    const tool = step('tool', { kind:'tool', title:'读取项目', status:'failed', detail:'文件不存在' }, 'error')
+    const legacy = { id:'old', kind:'error', content:'命令执行失败（退出码 2）：git diff\n旧命令输出', time, status:'error' }
+    window.__activityScenarios = { mixed:[first, retry, file, tool], commands:[first, retry], file:[file], tool:[tool], legacy:[legacy] }
+    window.__activityQa.remount(window.__activityScenarios.mixed)
+  })
+  await page.getByRole('button',{name:'编辑了文件并运行了命令',exact:true}).click()
+  if (/失败|退出码|文件不存在/.test(await page.locator('.agent-activity-scroll').innerText())) throw Error('Step results leaked into action labels')
+  const failedCommand = page.getByRole('button',{name:'运行命令 rg missing',exact:true})
+  const retriedCommand = page.getByRole('button',{name:'运行命令 rg found',exact:true})
+  const commandIcon = row => row.locator('svg:first-child').getAttribute('class')
+  if (await commandIcon(failedCommand) !== await commandIcon(retriedCommand)) throw Error('Command icons vary by outcome')
+  await page.screenshot({path:path.join(output,'06-retry-expanded.png')})
+  await failedCommand.click()
+  await page.getByText('执行失败 · 退出码 1',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'读取项目',exact:true}).click()
+  await page.getByText('文件不存在',{exact:true}).waitFor()
+  await heading.click()
+  await page.getByRole('button',{name:'编辑了文件并运行了命令',exact:true}).waitFor()
+  for (const [scenario, title] of [['commands','运行了命令'],['file','编辑了文件'],['tool','调用工具'],['legacy','运行了命令']]) {
+    await page.evaluate(key => window.__activityQa.remount(window.__activityScenarios[key]), scenario)
+    await page.getByRole('button',{name:title,exact:true}).waitFor()
+    if (await heading.getAttribute('aria-expanded') !== 'false') throw Error('Each scenario should start collapsed')
+  }
+  await heading.click()
+  await page.getByRole('button',{name:'运行命令 git diff',exact:true}).click()
+  await page.getByText(/旧命令输出/).waitFor()
+  checks.push('all four summaries stay neutral across failures and retries; exit codes and errors remain in step details for native and legacy events')
+  const clockStart = new Date()
+  await page.clock.install({time:clockStart})
+  await page.clock.pauseAt(new Date(clockStart.getTime()+10_000))
+  await page.evaluate(() => {
+    const startedAt = new Date().toISOString()
+    window.__activityQa.remount([{id:'quiet',kind:'tool',content:'运行命令',time:startedAt,status:'running',activity:{kind:'command',title:'运行命令',command:'npm run typecheck',status:'running',startedAt}}])
+    window.__activityQa.reasoning({running:true,startedAt})
+  })
+  await page.getByRole('button',{name:'正在运行',exact:true}).waitFor()
+  await page.getByRole('button',{name:'正在思考',exact:true}).waitFor()
+  const commandTime = page.locator('.agent-activity-list .agent-activity-elapsed')
+  const thinkingTime = page.locator('.agent-reasoning .agent-activity-elapsed')
+  await page.clock.runFor(3_000)
+  if (await commandTime.count() || await thinkingTime.count()) throw Error('Short waits show elapsed time')
+  await page.clock.runFor(3_000)
+  await commandTime.waitFor()
+  await thinkingTime.waitFor()
+  const previousTime = await commandTime.getAttribute('datetime')
+  const previousThinkingTime = await thinkingTime.getAttribute('datetime')
+  await page.clock.runFor(1_000)
+  if (await commandTime.getAttribute('datetime') === previousTime) throw Error('Command timer stopped without output')
+  if (await thinkingTime.getAttribute('datetime') === previousThinkingTime) throw Error('Thinking timer stopped without output')
+  const elapsed = await commandTime.innerText()
+  await heading.click()
+  await page.getByRole('button',{name:'正在运行 npm run typecheck',exact:true}).getByText(elapsed,{exact:true}).waitFor()
+  await heading.click()
+  await commandTime.waitFor()
+  await page.mouse.move(0,0)
+  await page.screenshot({path:path.join(output,'07-quiet-wait-1080.png')})
+  await page.evaluate(() => {
+    const startedAt = new Date(Date.now()-12_000).toISOString()
+    window.__activityQa.set([{id:'build',kind:'tool',content:'构建项目',time:startedAt,status:'running',activity:{kind:'build',title:'构建项目',status:'running',startedAt,detail:'正在编译',progress:{current:2,total:4}}}])
+    window.__activityQa.reasoning({running:false,startedAt,reasoning:{summary:['已检查构建入口。'],text:[]}})
+  })
+  await page.locator('.agent-activity-header-row').getByText('50%',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'查看思考',exact:true}).waitFor()
+  if (await thinkingTime.count()) throw Error('Completed reasoning still shows an elapsed timer')
+  await page.evaluate(() => window.__activityQa.set(window.__activityScenarios.commands))
+  await page.getByRole('button',{name:'运行了命令',exact:true}).waitFor()
+  if (await commandTime.count()) throw Error('Completed process still shows an elapsed timer')
+  checks.push('elapsed time appears after five seconds, updates without output, survives toggling a running command, and disappears on completion; collapsed build uses reported progress')
   // A local, interactive artifact built from the same shipped component.
   const css=bundle.outputFiles.find(file=>file.path.endsWith('.css')).text+extraCss
   const js=bundle.outputFiles.find(file=>file.path.endsWith('.js')).text

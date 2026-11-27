@@ -12,6 +12,7 @@
   "mappings": "查询 Minecraft 类名、方法与映射关系，辅助理解和编写代码。",
   "media-runtime": "为声音处理和发布导出提供媒体转换支持。",
   "model-studio": "创建、编辑和预览 Minecraft 模型，保存到资源包或项目。",
+  "photon-studio": "打开 Photon 特效工程，编辑粒子、光束、刀轨和时间线，导出游戏资源。",
   "modpack-automation": "检查模组依赖、排查整合包问题，并辅助性能优化。",
   "modpack-content": "集中管理配置、脚本、界面资源和世界文件。",
   "data-packs": "图形编辑配方、标签和简单掉落，管理数据包源码、校验、导入与导出。",

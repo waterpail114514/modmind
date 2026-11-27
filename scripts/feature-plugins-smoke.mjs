@@ -1,3 +1,4 @@
+import { navigateRail, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
@@ -82,15 +83,12 @@ async function install() {
   await page.waitForFunction(() => document.querySelector('script[src="modmind-feature://image-studio/renderer.js"]'))
 }
 async function studio() {
-  const button = page.locator('#main-sidebar').getByRole('button', { name: '图像工坊', exact: true, includeHidden: true })
-  const caption = button.locator('..').locator('..').locator('.nav-caption')
-  if (await caption.count() && await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-  await button.click(); await page.getByRole('tablist', { name: '图像工坊模式' }).waitFor()
+  await navigateRail(page, '图像工坊'); await page.getByRole('tablist', { name: '图像工坊模式' }).waitFor()
 }
 try {
   await launch()
   assert.deepEqual(await page.evaluate(() => window.modmind.featurePlugins.list()), [])
-  assert.equal(await page.locator('#main-sidebar').getByRole('button', { name: '图像工坊', exact: true, includeHidden: true }).count(), 0)
+  assert.equal(await (await openRailTools(page)).getByRole('button', { name: '图像工坊', exact: true }).count(), 0)
   await page.evaluate(target => window.modmind.project.openRecent(target), project)
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced')); await page.reload(); await page.locator('.app-shell').waitFor()
   await page.evaluate(() => window.modmind.mcpBridge.setEnabled(false))

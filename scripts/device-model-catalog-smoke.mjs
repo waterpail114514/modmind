@@ -45,7 +45,6 @@ try {
   assert.ok(catalog.models.some(m => m.id === 'gpt-6-astra' && m.account === 'ls'))
   assert.ok(!catalog.providers.some(p => p.account === 'primary'))
   checks.push('Actual IPC reads server catalogs and excludes an unconfigured unrelated group')
-  if (!await page.getByRole('checkbox', { name: '专业模式', exact: true }).isChecked()) await page.locator('.expert-mode-toggle').click()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: 'AI 与图像', exact: true }).click()
   const picker = page.locator('.quota-model-picker')

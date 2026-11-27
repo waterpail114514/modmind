@@ -1,8 +1,9 @@
 import { normalizeAiTurnReplay, replayUserText } from '../../shared/aiReplay'
-import { contextTokens, latestContextUsage, mergeContextUsage } from '../../shared/contextUsage'
+import { contextPressure, latestContextUsage, mergeContextUsage } from '../../shared/contextUsage'
 import { presentLegacyAiNotice } from '../../shared/aiNotice'
 import { ReplayTextBuffer } from './replayTextBuffer'
 import { mergeAgentReasoning } from './agentReasoning'
+import type { SpecialistSessionEvent } from '../../shared/specialistSession'
 import type { AiNotice, AiOutputEvent, AiTokenUsage, AiTurnReplay, ConversationEventRecord, PipelineEvent } from '../../shared/types'
 
 export type WorkbenchTimelineDiff = { path: string; added: number; removed: number; additions: string[]; removals: string[] }
@@ -41,20 +42,25 @@ export function latestWorkbenchUsage(items: WorkbenchTimelineItem[], selection?:
 export type WorkbenchContextUsageState =
   | { kind: 'waiting' }
   | { kind: 'tokens' }
-  | { kind: 'capacity'; ratio: number; percent: number }
+  /** Measured occupancy, and the occupancy the next request reaches untrimmed. */
+  | { kind: 'capacity'; ratio: number; percent: number; projectedRatio: number; projectedPercent: number }
 
 export function workbenchContextUsageState(usage: AiTokenUsage | undefined): WorkbenchContextUsageState {
   if (!usage) return { kind: 'waiting' }
   const hasReportedTokens = [usage.contextTokens, usage.inputTokens, usage.cachedInputTokens, usage.outputTokens]
     .some((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)
   if (!hasReportedTokens) return { kind: 'waiting' }
-  const used = contextTokens(usage)
-  if (typeof usage.contextWindow !== 'number' || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0
-    || used === undefined) {
-    return { kind: 'tokens' }
+  const pressure = contextPressure(usage)
+  // Without a measurable prompt size there is nothing to compare to the window,
+  // even when the record carries a capacity or a billing count.
+  if (pressure.ratio === undefined || pressure.projectedRatio === undefined) return { kind: 'tokens' }
+  return {
+    kind: 'capacity',
+    ratio: pressure.ratio,
+    percent: Math.min(100, Math.max(0, Math.round(pressure.ratio * 100))),
+    projectedRatio: pressure.projectedRatio,
+    projectedPercent: Math.min(100, Math.max(0, Math.round(pressure.projectedRatio * 100)))
   }
-  const ratio = used / usage.contextWindow
-  return { kind: 'capacity', ratio, percent: Math.min(100, Math.max(0, Math.round(ratio * 100))) }
 }
 
 function bounded(items: WorkbenchTimelineItem[]): WorkbenchTimelineItem[] {
@@ -137,9 +143,20 @@ function connectionActivityIdentity(item: WorkbenchTimelineItem): string | undef
   return activity && turn ? JSON.stringify([turn, activity]) : undefined
 }
 
+/**
+ * Reconnects repeat these host lifecycle messages, so one row is kept per
+ * turn+activity. The row must not keep a stale clock: a turn resumed hours
+ * later reported the paused time as "已用时". A gap longer than this is treated
+ * as a new attempt and the row's time moves forward.
+ */
+const CONNECTION_ROW_REUSE_MS = 5 * 60_000
+
 function mergeConnectionActivity(previous: WorkbenchTimelineItem, incoming: WorkbenchTimelineItem): WorkbenchTimelineItem {
   if (previous.sequence !== undefined && incoming.sequence !== undefined && previous.sequence >= incoming.sequence) return previous
-  return { ...previous, ...incoming, id: previous.id, time: previous.time }
+  const before = Date.parse(previous.time)
+  const after = Date.parse(incoming.time)
+  const resumedLater = Number.isFinite(before) && Number.isFinite(after) && after - before >= CONNECTION_ROW_REUSE_MS
+  return { ...previous, ...incoming, id: previous.id, time: resumedLater ? incoming.time : previous.time }
 }
 
 export function mergeStreamingText(current: string, incoming: string): string {
@@ -504,6 +521,20 @@ export function replayWorkbenchTail(view: WorkbenchTimelineItem[], events: Conve
   let step = replay.next()
   while (!step.done) step = replay.next()
   return step.value
+}
+
+/** Rebuild a specialist's own trajectory with the same reducer as the main turn. */
+export function replaySpecialistEvents(events: readonly SpecialistSessionEvent[], turn = 'specialist', live = false): WorkbenchTimelineItem[] {
+  const records: ConversationEventRecord[] = []
+  for (const [index, event] of events.entries()) {
+    const payload = event.payload as AiOutputEvent | PipelineEvent
+    records.push({
+      eventId: `${turn}:${index}`, conversationId: turn, generation: 0, turnId: turn, sequence: index,
+      kind: event.kind, time: payload.time ?? new Date(0).toISOString(), payload
+    })
+  }
+  // A live specialist keeps its running rows running; only a finished one settles.
+  return live ? replayLiveWorkbenchEvents([], records) : replayWorkbenchEvents([], records)
 }
 
 /** Restore long histories without monopolizing the renderer's event loop. */
@@ -916,6 +947,17 @@ function* replayWorkbenchSteps(
   if (!preserveRunning) projection.settle()
   else projection.flushStreamingText()
   return projection.rows.sort(compareReplayRows).map(row => row.item)
+}
+
+/** Shared parsing for persisted workbench timelines (legacy and per-conversation files). */
+export function parseStoredWorkbenchTimeline(value: unknown): WorkbenchTimelineItem[] {
+  if (!Array.isArray(value)) return []
+  let history = value
+  .filter((item): item is WorkbenchTimelineItem => Boolean(item && typeof item === 'object' && typeof (item as WorkbenchTimelineItem).id === 'string' && typeof (item as WorkbenchTimelineItem).content === 'string' && typeof (item as WorkbenchTimelineItem).kind === 'string' && typeof (item as WorkbenchTimelineItem).time === 'string'))
+  .map(normalizeStoredWorkbenchTimeline)
+  // Persisted sequence is authoritative. Never discard long history records;
+  // truncating here made a crash-recovered timeline silently incomplete.
+  return settleWorkbenchActivity(normalizeWorkbenchTimeline(history.filter((item) => !(item.kind === 'user' && isWorkbenchInternalPrompt(item.content)))))
 }
 
 export function normalizeStoredWorkbenchTimeline(item: WorkbenchTimelineItem): WorkbenchTimelineItem {

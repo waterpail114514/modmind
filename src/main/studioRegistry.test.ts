@@ -161,9 +161,12 @@ describe('studio protocol and real installed providers', () => {
     const { root, service, registry } = await host()
     await service.install(await archive('studio-server-plugin'))
     const active = await createDraftProject(root, '我想制作一个签到插件')
-    const handlers: Pick<ExternalAgentBridgeHandlers, 'projectInfo' | 'featureCatalog' | 'projectSetup'> = {
+    const handlers: Pick<ExternalAgentBridgeHandlers, 'projectInfo' | 'featureCatalog' | 'projectTargets' | 'projectSetup'> = {
       get projectInfo() { return { ...active, studio: registry.context(active, 'workbench') } },
       featureCatalog: async () => service.catalog(),
+      projectTargets: async ({ kind, loader, minecraftVersion }) => kind === 'mod' && loader === 'fabric' && minecraftVersion === '1.7.9'
+        ? [{ loader, minecraftVersion, loaderVersion: '0.20.1', loaderDistribution: 'ornithe-gen2', javaVersion: 8, channel: 'release', supportTier: 'experimental', notes: [] }]
+        : [],
       projectSetup: async input => {
         const updated = await initializeDraftProject(active.path, {
           resolve: async (loader, version) => pluginVersionOption(loader as 'paper', version),
@@ -204,6 +207,10 @@ describe('studio protocol and real installed providers', () => {
     const rpc = await connect()
     const tools = await rpc('tools/list')
     expect(tools.result.tools.find((tool: { name: string }) => tool.name === 'modmind_project_setup').inputSchema.properties).toHaveProperty('studioId')
+    const targets = await rpc('tools/call', { name: 'modmind_feature_catalog', arguments: { operation: 'project-targets', kind: 'mod', loader: 'fabric', minecraftVersion: '1.7.9' } })
+    expect(JSON.parse(targets.result.content[0].text).targets).toEqual([expect.objectContaining({ loaderDistribution: 'ornithe-gen2', supportTier: 'experimental' })])
+    const invalidTargets = await rpc('tools/call', { name: 'modmind_feature_catalog', arguments: { operation: 'project-targets', kind: 'mod', minecraftVersion: '../outside' } })
+    expect(invalidTargets.result.isError).toBe(true)
     const input = { kind: 'server-plugin', loader: 'paper', minecraftVersion: '1.21.1', studioId: 'minecraft-server-plugin' }
     const invalidEdition = await rpc('tools/call', { name: 'modmind_project_setup', arguments: { ...input, studioValues: { edition: 'bedrock' } } })
     expect(invalidEdition.result.isError).toBe(true)

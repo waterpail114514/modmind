@@ -61,7 +61,7 @@ describe('release preflight and publishing guard', () => {
       expect(JSON.parse(String(requests[0].body)).tag_name).toBe('v1.0.0')
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks() }
   })
-  it('finds a release artifact and never publishes without explicit confirmation', async () => {
+  it('accepts a valid JAR older than the project files and requires explicit confirmation to publish', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-release-'))
     roots.push(root)
     const project: ProjectInfo = { name: 'Release Test', path: root, loader: 'fabric', minecraftVersion: '1.21.1', namespace: 'release_test', createdAt: '' }
@@ -76,13 +76,16 @@ describe('release preflight and publishing guard', () => {
       { name: 'release/Test.class', data: Buffer.from([0xca, 0xfe, 0xba, 0xbe]) },
       { name: 'release/payload.bin', data: Buffer.alloc(2_048, 1) }
     ])
-    await fs.writeFile(path.join(root, 'build', 'libs', 'release-test-1.0.0.jar'), artifactBytes)
+    const artifactPath = path.join(root, 'build', 'libs', 'release-test-1.0.0.jar')
+    await fs.writeFile(artifactPath, artifactBytes)
+    const earlier = new Date('2020-01-01T00:00:00Z')
+    await fs.utimes(artifactPath, earlier, earlier)
     await service.saveSettings({
       version: '1.0.0', displayName: 'Release Test 1.0.0', changelog: 'Initial release', channel: 'release',
       modrinthProjectId: '', curseForgeProjectId: '', githubRepository: ''
     })
 
-    await expect(service.preflight()).resolves.toMatchObject({ ready: true, artifactSize: artifactBytes.length })
+    await expect(service.preflight()).resolves.toMatchObject({ ready: true, artifactPath, artifactSize: artifactBytes.length })
     await expect(service.publish({ targets: ['github'], confirmed: false })).rejects.toThrow(/明确确认/)
   })
 

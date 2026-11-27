@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { MAX_AI_ATTACHMENTS, MAX_INLINE_ATTACHMENT_BYTES, type AiAttachmentSource } from '../shared/aiAttachments'
+import { MAX_INLINE_ATTACHMENT_BYTES, type AiAttachmentSource } from '../shared/aiAttachments'
 import type { AiAttachment } from '../shared/types'
 
 function inside(child: string, parent: string): boolean {
@@ -17,7 +17,7 @@ function safeName(source: string): string {
 
 /** Stage every source before writing, and roll back this batch if copying fails. */
 export async function importAiAttachmentSources(projectPath: string, sources: AiAttachmentSource[]): Promise<AiAttachment[]> {
-  if (!Array.isArray(sources) || sources.length > MAX_AI_ATTACHMENTS) throw new Error(`一次最多上传 ${MAX_AI_ATTACHMENTS} 个附件`)
+  if (!Array.isArray(sources)) throw new Error('附件数据无效')
   if (!sources.length) return []
   const targetDirectory = path.resolve(projectPath, '.modmind', 'attachments')
   const canonicalProject = await fs.realpath(projectPath)

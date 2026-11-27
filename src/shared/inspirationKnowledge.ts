@@ -1,9 +1,18 @@
+export interface InspirationKnowledgeUpdate {
+  id?: string
+  title?: string
+  content?: string
+  remove?: boolean
+  expectedUpdatedAt?: string
+}
+
 export interface InspirationNote {
   id: string
   title: string
   content: string
   updatedAt: string
   scope?: 'task' | 'project'
+  taskConversationId?: string
   sourceMessageIds?: string[]
   workflowReceipt?: string
 }
@@ -13,6 +22,7 @@ export interface InspirationKnowledgeChange {
   title: string
   content: string
   scope: 'task' | 'project'
+  taskConversationId?: string
   sourceMessageIds: string[]
   before?: InspirationNote
 }
@@ -24,6 +34,11 @@ export interface InspirationWorkflowRecord {
   status: 'staged' | 'pending' | 'saved' | 'undone' | 'error'
   changes: InspirationKnowledgeChange[]
   error?: string
+}
+
+/** Older task notes do not have a conversation binding; retain their explicit task scope. */
+export function knowledgeInConversation(note: InspirationNote, conversationId?: string): boolean {
+  return note.scope !== 'task' || !note.taskConversationId || note.taskConversationId === conversationId
 }
 
 export function inspirationKnowledgeContext(notes: InspirationNote[]): string {

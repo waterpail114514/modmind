@@ -1,4 +1,5 @@
-import { resourcePackFormatMajor, resourcePackMetadata, resourcePackSupports263 } from '../../../../src/shared/resourcePack'
+import { resourcePackFormatMajor, resourcePackMetadata } from '../../../../src/shared/resourcePack'
+import { checkPackMetadata, minecraftPackFormat, packUsesFormatRange } from '../../../../src/shared/minecraftPackFormats'
 import { createHash, randomUUID } from 'node:crypto'
 import { recordDiagnosticArtifact } from '../../../../src/main/diagnosticArtifacts'
 import { constants, promises as fs } from 'node:fs'
@@ -6,7 +7,6 @@ import path from 'node:path'
 import sharp from 'sharp'
 import type { ProjectInfo } from "../../../../src/shared/types"
 import type { ResourceFileContent, ResourcePackCreate, ResourcePackInfo, ResourcePackIssue, ResourcePackValidation } from "../../../../src/shared/resourcePack"
-import { suggestedResourcePackFormat } from "../../../../src/shared/resourcePack"
 import { isAddonPlatform, isJavaLoader } from "../../../../src/shared/projectPlatform"
 import { archiveEntries, archiveFileInfo, archiveRead } from "../../../../src/main/archiveInspection"
 import { createStoredZip } from "../../../../src/main/bedrockAddon"
@@ -359,8 +359,7 @@ export async function validateResourcePack(project: ProjectInfo, id: string): Pr
   const issues: ResourcePackIssue[] = []
   const names = new Set(info.files.map(file => file.path))
   if (!names.has('pack.mcmeta') && info.origin !== 'project') issues.push({ severity: 'error', path: 'pack.mcmeta', message: '缺少资源包描述文件' })
-  const expected = suggestedResourcePackFormat(project.minecraftVersion)
-  if (project.minecraftVersion !== '26.3' && expected && info.packFormat !== expected && (info.origin !== 'project' || names.has('pack.mcmeta'))) issues.push({ severity: 'warning', path: 'pack.mcmeta', message: `目标 ${project.minecraftVersion} 推荐资源格式 ${expected}，当前为 ${info.packFormat ?? '新版范围格式'}` })
+  const expected = minecraftPackFormat(project.minecraftVersion, 'resource')
   if (!expected && info.origin !== 'project') issues.push({ severity: 'warning', path: 'pack.mcmeta', message: '目标版本格式未收录，请核对官方格式并在游戏中验证' })
   const reference = (owner: string, id: unknown, folder: string, suffix: string): void => {
     if (typeof id !== 'string' || id.startsWith('#') || id.startsWith('builtin/')) return
@@ -377,9 +376,16 @@ export async function validateResourcePack(project: ProjectInfo, id: string): Pr
       if (/^assets\//.test(file.path) && /[A-Z\s]/.test(file.path)) issues.push({ severity: 'error', path: file.path, message: '游戏资源路径必须使用小写且不能包含空格' })
       const bytes = await readPackBytes(project, id, file.path)
       if (file.path.endsWith('.json') || file.path.endsWith('.mcmeta')) {
-        const value = JSON.parse(bytes.toString('utf8'))
-        if (file.path === 'pack.mcmeta' && (!value.pack || value.pack.description === undefined || (!Number.isInteger(value.pack.pack_format) && value.pack.min_format === undefined))) throw new Error('pack 元信息缺少描述或格式版本')
-        if (file.path === 'pack.mcmeta' && project.minecraftVersion === '26.3' && !resourcePackSupports263(value.pack)) throw new Error('Minecraft 26.3 需要 min_format 与 max_format 覆盖资源格式 [97, 1]')
+        const value = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''))
+        if (file.path === 'pack.mcmeta') {
+          const status = checkPackMetadata(value?.pack, 'resource', expected)
+          if (status === 'invalid') throw new Error('pack 元信息缺少描述或格式范围无效')
+          if (status === 'mismatch' && expected) {
+            const format = `[${expected.join(', ')}]`
+            if (packUsesFormatRange(expected, 'resource')) throw new Error(`Minecraft ${project.minecraftVersion} 需要 min_format 与 max_format 覆盖资源格式 ${format}`)
+            issues.push({ severity: 'warning', path: file.path, message: `目标 ${project.minecraftVersion} 的资源格式 ${format} 不在声明的兼容范围内` })
+          }
+        }
         if (/\/models\/.+\.json$/.test(file.path)) {
           reference(file.path, value.parent, 'models', '.json')
           for (const texture of Object.values(value.textures ?? {})) reference(file.path, texture, 'textures', '.png')

@@ -23,25 +23,40 @@ import { imageGenerationInputSchema, perfectPixelInputSchema } from '../shared/i
 export default ${declaration.initializer.getText(source)};`
 const compiled = await build({ stdin: { contents: entry, resolveDir: path.dirname(sourcePath), loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })
 const embedded = (await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`)).default
-const configLine = "const config = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'bridge.json'), 'utf8'));"
-if (!embedded.includes(configLine)) throw new Error('Embedded MCP configuration loader changed; review the standalone adapter')
-const adapter = `const configPath = process.env.MODMIND_BRIDGE_CONFIG
-  ? path.resolve(process.env.MODMIND_BRIDGE_CONFIG)
-  : path.join(path.dirname(path.resolve(process.argv[1])), 'bridge.json');
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error('bridge.json must contain a valid TCP port');
-if (typeof config.token !== 'string' || config.token.length < 16) throw new Error('bridge.json must contain a non-empty bridge token');
-const legacyPluginDiscovery = config.hasPluginTools === undefined;
-if (legacyPluginDiscovery) config.hasPluginTools = true;`
-const pluginDeclaration = 'async function fetchPluginTools() {'
-if (!embedded.includes(pluginDeclaration)) throw new Error('Embedded MCP plugin discovery changed; review the standalone adapter')
-const pluginAdapter = `
-async function fetchPluginTools() {
-  try { return await fetchPluginToolsStrict(); }
-  catch (error) { if (legacyPluginDiscovery) return []; throw error; }
+const configLine = "const configPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.json');"
+const entryGuard = 'if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {'
+const dispatchLine = 'reply = await dispatchProject(request, config);'
+for (const marker of [configLine, entryGuard, dispatchLine]) {
+  if (embedded.split(marker).length !== 2) throw new Error('Update the standalone MCP launcher for the changed embedded entry: ' + marker)
 }
-`
-const generated = '#!/usr/bin/env node\n// Generated from ModMind externalAgents.ts; run scripts/sync-mcp-server.mjs --write in ModMind.\n' + embedded.replace(configLine, adapter).replace(pluginDeclaration, 'async function fetchPluginToolsStrict() {') + pluginAdapter
+const applicationLauncher = `import os from 'node:os';
+import { pathToFileURL } from 'node:url';
+
+function installedApplicationConfig() {
+  const flag = process.argv.indexOf('--app-config');
+  if (flag >= 0 && !process.argv[flag + 1]) throw new Error('--app-config requires the path copied from ModMind Settings');
+  if (flag >= 0 || process.env.MODMIND_APP_CONFIG) return path.resolve(flag >= 0 ? process.argv[flag + 1] : process.env.MODMIND_APP_CONFIG);
+  if (process.env.MODMIND_BRIDGE_CONFIG || fs.existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.json'))) return null;
+  const base = process.platform === 'win32' ? process.env.APPDATA : process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  const entries = base ? ['ModMind','modmind'].map(dir => path.join(base, dir, 'external-mcp', 'mcp-config.json')) : [];
+  const found = entries.find(file => fs.existsSync(file));
+  if (!found) throw new Error('Open ModMind Settings → Integrations, enable External MCP, then pass --app-config with the displayed configuration path.');
+  return found;
+}
+
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const applicationConfig = isEntry && installedApplicationConfig();
+if (applicationConfig) {
+  const appScript = path.join(path.dirname(applicationConfig), 'app-server.mjs');
+  const config = JSON.parse(fs.readFileSync(applicationConfig, 'utf8')).mcpServers?.modmind;
+  if (path.basename(applicationConfig) !== 'mcp-config.json' || config?.args?.length !== 1 || path.resolve(config.args[0]) !== appScript) throw new Error('Select the application-wide mcp-config.json from ModMind Settings.');
+  await import(pathToFileURL(appScript).href);
+} else if (isEntry) {`
+const generated = '#!/usr/bin/env node\n// Generated from ModMind externalAgents.ts.\n' + embedded
+  .replace(entryGuard, applicationLauncher)
+  .replace(configLine, "const configPath = process.env.MODMIND_BRIDGE_CONFIG || path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.json');")
+  .replace(dispatchLine, 'config.legacyPluginDiscovery = config.hasPluginTools === undefined; ' + dispatchLine)
 const target = path.join(root, 'modmind-mcp-open-source/src/mcp-server.mjs')
 if (process.argv.includes('--write')) {
   await fs.writeFile(target, generated, 'utf8')

@@ -41,7 +41,7 @@ it('reports plugin removal and selection changes on resumed turns without leakin
   expect(inspiration).toContain('"firstTurn":true')
 })
 
-it('requests a task-specific recommendation table and distinguishes automatic beginner installation from manual and read-only modes', async () => {
+it('prompts for task-specific recommendations and honors automatic installation permission on both surfaces', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-recommendation-')); roots.push(directory)
   const base = { directory, scope: 'recommendations', surface: 'workbench' as const, catalog: catalog('not-installed'), tools: [] }
   const manual = await featurePluginTurnPrompt(base)
@@ -51,5 +51,8 @@ it('requests a task-specific recommendation table and distinguishes automatic be
   expect(automatic).toContain('不再询问用户确认')
   expect(automatic).toContain('modmind_feature_call')
   const inspiration = await featurePluginTurnPrompt({ ...base, surface: 'inspiration', installationMode: 'automatic' })
-  expect(inspiration).not.toContain('不再询问用户确认')
+  expect(inspiration).toContain('modmind_recommend_features')
+  expect(inspiration).toContain('仍须遵守当前工作区权限')
+  const manualInspiration = await featurePluginTurnPrompt({ ...base, surface: 'inspiration', installationMode: 'manual' })
+  expect(manualInspiration).not.toContain('modmind_recommend_features')
 })

@@ -4,7 +4,7 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "data-packs",
   "name": "数据包",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用本地游戏资源。",
   "main": "main.cjs",
   "renderer": "renderer.js",

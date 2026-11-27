@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { describeClientFailure } from './clientFailure'
 import { presentClientResult } from './clientResult'
 import { diagnosticErrorPayload } from './diagnostics'
@@ -30,6 +30,28 @@ describe('client failure presentation', () => {
     expect(original.activities[0].error).toContain('request-id=abc')
     const action = { input: { error: 'user-authored data' }, settings: { error: 'user-authored setting' } }
     expect(presentClientResult(action, 'plugins:result', () => { throw new Error('Not a failure') })).toEqual(action)
+  })
+
+  it('presents past failures without reporting a new failure on each history read', () => {
+    const record = vi.fn()
+    const content = '构建尚未完成或结果未读取；请用 modmind_test_minecraft operation=state 查询，再结束任务'
+    const error = { kind: 'error', content, terminal: true, recoverable: false, notice: { key: 'error:' + content, detail: '本次执行已结束。' } }
+    const items = [
+      { kind: 'tool', content: '启动游戏验证', status: 'error', activity: { status: 'failed', detail: 'TLS error' } },
+      { kind: 'answer', content: '已经生成的回答' },
+      error
+    ]
+    for (const id of ['workspace', 'ws-branch']) {
+      const page = presentClientResult({ document: { id }, items }, 'conversations:historyPage', record)
+      expect(page.items).toEqual([{ ...items[0], activity: { status: 'failed', detail: describeClientFailure('TLS error') } }, items[1], error])
+    }
+    const events = [{ kind: 'output', payload: error }]
+    for (const channel of ['conversations:eventsSince', 'conversations:read']) {
+      expect(presentClientResult({ events }, channel, record).events).toEqual(events)
+    }
+    expect(record).not.toHaveBeenCalled()
+    presentClientResult({ success: false, error: 'EPERM' }, 'conversations:historyPage', record)
+    expect(record).toHaveBeenCalledWith('conversations:historyPage.error', 'EPERM')
   })
 
   it('preserves error causes, response bodies and request IDs across structured clone', () => {

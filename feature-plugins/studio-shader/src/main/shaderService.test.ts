@@ -41,7 +41,7 @@ describe('Iris shader authoring service', () => {
     const updated = await service.setShaderOptions(project, initial.revision, { EXPOSURE: '1.5', SATURATION: '1.2' })
     expect(updated.options.find(option => option.name === 'EXPOSURE')?.value).toBe('1.5')
     expect((await service.readShaderFile(project, 'shaders/lib/options.glsl')).content).toContain('#define EXPOSURE 1.5')
-    await expect(service.setShaderOptions(project, initial.revision, { EXPOSURE: '1.0' })).rejects.toThrow('已变化')
+    await expect(service.setShaderOptions(project, initial.revision, { EXPOSURE: '1.0' })).rejects.toThrow('被改动')
     await expect(service.setShaderOptions(project, updated.revision, { EXPOSURE: '9.0' })).rejects.toThrow('选项值无效')
     await service.undoShaderChange(project)
     expect((await service.shaderInventory(project)).revision).toBe(initial.revision)

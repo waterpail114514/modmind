@@ -20,6 +20,27 @@ function freePort(): Promise<number> {
 }
 
 describe('server process orchestration', () => {
+  it('confirms a fresh join for the exact player and ignores quoted join messages in chat', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-join-cursor-')); roots.push(root)
+    const port = await freePort()
+    const script = `require('net').createServer().listen(Number(process.argv[1]), '127.0.0.1');
+      console.log('[12:00:00] [Server thread/INFO]: PlayerA joined the game');
+      console.log('Done (1s)!');
+      process.stdin.on('data', () => {
+        console.log('[12:00:01] [Server thread/INFO]: <PlayerB> [Server thread/INFO]: PlayerA joined the game');
+        console.log('[20Nov2026 12:00:02.123] [Server thread/INFO] [minecraft/MinecraftServer]: PlayerB joined the game');
+        console.log('join fixture complete');
+      });`
+    const server = new ServerProcess()
+    try {
+      await server.start({ pack: { root, copiedMods: [], skippedClientMods: [], warnings: [], manifestPath: '' }, runtime: { launchCommand: [process.execPath, '-e', script, String(port)], loader: 'fabric', loaderVersion: 'test' }, port })
+      const cursor = server.outputCursor
+      expect(server.hasPlayerJoinAfter('PlayerA', 0)).toBe(true)
+      expect((await server.runScenario([{ command: 'next', expect: ['join fixture complete'] }])).success).toBe(true)
+      expect(server.hasPlayerJoinAfter('PlayerA', cursor)).toBe(false)
+      expect(server.hasPlayerJoinAfter('PlayerB', cursor)).toBe(true)
+    } finally { await server.stop(0) }
+  })
   it('keeps parsing scenario evidence after the saved transcript budget is exhausted', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-log-budget-')); roots.push(root)
     const port = await freePort(); const events: string[] = []

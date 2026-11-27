@@ -3,10 +3,14 @@ import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { JavaLoaderKind, ModpackImportFormat, ModpackLayout, ModpackModuleSide } from '../shared/types'
 import { verifiedDownload } from './downloadService'
+import { pruneDownloadCache } from './downloadCache'
+import { withToolInstallLock } from './managedToolInstall'
 import { assertContentTarget, installContentTransaction } from './contentInstallTransaction'
 import { parseCurseForgeReferences, type CurseForgePackReference } from './curseForgePackMetadata'
 import type { CurseForgePackInstallOptions } from '../../feature-plugins/modpack-mods/src/main/curseForgePackService'
 import { nativeFeatureFunction } from './nativeFeatureServices'
+import { inspectPackwiz } from './packwizImport'
+import { isMinecraftVersion } from './existingProjectMetadata'
 const installCurseForgePack = nativeFeatureFunction<typeof import('../../feature-plugins/modpack-mods/src/main/curseForgePackService').installCurseForgePack>('modpack-mods', 'installCurseForgePack')
 
 const PACK_CONTENT_DIRECTORIES = new Set([
@@ -17,7 +21,7 @@ const RUNTIME_DIRECTORIES = new Set([
   '.modmind', '.git', '.gradle', 'assets', 'libraries', 'versions', 'natives', 'logs',
   'crash-reports', 'saves', 'screenshots', 'downloads', 'node_modules', 'build', 'out', 'run'
 ])
-const PACK_METADATA_FILES = new Set(['modmind.project.json', 'modmind.pack.json', 'modrinth.index.json', 'manifest.json', 'minecraftinstance.json', 'modlist.html', 'instance.cfg', 'mmc-pack.json'])
+const PACK_METADATA_FILES = new Set(['modmind.project.json', 'modmind.pack.json', 'modrinth.index.json', 'manifest.json', 'minecraftinstance.json', 'modlist.html', 'instance.cfg', 'mmc-pack.json', 'pack.toml', 'index.toml'])
 const MAX_REMOTE_FILE_BYTES = 512 * 1024 * 1024
 const MAX_REMOTE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 const MAX_IMPORT_FILE_COUNT = 100_000
@@ -37,10 +41,15 @@ interface ModrinthIndex {
 }
 
 interface CurseForgeManifest {
+  manifestType?: unknown
   name?: unknown
   minecraft?: { version?: unknown; modLoaders?: unknown }
   files?: unknown
   overrides?: unknown
+}
+
+function isCurseForgeManifest(value: CurseForgeManifest | null): value is CurseForgeManifest {
+  return Boolean(value && (value.manifestType === 'minecraftModpack' || value.minecraft && typeof value.minecraft === 'object' || Array.isArray(value.files) && value.files.length > 0 && value.files.every(entry => Number.isSafeInteger(entry?.projectID) && Number.isSafeInteger(entry?.fileID))))
 }
 
 interface MmcPack {
@@ -82,6 +91,7 @@ export interface ExternalModpackMaterializationProgress {
 }
 
 export interface ExternalModpackMaterializationOptions {
+  downloadCacheDirectory?: string
   trackDownloadActivities?: boolean
   onProgress?: (progress: ExternalModpackMaterializationProgress) => void
   curseForge?: CurseForgePackInstallOptions
@@ -97,20 +107,27 @@ async function pathIsDirectory(target: string): Promise<boolean> {
 }
 
 async function readJson<T>(target: string): Promise<T | null> {
-  try { return JSON.parse(await fs.readFile(target, 'utf8')) as T } catch { return null }
+  try {
+    const stat = await fs.lstat(target)
+    if (stat.isSymbolicLink()) throw new Error('整合包元数据不能使用符号链接')
+    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw new Error('整合包元数据过大或不是普通文件')
+    return JSON.parse(await fs.readFile(target, 'utf8')) as T
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return null
+    throw error
+  }
 }
 
 function minecraftVersion(value: unknown): string | undefined {
-  const text = typeof value === 'string' ? value : ''
-  return text.match(/\b\d{1,2}\.\d{1,2}(?:\.\d{1,2})?\b/)?.[0]
+  return typeof value === 'string' && isMinecraftVersion(value.trim()) ? value.trim() : undefined
 }
 
 function loaderFromText(value: unknown): JavaLoaderKind | undefined {
   const text = typeof value === 'string' ? value.toLowerCase() : ''
-  if (text.includes('neoforge') || text.includes('neoforged')) return 'neoforge'
-  if (text.includes('forge')) return 'forge'
-  if (text.includes('quilt')) return 'quilt'
-  if (text.includes('fabric')) return 'fabric'
+  if (/^(?:net\.neoforged(?:\.neoforge)?|neoforge(?:d)?(?:[-_:].*)?)$/.test(text)) return 'neoforge'
+  if (/^(?:net\.minecraftforge|forge(?:[-_:].*)?)$/.test(text)) return 'forge'
+  if (/^(?:org\.quiltmc\.quilt-loader|quilt(?:[-_:].*)?)$/.test(text)) return 'quilt'
+  if (/^(?:net\.fabricmc\.fabric-loader|fabric(?:[-_:].*)?)$/.test(text)) return 'fabric'
   return undefined
 }
 
@@ -121,10 +138,18 @@ function cleanLoaderVersion(value: unknown): string | undefined {
 
 function inferDependencyLoader(value: unknown): { loader?: JavaLoaderKind; loaderVersion?: string } {
   const dependencies = value && typeof value === 'object' ? value as Record<string, unknown> : {}
-  const loader = loaderFromText(Object.keys(dependencies).join(' '))
+  const candidates = [...new Set(Object.keys(dependencies).map(loaderFromText).filter((entry): entry is JavaLoaderKind => Boolean(entry)))]
+  const loader = candidates.length === 1 ? candidates[0] : undefined
   if (!loader) return {}
   const match = Object.entries(dependencies).find(([key]) => loaderFromText(key) === loader)
   return { loader, loaderVersion: cleanLoaderVersion(match?.[1]) }
+}
+
+function inferCurseForgeLoader(value: unknown): JavaLoaderKind | undefined {
+  const entries = Array.isArray(value) ? value : []
+  const primary = entries.filter(entry => entry?.primary === true)
+  const candidates = [...new Set((primary.length === 1 ? primary : entries).map(entry => loaderFromText(entry?.id)).filter((entry): entry is JavaLoaderKind => Boolean(entry)))]
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 function loaderVersionFromId(value: unknown, loader: JavaLoaderKind | undefined): string | undefined {
@@ -181,9 +206,9 @@ async function scanFiles(root: string, predicate: (relative: string) => boolean)
 }
 
 async function findInstanceRoot(source: string): Promise<{ root: string; format: ModpackImportFormat }> {
-  const nested = path.join(source, '.minecraft')
+  const nested = await pathIsDirectory(path.join(source, '.minecraft')) ? path.join(source, '.minecraft') : path.join(source, 'minecraft')
   if (await pathIsDirectory(nested)) {
-    const format: ModpackImportFormat = await pathIsDirectory(path.join(source, 'prismlauncher.cfg')) || await fs.access(path.join(source, 'mmc-pack.json')).then(() => true).catch(() => false)
+    const format: ModpackImportFormat = await fs.access(path.join(source, 'mmc-pack.json')).then(() => true).catch(() => false)
       ? 'prism'
       : await fs.access(path.join(source, 'instance.cfg')).then(() => true).catch(() => false)
         ? 'multimc'
@@ -216,23 +241,27 @@ function parseModrinthFiles(value: unknown, expandMirrors = true): ExternalModpa
     if (!sha1 && !sha512) throw new Error(`Modrinth 文件 ${relative} 缺少 sha1 或 sha512 校验值`)
     if (sha1 && !/^[a-f0-9]{40}$/i.test(sha1)) throw new Error(`Modrinth 文件 ${relative} 的 sha1 无效`)
     if (sha512 && !/^[a-f0-9]{128}$/i.test(sha512)) throw new Error(`Modrinth 文件 ${relative} 的 sha512 无效`)
-    // 国内网络经常无法直连 Modrinth CDN。保留官方地址作为首选，追加可用的
-    // 代理镜像；镜像通过环境变量可替换，便于发行版按地区配置稳定节点。
-    const mirror = (process.env.MODMIND_MODRINTH_MIRROR ?? '').trim().replace(/\/+$/, '')
-    const fallbackMirrors = mirror ? [mirror] : ['https://ghproxy.net/https://cdn.modrinth.com']
-    const expandedDownloads = [...downloads]
-    for (const url of expandMirrors ? downloads : []) {
-      for (const base of fallbackMirrors) {
-        if (!base || url.startsWith(base)) continue
+    const customMirror = (process.env.MODMIND_MODRINTH_MIRROR ?? '').trim().replace(/\/+$/, '')
+    const sameFilename = (url: string): boolean => {
+      try { return decodeURIComponent(path.posix.basename(new URL(url).pathname)).toLowerCase() === path.posix.basename(relative).toLowerCase() }
+      catch { return false }
+    }
+    const preferred = expandMirrors ? [...downloads].sort((a, b) => Number(sameFilename(b)) - Number(sameFilename(a))) : downloads
+    const expandedDownloads = new Set<string>()
+    for (const url of preferred) {
+      if (expandMirrors && customMirror) {
         try {
           const parsed = new URL(url)
-          const mirrored = base.includes('ghproxy.net/https://') ? `${base}${parsed.pathname}${parsed.search}` : `${base}${parsed.pathname}${parsed.search}`
-          if (!expandedDownloads.includes(mirrored)) expandedDownloads.push(mirrored)
-        } catch { /* validated HTTPS URL above */ }
+          if (['https://cdn.modrinth.com', 'https://cdn-alt.modrinth.com'].includes(parsed.origin)) {
+            const candidate = new URL(customMirror + parsed.pathname)
+            if (candidate.protocol === 'https:' && !candidate.username && !candidate.password) expandedDownloads.add(candidate.href)
+          }
+        } catch { /* Keep the original when the custom mirror is invalid. */ }
       }
+      expandedDownloads.add(url)
     }
     const side = entry.env?.server === 'unsupported' ? 'client' : entry.env?.client === 'unsupported' ? 'server' : 'both'
-    files.push({ path: relative, downloads: expandedDownloads, side, hashes: Object.fromEntries(Object.entries(hashes).filter(([algorithm]) => algorithm === 'sha1' || algorithm === 'sha512')) })
+    files.push({ path: relative, downloads: [...expandedDownloads], side, hashes: Object.fromEntries(Object.entries(hashes).filter(([algorithm]) => algorithm === 'sha1' || algorithm === 'sha512')) })
   }
   return files
 }
@@ -262,29 +291,60 @@ function inferMmcLoader(value: MmcPack | null): { loader?: JavaLoaderKind; loade
     }
     if (uid === 'net.minecraft') version ||= minecraftVersion(record.version)
   }
-  return { loader, loaderVersion, minecraftVersion: version }
+  const declaredLoaders = new Set(components.map((entry: any) => loaderFromText(entry?.uid)).filter(Boolean))
+  const declaredVersions = new Set(components.filter((entry: any) => entry?.uid === 'net.minecraft').map((entry: any) => minecraftVersion(entry.version)).filter(Boolean))
+  return { loader: declaredLoaders.size === 1 ? loader : undefined, loaderVersion: declaredLoaders.size === 1 ? loaderVersion : undefined, minecraftVersion: declaredVersions.size === 1 ? version : undefined }
+}
+
+async function nestedPackRoots(root: string): Promise<string[]> {
+  const queue = [{ root, depth: 0 }], found: string[] = []
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    if (cursor > 200) throw new Error('目录包含过多子工程，请选择具体的整合包目录')
+    const current = queue[cursor]
+    if (current.depth) {
+      const cf = await readJson<CurseForgeManifest>(path.join(current.root, 'manifest.json'))
+      if (isCurseForgeManifest(cf) || (await Promise.all(['modrinth.index.json', 'pack.toml', 'mmc-pack.json', 'minecraftinstance.json'].map(file => fs.access(path.join(current.root, file)).then(() => true, () => false)))).some(Boolean)) { found.push(current.root); continue }
+    }
+    if (current.depth >= 3) continue
+    for (const entry of await fs.readdir(current.root, { withFileTypes: true })) if (entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.') && !PACK_CONTENT_DIRECTORIES.has(entry.name.toLowerCase()) && (!RUNTIME_DIRECTORIES.has(entry.name.toLowerCase()) || entry.name === 'versions') && !['src', 'buildSrc', 'gradle'].includes(entry.name)) queue.push({ root: path.join(current.root, entry.name), depth: current.depth + 1 })
+  }
+  return found
 }
 
 export async function inspectExternalModpack(sourcePath: string): Promise<ExternalModpackInspection | null> {
   const selectedRoot = path.resolve(sourcePath)
-  const looksLikeJavaMod = (await Promise.all(['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'].map((file) => fs.access(path.join(selectedRoot, file)).then(() => true).catch(() => false)))).some(Boolean)
-    && await pathIsDirectory(path.join(selectedRoot, 'src', 'main'))
-    && (await Promise.all(['fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml'].map((file) => fs.access(path.join(selectedRoot, 'src', 'main', 'resources', file)).then(() => true).catch(() => false)))).some(Boolean)
-  if (looksLikeJavaMod) return null
+  const packwiz = await inspectPackwiz(selectedRoot)
+  const rootEntries = await fs.readdir(selectedRoot, { withFileTypes: true })
+  const looksLikeJavaMod = rootEntries.some(entry => entry.isFile() && /\.(?:java|kt|scala|groovy)$|^(?:fabric\.mod\.json|quilt\.mod\.json|(?:neoforge\.)?mods\.toml|mcmod\.info)$/i.test(entry.name))
+    || (await Promise.all(['src/main', 'common/src/main', 'fabric/src/main', 'forge/src/main', 'neoforge/src/main', 'quilt/src/main'].map(directory => pathIsDirectory(path.join(selectedRoot, directory))))).some(Boolean)
+  if (looksLikeJavaMod) {
+    const explicitPack = packwiz || isCurseForgeManifest(await readJson<CurseForgeManifest>(path.join(selectedRoot, 'manifest.json'))) || (await Promise.all(['modrinth.index.json', 'mmc-pack.json', 'minecraftinstance.json'].map(file => fs.access(path.join(selectedRoot, file)).then(() => true, () => false)))).some(Boolean)
+    if (explicitPack) throw new Error('同时检测到模组源码和整合包清单，请选择具体的源码或整合包子目录')
+    return null
+  }
+  if (packwiz) return packwiz
   const modrinth = await readJson<ModrinthIndex>(path.join(selectedRoot, 'modrinth.index.json'))
-  const curseforge = await readJson<CurseForgeManifest>(path.join(selectedRoot, 'manifest.json'))
+  const manifest = await readJson<CurseForgeManifest>(path.join(selectedRoot, 'manifest.json'))
+  const curseforge = isCurseForgeManifest(manifest) ? manifest : null
   const hasModrinthIndex = await fs.access(path.join(selectedRoot, 'modrinth.index.json')).then(() => true).catch(() => false)
   const hasCurseForgeManifest = await fs.access(path.join(selectedRoot, 'manifest.json')).then(() => true).catch(() => false)
   if (hasModrinthIndex && !modrinth) throw new Error('Modrinth 清单无法解析，未创建或覆盖任何项目文件')
-  if (hasCurseForgeManifest && !curseforge) throw new Error('CurseForge 清单无法解析，未创建或覆盖任何项目文件')
+  if (hasCurseForgeManifest && !manifest && await pathIsDirectory(path.join(selectedRoot, 'overrides'))) throw new Error('CurseForge 清单无法解析，未创建或覆盖任何项目文件')
   const instance = await findInstanceRoot(selectedRoot)
-  const mmc = await readJson<MmcPack>(path.join(selectedRoot, 'mmc-pack.json'))
+  const metadataRoot = /^(?:\.minecraft|minecraft)$/i.test(path.basename(selectedRoot)) && await fs.access(path.join(path.dirname(selectedRoot), 'mmc-pack.json')).then(() => true, () => false) ? path.dirname(selectedRoot) : selectedRoot
+  const mmc = await readJson<MmcPack>(path.join(metadataRoot, 'mmc-pack.json'))
+  if (!mmc && await fs.access(path.join(metadataRoot, 'mmc-pack.json')).then(() => true, () => false)) throw new Error('Prism / MultiMC 清单无法解析，请补齐或修复实例信息后重试')
+  const installed = await readJson<Record<string, any>>(path.join(selectedRoot, 'minecraftinstance.json'))
+  const hasOverrides = await pathIsDirectory(path.join(selectedRoot, 'overrides'))
   const hasContent = await Promise.all([...PACK_CONTENT_DIRECTORIES].map((name) => pathIsDirectory(path.join(instance.root, name))))
   const directContent = hasContent.some(Boolean) || await fs.access(path.join(instance.root, 'options.txt')).then(() => true).catch(() => false)
-  if (!modrinth && !curseforge && !directContent) {
+  if (!modrinth && !curseforge && !mmc && !installed && !directContent && !hasOverrides) {
+    const nested = await nestedPackRoots(selectedRoot)
+    if (nested.length > 1) throw new Error(`检测到多份整合包工程，请选择具体子目录：${nested.slice(0, 5).map(root => path.relative(selectedRoot, root)).join('、')}`)
+    if (nested.length === 1) return inspectExternalModpack(nested[0])
     const bareEntries = await fs.readdir(selectedRoot, { withFileTypes: true }).catch(() => [])
     const bareJars = bareEntries.filter((entry) => entry.isFile() && /^.+\.jar$/i.test(entry.name))
-    if (!bareJars.length) return null
+    if (!bareJars.length || path.basename(selectedRoot).toLowerCase() !== 'mods') return null
     const bareRoot = path.dirname(selectedRoot)
     const relative = bareJars.map((entry) => `mods/${entry.name}`)
     return {
@@ -329,8 +389,10 @@ export async function inspectExternalModpack(sourcePath: string): Promise<Extern
     name = cleanName(curseforge.name) ?? name
     version = minecraftVersion(curseforge.minecraft?.version)
     const loaders = Array.isArray(curseforge.minecraft?.modLoaders) ? curseforge.minecraft!.modLoaders : []
-    const loaderIds = loaders.map((item) => item && typeof item === 'object' ? String((item as Record<string, unknown>).id ?? '') : '')
-    loader = loaderFromText(loaderIds.join(' '))
+    const primary = loaders.filter((item: any) => item?.primary === true)
+    const loaderIds = (primary.length === 1 ? primary : loaders).map((item) => item && typeof item === 'object' ? String((item as Record<string, unknown>).id ?? '') : '')
+    const candidates = [...new Set(loaderIds.map(loaderFromText).filter((entry): entry is JavaLoaderKind => Boolean(entry)))]
+    loader = candidates.length === 1 ? candidates[0] : undefined
     loaderVersion = loaderVersionFromId(loaderIds.find((id) => loaderFromText(id) === loader), loader)
     curseForgeReferences = parseCurseForgeReferences(curseforge.files)
     unresolvedDependencyCount = curseForgeReferences.filter(entry => entry.required).length
@@ -345,12 +407,24 @@ export async function inspectExternalModpack(sourcePath: string): Promise<Extern
     loader = inferred.loader
     loaderVersion = inferred.loaderVersion
     version = inferred.minecraftVersion
-    if (mmc) format = await fs.access(path.join(selectedRoot, 'instance.cfg')).then(() => 'multimc' as const).catch(() => 'prism' as const)
+    if (installed) {
+      format = 'curseforge'
+      name = cleanName(installed.name) ?? name
+      version = minecraftVersion(installed.gameVersion) ?? minecraftVersion(installed.baseModLoader?.minecraftVersion) ?? version
+      loader = loaderFromText(String(installed.baseModLoader?.name ?? installed.baseModLoader?.id ?? '')) ?? loader
+      loaderVersion = cleanLoaderVersion(installed.baseModLoader?.forgeVersion ?? installed.baseModLoader?.version) ?? loaderVersion
+    }
+    if (mmc) format = await fs.access(path.join(metadataRoot, 'instance.cfg')).then(() => 'multimc' as const).catch(() => 'prism' as const)
     if (instance.format === 'instance' && await fs.access(path.join(selectedRoot, 'hmclversion.json')).then(() => true).catch(() => false)) format = 'hmcl'
     if (instance.format === 'instance' && await fs.access(path.join(selectedRoot, 'PCL')).then(() => true).catch(() => false)) format = 'pcl'
   }
 
-  const archiveLayout = Boolean((modrinth || curseforge)
+  const declaredVersions = new Set([minecraftVersion(modrinth?.dependencies && typeof modrinth.dependencies === 'object' ? (modrinth.dependencies as Record<string, unknown>).minecraft : undefined), minecraftVersion(curseforge?.minecraft?.version), inferMmcLoader(mmc).minecraftVersion, minecraftVersion(installed?.gameVersion)].filter(Boolean))
+  const declaredLoaders = new Set([modrinth ? inferDependencyLoader(modrinth.dependencies).loader : undefined, inferCurseForgeLoader(curseforge?.minecraft?.modLoaders), inferMmcLoader(mmc).loader].filter(Boolean))
+  if (declaredVersions.size > 1) { version = undefined; warnings.push('多个整合包清单声明了不同的 Minecraft 版本，请先核对原始清单。') }
+  if (declaredLoaders.size > 1) { loader = undefined; loaderVersion = undefined; warnings.push('多个整合包清单声明了不同的加载器，请先核对原始清单。') }
+
+  const archiveLayout = Boolean((modrinth || curseforge || hasOverrides)
     && !await pathIsDirectory(path.join(root, 'mods')))
   const localModFiles = archiveLayout
     ? await scanFiles(path.join(root, overridesDirectory), (relative) => /^mods\/[^/]+\.jar$/i.test(relative)).then((files) => files.map((relative) => `${overridesDirectory}/${relative}`))
@@ -358,7 +432,7 @@ export async function inspectExternalModpack(sourcePath: string): Promise<Extern
   const overrideFiles = (modrinth || archiveLayout)
     ? (await Promise.all((modrinth ? ['overrides', 'client-overrides', 'server-overrides'] : [overridesDirectory]).map(async (prefix) => (await scanFiles(path.join(root, prefix), (relative) => !/^mods\/.*\.jar$/i.test(relative)).catch(() => [])).map((entry) => `${prefix}/${entry}`)))).flat()
     : await scanFiles(root, isPackContentFile).then((files) => files.filter((relative) => !/^mods\/[^/]+\.jar$/i.test(relative)))
-  if (!localModFiles.length && !remoteFiles.length && !overrideFiles.length && !curseForgeReferences?.length) return null
+  if (!localModFiles.length && !remoteFiles.length && !overrideFiles.length && !curseForgeReferences?.length && !modrinth && !curseforge && !mmc && !installed && !hasOverrides) return null
 
   if (!loader) warnings.push('未能自动识别加载器，请在接管前确认 Fabric、Forge、NeoForge 或 Quilt')
   if (!version) warnings.push('未能自动识别 Minecraft 版本，请在接管前确认')
@@ -407,46 +481,56 @@ async function copyDirectory(source: string, target: string, budget: { files: nu
 
 async function downloadRemoteFile(
   entry: ExternalModpackInspection['remoteFiles'][number],
-  target: string,
+  cache: string,
+  stagedPath: string,
   budget: { bytes: number },
   options: ExternalModpackMaterializationOptions,
   fileIndex: number,
   fileCount: number
-): Promise<void> {
-  const existingStat = await fs.stat(target).catch(() => null)
-  if (existingStat?.isFile() && existingStat.size > MAX_REMOTE_FILE_BYTES) throw new Error(`existing file exceeds the single-file limit: ${entry.path}`)
-  if (await matchesRemoteHash(target, entry)) return
-  const expectedHash = entry.hashes.sha512 ? { algorithm: 'sha512' as const, value: entry.hashes.sha512 } : entry.hashes.sha1 ? { algorithm: 'sha1' as const, value: entry.hashes.sha1 } : undefined
+): Promise<boolean> {
+  const expectedHash = entry.hashes.sha512 ? { algorithm: 'sha512' as const, value: entry.hashes.sha512 } : entry.hashes.sha256 ? { algorithm: 'sha256' as const, value: entry.hashes.sha256 } : entry.hashes.sha1 ? { algorithm: 'sha1' as const, value: entry.hashes.sha1 } : undefined
+  if (!expectedHash) throw new Error(`下载文件缺少清单哈希：${entry.path}`)
   const remaining = MAX_REMOTE_TOTAL_BYTES - budget.bytes
   if (remaining <= 0) throw new Error('pack download total exceeds the safety limit')
-  const result = await verifiedDownload.download({
-    sources: entry.downloads.map((url, index) => ({ id: `pack-${index + 1}`, label: `pack source ${index + 1}`, url })),
-    destination: target,
-    expectedHash,
-    maxBytes: Math.min(MAX_REMOTE_FILE_BYTES, remaining),
-    retriesPerSource: 2,
-    stallTimeoutMs: 180_000, resume: true,
-    signal: options.signal,
-    trackActivity: options.trackDownloadActivities !== false,
-    onAttempt: ({ source, attempt, attemptsPerSource }) => options.onProgress?.({
-      path: entry.path,
-      fileIndex,
-      fileCount,
-      phase: 'downloading',
-      sourceLabel: source.label,
-      attempt,
-      attemptsPerSource
+  const hashes = Object.entries(entry.hashes).sort()
+  const key = createHash('sha256').update(JSON.stringify(hashes)).digest('hex')
+  const target = path.join(cache, key)
+  return await withToolInstallLock(`${target}.lease`, options.signal, async () => {
+    const result = await verifiedDownload.download({
+      sources: entry.downloads.map((url, index) => ({ id: `pack-${index + 1}`, label: `pack source ${index + 1}`, url })),
+      destination: target,
+      expectedHash,
+      maxBytes: Math.min(MAX_REMOTE_FILE_BYTES, remaining),
+      retriesPerSource: 2,
+      stallTimeoutMs: 180_000, resume: true,
+      signal: options.signal,
+      trackActivity: options.trackDownloadActivities !== false,
+      validate: hashes.length > 1 ? async file => {
+        if (!await matchesRemoteHash(file, entry, options.signal)) throw new Error(`下载文件未通过全部清单哈希校验：${entry.path}`)
+      } : undefined,
+      onAttempt: ({ source, attempt, attemptsPerSource }) => options.onProgress?.({
+        path: entry.path,
+        fileIndex,
+        fileCount,
+        phase: 'downloading',
+        sourceLabel: source.label,
+        attempt,
+        attemptsPerSource
+      })
     })
+    options.signal?.throwIfAborted()
+    await copyFile(target, stagedPath)
+    budget.bytes += result.bytes
+    return result.attempts !== 0
   })
-  if (!await matchesRemoteHash(target, entry)) throw new Error(`下载文件未通过全部清单哈希校验：${entry.path}`)
-  budget.bytes += result.bytes
 }
 
-async function matchesRemoteHash(filePath: string, entry: ExternalModpackInspection['remoteFiles'][number]): Promise<boolean> {
+async function matchesRemoteHash(filePath: string, entry: ExternalModpackInspection['remoteFiles'][number], signal?: AbortSignal): Promise<boolean> {
   const stat = await fs.stat(filePath).catch(() => null)
   if (!stat?.isFile() || stat.size > MAX_REMOTE_FILE_BYTES) return false
   const hashes = Object.fromEntries(Object.entries(entry.hashes).map(([algorithm, expected]) => [algorithm, { expected, hash: createHash(algorithm) }]))
   for await (const chunk of createReadStream(filePath)) {
+    signal?.throwIfAborted()
     for (const value of Object.values(hashes)) value.hash.update(chunk as Buffer)
   }
   const values = Object.values(hashes)
@@ -465,10 +549,12 @@ export async function materializeExternalModpack(
   options: ExternalModpackMaterializationOptions = {}
 ): Promise<ExternalModpackMaterialization> {
   options.signal?.throwIfAborted()
+  if (inspection.format === 'packwiz' && inspection.unresolvedDependencyCount) throw new Error('packwiz 仍有未确认或不完整的索引内容，请核对提示后重试；未创建或覆盖项目文件')
   const target = path.resolve(targetRoot)
   const source = path.resolve(inspection.root)
   let copiedFiles = 0
   let downloadedFiles = 0
+  let curseForgeResult: ExternalModpackMaterialization | undefined
   const localBudget = { files: 0, bytes: 0 }
   if (source !== target) {
     const installedInstance = (inspection.format === 'modrinth' || inspection.format === 'curseforge') && inspection.layout !== 'archive' && await pathIsDirectory(path.join(source, 'mods'))
@@ -519,12 +605,18 @@ export async function materializeExternalModpack(
       trackDownloadActivities: options.trackDownloadActivities,
       onProgress: options.onProgress
     })
-    return { copiedFiles, ...result }
+    curseForgeResult = { copiedFiles, ...result }
   }
   const budget = { bytes: 0 }
   const stagingParent = path.join(target, '.modmind', 'import')
   await assertContentTarget(target, stagingParent)
   await fs.mkdir(stagingParent, { recursive: true })
+  const cache = options.downloadCacheDirectory ? path.resolve(options.downloadCacheDirectory) : path.join(stagingParent, 'download-cache')
+  if (inspection.remoteFiles.length) {
+    if (!options.downloadCacheDirectory) await assertContentTarget(target, cache)
+    await fs.mkdir(cache, { recursive: true })
+    if (!(await fs.lstat(cache)).isDirectory()) throw new Error('整合包下载缓存不是普通目录')
+  }
   const remoteStaging = await fs.mkdtemp(path.join(stagingParent, 'remote-'))
   const downloadedPaths: Array<{ staged: string; target: string }> = []
   try {
@@ -535,20 +627,21 @@ export async function materializeExternalModpack(
       options.onProgress?.({ path: entry.path, fileIndex, fileCount, phase: 'checking' })
       const relative = inspection.layout === 'archive' ? `overrides/${entry.path}` : entry.path
       const finalPath = destinationFor(target, relative)
-      if (await matchesRemoteHash(finalPath, entry)) {
+      if (await matchesRemoteHash(finalPath, entry, options.signal)) {
         options.onProgress?.({ path: entry.path, fileIndex, fileCount, phase: 'completed' })
         continue
       }
       const stagedPath = destinationFor(remoteStaging, relative)
-      await downloadRemoteFile(entry, stagedPath, budget, options, fileIndex, fileCount)
+      const downloaded = await downloadRemoteFile(entry, cache, stagedPath, budget, options, fileIndex, fileCount)
       if (stagedPath !== finalPath) downloadedPaths.push({ staged: stagedPath, target: finalPath })
-      downloadedFiles += 1
+      if (downloaded) downloadedFiles += 1
       options.onProgress?.({ path: entry.path, fileIndex, fileCount, phase: 'completed' })
     }
     options.signal?.throwIfAborted()
     await installContentTransaction(target, downloadedPaths.map(entry => ({ source: entry.staged, destination: entry.target })), async () => { options.signal?.throwIfAborted() })
   } finally {
     if (remoteStaging) await fs.rm(remoteStaging, { recursive: true, force: true }).catch(() => undefined)
+    if (inspection.remoteFiles.length) await pruneDownloadCache(cache, /^[a-f0-9]{64}$/, MAX_REMOTE_TOTAL_BYTES, 7 * 24 * 60 * 60 * 1000).catch(() => undefined)
   }
   if (inspection.format === 'modrinth') {
     const provenance = path.join(target, '.modmind', 'import')
@@ -558,5 +651,10 @@ export async function materializeExternalModpack(
     const identity = path.join(source, '.modmind', 'import', 'source-archive.json')
     if (source !== target && await fs.access(identity).then(() => true, () => false)) await copyFile(identity, path.join(provenance, 'source-archive.json'))
   }
-  return { copiedFiles, downloadedFiles, unresolvedDependencyCount: inspection.unresolvedDependencyCount, warnings: inspection.warnings }
+  if (inspection.format === 'packwiz') {
+    const provenance = path.join(target, '.modmind', 'import')
+    await fs.mkdir(provenance, { recursive: true })
+    for (const file of ['pack.toml', 'index.toml']) if (await fs.access(path.join(source, file)).then(() => true, () => false)) await copyFile(path.join(source, file), path.join(provenance, file))
+  }
+  return { copiedFiles, downloadedFiles: downloadedFiles + (curseForgeResult?.downloadedFiles ?? 0), unresolvedDependencyCount: curseForgeResult?.unresolvedDependencyCount ?? inspection.unresolvedDependencyCount, warnings: [...inspection.warnings, ...(curseForgeResult?.warnings ?? [])] }
 }

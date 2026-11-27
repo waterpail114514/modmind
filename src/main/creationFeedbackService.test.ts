@@ -40,7 +40,9 @@ it('preserves changed requirements, failures, raw evidence and conversation boun
   expect(restored).toContain('允许视觉假人')
   expect(restored).not.toContain('不相关的另一个对话')
   expect((await service.state()).tasks.filter(task => task.failure)).toHaveLength(2)
-  await expect(service.requirement(0, { id: 'bad', text: 'bad', sourceMessageId: 'first', author: 'user', status: 'active' })).rejects.toThrow('刷新')
+  // A stale revision from the model is absorbed instead of bounced back to the user.
+  await service.requirement(0, { id: 'bad', text: 'bad', sourceMessageId: 'first', author: 'user', status: 'active' })
+  expect((await service.state()).requirements.some(item => item.id === 'bad')).toBe(true)
 })
 it('ties checks to explicit builds without promoting compilation to gameplay success', async () => {
   const service = await fixture(); const file = path.join(service.project.path, 'test.jar')
@@ -62,4 +64,16 @@ it('keeps explicit partial delivery after a final answer and across later turns'
   await expect(service.delivery('cards', { status: 'complete', remaining: ['还未实现'], evidenceIds: [] })).rejects.toThrow()
   await service.delivery('cards', { status: 'complete', remaining: [], evidenceIds: [] })
   expect(await service.recover('继续', 'a')).not.toContain('实现七套卡表与展开')
+})
+
+it('requires a build belonging to the requested task with the same inputs and artifact', async () => {
+  const service = await fixture()
+  const jar = path.join(service.project.path, 'build', 'test.jar')
+  await fs.mkdir(path.dirname(jar))
+  await fs.writeFile(jar, 'artifact')
+  await service.build(async () => ({ path: jar }), undefined, { taskId: 'a', runId: 'run-a' })
+  expect(await service.verifyLatestBuild('b')).toBe(false)
+  expect(await service.verifyLatestBuild('a')).toBe(true)
+  await fs.writeFile(jar, 'replacement')
+  expect(await service.verifyLatestBuild('a')).toBe(false)
 })

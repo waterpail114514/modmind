@@ -1,3 +1,4 @@
+import { navigateRailTool } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import path from 'node:path'
@@ -49,10 +50,7 @@ try {
   await page.evaluate(target => window.modmind.project.openRecent(target), packPath)
   await page.reload()
   const navigate = async () => {
-    const button = page.locator('#main-sidebar [data-sidebar-drag-key="item:modpack-mod-list"]')
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
+    await navigateRailTool(page, 'modpack-mod-list')
     await page.locator('.modpack-mod-list-page').waitFor()
   }
   await navigate()

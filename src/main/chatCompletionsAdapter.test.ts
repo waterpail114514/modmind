@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ChatCompletionsAdapter, chatCompletionToResponsesEvents, decompressRequest, normalizeHistoryMessageIds, normalizeResponsesTools, responsesRequestToChatCompletions, sanitizeTokenBudgets, toolDeclarationSummary } from './chatCompletionsAdapter'
+import { ChatCompletionsAdapter, MAX_REQUEST_BYTES, chatCompletionToResponsesEvents, decompressRequest, normalizeHistoryMessageIds, normalizeResponsesTools, oversizeInfo, oversizeMessage, responsesRequestToChatCompletions, sanitizeTokenBudgets, toolDeclarationSummary } from './chatCompletionsAdapter'
 import { diagnosticJournal } from './diagnosticLog'
 
 const adapters: ChatCompletionsAdapter[] = []
@@ -346,6 +346,33 @@ describe('Chat Completions compatibility adapter', () => {
       expect(requests).toBe(1)
     } finally { upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve())) }
   })
+  it('states how far over the size limit a rejected Agent request is', () => {
+    // A bare 413 leaves the user guessing; the adapter measured the body, so it
+    // can name the overage and the two remedies it actually has.
+    const info = oversizeInfo(MAX_REQUEST_BYTES + 20 * 1024 * 1024)
+    expect(info).toEqual({ actualBytes: MAX_REQUEST_BYTES + 20 * 1024 * 1024, limitBytes: MAX_REQUEST_BYTES, excessBytes: 20 * 1024 * 1024, encoded: false })
+    const message = oversizeMessage(info)
+    expect(message).toContain('128 MB')
+    expect(message).toContain('148 MB')
+    expect(message).toContain('需减少 20 MB')
+    expect(message).toContain('附件')
+    // A fractional overage must stay visible instead of rounding to zero.
+    expect(oversizeMessage(oversizeInfo(MAX_REQUEST_BYTES + 512 * 1024))).toContain('需减少 0.5 MB')
+    expect(oversizeMessage(oversizeInfo(MAX_REQUEST_BYTES + 1024, MAX_REQUEST_BYTES, true))).toContain('解压后')
+    expect(oversizeInfo(MAX_REQUEST_BYTES - 1).excessBytes).toBe(0)
+  })
+
+  it('reports a decompressed body over the limit with its measured size', async () => {
+    const raw = Buffer.from(JSON.stringify({ model: 'm', input: 'x'.repeat(4096) }))
+    const compressed = gzipSync(raw)
+    // Shrink the cap instead of inflating the fixture: the accounting path is
+    // identical and the test stays fast.
+    const cap = raw.length - 1
+    await expect(decompressRequest(compressed, 'gzip', cap)).rejects.toMatchObject({ status: 413 })
+    await expect(decompressRequest(compressed, 'gzip', cap)).rejects.toThrow(new RegExp(`当前 ${Math.round((raw.length / 1024 / 1024) * 10) / 10} MB`))
+    expect(await decompressRequest(compressed, 'gzip', raw.length)).toEqual(raw)
+  })
+
   it('drops invalid token budgets instead of forwarding them to the provider', () => {
     // A long Codex thread can compute a negative remaining budget; forwarding
     // it makes providers reject the whole request with invalid_request_error.

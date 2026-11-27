@@ -20,6 +20,12 @@ const paths: ReinstallPaths = {
 }
 
 describe('reinstall plan', () => {
+  it('accepts preview reinstall metadata only when the snapshot channel was selected', () => {
+    const preview = metadata().replace('"1.4.11"', '"2.0.0-preview.2"')
+    expect(parseReinstallManifest(preview, base, 'beta').version).toBe('2.0.0-preview.2')
+    expect(() => parseReinstallManifest(preview, base)).toThrow('清单')
+    expect(() => parseReinstallManifest(metadata(), base, 'beta')).toThrow('清单')
+  })
   it('clears only the app, its data, legacy data and updater caches', () => {
     const targets = reinstallCleanupDirectories(paths).map(value => value.replaceAll(path.win32.sep, '/'))
     expect(targets).toHaveLength(7)

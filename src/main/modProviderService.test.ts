@@ -59,6 +59,43 @@ describe('mod provider adapters', () => {
     await expect(provider.versions('client', { minecraftVersion: '1.21.1', loader: 'fabric' })).resolves.toMatchObject([{ side: 'client' }])
   })
 
+  it('preserves release evidence and filters out files tagged only for a different target', async () => {
+    const files = [{ url: 'https://cdn.example.test/fish.jar', filename: 'fish.jar', primary: true }]
+    vi.spyOn(httpTransport, 'request').mockImplementation(async input => {
+      const url = new URL(input)
+      if (url.pathname === '/modrinth/v2/version/good') return jsonResponse({ changelog: 'Requires Fabric API 0.91+' })
+      if (url.pathname.endsWith('/version')) {
+        expect(url.searchParams.get('include_changelog')).toBe('false')
+        return jsonResponse([
+          { id: 'wrong-loader', loaders: ['forge'], game_versions: ['1.20.1'], files },
+          { id: 'wrong-version', loaders: ['fabric'], game_versions: ['1.20.2'], files },
+          { id: 'good', loaders: ['fabric'], game_versions: ['1.20.1', '1.20.4'], version_type: 'beta', environment: 'client_and_server', files }
+        ])
+      }
+      return jsonResponse({ id: 'project-id', slug: 'fish', title: 'Fish', status: 'archived', project_type: 'mod' })
+    })
+    const provider = new ModrinthProvider()
+    expect(await provider.details('fish')).toMatchObject({ projectId: 'project-id', catalogStatus: 'archived', projectType: 'mod' })
+    expect(await provider.versions('project-id', { loader: 'fabric', minecraftVersion: '1.20.1' })).toMatchObject([{ versionId: 'good', channel: 'beta', environment: 'client_and_server', gameVersions: ['1.20.1', '1.20.4'] }])
+    expect(await provider.releaseNotes('project-id', 'good')).toBe('Requires Fabric API 0.91+')
+  })
+
+  it('requests the CurseForge update lane and reads release notes for the exact file', async () => {
+    vi.spyOn(httpTransport, 'request').mockImplementation(async input => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/search')) {
+        expect(url.searchParams.get('sortField')).toBe('3')
+        return jsonResponse({ data: [] })
+      }
+      if (url.pathname === '/curseforge/v1/mods/10/files/11/changelog') return jsonResponse({ data: '<p>Requires an API</p>' })
+      return jsonResponse({ data: [{ id: 11, fileName: 'mail.jar', releaseType: 2, fileDate: '2025-01-01' }] })
+    })
+    const provider = new CurseForgeProvider('fixture')
+    await provider.search({ query: 'mail', minecraftVersion: '1.20.1', loader: 'fabric', index: 'updated' })
+    expect(await provider.versions('10', { minecraftVersion: '1.20.1', loader: 'fabric' })).toMatchObject([{ versionId: '11', channel: 'beta', publishedAt: '2025-01-01' }])
+    expect(await provider.releaseNotes('10', '11')).toBe('Requires an API')
+  })
+
   it('identifies an exact Modrinth file by SHA-1 and loads project identity', async () => {
     vi.spyOn(httpTransport, 'request').mockImplementation(async (input: string) => {
       const url = String(input)

@@ -62,3 +62,19 @@ describe('workbench manual approvals', () => {
     expect(codexApprovalRequest('item/fileChange/requestApproval', { changes: [{ path: 'a.ts', diff: '+new' }] })?.detail).toContain('+new')
   })
 })
+
+it('hands only one run to its successor window and accepts exactly one decision', async () => {
+  const store = new WorkbenchApprovals(() => undefined)
+  const signal = new AbortController().signal
+  const first = store.request(1, context, details, signal)
+  const second = store.request(1, { ...context, runId: 'other' }, details, signal)
+  const [a,b] = store.list(1)
+  store.transferRun(1, 2, context.runId)
+  expect(store.list(1)).toEqual([b])
+  expect(store.list(2)).toEqual([a])
+  expect(store.respond(1, a.id, 'allow')).toBe(false)
+  expect(store.respond(2, a.id, 'allow')).toBe(true)
+  expect(store.respond(2, a.id, 'allow')).toBe(false)
+  store.cancelOwner(1)
+  expect(await Promise.all([first, second])).toEqual(['allow','deny'])
+})

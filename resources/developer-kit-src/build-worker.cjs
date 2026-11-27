@@ -101,7 +101,8 @@ async function main() {
     const moduleSymbol = mainSource && program.getTypeChecker().getSymbolAtLocation(mainSource)
     if (!moduleSymbol || !program.getTypeChecker().getExportsOfModule(moduleSymbol).some(symbol => symbol.name === 'activate')) diagnostic('main.ts 必须导出 activate()', 'main.ts')
     const hostShims = JSON.parse(await fs.readFile(path.join(kit, 'shims.json'), 'utf8'))
-    const rendererSdk = `export function registerFeature(id,module) { const exports = Object.fromEntries([...module.pages,...(module.settings||[])].map(entry=>[entry.exportName||entry.id,entry.component])); window.__modmindRegisterFeature(id,{...module,...exports}); }`
+    const rendererSdk = `export function registerFeature(id,module) { const exports = Object.fromEntries([...module.pages,...(module.settings||[])].map(entry=>[entry.exportName||entry.id,entry.component])); window.__modmindRegisterFeature(id,{...module,...exports}); }
+    export const FeatureFilePreview = window.__modmindFeatureHost.FeatureFilePreview;`
     const confinement = platform => ({ name: 'developer-workspace', setup(build) {
       build.onResolve({ filter: /.*/ }, async args => {
         if (platform === 'browser' && args.path === 'lucide-react') return { path: path.join(kit, 'icons.mjs') }

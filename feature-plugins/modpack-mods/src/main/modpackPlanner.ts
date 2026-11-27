@@ -104,7 +104,7 @@ function placeholderCandidate(provider: AutomaticModPlatform, projectId: string,
   return { provider, projectId, slug: projectId, name: request || projectId, summary: 'Resolved as a transitive dependency', projectUrl: '', clientSide: 'unknown', serverSide: 'unknown', downloads: 0 }
 }
 
-async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOptions, project: ProjectInfo, excluded: Set<string>, providers?: AutomaticModPlatform[]): Promise<PlannedMod> {
+async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOptions, project: ProjectInfo, excluded: Set<string>, providers?: AutomaticModPlatform[], preferred?: ReadonlyMap<string, string>): Promise<PlannedMod> {
   const { request, projectId, provider, versionId, parent, dependencyKind, blocking, strictMatch } = options
   try {
     let candidate: ModCandidate | undefined
@@ -120,8 +120,12 @@ async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOpt
         return { request, ...(parent ? { parent } : {}), ...(dependencyKind ? { dependencyKind } : {}), ...(blocking !== undefined ? { blocking } : {}), reason: `没有找到名称或短名称与“${request}”完全一致的平台模组` }
       }
     }
-    const versions = await registry.versions(candidate.provider, candidate.projectId, { minecraftVersion: project.minecraftVersion, loader: project.loader as 'fabric' | 'quilt' | 'forge' | 'neoforge' })
-    const selected = versionId ? versions.find((version) => version.versionId === versionId) : versions.find((version) => version.primary) ?? versions[0]
+    const versions = await registry.versions(candidate.provider, candidate.projectId, { minecraftVersion: project.minecraftVersion, loader: project.loader as 'fabric' | 'quilt' | 'forge' | 'neoforge' }, Boolean(preferred))
+    const preferredId = preferred?.get(candidate.provider + ':' + candidate.projectId)
+    const selected = versionId ? versions.find(version => version.versionId === versionId)
+      : versions.find(version => version.versionId === preferredId)
+        ?? (preferred ? versions.find(version => version.channel === 'release' && !version.archived) : undefined)
+        ?? versions.find(version => version.primary) ?? versions[0]
     if (!selected) return { request, ...(parent ? { parent } : {}), ...(dependencyKind ? { dependencyKind } : {}), ...(blocking !== undefined ? { blocking } : {}), candidate, versions, reason: versionId ? `required version ${versionId} is not compatible` : 'compatible project has no downloadable JAR' }
     return { request, ...(parent ? { parent } : {}), ...(dependencyKind ? { dependencyKind } : {}), ...(blocking !== undefined ? { blocking } : {}), candidate, versions, selected: selected.side === 'unknown' ? { ...selected, side: candidateRuntimeSide(candidate) } : selected }
   } catch (error) {
@@ -145,7 +149,7 @@ function allPlanEntries(plan: Pick<ModpackPlan, 'required' | 'optional' | 'depen
   return [...plan.required, ...plan.optional, ...(plan.dependencies ?? [])]
 }
 
-export async function planMods(registry: ModProviderRegistry, project: ProjectInfo, concept: ModpackConcept, mcmod?: McmodQueryProvider, signal?: AbortSignal): Promise<ModpackPlan> {
+export async function planMods(registry: ModProviderRegistry, project: ProjectInfo, concept: ModpackConcept, mcmod?: McmodQueryProvider, signal?: AbortSignal, installed: PlannedMod[] = [], preferred?: ReadonlyMap<string, string>): Promise<ModpackPlan> {
   const maxMods = Math.max(1, Math.min(concept.maxMods ?? 200, 500))
   const required = [...new Set((concept.required ?? []).map((value) => value.trim()).filter(Boolean))].slice(0, maxMods)
   const optional = [...new Set((concept.optional ?? []).map((value) => value.trim()).filter(Boolean))].slice(0, Math.max(0, maxMods - required.length))
@@ -158,13 +162,13 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
   for (const request of required) requiredPlan.push(await planEntry(registry, { request, blocking: true, strictMatch: concept.strictMatch }, project, excluded, concept.providers))
   for (const request of optional) optionalPlan.push(await planEntry(registry, { request, blocking: false, strictMatch: concept.strictMatch }, project, excluded, concept.providers))
   for (const selected of concept.requiredProjects ?? []) {
-    requiredPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: true }, project, excluded, concept.providers))
+    requiredPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: true }, project, excluded, concept.providers, preferred))
   }
   for (const selected of concept.optionalProjects ?? []) {
-    optionalPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: false }, project, excluded, concept.providers))
+    optionalPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: false }, project, excluded, concept.providers, preferred))
   }
 
-  const selected = [...requiredPlan, ...optionalPlan].filter((entry) => entry.selected)
+  const selected = [...requiredPlan, ...optionalPlan, ...installed].filter((entry) => entry.selected)
   const seen = new Map<string, string>()
   const selectedVersionIds = new Map<string, string>()
   const conflicts: string[] = []
@@ -189,10 +193,12 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
 
   const visited = new Set<string>()
   while (pending.length && dependencyPlan.length < maxMods) {
+    signal?.throwIfAborted()
     const next = pending.shift()!
     const key = dependencyKey(next.dependency)
     if (visited.has(key)) {
       const selectedVersion = selectedVersionIds.get(key)
+      if (selectedVersion) dependencyEdges.filter(edge => edge.from === next.parent.request && edge.to === key && edge.kind === 'required').forEach(edge => { edge.resolved = true })
       if (next.dependency.versionId && selectedVersion && selectedVersion !== next.dependency.versionId) conflicts.push(`${next.parent.request} requires ${key}@${next.dependency.versionId}, but ${selectedVersion} is already selected`)
       continue
     }
@@ -203,7 +209,7 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
       dependencyEdges.filter((edge) => edge.from === next.parent.request && edge.to === key).forEach((edge) => { edge.resolved = true })
       continue
     }
-    const entry = await planEntry(registry, { request: next.dependency.fileName || next.dependency.projectId, projectId: next.dependency.projectId, provider: next.dependency.provider, versionId: next.dependency.versionId, parent: next.parent.request, dependencyKind: next.dependency.kind, blocking: next.blocking }, project, excluded, concept.providers)
+    const entry = await planEntry(registry, { request: next.dependency.fileName || next.dependency.projectId, projectId: next.dependency.projectId, provider: next.dependency.provider, versionId: next.dependency.versionId, parent: next.parent.request, dependencyKind: next.dependency.kind, blocking: next.blocking }, project, excluded, concept.providers, preferred)
     dependencyPlan.push(entry)
     const edge = dependencyEdges.find((candidate) => candidate.from === next.parent.request && candidate.to === key && candidate.kind === next.dependency.kind)
     if (entry.selected) {
@@ -219,6 +225,11 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
     }
   }
   if (pending.length) conflicts.push(`dependency resolution exceeded the ${maxMods} mod limit`)
+  for (const entry of [...selected, ...dependencyPlan]) {
+    for (const dependency of selectedDependencies(entry)) {
+      if (dependency.kind === 'incompatible' && seen.has(dependencyKey(dependency))) conflicts.push(`${entry.request} is incompatible with ${dependencyKey(dependency)}`)
+    }
+  }
 
   const unresolvedEntries = [...requiredPlan, ...optionalPlan, ...dependencyPlan].filter((entry) => !entry.selected)
   const manualRequired: McmodManualRequirement[] = []
@@ -276,11 +287,11 @@ function safeModFileName(value: string): string {
   try { return safeModJarFileName(value) } catch { throw new Error(`provider returned an unsafe mod filename: ${value}`) }
 }
 
-export async function applyModpackPlan(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal): Promise<ApplyPlanResult> {
-  return withProjectMutation(project.path, () => applyModpackPlanUnlocked(registry, project, plan, signal))
+export async function applyModpackPlan(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>): Promise<ApplyPlanResult> {
+  return withProjectMutation(project.path, () => applyModpackPlanUnlocked(registry, project, plan, signal, beforeCommit))
 }
 
-async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal): Promise<ApplyPlanResult> {
+async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>): Promise<ApplyPlanResult> {
   if (project.kind !== 'modpack') throw new Error('a modpack project is required')
   if (!plan.success) throw new Error(`cannot apply an unresolved modpack plan: ${[...plan.conflicts, ...plan.warnings].join('; ')}`)
   const current = await readModpackLock(project)
@@ -298,8 +309,11 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
   const movedTargets: string[] = []
   const backedUpTargets: string[] = []
   const replacedTargets: string[] = []
+  let manifestTouched = false
+  let lockTouched = false
   try {
     for (const entry of allPlanEntries(plan)) {
+      signal?.throwIfAborted()
       if (!entry.selected || !entry.candidate) { skipped.push(entry.request); continue }
       if ((entry.selected as { provider: string }).provider === 'mcmod') {
         throw new Error('MC百科文件只能由用户在“第三方 Mod”中完成验证码下载')
@@ -321,6 +335,8 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
       else skipped.push(targetName)
       stagedFiles.set(targetName.toLowerCase(), staged)
     }
+    await beforeCommit?.()
+    signal?.throwIfAborted()
     await fs.mkdir(backupRoot, { recursive: true })
     await fs.mkdir(modsRoot, { recursive: true })
     for (const name of [...new Set([...installed, ...replacedTargets])]) {
@@ -339,7 +355,9 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
     }
     const obsolete = new Set(replacedTargets.map((name) => name.toLowerCase()))
     const refreshedManifest = { ...originalManifest, mods: originalManifest.mods.filter((mod) => !obsolete.has(mod.fileName.toLowerCase()) && !installed.some((name) => name.toLowerCase() === mod.fileName.toLowerCase())) }
+    manifestTouched = true
     await writeModpackManifest(project, refreshedManifest)
+    lockTouched = true
     await writeModpackLock(project, { ...current, mods: nextMods.sort((left, right) => left.fileName.localeCompare(right.fileName)) })
     const added = installed.map((name) => path.join(modsRoot, name))
     if (added.length) await addModpackFiles(project, added)
@@ -353,9 +371,11 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
       await fs.mkdir(modsRoot, { recursive: true })
       await fs.rename(path.join(backupRoot, name), path.join(modsRoot, name)).catch(() => undefined)
     }
-    await writeModpackManifest(project, originalManifest).catch(() => undefined)
-    if (originalLockBytes) await fs.writeFile(path.join(project.path, MODPACK_LOCK_FILE), originalLockBytes).catch(() => undefined)
-    else await fs.rm(path.join(project.path, MODPACK_LOCK_FILE), { force: true }).catch(() => undefined)
+    if (manifestTouched) await writeModpackManifest(project, originalManifest).catch(() => undefined)
+    if (lockTouched) {
+      if (originalLockBytes) await fs.writeFile(path.join(project.path, MODPACK_LOCK_FILE), originalLockBytes).catch(() => undefined)
+      else await fs.rm(path.join(project.path, MODPACK_LOCK_FILE), { force: true }).catch(() => undefined)
+    }
     throw error
   } finally {
     await fs.rm(stagedRoot, { recursive: true, force: true }).catch(() => undefined)

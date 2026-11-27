@@ -53,4 +53,13 @@ describe('existing project metadata inference', () => {
       { path: 'src/main/resources/META-INF/mods.toml', content: 'modLoader="javafml"' }
     ], 'src/main/resources/META-INF/mods.toml').loader).toBe('neoforge')
   })
+  it('reads Maven properties as text, retaining a trailing zero in Minecraft 1.20', () => {
+    expect(inferMinecraftVersions([{ path: 'pom.xml', content: '<project><properties><minecraft.version>1.20</minecraft.version></properties></project>' }])).toEqual(['1.20'])
+  })
+  it('accepts explicit pre-release, release candidate and weekly snapshot targets', () => {
+    for (const version of ['1.21-pre2', '1.21-rc1', '24w14a', '26.1-rc2']) expect(inferMinecraftVersions([{ path: 'gradle.properties', content: `minecraft_version=${version}` }])).toEqual([version])
+  })
+  it('supports inherited Gradle property substitutions without executing a script', () => {
+    expect(inferMinecraftVersions([{ path: 'gradle.properties', content: 'target_mc: 1.20.1\nminecraftVersion=${target_mc}' }, { path: 'fabric/build.gradle', content: 'minecraft "com.mojang:minecraft:${minecraftVersion}"' }])).toEqual(['1.20.1'])
+  })
 })

@@ -9,12 +9,16 @@ export function itemEditorSupportReason(project: ProjectInfo): string | undefine
   if (project.draft) return '请先初始化项目。'
   if (!/^[a-z][a-z0-9_]*$/.test(project.namespace)) return '项目命名空间不符合 Java 包名要求。'
   const version = project.minecraftVersion
-  const supported = project.loader === 'fabric' ? ['1.20.1', '1.21.1'].includes(version)
-    : project.loader === 'quilt' ? ['1.20.1', '1.21'].includes(version)
-      : project.loader === 'forge' ? ['1.20.1', '1.21.1'].includes(version)
-        : version === '1.21.1'
+  const supported = project.loader === 'fabric' ? ['1.18.2', '1.20.1', '1.21.1', '26.3'].includes(version)
+    : project.loader === 'quilt' ? ['1.18.2', '1.20.1', '1.21'].includes(version)
+      : project.loader === 'forge' ? ['1.18.2', '1.20.1', '1.21.1', '26.3'].includes(version)
+        : ['1.21.1', '26.3'].includes(version)
   if (!supported) return `当前生成器尚未验证 ${project.loader} / Minecraft ${version}。`
   return undefined
+}
+
+export function supportsBasicBlocks(project: ProjectInfo): boolean {
+  return !itemEditorSupportReason(project) && project.loader === 'fabric' && ['1.20.1', '1.21.1'].includes(project.minecraftVersion)
 }
 
 export function itemEditorPaths(project: ProjectInfo): { java: string; descriptor: string | null; assets: string } {
@@ -35,10 +39,14 @@ function itemProperties(item: ManagedItem, modern: boolean): string {
   return value
 }
 
-function itemConstructor(item: ManagedItem, modern: boolean): string {
+function itemConstructor(item: ManagedItem, modern: boolean, legacySlots = false): string {
   const properties = itemProperties(item, modern)
   if (item.kind === 'item') return `new Item(${properties})`
-  if (item.kind === 'armor') return `new ArmorItem(ArmorMaterials.${(item.armorMaterial ?? 'iron').toUpperCase()}, ArmorItem.Type.${(item.armorSlot ?? 'helmet').toUpperCase()}, ${properties})`
+  if (item.kind === 'armor') {
+    const slot = item.armorSlot ?? 'helmet'
+    const target = legacySlots ? `EquipmentSlot.${{ helmet: 'HEAD', chestplate: 'CHEST', leggings: 'LEGS', boots: 'FEET' }[slot]}` : `ArmorItem.Type.${slot.toUpperCase()}`
+    return `new ArmorItem(ArmorMaterials.${(item.armorMaterial ?? 'iron').toUpperCase()}, ${target}, ${properties})`
+  }
   const tier = `Tiers.${(item.tier ?? 'iron').toUpperCase()}`
   const type = ({ sword: 'SwordItem', pickaxe: 'PickaxeItem', axe: 'AxeItem', shovel: 'ShovelItem', hoe: 'HoeItem' } as Record<string, string>)[item.kind]
   if (modern) return `new ${type}(${tier}, ${properties})`
@@ -46,8 +54,69 @@ function itemConstructor(item: ManagedItem, modern: boolean): string {
   return `new ${type}(${tier}, ${item.attackDamage ?? 1}, ${item.attackSpeed ?? -2.8}F, ${properties})${subclass}`
 }
 
+function generated263ItemJava(project: ProjectInfo, items: ManagedItem[]): string {
+  const fabric = project.loader === 'fabric'
+  const forge = project.loader === 'forge'
+  const lines = items.map(item => {
+    const id = JSON.stringify(item.id)
+    let properties = `new Item.Properties().setId(key(${id})).stacksTo(${item.stackSize})`
+    if (item.kind === 'armor') {
+      const material = item.armorMaterial === 'chain' ? 'CHAINMAIL' : (item.armorMaterial ?? 'iron').toUpperCase()
+      properties += `.humanoidArmor(ArmorMaterials.${material}, ArmorType.${(item.armorSlot ?? 'helmet').toUpperCase()})`
+    } else if (item.kind !== 'item') {
+      properties += `.${item.kind}(ToolMaterial.${(item.tier ?? 'iron').toUpperCase()}, ${item.attackDamage ?? (item.kind === 'sword' ? 3 : 1)}F, ${item.attackSpeed ?? (item.kind === 'sword' ? -2.4 : -2.8)}F)`
+    }
+    if (item.durability) properties += `.durability(${item.durability})`
+    return fabric
+      ? `        Registry.register(BuiltInRegistries.ITEM, key(${id}), new Item(${properties}));`
+      : `            helper.register(key(${id}), new Item(${properties}));`
+  }).join('\n')
+  return `${itemEditorMarker}
+package dev.modmind.${project.namespace}.generated;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ToolMaterial;
+import net.minecraft.world.item.equipment.ArmorMaterials;
+import net.minecraft.world.item.equipment.ArmorType;
+${fabric ? `import net.fabricmc.api.ModInitializer;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+
+public final class ModMindItems implements ModInitializer {` : forge ? `import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.registries.RegisterEvent;
+
+@Mod.EventBusSubscriber(modid = ${JSON.stringify(project.namespace)}, bus = Mod.EventBusSubscriber.Bus.MOD)
+public final class ModMindItems {` : `import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.registries.RegisterEvent;
+
+@EventBusSubscriber(modid = ${JSON.stringify(project.namespace)})
+public final class ModMindItems {`}
+    private static ResourceKey<Item> key(String id) {
+        return ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath(${JSON.stringify(project.namespace)}, id));
+    }
+
+${fabric ? `    @Override
+    public void onInitialize() {
+${lines}
+    }` : `    @SubscribeEvent
+    public static void registerItems(RegisterEvent event) {
+        event.register(Registries.ITEM, helper -> {
+${lines}
+        });
+    }`}
+}
+`
+}
+
 export function generatedItemJava(project: ProjectInfo, items: ManagedItem[]): string {
+  if (project.minecraftVersion === '26.3') return generated263ItemJava(project, items)
   const modern = compareMinecraftVersions(project.minecraftVersion, '1.20.5') >= 0
+  const legacySlots = project.minecraftVersion === '1.18.2'
   const location = modern ? 'ResourceLocation.fromNamespaceAndPath(MOD_ID, id)' : 'new ResourceLocation(MOD_ID, id)'
   const packageName = `dev.modmind.${project.namespace}.generated`
   const common = `package ${packageName};
@@ -55,13 +124,23 @@ export function generatedItemJava(project: ProjectInfo, items: ManagedItem[]): s
 import net.minecraft.world.item.*;
 import net.minecraft.resources.ResourceLocation;
 `
-  const lines = items.map(item => `        register(${JSON.stringify(item.id)}, ${itemConstructor(item, modern)});`).join('\n')
+  const hasBlocks = items.some(item => item.kind === 'block')
+  if (hasBlocks && !supportsBasicBlocks(project)) throw new Error('普通方块制作支持 Fabric 1.20.1 和 1.21.1')
+  const lines = items.map(item => {
+    if (item.kind !== 'block') return `        register(${JSON.stringify(item.id)}, ${itemConstructor(item, modern, legacySlots)});`
+    const id = JSON.stringify(item.id)
+    const key = modern ? `ResourceLocation.fromNamespaceAndPath(MOD_ID, ${id})` : `new ResourceLocation(MOD_ID, ${id})`
+    return `        {
+            Block block = Registry.register(BuiltInRegistries.BLOCK, ${key}, new Block(BlockBehaviour.Properties.of().strength(${item.hardness ?? 2}F)));
+            register(${id}, new BlockItem(block, new Item.Properties().stacksTo(${item.stackSize})));
+        }`
+  }).join('\n')
 
   if (project.loader === 'fabric' || project.loader === 'quilt') {
     const quilt = project.loader === 'quilt'
     return `${itemEditorMarker}
-${common}import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
+${common}${hasBlocks ? 'import net.minecraft.world.level.block.Block;\nimport net.minecraft.world.level.block.state.BlockBehaviour;\n' : ''}import net.minecraft.core.Registry;
+${legacySlots ? 'import net.minecraft.world.entity.EquipmentSlot;' : 'import net.minecraft.core.registries.BuiltInRegistries;'}
 ${quilt ? 'import org.quiltmc.loader.api.ModContainer;\nimport org.quiltmc.qsl.base.api.entrypoint.ModInitializer;' : 'import net.fabricmc.api.ModInitializer;'}
 
 public final class ModMindItems implements ModInitializer {
@@ -73,13 +152,27 @@ ${lines}
     }
 
     private static void register(String id, Item item) {
-        Registry.register(BuiltInRegistries.ITEM, ${location}, item);
+        Registry.register(${legacySlots ? 'Registry.ITEM' : 'BuiltInRegistries.ITEM'}, ${location}, item);
     }
 }
 `
   }
 
   if (project.loader === 'forge') {
+    if (legacySlots) return `${itemEditorMarker}
+${common}import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraftforge.event.RegistryEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+@Mod.EventBusSubscriber(modid = ${JSON.stringify(project.namespace)}, bus = Mod.EventBusSubscriber.Bus.MOD)
+public final class ModMindItems {
+    @SubscribeEvent
+    public static void registerItems(RegistryEvent.Register<Item> event) {
+${items.map(item => `        event.getRegistry().register(${itemConstructor(item, false, true)}.setRegistryName(new ResourceLocation(${JSON.stringify(project.namespace)}, ${JSON.stringify(item.id)})));`).join('\n')}
+    }
+}
+`
     return `${itemEditorMarker}
 ${common}import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;

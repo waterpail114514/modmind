@@ -10,6 +10,8 @@ import {
 import { CURRENT_PROJECT_VERSION } from '../../../../src/main/projectVersion'
 import { bedrockTemplateFiles, neteaseTemplateFiles } from './addonTemplates'
 import { normalizeProjectName, projectPropertiesValue } from '../../../../src/shared/projectName'
+import { fabricSnapshot } from '../../../../src/shared/minecraftExperimentalTargets'
+import { isOrnitheTarget, ornitheFeatherBuild, ornitheLoaderVersion, ornithePloceusVersion, ornitheTargets, ornitheTemplateSource } from '../../../../src/shared/ornitheTargets'
 
 function slugPackage(project: ProjectInfo): { name: string; path: string } {
   const name = `dev.modmind.${project.namespace}`
@@ -69,8 +71,10 @@ export function descriptorPath(loader: LoaderKind, minecraftVersion: string): st
 }
 
 function fabricFiles(project: ProjectInfo, includeStarter: boolean): Record<string, string> {
-  const compatibility = loaderBuildCompatibility('fabric', project.minecraftVersion)
+  const compatibility = loaderBuildCompatibility('fabric', project.minecraftVersion, project.loaderDistribution)
   const unobfuscated = project.minecraftVersion.startsWith('26.')
+  const ornithe = project.loaderDistribution === 'ornithe-gen2'
+  const nests = ornithe && isOrnitheTarget(project.minecraftVersion) ? ornitheTargets[project.minecraftVersion] : 0
   const javaVersion = project.javaVersion ?? compatibility.javaVersion
   const packageInfo = slugPackage(project)
   const apiVersion = project.apiVersion?.trim()
@@ -89,7 +93,7 @@ function fabricFiles(project: ProjectInfo, includeStarter: boolean): Record<stri
     depends: {
       fabricloader: `>=${project.loaderVersion}`,
       ...(apiVersion ? { 'fabric-api': '*' } : {}),
-      minecraft: project.minecraftVersion,
+      minecraft: project.minecraftVersion === fabricSnapshot.game ? fabricSnapshot.fabricGameVersion : project.minecraftVersion,
       java: `>=${javaVersion}`
     }
   }
@@ -98,7 +102,7 @@ function fabricFiles(project: ProjectInfo, includeStarter: boolean): Record<stri
     repositories {
         maven { url = 'https://repo.spongepowered.org/maven/' }
         maven { url = 'https://maven.fabricmc.net/' }
-        gradlePluginPortal()
+${ornithe ? "        maven { url = 'https://maven.ornithemc.net/releases/' }\n" : ''}        gradlePluginPortal()
     }
 }
 
@@ -107,7 +111,7 @@ rootProject.name = '${project.namespace}'
     'gradle.properties': `${properties.join('\n')}\n`,
     'build.gradle': `plugins {
     id '${unobfuscated ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'}' version '${compatibility.pluginVersion}'
-    id 'maven-publish'
+${ornithe ? `    id 'ploceus' version '${ornithePloceusVersion}'\n` : ''}    id 'maven-publish'
 }
 
 version = project.mod_version
@@ -122,9 +126,9 @@ repositories {
     mavenCentral()
 }
 
-dependencies {
+${ornithe ? 'ploceus {\n    setIntermediaryGeneration(2)\n}\n\n' : ''}dependencies {
     minecraft "com.mojang:minecraft:\${project.minecraft_version}"
-${unobfuscated ? '' : '    mappings loom.officialMojangMappings()\n'}    ${unobfuscated ? 'implementation' : 'modImplementation'} "net.fabricmc:fabric-loader:\${project.loader_version}"
+${nests ? `    nests ploceus.nests('${nests}')\n` : ''}${ornithe ? `    mappings ploceus.featherMappings('${ornitheFeatherBuild}')\n` : unobfuscated ? '' : '    mappings loom.officialMojangMappings()\n'}    ${unobfuscated ? 'implementation' : 'modImplementation'} "net.fabricmc:fabric-loader:\${project.loader_version}"
 ${apiVersion ? `    ${unobfuscated ? 'implementation' : 'modImplementation'} "net.fabricmc.fabric-api:fabric-api:\${project.fabric_api_version}"\n` : ''}
 }
 
@@ -783,7 +787,13 @@ export function modTemplateFiles(project: ProjectInfo, includeStarter = true): R
   if (project.loader === 'bedrock') return bedrockTemplateFiles(project, includeStarter)
   if (project.loader === 'netease-pc' || project.loader === 'netease-mobile') return neteaseTemplateFiles(project, includeStarter)
   if (!isJavaLoader(project.loader)) throw new Error(`Unsupported project platform: ${project.loader}`)
-  const compatibility = loaderBuildCompatibility(project.loader, project.minecraftVersion)
+  const ornithe = project.loaderDistribution === 'ornithe-gen2'
+  const ornitheTarget = project.loader === 'fabric' && isOrnitheTarget(project.minecraftVersion)
+  if (ornithe !== ornitheTarget || (ornithe && project.loaderVersion !== ornitheLoaderVersion)) {
+    throw new Error('Ornithe Gen2 项目必须使用目录指定的 Minecraft 和 Loader 版本')
+  }
+  const templateName = ornithe ? 'Ornithe Gen2' : project.loader
+  const compatibility = loaderBuildCompatibility(project.loader, project.minecraftVersion, project.loaderDistribution)
   const files = project.loader === 'fabric'
     ? fabricFiles(project, includeStarter)
     : project.loader === 'quilt' ? quiltFiles(project, includeStarter)
@@ -791,8 +801,9 @@ export function modTemplateFiles(project: ProjectInfo, includeStarter = true): R
   return {
     'modmind.project.json': JSON.stringify({ ...project, projectVersion: CURRENT_PROJECT_VERSION }, null, 2),
     'modmind.template.json': JSON.stringify({
-      source: officialTemplateSources[project.loader],
+      source: ornithe ? ornitheTemplateSource : officialTemplateSources[project.loader],
       loader: project.loader,
+      loaderDistribution: project.loaderDistribution,
       minecraftVersion: project.minecraftVersion,
       pluginVersion: compatibility.pluginVersion,
       gradleVersion: compatibility.gradleVersion,
@@ -804,7 +815,7 @@ export function modTemplateFiles(project: ProjectInfo, includeStarter = true): R
     '.gitignore': '.gradle/\nbuild/\nrun/\nrun-*/\nlogs/\n.modmind/\n',
     '.gitattributes': 'gradlew text eol=lf\n*.bat text eol=crlf\n*.jar binary\n',
     'LICENSE': mitLicense(project),
-    'README.md': `# ${project.name}\n\nMinecraft ${project.minecraftVersion} / ${project.loader}\n\nBuild with \`./gradlew build\` (Windows: \`.\\gradlew.bat build\`).\n\nThis project was created with ModMind from the official ${project.loader} template structure.\n`,
+    'README.md': `# ${project.name}\n\nMinecraft ${project.minecraftVersion} / ${templateName}\n\nBuild with \`./gradlew build\` (Windows: \`.\\gradlew.bat build\`).\n\nThis project was created with ModMind from the official ${templateName} template structure.\n`,
     ...(includeStarter ? { 'docs/idea.md': '# Mod idea\n\nDescribe the feature in ModMind to keep the generated specification here.\n' } : {})
   }
 }

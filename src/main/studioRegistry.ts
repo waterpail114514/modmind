@@ -1,4 +1,4 @@
-import type { ProjectInfo, ProjectCreateInput, ExistingProjectAnalysis, ExistingProjectAdoptInput } from '../shared/types'
+import type { ProjectInfo, ProjectCreateInput, ExistingProjectAnalysis, ExistingProjectAdoptInput, JavaLoaderKind } from '../shared/types'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import type { FeaturePluginCatalogEntry, FeaturePluginInvocationContext } from '../shared/featurePlugins'
@@ -96,7 +96,8 @@ export class StudioRegistry {
       if (relativeRoot.startsWith('..') || path.isAbsolute(relativeRoot) || !(await fs.stat(resultRoot)).isDirectory() || !['complete', 'partial', 'api-docs', 'modpack'].includes(result.kind)
         || !Array.isArray(result.reasons) || !Array.isArray(result.detectedFiles) || result.reasons.length > 128 || result.detectedFiles.length > 6000
         || [result.fileCount, result.sourceFileCount, result.documentCount].some(value => !Number.isSafeInteger(value) || value < 0)
-        || !result.inferred || !record.definition.loaders.includes(result.inferred.loader)
+        || !result.inferred || result.inferred.loader !== undefined && !record.definition.loaders.includes(result.inferred.loader)
+        || result.loaders !== undefined && (!Array.isArray(result.loaders) || result.loaders.length > 4 || result.loaders.some(loader => !['fabric', 'forge', 'neoforge', 'quilt'].includes(loader) || !record.definition.loaders.includes(loader)))
         || (result.inferred.kind ?? 'mod') !== record.definition.projectKind) throw new Error('STUDIO_ADOPTION_RESULT_INVALID: 工作台识别结果无效')
       return { ...result, studio: { id: record.definition.id, name: record.definition.name, pluginId: record.pluginId, available: true },
         inferred: { ...result.inferred, studioId: record.definition.id, kind: record.definition.projectKind } }
@@ -106,7 +107,8 @@ export class StudioRegistry {
   async adoptExisting(input: ExistingProjectAdoptInput, analysis: ExistingProjectAnalysis) {
     const record = this.select(input)
     if (analysis.studio?.id !== record.definition.id || !analysis.studio.available) throw new Error('STUDIO_ADOPTION_MISMATCH: 项目识别结果与所选工作台不匹配')
-    if (analysis.kind === 'complete' && input.loader !== analysis.inferred.loader) throw new Error('STUDIO_ADOPTION_TARGET_MISMATCH: 完整工程必须保留原平台；更换平台需要迁移')
+    if (analysis.kind === 'complete' && (analysis.inferred.loader && input.loader !== analysis.inferred.loader || analysis.loaders?.length && !analysis.loaders.includes(input.loader as JavaLoaderKind))) throw new Error('STUDIO_ADOPTION_TARGET_MISMATCH: 完整工程必须保留原平台；更换平台需要迁移')
+    if (analysis.kind === 'complete' && analysis.minecraftVersions?.length && !analysis.minecraftVersions.includes(input.minecraftVersion)) throw new Error('STUDIO_ADOPTION_TARGET_MISMATCH: 完整工程必须选择其声明的 Minecraft 构建目标')
     const handler = record.definition.adoption?.handler
     if (!handler) throw new Error('STUDIO_ADOPTION_UNSUPPORTED: 此工作台未声明接管能力')
     const provider = this.runtime(record.pluginId).studios?.[handler]

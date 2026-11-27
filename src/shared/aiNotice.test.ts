@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { describeAiNotice, presentLegacyAiNotice } from './aiNotice'
+import { aiNoticeDetails, describeAiNotice, presentLegacyAiNotice } from './aiNotice'
 
 describe('AI advisory presentation', () => {
+  it('explains the quota pause and gives an action without treating it as a provider retry', () => {
+    expect(aiNoticeDetails('warning', '检测到异常扣费：一分钟内出现两次各超过 ◈30 的扣费')).toEqual({
+      key: 'quota-charge-anomaly', detail: expect.stringMatching(/已自动暂停.*停止此任务，或换个对话/)
+    })
+    expect(aiNoticeDetails('warning', '检测到异常扣费：十分钟内至少三次扣费各超过 ◈30，且占该时段扣费的 70% 以上')).toMatchObject({
+      key: 'quota-charge-anomaly', detail: expect.stringMatching(/十分钟内.*70%.*停止此任务，或换个对话/)
+    })
+  })
+  it('explains recoverable module pauses and both context-stall detection paths', () => {
+    expect(aiNoticeDetails('error', '还有自制模组任务未完成或未读取结果，本轮已暂停。')).toMatchObject({ key: 'module-delegation-paused', detail: expect.stringContaining('继续任务') })
+    expect(aiNoticeDetails('warning', '连续整理上下文或重复读取后仍未取得新进展')).toMatchObject({ key: 'context-stall', detail: expect.stringContaining('重复读') })
+  })
   it('presents actionable advisories and keeps filesystem configuration warnings internal', () => {
     expect(describeAiNotice('Heads up: Long threads and multiple compactions can cause the model to be less accurate. Start a new thread when possible to keep threads small and targeted.')).toContain('可能影响回答准确度')
     expect(describeAiNotice('Skill descriptions were shortened to fit the skills context budget. Codex can still see every skill, but some descriptions are shorter.')).toBe('技能说明已精简，技能仍可使用。')

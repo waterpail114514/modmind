@@ -218,7 +218,7 @@ adoptExisting(input: ExistingProjectAdoptInput, analysis: ExistingProjectAnalysi
 
 领域基础包建议承载身份、创建、接管和上下文，体积大的编辑器、预览、测试与导出按任务拆成 `.mmfeature`。附属包的 `dependencies` 填领域包 ID，`studioIds` 填领域 ID，页面/设置/动作声明适用范围。这样停用一个工具不会让整个领域项目失去身份。
 
-`navigation.hideCoreViews` 当前只支持 `build`；两个 AI 页面与代码编辑器始终保留。`compactSidebar: true` 可让窄窗口的领域功能页使用紧凑导航。它不是任意页面布局编辑器。
+`navigation.hideCoreViews` 当前只支持 `build`，工作台、灵感台和代码编辑器继续可用。`compactSidebar` 仅供读取已有工作台清单，新侧栏使用统一的窄栏布局。
 
 ## 8 MCP 与项目恢复
 

@@ -137,6 +137,20 @@ registerFeature('text-check', {
 
 ## 3 清单贡献点
 
+### 项目界面和协作工作流
+
+使用本节接口的包在 `hostCapabilities` 中声明 `projectContributionsV1`。功能启停、适用工作台和当前项目仍按 API 2 的通用规则处理。
+
+| 接口 | 注册与使用 |
+| --- | --- |
+| 输入框动作 | 在 `registerFeature()` 的 `composerActions` 注册组件。组件获得当前项目、工作区 `surface` 和页面跳转回调，可按项目状态返回按钮或 `null`。 |
+| 项目知识 | 清单声明 `projectKnowledge: { label, read, update?, changeEvent? }`。只读动作接收 `{ audience: 'page' \| 'ai' }`，返回 `{ scope, entries, writable?, status?, detail? }`，无来源时返回 `null`。条目包含 `id`、`title`、`updatedAt`，可提供 `content`、`revision` 和 `contentError`。可选更新动作接收 `{ id, scope, revision, title, content }`，核对来源范围与版本后返回更新条目。AI 通过现有项目知识工具读取可用正文，本机知识仍由宿主管理。 |
+| 最近项目 | 清单声明 `recentProjectStatus: { changeEvent? }`，主进程实现同名只读回调，从本机缓存返回 `{ label?, attention?, data? }` 或 `null`。宿主只传已记录且身份匹配的项目。renderer 可实现 `recentProjectActions(project, data)` 返回菜单项和目标页面，宿主先打开项目再跳转。 |
+| 文件预览 | renderer 注册 `filePreviews`，用 `matches(file)` 匹配项目相对路径。`component` 接收 `path`、`project`、`origin` 和可用的 `content`。本机代码页还允许用 `openView` 提供「用…打开」。审查只提供当前所选快照的文本。 |
+| AI 提交 | 项目写入动作声明 `stagedSubmission: true`，参数 schema 定义 `mode: 'draft' \| 'submit'`。`draft` 仅保存插件本地草稿。`submit` 由主进程按 `describeSubmission(action, input)` 显示确认，或匹配插件声明的完整用户命令前缀。宿主将同一轮授权绑定到功能版本、项目、账号和提交内容。 |
+
+菜单和文件处理入口参考 VS Code 的声明式贡献点与文件匹配规则。实现复用 ModMind 现有清单、加载和 MCP 派发，无新增运行依赖。[菜单贡献点](https://code.visualstudio.com/api/references/contribution-points#contributesmenus) · [自定义编辑器](https://code.visualstudio.com/api/extension-guides/custom-editors)
+
 类型来源：[featurePlugins.ts](../src/shared/featurePlugins.ts)。包 ID 使用 `^[a-z][a-z0-9-]{0,63}$`；页面、设置、领域和工具应使用不冲突的标识，不能占用核心路由。
 
 | 字段 | 用途与约束 |

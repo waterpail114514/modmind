@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { serverCoreBuilds, validateServerProfile, defaultServerProfile, readServerProfile, saveServerProfile, preparePluginServer } from "../../feature-plugins/testing/src/main/serverCoreService"
+import { serverCoreBuilds, validateServerProfile, defaultServerProfile, readServerProfile, saveServerProfile, preparePluginServer, serverTestClientProject } from "../../feature-plugins/testing/src/main/serverCoreService"
 import { fetchJsonWithRetry } from './networkRequest'
 import { createStoredZip } from './bedrockAddon'
 import type { ProjectInfo } from '../shared/types'
@@ -69,5 +69,14 @@ it('rejects too-old runtime Java and applies Velocity version boundaries', () =>
   const project: ProjectInfo = { name: 'Test', path: '', namespace: 'test', kind: 'server-plugin', loader: 'velocity', minecraftVersion: '4.1.1', createdAt: '' }
   expect(defaultServerProfile(project).javaVersion).toBe(25)
   expect(defaultServerProfile({ ...project, minecraftVersion: '3.4.0' }).javaVersion).toBe(17)
+  expect(defaultServerProfile({ ...project, minecraftVersion: '4.3.2-SNAPSHOT' })).toMatchObject({ version: '4.3.2-SNAPSHOT', javaVersion: 25 })
   expect(() => validateServerProfile(project, { ...defaultServerProfile(project), javaVersion: 21 })).toThrow('Java')
+})
+
+it('maps only the selected supported Velocity core to its Paper client version', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-velocity-client-')); roots.push(root)
+  const project: ProjectInfo = { name: 'Test', path: root, namespace: 'test', kind: 'server-plugin', loader: 'velocity', minecraftVersion: '4.3.2-SNAPSHOT', createdAt: '' }
+  await expect(serverTestClientProject(project)).rejects.toThrow('Velocity 4.3.1')
+  await saveServerProfile(project, { ...defaultServerProfile(project), version: '4.3.1' })
+  await expect(serverTestClientProject(project)).resolves.toMatchObject({ path: root, loader: 'velocity', minecraftVersion: '26.3' })
 })

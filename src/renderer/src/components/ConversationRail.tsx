@@ -1,0 +1,950 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Archive,
+  Boxes,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleStop,
+  Clock3,
+  Code2,
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  Gamepad2,
+  History,
+  LayoutGrid,
+  LoaderCircle,
+  MessageSquareText,
+  Moon,
+  Pin,
+  Search,
+  Settings,
+  SquarePen,
+  Sun,
+  Sword,
+  UserRound,
+  type LucideIcon,
+} from 'lucide-react'
+import type {
+  AiProjectRun,
+  AiSurface,
+  ConversationSummary,
+  ProjectInfo,
+  RecentProjectEntry,
+} from '../../../shared/types'
+import type { NavigationEntry } from '../navigationDefinitions'
+import { useSidebarProjects } from './useSidebarProjects'
+import './conversationRail.css'
+
+type Action = { label: string; run: () => void | Promise<unknown>; danger?: boolean }
+type Panel = 'home' | 'chats' | 'settings'
+type Entry = { project: ProjectInfo; row: ConversationSummary }
+type Menu = {
+  kind: 'context' | 'tools' | 'account'
+  anchor: HTMLElement
+  x: number
+  y: number
+  actions?: Action[]
+  focus: boolean
+}
+interface Props {
+  tools: NavigationEntry[]
+  pinIds: string[]
+  onPin: (id: string) => void
+  onOrder: (source: string, target: string, after: boolean) => void
+  onTool: (item: NavigationEntry) => void
+  onStore: () => void
+  onCreateProject: () => void
+  onRenameProject: (project: ProjectInfo) => void
+  onAccount: () => void
+  onTheme: () => void
+  dark: boolean
+  connected: boolean
+  username?: string
+  avatar: React.ReactNode
+  onDelete: (project: ProjectInfo, row: ConversationSummary) => Promise<boolean>
+  projects: ProjectInfo[]
+  project: ProjectInfo | null
+  view: string
+  surface: AiSurface
+  showChats: boolean
+  selected?: string
+  onNavigate: (panel: Panel) => void
+  onTab: (tab: AiSurface) => void
+  onOpen: (
+    project: ProjectInfo,
+    surface: AiSurface,
+    row?: ConversationSummary,
+    create?: boolean,
+    discussion?: boolean,
+  ) => Promise<void>
+  onChange: (project: ProjectInfo, row: ConversationSummary) => void
+}
+const builtinIcons: Partial<Record<string, LucideIcon>> = {
+  code: Code2,
+  'item-editor': Sword,
+  'modpack-mod-list': Boxes,
+  minecraft: Gamepad2,
+}
+const surfaceName = (s: AiSurface) => (s === 'workspace' ? '工作' : '灵感')
+const themeName = (dark: boolean) => (dark ? '切换浅色模式' : '切换深色模式')
+function age(date: string) {
+  const m = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 60000))
+  return m < 1
+    ? '刚刚'
+    : m < 60
+      ? m + ' 分钟前'
+      : m < 1440
+        ? Math.floor(m / 60) + ' 小时前'
+        : Math.floor(m / 1440) + ' 天前'
+}
+function taskMark(run?: AiProjectRun) {
+  if (!run) return
+  if (run.status === 'approval') return { Icon: CircleAlert, css: 'pending', label: '待确认' }
+  if (run.status === 'queued') return { Icon: Clock3, css: 'queued', label: '排队中' }
+  if (run.status === 'stopping') return { Icon: CircleStop, css: 'stopped', label: '停止中' }
+  return { Icon: LoaderCircle, css: 'running', label: '运行中' }
+}
+export function ConversationRail(props: Props) {
+  const { project, surface, tools, pinIds, showChats } = props
+  const [archive, setArchive] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [folded, setFolded] = useState(new Set<string>())
+  const [library, setLibrary] = useState<RecentProjectEntry[]>([])
+  const [error, setError] = useState('')
+  const [version, bump] = useState(0)
+  const [menu, setMenu] = useState<Menu>()
+  const [editing, setEditing] = useState<Entry>()
+  const [name, setName] = useState('')
+  const [tip, setTip] = useState<{ x: number; y: number; label: string; entry?: Entry; status?: string }>()
+  const menuEl = useRef<HTMLDivElement>(null)
+  const tipEl = useRef<HTMLDivElement>(null)
+  const searchEl = useRef<HTMLInputElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const hoverClose = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const hoverOnly = useRef(false)
+  const dragging = useRef('')
+  const [drop, setDrop] = useState<{ id: string; after: boolean }>()
+  const toolsButton = useRef<HTMLButtonElement>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const projectOrder = useRef<string[]>([])
+  const [activePath, setActivePath] = useState('')
+  const actionId = useRef(0)
+  useEffect(() => {
+    let disposed = false
+    if (showChats)
+      void window.modmind.project
+        .listLibrary()
+        .then((list) => {
+          if (!disposed) setLibrary(list)
+        })
+        .catch(() => undefined)
+    return () => {
+      disposed = true
+    }
+  }, [props.projects, showChats, version])
+  const byPath = new Map(props.projects.map((p) => [p.path, p]))
+  if (project) byPath.set(project.path, project)
+  for (const item of library) if (item.project && !byPath.has(item.path)) byPath.set(item.path, item.project)
+  const pinned = new Set(library.filter((item) => item.pinned).map((item) => item.path))
+  const order = [...new Set([...projectOrder.current.filter((p) => byPath.has(p)), ...byPath.keys()])]
+  useEffect(() => {
+    projectOrder.current = order
+  }, [JSON.stringify(order)])
+  const paths = [...order].sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)))
+  const scopeKey = (path: string) => JSON.stringify([surface, path])
+  const query = search.trim().toLocaleLowerCase()
+  const { groups, refresh } = useSidebarProjects(
+    paths.filter((p) => query || !folded.has(scopeKey(p))),
+    showChats,
+    version,
+  )
+  function clearTip() {
+    clearTimeout(timer.current)
+    clearTimeout(leaveTimer.current)
+    setTip(undefined)
+  }
+  function dismiss(focus = false) {
+    clearTip()
+    clearTimeout(hoverClose.current)
+    hoverOnly.current = false
+    if (focus && menu?.anchor.isConnected) menu.anchor.focus({ preventScroll: true })
+    setMenu(undefined)
+  }
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+      clearTimeout(leaveTimer.current)
+      clearTimeout(hoverClose.current)
+    },
+    [],
+  )
+  useEffect(() => {
+    clearTip()
+    setMenu(undefined)
+    setError('')
+  }, [showChats, surface])
+  useEffect(() => {
+    if (searchOpen) searchEl.current?.focus()
+  }, [searchOpen])
+  useEffect(() => {
+    if (editing) {
+      dialog.current?.showModal()
+      dialog.current?.querySelector('input')?.select()
+    }
+  }, [editing])
+  useLayoutEffect(() => {
+    const element = menuEl.current
+    if (!menu || !element) return
+    const place = () => {
+      const rect = menu.anchor.getBoundingClientRect()
+      const x = menu.kind === 'context' ? menu.x : rect.right + 9
+      const y =
+        menu.kind === 'context' ? menu.y : menu.kind === 'account' ? rect.bottom - element.offsetHeight : rect.top
+      element.style.left = Math.max(6, Math.min(x, innerWidth - element.offsetWidth - 6)) + 'px'
+      element.style.top = Math.max(6, Math.min(y, innerHeight - element.offsetHeight - 6)) + 'px'
+    }
+    place()
+    if (menu.focus) element.querySelector('button')?.focus({ preventScroll: true })
+    const outside = (e: PointerEvent) => {
+      if (!element.contains(e.target as Node) && !menu.anchor.contains(e.target as Node)) dismiss()
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const focusInMenu = element.contains(document.activeElement) || menu.anchor.contains(document.activeElement)
+      if (e.key === 'Escape' || (e.key === 'Tab' && menu.kind === 'context')) {
+        if (e.key === 'Escape') e.preventDefault()
+        dismiss(focusInMenu)
+        return
+      }
+      if (!focusInMenu) return
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+      e.preventDefault()
+      const items = [...element.querySelectorAll('button:not(:disabled)')] as HTMLButtonElement[]
+      const index = items.indexOf(document.activeElement as HTMLButtonElement)
+      items[
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? items.length - 1
+            : (index + items.length + (e.key === 'ArrowUp' ? -1 : 1)) % items.length
+      ]?.focus()
+    }
+    window.addEventListener('resize', place)
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', key)
+    }
+  }, [menu])
+  useLayoutEffect(() => {
+    if (tip?.entry && tipEl.current) {
+      const el = tipEl.current
+      el.style.left = Math.max(6, Math.min(tip.x, innerWidth - el.offsetWidth - 6)) + 'px'
+      el.style.top = Math.max(6, Math.min(tip.y, innerHeight - el.offsetHeight - 6)) + 'px'
+    }
+  }, [tip])
+  function act(action: () => void | Promise<unknown>) {
+    dismiss()
+    setError('')
+    void Promise.resolve()
+      .then(action)
+      .catch((e) => setError(String(e)))
+  }
+  function context(anchor: HTMLElement, actions: Action[], x?: number, y?: number) {
+    clearTip()
+    clearTimeout(hoverClose.current)
+    hoverOnly.current = false
+    const r = anchor.getBoundingClientRect()
+    setMenu({ kind: 'context', anchor, x: x ?? r.right, y: y ?? r.top, actions, focus: true })
+  }
+  function contextEvents(actions: Action[]) {
+    return {
+      onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+        e.preventDefault()
+        e.stopPropagation()
+        context(e.currentTarget, actions, e.clientX, e.clientY)
+      },
+      onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault()
+          e.stopPropagation()
+          context(e.currentTarget, actions)
+        }
+      },
+    }
+  }
+  function openOnHover(kind: 'tools' | 'account', anchor: HTMLElement) {
+    if (dragging.current || menu?.kind === 'context') return
+    clearTimeout(hoverClose.current)
+    if (menu?.anchor === anchor) return
+    clearTip()
+    hoverOnly.current = true
+    setMenu({ kind, anchor, x: 0, y: 0, focus: false })
+  }
+  function leavePopup(next: EventTarget | null) {
+    if (!hoverOnly.current || (next instanceof Node && (menuEl.current?.contains(next) || menu?.anchor.contains(next))))
+      return
+    clearTimeout(hoverClose.current)
+    hoverClose.current = setTimeout(() => {
+      if (hoverOnly.current) {
+        setMenu(undefined)
+        hoverOnly.current = false
+      }
+    }, 190)
+  }
+  function popup(kind: 'tools' | 'account', anchor: HTMLElement, focus: boolean) {
+    clearTip()
+    clearTimeout(hoverClose.current)
+    if (menu?.anchor === anchor && hoverOnly.current) {
+      hoverOnly.current = false
+      if (focus) menuEl.current?.querySelector('button')?.focus()
+      return
+    }
+    hoverOnly.current = false
+    setMenu(menu?.anchor === anchor ? undefined : { kind, anchor, x: 0, y: 0, focus })
+  }
+  async function open(
+    owner: ProjectInfo,
+    target: AiSurface,
+    row?: ConversationSummary,
+    create = false,
+    discussion = false,
+  ) {
+    const ticket = ++actionId.current
+    clearTip()
+    setError('')
+    setActivePath(owner.path)
+    try {
+      await props.onOpen(owner, target, row, create, discussion)
+      if (ticket === actionId.current) {
+        setArchive(false)
+        setFolded((old) => {
+          const next = new Set(old)
+          next.delete(JSON.stringify([target, owner.path]))
+          return next
+        })
+        bump((n) => n + 1)
+      }
+    } finally {
+      if (ticket === actionId.current) setActivePath('')
+    }
+  }
+  function swapArchive() {
+    setArchive((value) => !value)
+    setSearch('')
+    if (!showChats) props.onNavigate('chats')
+  }
+  function create(target: AiSurface, p = project, discussion = false) {
+    if (p) return open(p, target, undefined, true, discussion)
+    props.onCreateProject()
+  }
+  const chatActions: Action[] = [
+    { label: '新建工作对话', run: () => create('workspace') },
+    { label: '新建灵感对话', run: () => create('inspiration') },
+    { label: archive ? '显示当前对话' : '查看已归档', run: swapArchive },
+    { label: '新建只读讨论', run: () => create('workspace', project, true) },
+  ]
+  const accountActions: Action[] = [
+    { label: '账号与设备', run: props.onAccount },
+    { label: '设置', run: () => props.onNavigate('settings') },
+    { label: themeName(props.dark), run: props.onTheme },
+  ]
+  function projectActions(p: ProjectInfo): Action[] {
+    return [
+      { label: '打开项目', run: () => open(p, surface) },
+      { label: '新建工作对话', run: () => create('workspace', p) },
+      { label: '新建灵感对话', run: () => create('inspiration', p) },
+      {
+        label: pinned.has(p.path) ? '取消置顶项目' : '置顶项目',
+        run: async () => {
+          await window.modmind.project.pinRecent(p.path, !pinned.has(p.path))
+          bump((n) => n + 1)
+        },
+      },
+      { label: '重命名项目…', run: () => props.onRenameProject(p) },
+    ]
+  }
+  async function change(e: Entry, type: 'pin' | 'rename' | 'archive') {
+    const api = window.modmind.conversations,
+      { row, project: p } = e
+    const updated =
+      type === 'pin'
+        ? await api.pin(p.path, row.id, !row.pinned)
+        : type === 'rename'
+          ? await api.rename(p.path, row.id, name.trim())
+          : await api.archive(p.path, row.id, !row.archived)
+    props.onChange(p, updated)
+    setEditing(undefined)
+    bump((n) => n + 1)
+  }
+  function rowActions(e: Entry): Action[] {
+    if (e.row.archived)
+      return [
+        { label: '恢复到对话列表', run: () => change(e, 'archive') },
+        {
+          label: '永久删除…',
+          danger: true,
+          run: async () => {
+            if (await props.onDelete(e.project, e.row)) bump((n) => n + 1)
+          },
+        },
+      ]
+    return [
+      { label: e.row.pinned ? '取消置顶' : '置顶', run: () => change(e, 'pin') },
+      {
+        label: '重命名…',
+        run: () => {
+          setName(e.row.title)
+          setEditing(e)
+        },
+      },
+      { label: '归档', run: () => change(e, 'archive') },
+    ]
+  }
+  function railTip(el: HTMLElement, label: string) {
+    if (menu || el.getAttribute('aria-expanded') === 'true') return
+    clearTip()
+    const r = el.getBoundingClientRect()
+    setTip({ label, x: r.right + 5, y: r.top + r.height / 2 })
+  }
+  function sessionTip(el: HTMLElement, e: Entry, status?: string) {
+    if (menu) return
+    clearTimeout(timer.current)
+    clearTimeout(leaveTimer.current)
+    const show = () => {
+      if (!el.isConnected) return
+      const r = el.getBoundingClientRect()
+      setTip({ entry: e, label: e.row.title, status, x: r.right + 8, y: r.top })
+    }
+    if (tip?.entry) show()
+    else timer.current = setTimeout(show, 480)
+  }
+  function toolActions(t: NavigationEntry): Action[] {
+    return [
+      { label: '打开' + t.label, run: () => props.onTool(t) },
+      { label: pinIds.includes(t.id) ? '取消固定' : '固定到侧栏', run: () => props.onPin(t.id) },
+    ]
+  }
+  function railButton(
+    id: string,
+    label: string,
+    child: React.ReactNode,
+    actions: Action[],
+    click: (el: HTMLButtonElement, focus: boolean) => void,
+    more?: 'tools' | 'account',
+  ) {
+    const reorderable = !more && pinIds.includes(id) && id !== 'home' && id !== 'chats'
+    return (
+      <button
+        key={id}
+        draggable={reorderable || undefined}
+        data-drop={drop?.id === id ? (drop.after ? 'after' : 'before') : undefined}
+        onDragStart={(e) => {
+          if (!reorderable) return
+          dragging.current = id
+          clearTip()
+          setMenu(undefined)
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('application/x-modmind-rail', id)
+        }}
+        onDragOver={(e) => {
+          if (!reorderable || !dragging.current || dragging.current === id) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          const rect = e.currentTarget.getBoundingClientRect()
+          setDrop({ id, after: e.clientY >= rect.top + rect.height / 2 })
+        }}
+        onDrop={(e) => {
+          if (!dragging.current || !reorderable) return
+          e.preventDefault()
+          const r = e.currentTarget.getBoundingClientRect()
+          props.onOrder(dragging.current, id, e.clientY >= r.top + r.height / 2)
+          dragging.current = ''
+          setDrop(undefined)
+        }}
+        onDragEnd={() => {
+          dragging.current = ''
+          setDrop(undefined)
+        }}
+        type="button"
+        className="icon-button rail-button"
+        ref={more === 'tools' ? toolsButton : undefined}
+        data-onboarding-nav={id === 'chats' ? 'workspace' : id}
+        aria-label={label}
+        aria-current={props.view === id ? 'page' : undefined}
+        aria-expanded={more ? menu?.kind === more : undefined}
+        aria-haspopup={more ? 'dialog' : undefined}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'touch' || dragging.current) return
+          if (more) openOnHover(more, e.currentTarget)
+          else railTip(e.currentTarget, label)
+        }}
+        onPointerLeave={(e) => {
+          clearTip()
+          if (more) leavePopup(e.relatedTarget)
+        }}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) railTip(e.currentTarget, label)
+        }}
+        onBlur={clearTip}
+        {...contextEvents(actions)}
+        onClick={(e) => {
+          clearTip()
+          click(e.currentTarget, e.detail === 0)
+        }}
+        onKeyDown={(e) => {
+          contextEvents(actions).onKeyDown(e)
+          if (reorderable && e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+            e.preventDefault()
+            const shown = pinIds.filter((k) => directory.some((item) => item.id === k))
+            const down = e.key === 'ArrowDown'
+            const target = shown[shown.indexOf(id) + (down ? 1 : -1)]
+            if (target) props.onOrder(id, target, down)
+            return
+          }
+          if (more && e.key === 'ArrowDown') {
+            e.preventDefault()
+            popup(more, e.currentTarget, true)
+          }
+        }}
+      >
+        {child}
+      </button>
+    )
+  }
+  const directory = tools.filter((t) => !['workspace', 'inspiration', 'settings'].includes(t.id))
+  function toolRow(t: NavigationEntry) {
+    const Icon = builtinIcons[t.id] ?? t.icon,
+      pinnedTool = pinIds.includes(t.id),
+      label = t.id === 'features' ? '功能与下载' : t.label
+    return (
+      <div key={t.id} className="popover-row" {...contextEvents(toolActions(t))}>
+        <button className="popover-option" data-tool-id={t.id} onClick={() => act(() => props.onTool(t))}>
+          <Icon />
+          <span className="truncate">{label}</span>
+        </button>
+        <button
+          className="icon-button popover-pin"
+          aria-label={(pinnedTool ? '取消固定' : '固定') + label}
+          aria-pressed={pinnedTool}
+          onClick={() => props.onPin(t.id)}
+        >
+          <Pin />
+        </button>
+      </div>
+    )
+  }
+  const needleGroups = paths
+    .map((path) => {
+      const p = byPath.get(path)!,
+        group = groups[path],
+        key = scopeKey(path),
+        expanded = Boolean(query) || !folded.has(key)
+      const rows = (group?.rows ?? [])
+        .filter(
+          (r) =>
+            r.surface === surface &&
+            Boolean(r.archived) === archive &&
+            (!query || r.title.toLocaleLowerCase().includes(query) || p.name.toLocaleLowerCase().includes(query)),
+        )
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt))
+      if ((query || archive) && group && !group.error && !rows.length) return null
+      const pActions = projectActions(p)
+      return (
+        <section key={path} className="project-group" data-project-path={path}>
+          <div className="group-line" {...contextEvents(pActions)}>
+            <button
+              type="button"
+              className="group-head"
+              aria-current={path === project?.path ? 'location' : undefined}
+              aria-expanded={expanded}
+              onClick={() =>
+                setFolded((old) => {
+                  const next = new Set(old)
+                  if (next.has(key)) next.delete(key)
+                  else next.add(key)
+                  return next
+                })
+              }
+            >
+              {expanded ? <ChevronDown /> : <ChevronRight />}
+              {expanded ? <FolderOpen /> : <Folder />}
+              <span className="truncate">{p.name}</span>
+            </button>
+            <span className="row-actions">
+              <button className="icon-button" aria-label="项目操作" onClick={(e) => context(e.currentTarget, pActions)}>
+                <Ellipsis />
+              </button>
+            </span>
+          </div>
+          {expanded && (
+            <div>
+              {rows.map((row) => {
+                const entry = { project: p, row },
+                  mark = taskMark(group?.runs.find((r) => r.conversationId === row.id)),
+                  actions = rowActions(entry)
+                return (
+                  <div
+                    key={row.id}
+                    className="session-line rail-thread"
+                    {...contextEvents(actions)}
+                    onPointerEnter={(e) => {
+                      if (e.pointerType !== 'touch') sessionTip(e.currentTarget, entry, mark?.label)
+                    }}
+                    onPointerLeave={() => {
+                      clearTimeout(timer.current)
+                      leaveTimer.current = setTimeout(clearTip, 140)
+                    }}
+                    onFocus={(e) => {
+                      if (e.target.matches(':focus-visible')) sessionTip(e.currentTarget, entry, mark?.label)
+                    }}
+                    onBlur={clearTip}
+                  >
+                    <button
+                      type="button"
+                      className="thread-row"
+                      data-thread={row.id}
+                      aria-current={path === project?.path && props.selected === row.id ? 'true' : undefined}
+                      onClick={(e) =>
+                        row.archived ? context(e.currentTarget, actions) : act(() => open(p, surface, row))
+                      }
+                    >
+                      <span className="truncate">{row.title}</span>
+                      <span className="row-marks">
+                        {row.pinned && <Pin />}
+                        {mark && (
+                          <span className={mark.css} title={mark.label} aria-label={mark.label}>
+                            <mark.Icon />
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                    <span className="row-actions">
+                      {!row.archived && (
+                        <button
+                          className="icon-button"
+                          aria-label={(row.pinned ? '取消置顶' : '置顶') + row.title}
+                          onClick={() => act(() => change(entry, 'pin'))}
+                        >
+                          <Pin />
+                        </button>
+                      )}
+                      <button
+                        className="icon-button"
+                        aria-label={(row.archived ? '恢复' : '归档') + row.title}
+                        onClick={() => act(() => change(entry, 'archive'))}
+                      >
+                        {row.archived ? <History /> : <Archive />}
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-haspopup="menu"
+                        aria-label={row.title + '的操作'}
+                        onClick={(e) => context(e.currentTarget, actions)}
+                      >
+                        <Ellipsis />
+                      </button>
+                    </span>
+                  </div>
+                )
+              })}
+              {group?.error ? (
+                <div className="thread-empty" role="alert">
+                  {group.error} <button onClick={refresh}>重试</button>
+                </div>
+              ) : (
+                !rows.length && <div className="thread-empty">{group ? '暂无对话' : '读取中…'}</div>
+              )}
+            </div>
+          )}
+        </section>
+      )
+    })
+    .filter(Boolean)
+  return (
+    <div className="mm-navigation">
+      <aside className="tool-rail conversation-rail" aria-label="主侧栏">
+        <nav className="tool-rail-nav" aria-label="常驻入口">
+          {railButton(
+            'home',
+            '主页',
+            <FolderOpen />,
+            [
+              { label: '打开主页', run: () => props.onNavigate('home') },
+              { label: '新建项目', run: props.onCreateProject },
+            ],
+            () => props.onNavigate('home'),
+          )}
+          {railButton(
+            'chats',
+            '对话',
+            <>
+              <MessageSquareText />
+              {props.view !== 'chats' &&
+                Object.values(groups).some((g) => g.runs.some((run) => run.status === 'approval')) && (
+                  <span className="rail-alert" />
+                )}
+            </>,
+            chatActions,
+            () => props.onNavigate('chats'),
+          )}
+        </nav>
+        {railButton(
+          'tools',
+          '功能',
+          <LayoutGrid />,
+          [
+            {
+              label: '浏览功能',
+              run: () => {
+                if (toolsButton.current) popup('tools', toolsButton.current, true)
+              },
+            },
+            { label: '功能与下载', run: props.onStore },
+          ],
+          (el, f) => popup('tools', el, f),
+          'tools',
+        )}
+        <div className="rail-separator" />
+        <nav id="pinned-rail-nav" className="tool-rail-nav" aria-label="已固定工具">
+          {pinIds.map((id) => {
+            const t = directory.find((tool) => tool.id === id)
+            if (!t) return null
+            const Icon = builtinIcons[t.id] ?? t.icon
+            return railButton(t.id, t.label, <Icon />, toolActions(t), () => props.onTool(t))
+          })}
+        </nav>
+        <div className="rail-footer">
+          {railButton(
+            'account',
+            '账户',
+            <>
+              {props.avatar}
+              {!props.connected && <span className="rail-alert" />}
+            </>,
+            accountActions,
+            (el, f) => popup('account', el, f),
+            'account',
+          )}
+        </div>
+      </aside>
+      {showChats && (
+        <aside className="workbench-panel" id="workbench-panel" aria-label="工作台侧栏">
+          <header className="panel-head">
+            <h1>对话</h1>
+            <button
+              className="icon-button"
+              aria-label="搜索对话"
+              title="搜索对话"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                if (searchOpen) setSearch('')
+                setSearchOpen(!searchOpen)
+              }}
+            >
+              <Search />
+            </button>
+            <button
+              className="icon-button"
+              aria-label={'新建' + surfaceName(surface) + '对话'}
+              onClick={() => act(() => create(surface))}
+            >
+              <SquarePen />
+            </button>
+          </header>
+          <div className="panel-tabs" role="tablist" aria-label="工作台视图">
+            {(['workspace', 'inspiration'] as const).map((tab) => (
+              <button
+                key={tab}
+                id={'mm-tab-' + tab}
+                role="tab"
+                aria-selected={tab === surface}
+                tabIndex={tab === surface ? 0 : -1}
+                aria-controls="mm-thread-list"
+                onClick={() => {
+                  setSearch('')
+                  props.onTab(tab)
+                }}
+                onKeyDown={(e) => {
+                  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+                    e.preventDefault()
+                    const next =
+                      e.key === 'Home'
+                        ? 'workspace'
+                        : e.key === 'End'
+                          ? 'inspiration'
+                          : surface === 'workspace'
+                            ? 'inspiration'
+                            : 'workspace'
+                    setSearch('')
+                    props.onTab(next)
+                    document.getElementById('mm-tab-' + next)?.focus()
+                  }
+                }}
+              >
+                {surfaceName(tab)}
+              </button>
+            ))}
+          </div>
+          {searchOpen && (
+            <div className="thread-search">
+              <input
+                ref={searchEl}
+                type="search"
+                placeholder={'搜索' + surfaceName(surface) + '对话…'}
+                aria-label={'搜索' + surfaceName(surface) + '对话'}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+          )}
+          <div
+            className="thread-scroll"
+            id="mm-thread-list"
+            role="tabpanel"
+            aria-labelledby={'mm-tab-' + surface}
+            aria-busy={Boolean(activePath)}
+            {...contextEvents(chatActions)}
+            onScroll={clearTip}
+          >
+            {needleGroups.length ? (
+              needleGroups
+            ) : (
+              <div className="thread-empty">
+                {archive && !query ? '暂无已归档对话' : query ? '没有匹配的对话' : '暂无项目'}
+              </div>
+            )}
+          </div>
+          <button className="archive-switch" aria-pressed={archive} onClick={swapArchive}>
+            {archive ? '返回当前对话列表' : '已归档'}
+          </button>
+        </aside>
+      )}
+      {menu && (
+        <div
+          ref={menuEl}
+          onPointerEnter={() => clearTimeout(hoverClose.current)}
+          onPointerLeave={(e) => {
+            if (menu.kind !== 'context') leavePopup(e.relatedTarget)
+          }}
+          className={menu.kind === 'context' ? 'context-list' : 'popover'}
+          role={menu.kind === 'context' ? 'menu' : 'dialog'}
+          aria-label={menu.kind === 'tools' ? '更多工具' : menu.kind === 'account' ? '账户菜单' : '侧栏操作'}
+        >
+          {menu.kind === 'context' ? (
+            menu.actions?.map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                role="menuitem"
+                className={a.danger ? 'danger' : undefined}
+                onClick={() => act(a.run)}
+              >
+                {a.label}
+              </button>
+            ))
+          ) : menu.kind === 'tools' ? (
+            <>
+              <span className="popover-caption">项目工具</span>
+              {directory.filter((t) => !['features', 'plugins'].includes(t.id)).map(toolRow)}
+              <div className="popover-divider" />
+              <span className="popover-caption">应用</span>
+              {directory.filter((t) => ['features', 'plugins'].includes(t.id)).map(toolRow)}
+            </>
+          ) : (
+            <>
+              <div className="account-person">
+                {props.avatar}
+                <div>
+                  <strong>{props.username || 'ModMind'}</strong>
+                  <small className={props.connected ? '' : 'disconnected'}>
+                    {props.connected ? '设备已连接' : '设备未连接'}
+                  </small>
+                </div>
+              </div>
+              <div className="popover-divider" />
+              {accountActions.map((a, i) => {
+                const Icon = [UserRound, Settings, props.dark ? Sun : Moon][i]
+                return (
+                  <div key={a.label} className="popover-row">
+                    <button className="popover-option" onClick={() => act(a.run)}>
+                      <Icon />
+                      {a.label}
+                    </button>
+                  </div>
+                )
+              })}
+            </>
+          )}
+        </div>
+      )}
+      {tip &&
+        !menu &&
+        (tip.entry ? (
+          <div
+            id="mm-session-tip"
+            role="tooltip"
+            ref={tipEl}
+            className="session-tip"
+            style={{ left: tip.x, top: tip.y }}
+            onPointerEnter={() => clearTimeout(leaveTimer.current)}
+            onPointerLeave={clearTip}
+          >
+            <div className="session-tip-head">
+              <strong>{tip.label}</strong>
+              <time>{age(tip.entry.row.updatedAt)}</time>
+            </div>
+            <div className="session-tip-meta">
+              <span>
+                <FolderOpen />
+                {tip.entry.project.name}
+              </span>
+              <span>
+                {surfaceName(tip.entry.row.surface)}
+                {tip.entry.row.archived ? ' · 已归档' : tip.status ? ' · ' + tip.status : ''}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="rail-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+            {tip.label}
+          </div>
+        ))}
+      {editing && (
+        <dialog ref={dialog} className="modal" onCancel={() => setEditing(undefined)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              act(() => change(editing, 'rename'))
+            }}
+          >
+            <h2>重命名对话</h2>
+            <label>
+              对话名称
+              <input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <div className="modal-actions">
+              <button type="button" onClick={() => setEditing(undefined)}>
+                取消
+              </button>
+              <button disabled={!name.trim()}>保存</button>
+            </div>
+          </form>
+        </dialog>
+      )}
+      {error && (
+        <div className="navigation-error" role="alert">
+          {error}
+          <button onClick={() => setError('')}>关闭</button>
+        </div>
+      )}
+    </div>
+  )
+}

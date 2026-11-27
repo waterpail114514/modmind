@@ -41,7 +41,6 @@ try{
   await fs.writeFile(path.join(project.path,'modmind.project.json'),JSON.stringify({...project,draft:false}))
   await page.evaluate(p=>window.modmind.project.recordDraftMessage('经验水晶',p),project.path)
   await page.reload()
-  const expert=page.locator('.expert-mode-toggle');if(await expert.count())await expert.click()
   await page.getByRole('button',{name:/模型与思考强度：/}).first().waitFor()
   const workbench=page.locator('.agent-workbench')
   await workbench.getByRole('button',{name:/模型与思考强度：/}).click()

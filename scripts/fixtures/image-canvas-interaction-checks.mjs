@@ -71,7 +71,9 @@ export async function checkCanvasInteractions(page, output, name) {
   assert(Math.abs(panned.x-panBefore.x-40)<1&&Math.abs(panned.y-panBefore.y-25)<1,'left drag must pan the canvas')
   assert.equal(await page.locator('.react-flow__node.selected').count(),0,'left drag must not box select')
 
-  const frameStart={x:pane.x+20,y:pane.y+40},frameEnd={x:pane.x+700,y:pane.y+190}
+  const nodeBounds=await page.locator('.react-flow__node-image').evaluateAll(elements=>elements.map(element=>{const r=element.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom}}))
+  const frameStart={x:Math.min(...nodeBounds.map(r=>r.left))-24,y:Math.min(...nodeBounds.map(r=>r.top))-24}
+  const frameEnd={x:Math.max(...nodeBounds.map(r=>r.right))+24,y:Math.max(...nodeBounds.map(r=>r.bottom))+24}
   await page.mouse.move(frameStart.x,frameStart.y)
   await page.mouse.down({button:'right'})
   await page.mouse.move(frameEnd.x,frameEnd.y,{steps:8})

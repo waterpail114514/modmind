@@ -1,7 +1,7 @@
 "use client";
 import { useState, type MouseEvent } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { Check, Clock3, FolderOpen, Grid2X2, Hand, Keyboard, LayoutGrid, Link2, Map, Maximize, Minus, MousePointer2, Palette, Plus, Redo2, Search, Undo2, Upload, X } from "lucide-react";
+import { Check, Clock3, FolderOpen, Hand, Keyboard, LayoutGrid, Maximize, Minus, MousePointer2, Palette, Plus, Redo2, Search, Undo2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { useCanvasStore } from "./upstream/shared/stores/canvas-store";
 import { CanvasPopover } from "./canvas-popover";
@@ -26,26 +26,22 @@ export function StudioControls({ onAdd, onUpload, preferences: p, onPreferences:
   const custom = (patch: Partial<CanvasPreferences["custom"]>) => update({ custom: { ...p.custom, ...patch } });
   const theme = canvasTheme(p);
   return <>
-    <div className="oc-bottom-tools nodrag nopan">
-      <button aria-label="资产管理" onClick={() => library("assets")}><FolderOpen size={16} /><span>{assetCount} 资产管理</span></button>
-      <button aria-label={p.links ? "隐藏节点连线" : "显示节点连线"} title="显示 / 隐藏连线" aria-pressed={p.links} onClick={() => update({ links: !p.links })}><Link2 size={15} /></button>
-      <button aria-label="切换小地图" title="小地图" aria-pressed={p.miniMap} onClick={() => update({ miniMap: !p.miniMap })}><Map size={15} /></button>
-      <button aria-label="网格吸附" title="网格吸附 · 16px" aria-pressed={p.snap} onClick={() => update({ snap: !p.snap })}><Grid2X2 size={15} /></button>
+    <div className="oc-bottom-tools nodrag nopan" role="toolbar" aria-label="画布视图">
       <button aria-label="适合屏幕" title="适合屏幕 · Shift+1" onClick={() => void flow.fitView({ padding: .24, duration: 180, maxZoom: 1 })}><Maximize size={15} /></button>
-      <button aria-label="自动整理节点" title="自动整理节点" disabled={disabled || !hasNodes} onClick={() => {
+      <button className="oc-arrange" aria-label="自动整理节点" title="自动整理节点" disabled={disabled || !hasNodes} onClick={() => {
         const nodes = useCanvasStore.getState().nodes;
         const columns = Math.ceil(Math.sqrt(nodes.length));
         const width = Math.max(540, ...nodes.map(node => (node.measured?.width || 520) + 80)), height = Math.max(400, ...nodes.map(node => (node.measured?.height || 300) + 100));
         useCanvasStore.getState().onNodesChange(nodes.map((node, index) => ({ type: "position" as const, id: node.id, position: { x: (index % columns) * width, y: Math.floor(index / columns) * height } })));
         requestAnimationFrame(() => void flow.fitView({ padding: .2, duration: 180, maxZoom: 1 }));
-      }}><LayoutGrid size={15} /></button>
+      }}><LayoutGrid size={15} /><span>整理</span></button>
       <button aria-label="缩放画布" aria-expanded={popover?.kind === "zoom"} onClick={event => toggle("zoom", event)}>{zoom}%</button>
     </div>
     <div className="oc-dock nodrag nopan" role="toolbar" aria-label="画布工具栏">
-      <button className="oc-dock-add" aria-label="添加节点" title="添加节点" disabled={disabled} onClick={onAdd}><Plus size={21} /></button>
+      <button className="oc-dock-add" aria-label="添加节点" title="添加节点" disabled={disabled} onClick={onAdd}><Plus size={18} /><span>添加</span></button>
       <button aria-label={p.tool === "hand" ? "抓手工具" : "移动"} aria-haspopup="menu" aria-expanded={popover?.kind === "tool"} title={p.tool === "hand" ? "抓手工具 · H" : "移动 · V"} onClick={event => toggle("tool", event)}>{p.tool === "hand" ? <Hand size={17} /> : <MousePointer2 size={17} />}</button>
       <i /><button aria-label="上传素材" title="上传素材" disabled={disabled} onClick={onUpload}><Upload size={17} /></button>
-      <button aria-label="打开素材库" title="素材库" onClick={() => library("assets")}><FolderOpen size={17} /></button><i />
+      <button className="oc-dock-library" aria-label="打开素材库" title={`素材库 · ${assetCount} 项`} onClick={() => library("assets")}><FolderOpen size={17} /><span>素材库</span><span className="oc-asset-count">{assetCount}</span></button><i />
       <button aria-label="画布外观" title="画布外观" aria-expanded={popover?.kind === "appearance"} onClick={event => toggle("appearance", event)}><Palette size={17} /></button>
       <button aria-label="生成历史" title="生成历史" onClick={() => library("history")}><Clock3 size={17} /></button>
       <button aria-label="搜索节点" title={`搜索节点 · ${canvasModifier()}F`} onClick={onSearch}><Search size={16} /></button><i />
@@ -67,6 +63,7 @@ export function StudioControls({ onAdd, onUpload, preferences: p, onPreferences:
         <span className="oc-settings-label">空间网格</span><div className="oc-segmented">{([['dots', '点'], ['lines', '线'], ['blank', '空白']] as const).map(([value, label]) => <button key={value} aria-pressed={p.grid === value} onClick={() => update({ grid: value })}>{label}</button>)}</div>
         <label className="oc-check-row"><input type="checkbox" checked={p.snap} onChange={event => update({ snap: event.target.checked })} />网格吸附 <span>16px</span></label>
         <label className="oc-check-row"><input type="checkbox" checked={p.links} onChange={event => update({ links: event.target.checked })} />显示连线</label>
+        <label className="oc-check-row"><input type="checkbox" checked={p.miniMap} onChange={event => update({ miniMap: event.target.checked })} />显示小地图</label>
       </div>}
     </CanvasPopover>}
   </>;

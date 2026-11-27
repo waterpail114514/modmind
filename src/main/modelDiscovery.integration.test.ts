@@ -1,3 +1,4 @@
+import { requestModelCatalog } from './modelCatalogRequest'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
@@ -9,6 +10,7 @@ function fixture(respond: (url: string) => Response) {
   const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true)
   const state: any = {
     URL, Error, AbortSignal, parseModelPayload, orderModelsForAgent,
+    requestModelCatalog: (url: string, key: string) => requestModelCatalog(url, key, state.networkFetch),
     networkFetch: vi.fn(async (url: string) => respond(url)),
     modelReasoningCatalog: { refresh: async () => {}, enrich: (models: unknown) => models },
     quotaConfiguration: { current: vi.fn(() => 0) },

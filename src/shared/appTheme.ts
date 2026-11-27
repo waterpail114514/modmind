@@ -13,7 +13,17 @@ export type CustomThemeColors = Partial<Record<ThemeMode, { canvas: string; acce
 export type BackgroundMedia = { file: string; name: string; kind: 'image' | 'video' }
 export type AppBackground = { media: BackgroundMedia | null; opacity: number; blur: number; fit: 'cover' | 'contain'; paused: boolean }
 export type AppAppearance = { darkMode: boolean; themePreset: ThemePreset; fontScale?: number; customThemeColors?: CustomThemeColors; background?: AppBackground }
-export const defaultBackground: AppBackground = { media: null, opacity: 0.3, blur: 0, fit: 'cover', paused: false }
+export const builtinBackgrounds = [
+  { file: 'builtin-summer-water.webp', name: '夏日浅水', kind: 'image' },
+  { file: 'builtin-steam-workshop.webp', name: '蒸汽工坊', kind: 'image' },
+  { file: 'builtin-autumn-leaves.webp', name: '秋日落叶', kind: 'image' },
+  { file: 'builtin-sunlit-courtyard.webp', name: '晴光庭院', kind: 'image' }
+] as const satisfies readonly BackgroundMedia[]
+export const MAX_BACKGROUND_BLUR = 40
+export const defaultBackground: AppBackground = { media: null, opacity: 0.2, blur: 40, fit: 'cover', paused: false }
+export function isBuiltinBackgroundFile(value: unknown): value is string {
+  return builtinBackgrounds.some(media => media.file === value)
+}
 export function isBackgroundMediaFile(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[a-f0-9-]{36}|[a-f0-9]{64})\.(png|jpg|jpeg|webp|gif|mp4|webm)$/i.test(value)
 }
@@ -31,11 +41,12 @@ export function normalizeCustomThemeColors(value: unknown): CustomThemeColors {
 export function normalizeBackground(value: unknown): AppBackground {
   const v = (value && typeof value === 'object' ? value : {}) as Partial<AppBackground>
   const media = v.media
+  const builtin = builtinBackgrounds.find(item => item.file === media?.file)
   const valid = media && typeof media.name === 'string' && isBackgroundMediaFile(media.file)
   const kind = valid && /\.(mp4|webm)$/i.test(media.file) ? 'video' : 'image'
   const clamp = (n: unknown, max: number, fallback: number): number => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback
-  return { media: valid ? { file: media.file, name: media.name.slice(0, 255), kind } : null,
-    opacity: clamp(v.opacity, 1, defaultBackground.opacity), blur: clamp(v.blur, 24, 0), fit: v.fit === 'contain' ? 'contain' : 'cover', paused: v.paused === true }
+  return { media: builtin ? { ...builtin } : valid ? { file: media.file, name: media.name.slice(0, 255), kind } : null,
+    opacity: clamp(v.opacity, 1, defaultBackground.opacity), blur: clamp(v.blur, MAX_BACKGROUND_BLUR, defaultBackground.blur), fit: v.fit === 'contain' ? 'contain' : 'cover', paused: v.paused === true }
 }
 export function normalizeThemePreset(value: unknown): ThemePreset {
   return themePresets.some(preset => preset.id === value) ? value as ThemePreset : 'neutral'
@@ -138,7 +149,7 @@ export function miniPaintThemeColors(preset: unknown, mode: ThemeMode, custom?: 
     'button-background-color-active': p.selected, 'button-shadow-color': 'transparent', 'button-text-color-active': p.text,
     'button-toggle-background-color': p.selected, 'button-toggle-background-color-hover': p.inset,
     'input-background-color': p.surface, 'input-background-color-hover': p.panel, 'input-text-color': p.text,
-    'input-border-color': p.line, 'input-border-color-active': p.focus, 'input-group-border-color': p.line,
+    'input-border-color': p.line, 'input-border-color-active': p.line, 'input-group-border-color': p.line,
     'menu-background-color': p.raised, 'menu-icons-filter': mode === 'dark' ? 'invert(1)' : 'none',
     'menu-icons-filter-active': mode === 'dark' ? 'invert(1)' : 'none', 'menu-text-color': p.text,
     'menu-dropdown-hover-background-color': p.selected, 'menu-dropdown-border-color': p.line,

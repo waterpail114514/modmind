@@ -1,3 +1,4 @@
+import { navigateRailTool, openRailTools } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -48,12 +49,8 @@ try {
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced'))
   await page.reload()
   await page.setViewportSize({ width: 1440, height: 900 })
-  const sidebar = page.locator('#main-sidebar')
   const navigate = async id => {
-    const button = sidebar.locator(`.sidebar-nav-item[data-sidebar-drag-key="item:${id}"]`)
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
+    await navigateRailTool(page, id)
     if (id !== 'workspace') await page.locator(`.main-content[data-view="${id}"]`).waitFor()
     activeView = id
   }
@@ -97,7 +94,7 @@ try {
     }
     checks.push({ scope, preset, dark, ...result })
   }
-  await sidebar.locator('.sidebar-nav-item').first().waitFor()
+  await page.locator('.tool-rail').waitFor()
   await shot('launcher-light')
   await appearance('neutral', true)
   await shot('launcher-dark')
@@ -132,9 +129,11 @@ try {
     const projectPath = await fixture(kind === 'mod' && loader !== 'fabric' ? 'mod' : kind, loader)
     await page.evaluate(target => window.modmind.project.openRecent(target), projectPath)
     await page.reload()
-    await sidebar.getByRole('button', { name: `切换项目：主题检查-${kind}`, exact: true }).waitFor()
-    if (kind === 'modpack') await sidebar.locator('[data-sidebar-drag-key="item:patchouli"]').waitFor({ state: 'attached' })
-    const routes = await sidebar.locator('.sidebar-nav-item').evaluateAll(nodes => nodes.map(node => ({ id: node.dataset.sidebarDragKey.slice(5), label: node.getAttribute('aria-label') })))
+    const tools = await openRailTools(page)
+    if (kind === 'modpack') await tools.locator('[data-tool-id="patchouli"]').waitFor()
+    const toolRoutes = await tools.locator('[data-tool-id]').evaluateAll(nodes => nodes.map(node => ({ id: node.dataset.toolId })))
+    await page.keyboard.press('Escape')
+    const routes = [...['workspace', 'inspiration', 'settings'].map(id => ({ id })), ...toolRoutes]
     const seen = new Set()
     for (const route of routes) {
       if (seen.has(route.id)) continue

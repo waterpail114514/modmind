@@ -128,26 +128,32 @@ export const migrateMovedProjectMetadata = serializeProjectMutation(async (proje
   let relocated = checkedSnapshots ? false : await migrateSnapshotManifests(root, project.path)
   let discardedActiveTask = false
 
-  const activeTarget = path.join(root, 'active-ai-task.json')
-  const active = await readJson(activeTarget)
-  if (active && typeof active.projectPath === 'string' && !sameProjectPath(active.projectPath, project.path)) {
-    if (await canRelocate(active.projectPath, project.path)) {
-      const snapshotTarget = path.join(root, 'snapshots', String(active.snapshotId ?? ''), 'snapshot.json')
-      const snapshot = await readJson(snapshotTarget)
-      if (snapshot && snapshot.id === active.snapshotId && snapshot.taskId === active.taskId) {
-        active.projectPath = project.path
-        // A CLI session is tied to the original working directory. A fresh
-        // session can safely continue from the disk checkpoint instead.
-        delete active.sessionId
-        await writeJson(activeTarget, active)
-        relocated = true
+  const taskDir = path.join(root, 'active-ai-tasks')
+  const taskFiles = await fs.readdir(taskDir).catch(error => {
+    if (error.code === 'ENOENT') return [] as string[]
+    throw error
+  })
+  for (const activeTarget of [path.join(root, 'active-ai-task.json'), ...taskFiles.filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => path.join(taskDir, name))]) {
+    const active = await readJson(activeTarget)
+    if (active && typeof active.projectPath === 'string' && !sameProjectPath(active.projectPath, project.path)) {
+      if (await canRelocate(active.projectPath, project.path)) {
+        const snapshotTarget = path.join(root, 'snapshots', String(active.snapshotId ?? ''), 'snapshot.json')
+        const snapshot = await readJson(snapshotTarget)
+        if (snapshot && snapshot.id === active.snapshotId && snapshot.taskId === active.taskId) {
+          active.projectPath = project.path
+          // A CLI session is tied to the original working directory. A fresh
+          // session can safely continue from the disk checkpoint instead.
+          delete active.sessionId
+          await writeJson(activeTarget, active)
+          relocated = true
+        } else {
+          await fs.rm(activeTarget, { force: true })
+          discardedActiveTask = true
+        }
       } else {
         await fs.rm(activeTarget, { force: true })
         discardedActiveTask = true
       }
-    } else {
-      await fs.rm(activeTarget, { force: true })
-      discardedActiveTask = true
     }
   }
 

@@ -13,6 +13,7 @@ export interface RuntimeMetadata {
   /** 'custom' marks a user-picked Java home whose absolute path must survive normalization. */
   javaSource?: 'managed' | 'custom'
   preparedAt: string
+  localRuntime?: true
 }
 
 export function managedJavaExecutable(runtimeRoot: string, target: string, platform = process.platform): string {
@@ -58,6 +59,7 @@ export function normalizeRuntimeMetadata(
     javaPath: customJava ? metadata.javaPath : managedJavaExecutable(runtimeRoot, javaTarget),
     javaSource: customJava ? 'custom' : 'managed',
     javaTarget,
-    preparedAt: metadata.preparedAt
+    preparedAt: metadata.preparedAt,
+    ...(metadata.localRuntime === true && project.kind === 'modpack' ? { localRuntime: true } : {})
   }
 }

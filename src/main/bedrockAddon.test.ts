@@ -111,14 +111,17 @@ describe('Bedrock and NetEase addon templates', () => {
       await expect(buildNeteaseArchive(info)).rejects.toThrow('validation failed')
     } finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) }
   })
-  it('creates and packages a complete international Bedrock dual-pack template', async () => {
+  it.each([['1.20.80', '1.10.0'], ['1.26.30', '2.8.0'], ['1.26.40', '2.9.0'], ['1.26.50', '2.10.0']])('creates and packages a Bedrock %s dual-pack with stable API %s', async (engine, api) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-bedrock-'))
     try {
-      const info = { ...project('bedrock', '1.26.30'), path: root }
+      const info = { ...project('bedrock', engine), loaderVersion: '', apiVersion: undefined, path: root }
       await writeTemplate(root, bedrockTemplateFiles(info, true))
       const inspection = await inspectBedrockAddon(info)
       expect(inspection.success).toBe(true)
       expect(inspection.logs.join('\n')).toContain('pack and module UUIDs are unique')
+      const manifest = JSON.parse(await fs.readFile(path.join(root, 'behavior_pack/manifest.json'), 'utf8'))
+      expect(manifest.header.min_engine_version).toEqual(engine.split('.').map(Number))
+      expect(manifest.dependencies).toContainEqual({ module_name: '@minecraft/server', version: api })
       const artifact = await buildBedrockAddon(info)
       expect((await fs.stat(artifact)).size).toBeGreaterThan(100)
       const standalone = await execFileAsync(process.execPath, ['tools/build-addon.mjs'], { cwd: root })
@@ -129,15 +132,16 @@ describe('Bedrock and NetEase addon templates', () => {
     }
   })
 
-  it('creates separate NetEase PC and mobile SDK archives', async () => {
+  it.each([['3.8', [1, 21, 0]], ['3.9', [1, 21, 120]], ['3.10', [1, 21, 130]]])('creates NetEase %s archives for PC and mobile', async (sdk, engine) => {
     for (const loader of ['netease-pc', 'netease-mobile'] as const) {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), `modmind-${loader}-`))
       try {
-        const info = { ...project(loader, '3.8'), path: root }
+        const info = { ...project(loader, sdk), path: root }
         await writeTemplate(root, neteaseTemplateFiles(info, true))
         const inspection = await inspectNeteaseProject(info)
         expect(inspection.success).toBe(true)
         expect((await fs.readFile(path.join(root, 'netease.project.json'), 'utf8'))).toContain(`"target": "${loader === 'netease-mobile' ? 'mobile' : 'pc'}"`)
+        expect(JSON.parse(await fs.readFile(path.join(root, 'behavior_pack/manifest.json'), 'utf8')).header.min_engine_version).toEqual(engine)
         expect((await fs.readFile(path.join(root, 'behavior_pack', 'modMain.py'), 'utf8'))).toContain('RegisterSystem')
         const artifact = await buildNeteaseArchive(info)
         expect((await fs.stat(artifact)).size).toBeGreaterThan(100)

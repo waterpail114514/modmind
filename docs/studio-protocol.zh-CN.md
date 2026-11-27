@@ -92,7 +92,7 @@ skillAssetGroup 引用包资源组，目录为 `<skill-name>/SKILL.md`。构建�
 
 `tasks.check/build/test/export` 指向已有 action，可为 `{ action: 'check' }` 或 `{ pluginId: 'dependency', action: 'check' }`，可用 `input` 指定默认参数，例如 `{ action: 'query', input: { operation: 'validate' } }`。调用参数覆盖默认值，合并后仍通过目标 action schema 校验。必需组件声明包级依赖；可选功能可以仅作跨包任务引用，调用时仍要求目标包就绪，不得为任务引用引入循环依赖。任务复用既有参数 schema、只读、项目与审批边界，不复制构建引擎；宿主构建 / 导出优先派发已声明的领域任务。需要 AI 调用的业务继续声明 tools，通过既有发现与动作路由接入。
 
-可选 `navigation.hideCoreViews: ['build']` 隐藏不适用的通用构建页，两个 AI 页面和项目代码编辑器始终保留；`navigation.compactSidebar: true` 在窄窗口的领域功能页优先显示可展开紧凑导航。动作可声明 `studioIds` 限定领域，工具发现会过滤，实际调用仍需核对当前项目领域。
+可选 `navigation.hideCoreViews: ['build']` 隐藏不适用的通用构建页，工作台、灵感台和项目代码编辑器继续可用。`navigation.compactSidebar` 仅供读取已有工作台清单。动作可声明 `studioIds` 限定领域，工具发现会过滤，实际调用仍需核对当前项目领域。
 
 ## MCP 与项目状态
 

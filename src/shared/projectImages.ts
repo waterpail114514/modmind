@@ -12,4 +12,4 @@ export function projectImageReference(href: string): string | undefined {
   return value
 }
 
-export const PROJECT_REPLY_IMAGES_PROMPT = '回复可附带当前项目中已有的图片（效果图、纹理或截图）：使用 ![简短说明](项目相对路径)，路径中的空格使用 URL 编码，例如 ![效果图](.modmind/image-studio/generated/example.png)。只引用工具实际返回或已确认存在的图片路径；不要编造文件、嵌入 base64 或使用远程图片 URL。界面会提供清晰预览、点击放大和缩放。生成成功后在回复中附上返回的图片路径，并说明它是概念效果图还是实际运行截图。'
+export const PROJECT_REPLY_IMAGES_PROMPT = '用户要求贴图、展示图片、给我看看，或本轮生成/处理图片并交付可视结果时，必须在回复正文附上 ModMind 图片预览：![简短说明](modmind-image:?path=URL编码后的项目相对路径)，例如 ![效果图](modmind-image:?path=.modmind%2Fimage-studio%2Fgenerated%2Fexample.png)。已有的 ![说明](项目相对图片路径) 格式也可用。只引用工具实际返回或已确认存在的当前项目图片；先确认保存结果，缺少项目文件时说明缺少的产物。只写文字路径、普通文件链接、代码块里的图片语法或原生看图工具回执不会交付图片卡片；不使用 sandbox:、file:、远程图片 URL 或 base64。只展示已有图片无需重新生图。说明它是概念效果图、模型预览还是实际运行截图。'

@@ -7,7 +7,14 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const root = path.resolve(import.meta.dirname, '..')
-const nsis = process.env.MODMIND_MAKENSIS || path.join(os.homedir(), 'AppData/Local/electron-builder/Cache/nsis/nsis-3.0.4.1/Bin/makensis.exe')
+const { getMakeNsisPath, getNsisPluginsPath } = require('app-builder-lib/out/toolsets/windows')
+const compiler = process.env.MODMIND_MAKENSIS
+  ? { path: process.env.MODMIND_MAKENSIS }
+  : await getMakeNsisPath('0.0.0')
+const nsis = compiler.path
+const plugins = process.env.MODMIND_MAKENSIS
+  ? path.resolve(path.dirname(nsis), '../../nsis-resources-3.4.1/plugins')
+  : await getNsisPluginsPath('0.0.0')
 const templates = path.join(path.dirname(require.resolve('app-builder-lib/package.json')), 'templates/nsis')
 const evidenceRoot = path.join(root, 'test-results/installer-upgrade')
 await fs.mkdir(evidenceRoot, { recursive: true })
@@ -15,7 +22,8 @@ const work = await fs.mkdtemp(path.join(evidenceRoot, 'nsis-'))
 const quote = value => value.replaceAll('$', '$$')
 
 function run(file, args, input) {
-  const result = spawnSync(file, args, { cwd: work, input, encoding: 'utf8', windowsHide: true, timeout: 60_000 })
+  const env = file === nsis ? { ...process.env, ...compiler.env } : process.env
+  const result = spawnSync(file, args, { cwd: work, input, env, encoding: 'utf8', windowsHide: true, timeout: 60_000 })
   assert.ifError(result.error)
   assert.equal(result.status, 0, `${file}: ${result.stdout}\n${result.stderr}`)
   return result
@@ -23,13 +31,20 @@ function run(file, args, input) {
 
 // Exercise the actual NSIS recovery functions in isolated directories, without
 // touching the application's registry keys, shortcuts, or installed version.
-async function recoveryCase(name, { differentTarget = false, missingApp = false, committed = false, partial = false, differentScope = false, junction = false, lockExtra = false, emptyPartial = false, secondary = false } = {}) {
+async function recoveryCase(name, {
+  differentTarget = false, missingApp = false, committed = false, partial = false, differentScope = false,
+  junction = false, lockExtra = false, emptyPartial = false, secondary = false, interrupted = false,
+  targetInsideOld = false, recordMismatch = false, expectedError,
+} = {}) {
   const old = path.join(work, name, 'ModMind')
-  const target = differentTarget ? path.join(work, name, 'Other') : old
-  await fs.mkdir(path.join(old, 'resources'), { recursive: true })
+  const target = targetInsideOld ? path.join(old, 'Nested') : differentTarget ? path.join(work, name, 'ModMind-New') : old
+  await fs.mkdir(old, { recursive: true })
   await fs.writeFile(path.join(old, 'personal-project.txt'), 'user project')
-  if (!missingApp) await fs.writeFile(path.join(old, 'ModMind.exe'), 'old executable')
-  await fs.writeFile(path.join(old, 'resources/app.asar'), 'old application')
+  if (!missingApp) {
+    await fs.mkdir(path.join(old, 'resources'))
+    await fs.writeFile(path.join(old, 'ModMind.exe'), 'old executable')
+    await fs.writeFile(path.join(old, 'resources/app.asar'), 'old application')
+  }
   if (junction) {
     await fs.rename(old, `${old}-real`)
     await fs.symlink(`${old}-real`, old, 'junction')
@@ -51,12 +66,13 @@ Unicode true
 !include "${quote(path.join(root, 'resources/installer-upgrade.nsh'))}"
 !define VERSION "smoke-test"
 !define APP_EXECUTABLE_FILENAME "ModMind.exe"
+!define UNINSTALL_FILENAME "Uninstall ModMind.exe"
 !define UNINSTALL_REGISTRY_KEY "Software\\ModMindInstallerSmokeTest"
 !define INSTALL_REGISTRY_KEY "Software\\ModMindInstallerSmokeTest"
 !define isUpdated '1 == 1'
 !define isDeleteAppData '0 == 1'
 !include StdUtils.nsh
-!addplugindir /x86-unicode "${quote(path.join(path.dirname(path.dirname(nsis)), '../nsis-resources-3.4.1/plugins/x86-unicode'))}"
+!addplugindir /x86-unicode "${quote(path.join(plugins, 'x86-unicode'))}"
 Var installMode
 Var appExe
 !include installUtil.nsh
@@ -70,6 +86,9 @@ Section
   StrCpy $ModMindUpgradeDirectory "${quote(old)}"
   StrCpy $ModMindUpgradeRoot "${differentScope ? 'HKEY_CURRENT_USER' : 'SHELL_CONTEXT'}"
   StrCpy $installMode "${differentScope ? 'all' : 'CurrentUser'}"
+  ${interrupted ? `StrCpy $ModMindUpgradeUninstaller "${quote(path.join(recordMismatch ? target : old, 'Uninstall ModMind.exe'))}"
+  Call ModMindCheckUpgradeRecord
+  StrCpy $ModMindUpgradeUninstallResult "launch-failed"` : ''}
   Call ModMindStageUpgradeBackup
   FileOpen $0 "$EXEDIR\\${name}.result" w
   FileWriteUTF16LE $0 "$ModMindUpgradeResult$\\r$\\n$ModMindUpgradeBackup"
@@ -94,17 +113,18 @@ SectionEnd
     }
   }
   const [result, backup] = (await fs.readFile(path.join(work, `${name}.result`), 'utf16le')).split('\r\n')
-  if (differentTarget || missingApp || differentScope || junction || lockExtra) {
-    assert.notEqual(result, '0')
+  if (expectedError) {
+    assert.match(result, expectedError)
     assert.equal(backup, '')
-    if (lockExtra) assert.match(result, /Windows 错误 [1-9][0-9]*/)
     assert.equal(await fs.readFile(path.join(old, 'personal-project.txt'), 'utf8'), 'user project')
   } else {
     assert.equal(result, '0')
     const kept = committed ? backup : old
     assert.equal(await fs.readFile(path.join(kept, 'personal-project.txt'), 'utf8'), 'user project')
-    assert.equal(await fs.readFile(path.join(kept, 'ModMind.exe'), 'utf8'), 'old executable')
-    if (partial) assert.equal(await fs.readFile(path.join(`${backup}-incomplete`, 'partial.txt'), 'utf8'), 'partial new installation')
+    if (!missingApp) assert.equal(await fs.readFile(path.join(kept, 'ModMind.exe'), 'utf8'), 'old executable')
+    const partialTarget = differentTarget ? target : `${backup}-incomplete`
+    if (partial) assert.equal(await fs.readFile(path.join(partialTarget, 'partial.txt'), 'utf8'), 'partial new installation')
+    if (!committed) await assert.rejects(fs.stat(backup), { code: 'ENOENT' })
   }
   console.log(`PASS ${name}`)
 }
@@ -112,24 +132,31 @@ SectionEnd
 await recoveryCase('rollback')
 await recoveryCase('partial-rollback', { partial: true })
 await recoveryCase('committed', { committed: true })
-await recoveryCase('different-target', { differentTarget: true })
-await recoveryCase('missing-app', { missingApp: true })
-await recoveryCase('different-scope', { differentScope: true })
-await recoveryCase('junction', { junction: true })
+await recoveryCase('different-target', { differentTarget: true, expectedError: /原安装目录/ })
+await recoveryCase('missing-app', { missingApp: true, expectedError: /旧版应用文件缺失/ })
+await recoveryCase('different-scope', { differentScope: true, interrupted: true, expectedError: /安装范围改变/ })
+await recoveryCase('junction', { junction: true, interrupted: true, expectedError: /目录链接/ })
 await recoveryCase('empty-partial-rollback', { emptyPartial: true })
-await recoveryCase('locked-extra-file', { lockExtra: true })
+await recoveryCase('locked-extra-file', { lockExtra: true, expectedError: /Windows 错误 [1-9][0-9]*/ })
 await recoveryCase('secondary-uninstall-rollback', { partial: true, secondary: true })
+await recoveryCase('interrupted-same-target', { interrupted: true, missingApp: true, committed: true })
+await recoveryCase('interrupted-different-target', { interrupted: true, missingApp: true, differentTarget: true, committed: true })
+await recoveryCase('interrupted-different-target-rollback', { interrupted: true, missingApp: true, differentTarget: true, partial: true })
+await recoveryCase('interrupted-mismatched-record', { interrupted: true, missingApp: true, differentTarget: true, recordMismatch: true, expectedError: /原安装目录/ })
+await recoveryCase('interrupted-nested-target', { interrupted: true, targetInsideOld: true, expectedError: /互相包含/ })
 
 // Invoke the hooked uninstall macro against real child executables and a
 // test-only registry key. /S must fail closed (no automatic repair consent).
-async function uninstallCase(name, { exitCode = 0, missing = false, fresh = false } = {}) {
+async function uninstallCase(name, { exitCode = 0, missing = false, fresh = false, directoryMissing = false, recordMismatch = false } = {}) {
   const old = path.join(work, name, 'ModMind')
   const registryKey = `Software\\ModMindInstallerSmokeTest\\${path.basename(work)}-${name}`
-  await fs.mkdir(path.join(old, 'resources'), { recursive: true })
-  await fs.writeFile(path.join(old, 'ModMind.exe'), 'old executable')
-  await fs.writeFile(path.join(old, 'resources/app.asar'), 'old application')
-  await fs.writeFile(path.join(old, 'personal-project.txt'), 'user project')
-  const child = path.join(old, 'Uninstall ModMind.exe')
+  if (!directoryMissing) {
+    await fs.mkdir(path.join(old, 'resources'), { recursive: true })
+    await fs.writeFile(path.join(old, 'ModMind.exe'), 'old executable')
+    await fs.writeFile(path.join(old, 'resources/app.asar'), 'old application')
+    await fs.writeFile(path.join(old, 'personal-project.txt'), 'user project')
+  }
+  const child = path.join(old, recordMismatch ? 'Unexpected.exe' : 'Uninstall ModMind.exe')
   const trace = path.join(work, `${name}.child-args`)
   if (!missing && !fresh) run(nsis, ['-INPUTCHARSET', 'UTF8', '-V2', '-'], `
 Unicode true
@@ -152,12 +179,13 @@ Unicode true
 !include "${quote(path.join(root, 'resources/installer-upgrade.nsh'))}"
 !define VERSION "smoke-${name}"
 !define APP_EXECUTABLE_FILENAME "ModMind.exe"
+!define UNINSTALL_FILENAME "Uninstall ModMind.exe"
 !define UNINSTALL_REGISTRY_KEY "${registryKey}"
 !define INSTALL_REGISTRY_KEY "${registryKey}"
 !define isUpdated '1 == 1'
 !define isDeleteAppData '0 == 1'
 !include StdUtils.nsh
-!addplugindir /x86-unicode "${quote(path.join(path.dirname(path.dirname(nsis)), '../nsis-resources-3.4.1/plugins/x86-unicode'))}"
+!addplugindir /x86-unicode "${quote(path.join(plugins, 'x86-unicode'))}"
 Var installMode
 Var appExe
 !insertmacro ModMindUpgradeFunctions
@@ -171,10 +199,10 @@ Section
   InitPluginsDir
   SetShellVarContext current
   StrCpy $installMode "CurrentUser"
-  StrCpy $INSTDIR "${quote(old)}"
+  StrCpy $INSTDIR "${quote(directoryMissing ? path.join(work, name, 'New') : old)}"
   StrCpy $appExe "$INSTDIR\\ModMind.exe"
   ${fresh ? '' : `WriteRegStr HKCU "${registryKey}" UninstallString '$\\"${quote(child)}$\\" /currentuser'
-  WriteRegStr HKCU "${registryKey}" InstallLocation "$INSTDIR"
+  WriteRegStr HKCU "${registryKey}" InstallLocation "${quote(old)}"
   WriteRegStr HKCU "${registryKey}" KeepShortcuts "true"`}
   !insertmacro uninstallOldVersion SHELL_CONTEXT
   FileOpen $0 "$EXEDIR\\${name}.continued" w
@@ -190,16 +218,19 @@ SectionEnd
   } finally {
     if (!fresh) run('reg.exe', ['delete', `HKCU\\${registryKey}`, '/f'])
   }
-  const fails = missing || exitCode !== 0
+  const fails = directoryMissing ? recordMismatch : missing || exitCode !== 0
   assert.equal(result.status, fails ? 2 : 0)
   if (!fresh) {
     const log = await fs.readFile(path.join(os.tmpdir(), `ModMind-install-smoke-${name}-${result.pid}.log`), 'utf16le')
-    assert.match(log, new RegExp(`attempt=${fails ? 2 : 1} result=${missing ? 'launch-failed' : exitCode}`))
+    const expectedLog = directoryMissing
+      ? recordMismatch ? /repair refused/ : /stale installation record; old directory absent=/
+      : new RegExp(`attempt=${fails ? 2 : 1} result=${missing ? 'launch-failed' : exitCode}`)
+    assert.match(log, expectedLog)
     assert.ok(log.includes(old))
   }
   if (fails) await assert.rejects(fs.stat(path.join(work, `${name}.continued`)), { code: 'ENOENT' })
   else assert.equal(await fs.readFile(path.join(work, `${name}.continued`), 'utf8'), '0')
-  assert.equal(await fs.readFile(path.join(old, 'personal-project.txt'), 'utf8'), 'user project')
+  if (!directoryMissing) assert.equal(await fs.readFile(path.join(old, 'personal-project.txt'), 'utf8'), 'user project')
   if (!missing && !fresh) {
     const args = await fs.readFile(trace, 'utf16le')
     assert.equal(args.trim().split('\r\n').length, fails ? 2 : 1)
@@ -212,6 +243,8 @@ await uninstallCase('fresh', { fresh: true })
 await uninstallCase('uninstall-success')
 await uninstallCase('uninstall-failed', { exitCode: 7 })
 await uninstallCase('uninstaller-missing', { missing: true })
+await uninstallCase('registered-directory-missing', { missing: true, directoryMissing: true })
+await uninstallCase('unverified-directory-missing', { missing: true, directoryMissing: true, recordMismatch: true })
 
 // Reproduce the upstream --updated file staging with the real uninstaller
 // functions and a large sparse file. Only disposable files and a test key are used.
@@ -223,7 +256,8 @@ async function legacyTemporaryDirectoryCase() {
   const largeFile = await fs.open(path.join(old, 'large-runtime.bin'), 'w')
   await largeFile.truncate(512 * 1024 * 1024); await largeFile.close()
   const template = await fs.readFile(path.join(templates, 'uninstaller.nsh'), 'utf8')
-  const functions = template.slice(template.indexOf('Function un.atomicRMDir'), template.indexOf('Section "un.install"'))
+  const functions = template.match(/Function un\.atomicRMDir\b[\s\S]+?Function un\.restoreFiles\b[\s\S]+?\r?\nFunctionEnd/)?.[0]
+  assert.ok(functions, 'Missing upstream uninstaller staging functions')
   const child = path.join(old, 'Uninstall ModMind.exe'), generator = path.join(work, 'legacy-uninstaller-generator.exe')
   const trace = path.join(work, 'legacy-uninstaller.trace')
   run(nsis, ['-INPUTCHARSET', 'UTF8', '-V2', '-'], `
@@ -269,12 +303,13 @@ Unicode true
 !include "${quote(path.join(root, 'resources/installer-upgrade.nsh'))}"
 !define VERSION "smoke-legacy-large"
 !define APP_EXECUTABLE_FILENAME "ModMind.exe"
+!define UNINSTALL_FILENAME "Uninstall ModMind.exe"
 !define UNINSTALL_REGISTRY_KEY "${registryKey}"
 !define INSTALL_REGISTRY_KEY "${registryKey}"
 !define isUpdated '1 == 1'
 !define isDeleteAppData '0 == 1'
 !include StdUtils.nsh
-!addplugindir /x86-unicode "${quote(path.join(path.dirname(path.dirname(nsis)), '../nsis-resources-3.4.1/plugins/x86-unicode'))}"
+!addplugindir /x86-unicode "${quote(path.join(plugins, 'x86-unicode'))}"
 Var installMode
 Var appExe
 !insertmacro ModMindUpgradeFunctions

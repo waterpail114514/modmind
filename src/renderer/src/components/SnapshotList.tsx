@@ -4,7 +4,7 @@ import { History, LoaderCircle, RotateCcw, Search, Trash2 } from 'lucide-react'
 import type { SnapshotBatchDeleteResult, SnapshotInfo } from '../../../shared/types'
 import './snapshot-list.css'
 
-export default memo(function SnapshotList({ snapshots, loading, error, onRetry, restoringId, deletingId, disabled, onRestore, onDelete, onDeleteMany, formatDate }: {
+export default memo(function SnapshotList({ snapshots, loading, error, onRetry, restoringId, deletingId, disabled, restoreDisabled, onRestore, onDelete, onDeleteMany, formatDate }: {
   snapshots: SnapshotInfo[]
   loading?: boolean
   error?: string
@@ -12,6 +12,7 @@ export default memo(function SnapshotList({ snapshots, loading, error, onRetry, 
   restoringId: string
   deletingId: string
   disabled: boolean
+  restoreDisabled?: boolean
   onRestore: (snapshot: SnapshotInfo) => void
   onDelete: (snapshot: SnapshotInfo) => void
   onDeleteMany: (snapshots: SnapshotInfo[]) => Promise<SnapshotBatchDeleteResult | undefined>
@@ -42,7 +43,12 @@ export default memo(function SnapshotList({ snapshots, loading, error, onRetry, 
       setSelectedIds(current => new Set([...current].filter(id => !removed.has(id))))
       setFailures(result.failed)
       setBatchSummary(`已删除 ${result.deletedIds.length} 个快照${result.failed.length ? `，${result.failed.length} 个未删除` : ''}`)
-    } catch (error) { setBatchError(error instanceof Error ? error.message : String(error)) }
+    } catch (error) {
+      // Re-read the list before showing anything: most batch failures are a stale
+      // selection, and a refreshed list either clears the error or states the real one.
+      onRetry?.()
+      setBatchError(error instanceof Error ? error.message : String(error))
+    }
     finally { batchLock.current = false; setBatchBusy(false) }
   }
   return <section className="snapshot-list snapshot-list-window" aria-label="版本快照">
@@ -54,7 +60,7 @@ export default memo(function SnapshotList({ snapshots, loading, error, onRetry, 
       <button type="button" className="secondary-button compact danger" disabled={unavailable || !selected.length || selected.length > 10_000} title={selected.length > 10_000 ? '每次最多删除 10000 个快照' : undefined} onClick={() => void removeSelected()}>{batchBusy ? <LoaderCircle className="spin" size={15} /> : <Trash2 size={15} />}删除所选{selected.length ? `（${selected.length}）` : ''}</button>
     </div> : null}
     {batchSummary ? <div className="snapshot-batch-result" role="status">{batchSummary}</div> : null}
-    {batchError ? <div className="snapshot-batch-result error" role="alert">批量删除失败：{batchError}。请刷新列表核对结果后重试。</div> : null}
+    {batchError ? <div className="snapshot-batch-result error" role="alert">批量删除未完成：{batchError}。列表已刷新，可再次重试。</div> : null}
     {failures.length ? <details className="snapshot-batch-result error" open><summary>查看未删除原因</summary><ul>{failures.map(failure => <li key={failure.id}>{snapshots.find(snapshot => snapshot.id === failure.id)?.label ?? failure.id}：{failure.message}</li>)}</ul></details> : null}
     {snapshots.length > 20 || query ? <label className="snapshot-search"><Search size={15} /><input aria-label="搜索版本" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索版本" /><span>{filtered.length} / {snapshots.length}</span></label> : null}
     {filtered.length ? <Virtuoso className="snapshot-virtual-list" style={{ height: Math.min(520, Math.max(140, filtered.length * 76)) }} data={filtered} computeItemKey={(_index, snapshot) => snapshot.id} increaseViewportBy={152} itemContent={(_index, snapshot) => <article className="snapshot-row">
@@ -62,7 +68,7 @@ export default memo(function SnapshotList({ snapshots, loading, error, onRetry, 
       <div><h3>{snapshot.label}</h3><p>{formatDate(snapshot.createdAt)} · {snapshot.fileCount} 个文件</p></div>
       <code>{snapshot.id.slice(0, 19)}</code>
       <div className="snapshot-actions">
-        <button className="icon-button" title="恢复此快照" aria-label={`恢复快照 ${snapshot.label}`} disabled={unavailable} onClick={() => onRestore(snapshot)}>{restoringId === snapshot.id ? <LoaderCircle className="spin" size={15} /> : <RotateCcw size={15} />}</button>
+        <button className="icon-button" title="恢复此快照" aria-label={`恢复快照 ${snapshot.label}`} disabled={unavailable || restoreDisabled} onClick={() => onRestore(snapshot)}>{restoringId === snapshot.id ? <LoaderCircle className="spin" size={15} /> : <RotateCcw size={15} />}</button>
         <button className="icon-button danger" title="删除此快照" aria-label={`删除快照 ${snapshot.label}`} disabled={unavailable} onClick={() => onDelete(snapshot)}>{deletingId === snapshot.id ? <LoaderCircle className="spin" size={15} /> : <Trash2 size={15} />}</button>
       </div>
     </article>} /> : loading ? <div className="large-empty" role="status"><LoaderCircle className="spin" size={24} /><span>正在读取版本…</span></div> : error ? null : <div className="large-empty"><History size={26} /><h3>{snapshots.length ? '没有匹配的版本' : '还没有版本快照'}</h3></div>}

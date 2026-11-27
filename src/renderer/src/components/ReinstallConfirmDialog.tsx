@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { RotateCcw, X } from 'lucide-react'
 import './reinstall-confirm-dialog.css'
 
-export default function ReinstallConfirmDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }): React.JSX.Element {
+export default function ReinstallConfirmDialog({ targetVersion, onCancel, onConfirm }: { targetVersion?: string; onCancel: () => void; onConfirm: () => void }): React.JSX.Element {
   const id = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -32,11 +32,11 @@ export default function ReinstallConfirmDialog({ onCancel, onConfirm }: { onCanc
         }
       }}>
         <div className="reinstall-confirm-header">
-          <h2 id={id + '-title'}>重装 ModMind？</h2>
+          <h2 id={id + '-title'}>重装 ModMind{targetVersion ? ' ' + targetVersion : ''}？</h2>
           <button className="reinstall-confirm-close" type="button" aria-label="关闭" onClick={onCancel}><X size={18} /></button>
         </div>
         <div id={id + '-description'} className="reinstall-confirm-copy">
-          <p>下载最新版后，优先清除应用数据并重新安装。</p>
+          <p>下载当前版本线的安装包，优先清除应用数据并重新安装。</p>
           <p>设置、登录信息、插件和缓存将被清除，Gradle 等工具需重新下载。<strong>项目文件和项目列表保留。</strong></p>
           <p>清理重装无法启动时，自动改为覆盖安装，保留现有应用数据。</p>
         </div>

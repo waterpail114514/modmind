@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { mcimDownloadSources } from './mcimMirror'
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
@@ -109,9 +110,9 @@ function normalizeSources(sources: DownloadSource[]): DownloadSource[] {
 }
 
 function isAllowedDownloadUrl(value: string): boolean {
-  if (/^https:\/\//i.test(value)) return true
   try {
     const parsed = new URL(value)
+    if (parsed.protocol === 'https:') return true
     return parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')
   } catch {
     return false
@@ -195,18 +196,24 @@ async function streamDownload(
         requestId: response.headers.get('x-request-id') ?? response.headers.get('request-id'),
         retryAfterMs: retryAfterDelay(response.headers.get('retry-after'), 250) })
     }
+    const length = response.headers.get('content-length')
+    const declared = length == null ? undefined : Number(length)
+    if (declared !== undefined && (!Number.isSafeInteger(declared) || declared < 0)) throw new Error('invalid response content length')
+    let rangeTotal: number | undefined
     if (response.statusCode === 206) {
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '')
-      if (!range || Number(range[1]) !== offset || Number(range[2]) < offset || Number(range[3]) > maxBytes || Number(range[2]) + 1 !== Number(range[3]) || (previous?.total && Number(range[3]) !== previous.total) || (previous?.etag && response.headers.get('etag') && previous.etag !== response.headers.get('etag'))) {
+      const end = Number(range?.[2])
+      rangeTotal = Number(range?.[3])
+      if (!range || Number(range[1]) !== offset || end < offset || rangeTotal > maxBytes || end + 1 !== rangeTotal ||
+        (declared !== undefined && declared !== rangeTotal - offset) || (previous?.total && rangeTotal !== previous.total) ||
+        (previous?.etag && response.headers.get('etag') && previous.etag !== response.headers.get('etag'))) {
         await fs.rm(partial, { force: true }); throw new Error('invalid response content range')
       }
     } else offset = 0 // Server ignored Range or changed the resource: overwrite safely.
     bytes = offset
     if (!isAllowedDownloadUrl(source.url)) throw new Error('redirected to a non-HTTPS URL')
-    const declared = Number(response.headers.get('content-length') ?? 0)
-    if (!Number.isSafeInteger(declared) || declared < 0) throw new Error('invalid response content length')
-    if (declared + offset > maxBytes) throw new Error(`content length ${declared + offset} exceeds ${maxBytes}`)
-    const total = declared ? declared + offset : undefined
+    const total = rangeTotal ?? declared
+    if (total !== undefined && total > maxBytes) throw new Error(`content length ${total} exceeds ${maxBytes}`)
     if (resumable) {
       await fs.mkdir(path.dirname(partial), { recursive: true })
       const temporaryMetadata = `${metadataFile}.${randomUUID()}.tmp`
@@ -218,8 +225,8 @@ async function streamDownload(
     const meter = new Transform({
       transform(chunk, _encoding, callback) {
         bytes += chunk.length
-        if (bytes > maxBytes) {
-          callback(new Error(`download exceeds ${maxBytes} bytes`))
+        if ((rangeTotal !== undefined && bytes > rangeTotal) || bytes > maxBytes) {
+          callback(new Error(rangeTotal !== undefined ? 'invalid response content range length' : `download exceeds ${maxBytes} bytes`))
           return
         }
         request.onProgress?.({ source, downloaded: bytes, total })
@@ -230,10 +237,17 @@ async function streamDownload(
     await fs.mkdir(path.dirname(partial), { recursive: true })
     const input = response.body as unknown as NodeJS.ReadableStream
     const output = createWriteStream(partial, { flags: offset ? 'a' : 'w', mode: 0o600 })
-    if (hasher) await pipeline(input, meter, hasher, output)
-    else await pipeline(input, meter, output)
+    try {
+      if (hasher) await pipeline(input, meter, hasher, output)
+      else await pipeline(input, meter, output)
+    } finally {
+      if (rangeTotal !== undefined && bytes > rangeTotal) await fs.rm(partial, { force: true })
+    }
     if (!bytes) throw new Error('download returned an empty file')
-    if (declared && bytes !== declared + offset) throw new Error('content length mismatch')
+    if (total !== undefined && bytes !== total) {
+      if (rangeTotal !== undefined) await fs.rm(partial, { force: true })
+      throw new Error('content length mismatch')
+    }
     let hash = hasher ? (hasher as Transform & { digest?: string }).digest : undefined
     if (resumable && request.expectedHash) {
       const digest = createHash(request.expectedHash.algorithm)
@@ -275,7 +289,8 @@ export class DownloadManager {
     if (this.shutdownController.signal.aborted) throw new Error('应用正在退出，不能开始下载')
     request = { ...request, signal: AbortSignal.any([this.shutdownController.signal, ...(request.signal ? [request.signal] : [])]) }
 
-    const sources = normalizeSources(request.sources)
+    const originals = normalizeSources(request.sources)
+    const sources = request.expectedHash ? mcimDownloadSources(originals) : originals
     if (!sources.length) throw new Error('no valid HTTPS download sources were provided')
     const maxBytes = request.maxBytes ?? DEFAULT_MAX_BYTES
     const timeoutMs = request.timeoutMs

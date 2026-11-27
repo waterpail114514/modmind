@@ -2,7 +2,7 @@ import { promises as fs, createReadStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import path from 'node:path'
-import { isBackgroundMediaFile, type BackgroundMedia } from '../shared/appTheme'
+import { isBackgroundMediaFile, isBuiltinBackgroundFile, type BackgroundMedia } from '../shared/appTheme'
 import { retryTransientFileLock } from './fileLockRetry'
 
 const mediaTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm' }
@@ -55,7 +55,7 @@ export function pruneSavedBackgroundMedia(userData: string, now = Date.now()): P
       const background = stored.background
       if (background != null && (typeof background !== 'object' || Array.isArray(background))) return []
       const media = background?.media
-      if (media != null && !isBackgroundMediaFile(media.file)) return []
+      if (media != null && !isBackgroundMediaFile(media.file) && !isBuiltinBackgroundFile(media.file)) return []
       current = media?.file ?? null
     } catch { return [] }
     if (!(await fs.lstat(directory).catch(() => null))?.isDirectory()) return []

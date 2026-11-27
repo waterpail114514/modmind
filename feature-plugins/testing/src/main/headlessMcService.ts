@@ -293,8 +293,8 @@ export class HeadlessMcService {
     this.emit('downloading-game', `正在下载 HeadlessMC ${HEADLESS_MC_VERSION}`)
     await verifiedDownload.download({
       sources: [
-        { id: 'headlessmc-github', label: 'HeadlessMC GitHub release', url: HEADLESS_MC_LAUNCHER_URL },
-        { id: 'headlessmc-ghfast', label: 'HeadlessMC GitHub 加速源', url: HEADLESS_MC_LAUNCHER_MIRROR_URL }
+        { id: 'headlessmc-ghfast', label: 'HeadlessMC GitHub 加速源', url: HEADLESS_MC_LAUNCHER_MIRROR_URL },
+        { id: 'headlessmc-github', label: 'HeadlessMC GitHub release', url: HEADLESS_MC_LAUNCHER_URL }
       ],
       destination: target,
       expectedHash: { algorithm: 'sha256', value: HEADLESS_MC_LAUNCHER_SHA256 },

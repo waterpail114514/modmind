@@ -22,17 +22,16 @@ export function ChatRecommendations({ mode, project, onSelect, disabled = false 
   </div>
 }
 
-export default function ChatWelcome({ mode, project, onSelect, disabled = false, minimal = false }: {
+export default function ChatWelcome({ mode, project, onSelect, disabled = false }: {
   mode: ChatStarterMode
   project?: ProjectInfo
   onSelect: (prompt: string) => void
   disabled?: boolean
-  minimal?: boolean
 }): React.JSX.Element {
   const { catalog } = useFeaturePlugins()
   const content = useMemo(() => createChatStarters(mode, project, studioRecords(catalog)), [mode, project, catalog])
   return <section className={`chat-welcome ${mode}`} aria-label={mode === 'workbench' ? '开始创作' : '探索灵感'}>
     <div className="chat-welcome-greeting"><h2>{content.greeting}</h2></div>
-    {!minimal ? <ChatRecommendations mode={mode} project={project} disabled={disabled} onSelect={onSelect} /> : null}
+    <ChatRecommendations mode={mode} project={project} disabled={disabled} onSelect={onSelect} />
   </section>
 }

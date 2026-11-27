@@ -10,8 +10,10 @@ import './styles.css'
 import './workspace-chrome.css'
 import './palette.css'
 import './appearance.css'
+import './floating-surfaces.css'
 import './theme'
 import { diagnosticErrorPayload } from '../../shared/diagnostics'
+import { selectStyles } from '../../shared/selectStyles'
 import { setAppLoading } from './useAppLoading'
 
 // Capture in the page world: preload's isolated world cannot reliably read page Error objects.
@@ -31,6 +33,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AppErrorBoundary>
       <AppScrollbars />
+      <style>{selectStyles}</style>
       {!externalPluginOverlay && <AppBackground />}
       {externalPluginOverlay ? <ExternalPluginOverlayRoot /> : <App />}
     </AppErrorBoundary>

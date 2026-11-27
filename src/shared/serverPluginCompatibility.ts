@@ -1,5 +1,9 @@
 import type { ServerPluginPlatform } from './types'
 
+export function velocityTestGame(proxyVersion: string): string | undefined {
+  return proxyVersion === '4.3.1' ? '26.3' : undefined
+}
+
 /** Template boundaries; publication is checked separately against Maven metadata. */
 export function supportsPluginTarget(platform: ServerPluginPlatform, version: string): boolean {
   return platform === 'velocity'

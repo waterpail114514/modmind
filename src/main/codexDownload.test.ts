@@ -3,6 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ChildProcess, execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { PassThrough } from 'node:stream'
 import { promisify } from 'node:util'
 import { ensureManagedCodexRuntime, managedCodexExecutablePath, managedCodexRuntimePath, CODEX_RUNTIME_VERSION } from './codexSetup'
@@ -66,6 +68,11 @@ describe('managed Codex cache protection', () => {
     await rejected
     expect(await fs.readFile(old, 'utf8')).toBe('0.146.0')
     expect((await fs.readdir(path.join(directory, 'codex-runtime'))).some(name => name.includes('.staging-'))).toBe(false)
+    const [request] = vi.mocked(verifiedDownload.download).mock.calls[0]
+    expect(request.resume).toBe(true)
+    expect(request.timeoutMs).toBeUndefined()
+    expect(path.basename(request.destination)).toBe(`${requireCodexRuntimeTarget().sha512}-${requireCodexRuntimeTarget().archiveName}`)
+    expect(await fs.readFile(request.destination, 'utf8')).toBe('partial fixture')
   })
 
   it('lets another subscriber finish the shared installation after one caller stops', async () => {
@@ -94,6 +101,51 @@ describe('managed Codex cache protection', () => {
     release()
     expect(await continuing).toBe(managedCodexExecutablePath(directory))
     expect(download).toHaveBeenCalledOnce()
+  })
+
+  it('continues a real Range transfer after cancellation and installs the checked archive', async () => {
+    const directory = await root()
+    const bytes = await fs.readFile(await archive(directory, true))
+    const offset = Math.floor(bytes.length / 2)
+    const ranges: Array<string | undefined> = []
+    const server = createServer((request, response) => {
+      ranges.push(request.headers.range)
+      if (ranges.length === 1) {
+        response.writeHead(200, { 'Content-Length': bytes.length, ETag: '"fixture"' })
+        response.write(bytes.subarray(0, offset))
+        return
+      }
+      response.writeHead(206, { 'Content-Range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`, ETag: '"fixture"' })
+      response.end(bytes.subarray(offset))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    const download = verifiedDownload.download.bind(verifiedDownload)
+    vi.spyOn(verifiedDownload, 'download').mockImplementation(request => download({ ...request,
+      sources: [{ id: 'fixture', label: 'fixture', url: base }],
+      expectedHash: { algorithm: 'sha512', value: createHash('sha512').update(bytes).digest('hex') }
+    }))
+    vi.mocked(probeCodexExecutable).mockResolvedValue(CODEX_RUNTIME_VERSION)
+    const controller = new AbortController()
+    try {
+      const operation = ensureManagedCodexRuntime({ rootDir: directory, signal: controller.signal })
+      const cancelled = expect(operation).rejects.toMatchObject({ name: 'AbortError' })
+      void cancelled.catch(() => undefined)
+      await vi.waitFor(async () => {
+        const downloads = path.join(directory, 'codex-runtime', 'downloads')
+        const partial = (await fs.readdir(downloads)).find(name => /\.partial-[0-9a-f]{24}$/.test(name))
+        expect(partial).toBeDefined()
+        expect((await fs.stat(path.join(downloads, partial!))).size).toBe(offset)
+      })
+      controller.abort()
+      await cancelled
+      const executable = await ensureManagedCodexRuntime({ rootDir: directory })
+      expect(ranges).toEqual([undefined, `bytes=${offset}-`])
+      await expect(fs.readFile(executable, 'utf8')).resolves.toBe('fixture')
+    } finally {
+      controller.abort()
+      server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
+    }
   })
 
   it('retires all obsolete versions on a cache hit while preserving user data and unrelated directories', async () => {

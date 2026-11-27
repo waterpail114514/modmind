@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { accountAppearance } from '../shared/accountProfile'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { DeviceApiError } from './deviceIntegration'
@@ -13,7 +14,7 @@ function production(names: string[], dependencies: Record<string, unknown>): Rec
     if (!fn) throw new Error(`Missing production function: ${name}`)
     return fn.getText(ast)
   }).join('\n')
-  const state = vm.createContext({ AbortSignal, Error, ...dependencies })
+  const state = vm.createContext({ AbortSignal, Error, accountAppearance, desktopLink: () => ({ disconnect: async () => undefined }), ...dependencies })
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, state)
   return state
 }
@@ -132,7 +133,7 @@ describe('provider discovery main integration', () => {
     state.providerSync()
     const pinned = { ...previous.sync.bindings.workspace, group: 'group-b' }
     await dependencies.write(previous, { ...previous.sync, bindings: { workspace: pinned } })
-    expect(emitted).toHaveBeenCalledExactlyOnceWith('workspace', pinned)
+    expect(emitted).toHaveBeenCalledExactlyOnceWith('workspace', pinned, false)
   })
 })
 

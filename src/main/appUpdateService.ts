@@ -1,3 +1,4 @@
+import { assertReleaseManifest } from '../shared/releaseCatalog'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import { createServer } from 'node:http'
@@ -306,7 +307,7 @@ export class AppUpdateService {
 
     try {
       const channel = candidate.targetChannel === 'beta' ? 'beta' : 'latest'
-      const updateBaseUrl = normalizeAppUpdateUrl(this.options.updateUrl)
+      const updateBaseUrl = normalizeAppUpdateUrl(candidate.feedUrl ?? this.options.updateUrl)
       const configureUpdater = (useMultipleRangeRequest: boolean, disableDifferentialDownload: boolean): void => {
         this.updater.setFeedURL({ provider: 'generic', url: updateBaseUrl, channel, useMultipleRangeRequest })
         this.updater.channel = channel
@@ -318,8 +319,9 @@ export class AppUpdateService {
 
       let checked = await this.updater.checkForUpdates()
       if (!checked) throw new Error('更新服务当前不可用')
+      if (candidate.signedRelease) assertReleaseManifest(candidate.signedRelease, checked.updateInfo)
       if (checked.updateInfo.version !== candidate.latestVersion) {
-        throw new Error(`更新清单版本 ${checked.updateInfo.version} 与服务器版本 ${candidate.latestVersion} 不一致`)
+        throw new Error(`更新清单版本 ${checked.updateInfo.version} 与发行目录版本 ${candidate.latestVersion} 不一致`)
       }
       if (!checked.isUpdateAvailable) throw new Error('更新清单未提供适用于当前版本的更新')
 
@@ -340,6 +342,7 @@ export class AppUpdateService {
             if (modeChecked.updateInfo.version !== candidate.latestVersion) {
               throw new Error(`回退下载清单版本 ${modeChecked.updateInfo.version} 与服务器版本 ${candidate.latestVersion} 不一致`)
             }
+            if (candidate.signedRelease) assertReleaseManifest(candidate.signedRelease, modeChecked.updateInfo)
             checked = modeChecked
           }
           this.setState({
@@ -518,10 +521,10 @@ export class AppUpdateService {
       const address = server.address() as { port: number }
       this.updater.setFeedURL({ provider: 'generic', url: `http://127.0.0.1:${address.port}/${token}/`, channel: decision.targetChannel === 'beta' ? 'beta' : 'latest', useMultipleRangeRequest: false })
       this.updater.allowPrerelease = decision.targetChannel === 'beta'
-      this.updater.allowDowngrade = decision.currentChannel === 'beta' && decision.targetChannel === 'stable'
+      this.updater.allowDowngrade = false
       this.updater.disableDifferentialDownload = true
       const checked = await this.updater.checkForUpdates()
-      if (!checked?.isUpdateAvailable || checked.updateInfo.version !== pending.targetVersion) throw new Error('无法恢复已下载的更新')
+      if (!checked?.isUpdateAvailable || checked.updateInfo.version !== pending.targetVersion) throw new Error('已下载的更新已经不适用于当前版本，请到 设置 → 关于 → 检查更新 重新检测一次')
       const files = await this.updater.downloadUpdate()
       const installer = files.find(file => file.toLowerCase().endsWith(this.installerExtension()))
       if (!installer || !await this.validateInstallerIntegrity({ ...pending, installerPath: installer })) throw new Error('恢复的安装包校验失败')

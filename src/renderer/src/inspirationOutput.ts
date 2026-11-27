@@ -1,29 +1,37 @@
 import { inspirationActivityId, inspirationActivityItem, settleInspirationActivities, upsertInspirationActivity } from './inspirationActivity'
 import { INSPIRATION_STAGE_PROGRESS, inspirationProgressOutput, settleInspirationProgress } from './inspirationProgress'
-import { inspirationResponseId, inspirationProgressMessage, inspirationPendingMessage, inspirationFinalMessage } from './inspirationText'
+import { inspirationResponseId, inspirationProgressMessage, inspirationPendingMessage, inspirationFinalMessage, inspirationTextStream, isInspirationAnswerSlot, reduceInspirationText } from './inspirationText'
 import type { CodingResult, InspirationChatMessage } from '../../shared/types'
-import { replayUserText } from '../../shared/aiReplay'
+import { normalizeAiTurnReplay, replayUserText } from '../../shared/aiReplay'
 import { mergeContextUsage } from '../../shared/contextUsage'
 import type { AiOutputEvent, ConversationEventRecord, PipelineEvent } from '../../shared/types'
 import { aiNoticeDetails, presentLegacyAiNotice } from '../../shared/aiNotice'
-import { isInspirationProtocol } from '../../shared/inspirationWorkflow'
+import { INSPIRATION_OPEN, isInspirationProtocol, parseInspirationWorkflow } from '../../shared/inspirationWorkflow'
 import { ReplayTextBuffer } from './replayTextBuffer'
 import { mergeAgentReasoning } from './agentReasoning'
 
 type IdFactory = () => string
 
+function inspirationArtifactMessage(previous: InspirationChatMessage | undefined, event: AiOutputEvent): InspirationChatMessage {
+  return {
+    ...(previous ?? inspirationPendingMessage(undefined, event)),
+    generation: event.generation ?? previous?.generation,
+    inspirationFeatures: event.inspirationFeatures ?? previous?.inspirationFeatures,
+    inspirationArtifact: event.inspirationArtifact,
+    ...(event.inspirationArtifact?.finalized ? { status: 'completed', isFinal: true } as const : {}),
+    sequence: Math.max(previous?.sequence ?? 0, event.sequence ?? 0) || undefined
+  }
+}
+
 /** Draft artifacts share the answer row; only host finalization completes a tool-only answer. */
 export function applyInspirationArtifact(messages: InspirationChatMessage[], event: AiOutputEvent): InspirationChatMessage[] {
   if (!event.inspirationArtifact) return messages
-  const index = messages.findIndex(m => m.role === 'assistant' && !m.kind && m.phase !== 'commentary'
-    && (event.turnId && m.turnId === event.turnId || event.sessionId && m.sessionId === event.sessionId))
-  if (index < 0) return [...messages, { role: 'assistant', id: `${event.turnId}:assistant`, turnId: event.turnId,
-    sessionId: event.sessionId, generation: event.generation, inspirationFeatures: event.inspirationFeatures,
-    content: '', status: event.inspirationArtifact.finalized ? 'completed' : 'streaming', isFinal: event.inspirationArtifact.finalized,
-    inspirationArtifact: event.inspirationArtifact, sequence: event.sequence }]
-  if (messages[index].sequence !== undefined && event.sequence !== undefined && messages[index].sequence! >= event.sequence) return messages
-  return messages.map((m, i) => i === index ? { ...m, inspirationArtifact: event.inspirationArtifact,
-    ...(event.inspirationArtifact!.finalized ? { status: 'completed', isFinal: true } as const : {}), sequence: event.sequence ?? m.sequence } : m)
+  const index = messages.findIndex(m => isInspirationAnswerSlot(m)
+    && (event.turnId ? m.turnId === event.turnId : m.sessionId === event.sessionId))
+  const previous = messages[index]
+  if (previous?.inspirationArtifact && previous.sequence !== undefined && event.sequence !== undefined && previous.sequence >= event.sequence) return messages
+  const next = inspirationArtifactMessage(previous, event)
+  return index < 0 ? [...messages, next] : messages.map((m, i) => i === index ? next : m)
 }
 
 /** Shared by live events and replay so retry attempts update a single row. */
@@ -62,10 +70,12 @@ export function upsertInspirationProgress(messages: InspirationChatMessage[], ev
 export type InspirationTimelineRow =
   | { id: string; kind: 'tool-group'; items: InspirationChatMessage[] }
   | { id: string; kind: 'reasoning'; message: InspirationChatMessage }
-  | { id: string; kind: 'message'; message: InspirationChatMessage; index: number }
+  | { id: string; kind: 'message'; message: InspirationChatMessage; index: number; getAttachmentPaths: () => string[]; retryPrompt?: string }
 
 export function buildInspirationRows(messages: InspirationChatMessage[]): InspirationTimelineRow[] {
   const rows: InspirationTimelineRow[] = []
+  const attachmentPaths: string[] = []
+  let lastUserPrompt: string | undefined
   let tools: InspirationChatMessage[] = []
   const flushTools = (): void => {
     if (!tools.length) return
@@ -73,6 +83,8 @@ export function buildInspirationRows(messages: InspirationChatMessage[]): Inspir
     tools = []
   }
   messages.forEach((message, index) => {
+    for (const attachment of message.replay?.attachments ?? []) attachmentPaths.push(attachment.path)
+    if (message.role === 'user') lastUserPrompt = message.content
     if (message.kind === 'reasoning') {
       flushTools()
       rows.push({ id: message.id ?? `reasoning-${index}`, kind: 'reasoning', message })
@@ -83,7 +95,12 @@ export function buildInspirationRows(messages: InspirationChatMessage[]): Inspir
       return
     }
     flushTools()
-    rows.push({ id: message.id ?? `${message.sessionId ?? message.role}-${index}`, kind: 'message', message, index })
+    // Share one path list; materialize this row's prefix only on handoff.
+    const end = attachmentPaths.length
+    const retryPrompt = message.role === 'assistant' && (message.status === 'error' || message.status === 'cancelled' || message.status === 'warning')
+      ? lastUserPrompt?.replace(/\n\n已附 \d+ 个文件$/, '') : undefined
+    rows.push({ id: message.id ?? `${message.sessionId ?? message.role}-${index}`, kind: 'message', message, index,
+      getAttachmentPaths: () => attachmentPaths.slice(0, end), retryPrompt })
   })
   flushTools()
   return rows
@@ -162,6 +179,8 @@ class InspirationReplayList {
   private readonly textResponses = new Map<string, InspirationReplayNode>()
   private readonly lastTextResponse = new Map<string | undefined, InspirationReplayNode>()
   private readonly assistants = new Map<string | undefined, InspirationReplayNode>()
+  private readonly users = new Map<string, InspirationReplayNode>()
+  private readonly turnStarts = new Map<string, InspirationReplayNode>()
   private readonly activities = new Map<string, InspirationReplayNode>()
   private readonly runningActivities = new Map<string | undefined, Set<InspirationReplayNode>>()
   private readonly thoughts = new Map<string, InspirationReplayNode>()
@@ -177,17 +196,45 @@ class InspirationReplayList {
 
   assistant(turnId: string): InspirationReplayNode | undefined { return this.assistants.get(turnId) }
   hasId(id: string | undefined): boolean { return id !== undefined && this.ids.has(id) }
-  textClosed(event: AiOutputEvent): boolean {
-    if (!event.streamId && !event.itemId) return false
-    if (this.textResponses.has(inspirationResponseId(event))) return true
-    const final = this.assistants.get(event.turnId)?.message
-    return Boolean(final?.status === 'completed' && (event.streamId ? final.streamId === event.streamId : final.itemId === event.itemId))
+  user(record: ConversationEventRecord): void {
+    const replay = normalizeAiTurnReplay(record.payload)
+    if (!replay) return
+    const previous = this.users.get(record.turnId)
+    if (previous) {
+      if (previous.message.sequence === undefined) this.replace(previous, { ...previous.message, sequence: record.sequence })
+      return
+    }
+    const message: InspirationChatMessage = { role: 'user', id: `user:${record.eventId}`, turnId: record.turnId,
+      content: replay.prompt, replay, time: record.time, sequence: record.sequence, status: 'completed' }
+    const first = this.turnStarts.get(record.turnId)
+    if (first) this.insertBefore(first, message)
+    else this.insertHistorical(message)
   }
-  delta(node: InspirationReplayNode, content: string, sequence: number): void {
+  interrupt(turnId: string): void {
+    if (this.assistant(turnId)?.message.isFinal) this.settleProgress(turnId)
+    this.settleReasoning(turnId)
+    const pending = this.assistant(turnId)
+    if (pending?.message.status === 'streaming') {
+      this.flush(pending)
+      this.replace(pending, { ...pending.message, content: pending.message.content || '上次任务已中断。',
+        status: 'cancelled', isFinal: true })
+    }
+  }
+  delta(event: AiOutputEvent): void {
+    const stream = inspirationTextStream(event)
+    const slot = this.assistant(event.turnId ?? '')
+    const id = inspirationResponseId(event)
+    let node = stream ? this.textResponses.get(id) : slot
+    if (node && node.message.status !== 'streaming' || slot?.message.isFinal && (!stream || slot.message.phase === 'final_answer')) return
+    if (!node) {
+      const message = { ...inspirationPendingMessage(undefined, event),
+        ...(stream ? { id, streamId: event.streamId, itemId: event.itemId } : {}) }
+      node = this.push(message)
+    }
     let text = this.pendingText.get(node)
     if (!text) { text = new ReplayTextBuffer(node.message.content); this.pendingText.set(node, text) }
-    text.append(content)
-    this.replace(node, { ...node.message, content: '', sequence })
+    text.append(event.content)
+    this.replace(node, { ...node.message, content: '', sequence: event.sequence })
   }
   flush(node: InspirationReplayNode): void {
     const text = this.pendingText.get(node)
@@ -200,6 +247,10 @@ class InspirationReplayList {
   }
   private index(node: InspirationReplayNode, previous?: InspirationChatMessage): void {
     const message = node.message
+    if (message.turnId) {
+      if (message.role === 'user') this.users.set(message.turnId, node)
+      if (!this.turnStarts.has(message.turnId)) this.turnStarts.set(message.turnId, node)
+    }
     if (previous?.id !== message.id) {
       if (previous?.id) {
         const count = this.ids.get(previous.id)! - 1
@@ -208,8 +259,14 @@ class InspirationReplayList {
       }
       if (message.id) this.ids.set(message.id, (this.ids.get(message.id) ?? 0) + 1)
     }
-    if (message.role === 'assistant' && !message.kind && message.phase !== 'commentary' && !this.assistants.has(message.turnId)) this.assistants.set(message.turnId, node)
-    if (message.phase === 'commentary' && message.id) { this.textResponses.set(message.id, node); this.lastTextResponse.set(message.turnId, node) }
+    if (isInspirationAnswerSlot(message) && (message.phase === 'final_answer' || !this.assistants.has(message.turnId))) this.assistants.set(message.turnId, node)
+    if (!message.kind && message.role === 'assistant' && (message.phase === 'commentary' || inspirationTextStream(message))) {
+      if (message.id) this.textResponses.set(message.id, node)
+      if (inspirationTextStream(message)) this.textResponses.set(inspirationResponseId({
+        ...message, sessionId: message.sessionId ?? ''
+      }), node)
+      if (message.phase === 'commentary') this.lastTextResponse.set(message.turnId, node)
+    }
     if (message.activity && message.id) this.activities.set(message.id, node)
     if (previous?.activity?.status === 'running') this.runningActivities.get(previous.turnId)?.delete(node)
     if (message.activity?.status === 'running') {
@@ -252,6 +309,7 @@ class InspirationReplayList {
     else this.head = node
     anchor.previous = node
     this.index(node)
+    if (message.turnId && this.turnStarts.get(message.turnId) === anchor) this.turnStarts.set(message.turnId, node)
     if (message.usage) this.usageDirty = true
   }
   private insertHistorical(message: InspirationChatMessage): void {
@@ -298,13 +356,20 @@ class InspirationReplayList {
   response(event: AiOutputEvent): void {
     if (!event.content.trim()) return
     const id = inspirationResponseId(event), previous = this.textResponses.get(id), pending = this.assistant(event.turnId ?? '')
+    if (pending?.message.phase === 'final_answer' && !previous) return
     if (previous?.message.isFinal || previous?.message.sequence !== undefined && event.sequence !== undefined && previous.message.sequence >= event.sequence) return
-    if (pending?.message.isFinal && (event.streamId && pending.message.streamId === event.streamId || event.itemId && pending.message.itemId === event.itemId)) return
-    const progress = inspirationProgressMessage(pending?.message, event)
-    if (previous) { this.replace(previous, progress); return }
+    const progress = inspirationProgressMessage(previous?.message ?? pending?.message, event)
+    if (previous) {
+      this.pendingText.delete(previous)
+      this.replace(previous, progress)
+      return
+    }
     if (pending) {
       this.insertBefore(pending, progress)
-      this.replace(pending, inspirationPendingMessage(pending.message, event))
+      if (!inspirationTextStream(event) && pending.message.status === 'streaming') {
+        this.pendingText.delete(pending)
+        this.replace(pending, inspirationPendingMessage(pending.message, event))
+      }
     } else {
       this.push(progress)
       this.push(inspirationPendingMessage(undefined, event))
@@ -312,21 +377,46 @@ class InspirationReplayList {
   }
   answer(event: AiOutputEvent): void {
     const pending = this.assistant(event.turnId ?? '')
-    if (pending?.message.isFinal && pending.message.content.trim() === event.content.trim()) return
     const exact = this.textResponses.get(inspirationResponseId(event)), last = this.lastTextResponse.get(event.turnId)
-    const previous = exact ?? (last?.message.content.trim() === event.content.trim() ? last : undefined)
+    if ((exact?.message.isFinal || pending?.message.phase === 'final_answer') && (exact ?? pending)?.message.content.trim() === event.content.trim()) return
+    const previous = exact ?? (last?.message.phase === 'commentary' && last.message.content.trim() === event.content.trim()
+      && (!inspirationTextStream(event) || !inspirationTextStream(last.message)) ? last : undefined)
     const completed = inspirationFinalMessage(pending?.message, previous?.message, event)
+    const target = previous ?? pending
+    if (target) this.pendingText.delete(target)
     if (previous) {
       this.replace(previous, completed)
       if (pending && pending !== previous) this.remove(pending)
       this.assistants.set(event.turnId, previous)
     } else if (pending) this.replace(pending, completed)
     else this.push(completed)
+    this.settleTextStreams(event.sessionId)
+  }
+  settleTextStreams(sessionId: string | undefined): void {
+    for (const node of [...this.streaming.get(sessionId) ?? []]) {
+      if (!inspirationTextStream(node.message)) continue
+      this.flush(node)
+      if (node.message.content.trim()) this.replace(node, { ...node.message, phase: 'commentary', status: 'completed' })
+      else this.remove(node)
+    }
+  }
+  artifact(event: AiOutputEvent, historical = false): void {
+    const node = this.assistant(event.turnId ?? '')
+    const previous = node?.message.inspirationArtifact
+    if (historical && (!node || previous && (previous.finalized || !event.inspirationArtifact?.finalized))) return
+    const message = inspirationArtifactMessage(node?.message, event)
+    if (node) this.replace(node, message)
+    else this.push(message)
   }
   private remove(node: InspirationReplayNode): void {
     if (node.previous) node.previous.next = node.next; else this.head = node.next
     if (node.next) node.next.previous = node.previous; else this.tail = node.previous
     if (this.assistants.get(node.message.turnId) === node) this.assistants.delete(node.message.turnId)
+    const turnId = node.message.turnId
+    if (turnId && this.turnStarts.get(turnId) === node) {
+      if (node.next?.message.turnId === turnId) this.turnStarts.set(turnId, node.next)
+      else this.turnStarts.delete(turnId)
+    }
     if (node.message.id) {
       const count = (this.ids.get(node.message.id) ?? 1) - 1
       if (count) this.ids.set(node.message.id, count); else this.ids.delete(node.message.id)
@@ -380,6 +470,10 @@ class InspirationReplayList {
     }
   }
   toArray(): InspirationChatMessage[] {
+    for (const [turnId, node] of this.assistants) if (turnId && node.message.isFinal) {
+      this.settleProgress(turnId)
+      this.settleReasoning(turnId)
+    }
     const result: InspirationChatMessage[] = []
     for (let node = this.head; node; node = node.next) { this.flush(node); result.push(node.message) }
     return result
@@ -394,21 +488,39 @@ function* replayInspirationSteps(messages: InspirationChatMessage[], events: Con
     result.push(message)
     lastViewSequence = Math.max(lastViewSequence, message.sequence ?? 0)
   }
-  // Older projections omitted this whole channel. Backfill its durable records
-  // without replaying already-saved text/artifacts or overwriting user edits.
-  for (const record of events.filter(event => event.kind === 'progress' && event.sequence <= lastViewSequence).sort((a, b) => a.sequence - b.sequence)) {
+  // Older projections can omit questions, progress, or an artifact. Backfill
+  // from the journal while retaining saved text and user edits.
+  const historicalArtifacts = new Map<string, AiOutputEvent>()
+  for (const record of events) {
     yield
-    if (record.payload && typeof record.payload === 'object') result.progress({ ...record.payload as PipelineEvent,
-      turnId: record.turnId, sequence: record.sequence, eventId: record.eventId, runId: record.runId ?? (record.payload as PipelineEvent).runId }, true)
+    if (record.kind !== 'output' || record.sequence > lastViewSequence) continue
+    const event = record.payload as AiOutputEvent | undefined
+    if (!event?.inspirationArtifact) continue
+    const turnId = event.turnId ?? record.turnId
+    if ((historicalArtifacts.get(turnId)?.sequence ?? 0) < record.sequence) {
+      historicalArtifacts.set(turnId, { ...event, turnId, sequence: record.sequence })
+    }
   }
-  for (const record of events.filter((event) => (event.kind === 'output' || event.kind === 'progress') && event.sequence > lastViewSequence).sort((left, right) => left.sequence - right.sequence)) {
+  for (const event of historicalArtifacts.values()) {
     yield
+    result.artifact(event, true)
+  }
+  let previousUserTurn: string | undefined
+  for (const record of [...events].sort((left, right) => left.sequence - right.sequence)) {
+    yield
+    if (record.kind === 'user') {
+      if (previousUserTurn && previousUserTurn !== record.turnId) result.interrupt(previousUserTurn)
+      previousUserTurn = record.turnId
+      result.user(record)
+      continue
+    }
     if (!record.payload || typeof record.payload !== 'object') continue
     if (record.kind === 'progress') {
       result.progress({ ...record.payload as PipelineEvent, turnId: record.turnId, sequence: record.sequence,
-        eventId: record.eventId, runId: record.runId ?? (record.payload as PipelineEvent).runId })
+        eventId: record.eventId, runId: record.runId ?? (record.payload as PipelineEvent).runId }, record.sequence <= lastViewSequence)
       continue
     }
+    if (record.kind !== 'output' || record.sequence <= lastViewSequence) continue
     const raw = record.payload as AiOutputEvent
     let event = raw.kind === 'warning' || raw.kind === 'error' ? { ...raw, content: presentLegacyAiNotice(raw.content, raw.kind === 'warning') } : raw
     if (event.usage) event = { ...event, usage: mergeContextUsage(result.latestUsage(), event.usage) }
@@ -426,11 +538,7 @@ function* replayInspirationSteps(messages: InspirationChatMessage[], events: Con
     }
     const node = result.assistant(turnId)
     if (event.inspirationArtifact) {
-      if (node) result.replace(node, { ...node.message, inspirationArtifact: event.inspirationArtifact, sequence: record.sequence,
-        ...(event.inspirationArtifact.finalized ? { status: 'completed', isFinal: true } as const : {}) })
-      else result.push({ role: 'assistant', inspirationFeatures: event.inspirationFeatures, generation: event.generation,
-        id: `${turnId}:assistant`, turnId, content: '', status: event.inspirationArtifact.finalized ? 'completed' : 'streaming', isFinal: event.inspirationArtifact.finalized,
-        sessionId: event.sessionId, sequence: record.sequence, inspirationArtifact: event.inspirationArtifact })
+      result.artifact({ ...event, turnId, sequence: record.sequence })
       continue
     }
     if (node && event.kind !== 'delta' && event.kind !== 'usage') result.flush(node)
@@ -440,14 +548,10 @@ function* replayInspirationSteps(messages: InspirationChatMessage[], events: Con
       continue
     }
     if (event.kind === 'response') { result.response({ ...event, turnId, sequence: record.sequence }); continue }
-    if (event.kind === 'delta') {
-      if (result.textClosed({ ...event, turnId })) continue
-      if (!node) result.push({ role: 'assistant', inspirationFeatures: event.inspirationFeatures, generation: event.generation, id: `${turnId}:assistant`, turnId, content: event.content, status: 'streaming', isFinal: false, sessionId: event.sessionId, sequence: record.sequence })
-      else result.delta(node, event.content, record.sequence)
-      continue
-    }
+    if (event.kind === 'delta') { result.delta({ ...event, turnId, sequence: record.sequence }); continue }
     if (event.kind === 'answer') { result.answer({ ...event, turnId, sequence: record.sequence }); continue }
     if ((event.kind === 'error' || event.kind === 'warning') && event.terminal === true) {
+      result.settleTextStreams(event.sessionId)
       const status = event.kind === 'warning' ? event.notice?.key === 'context-stall' ? 'warning' as const : 'cancelled' as const : 'error' as const
       const failed: InspirationChatMessage = {
         ...(node ? node!.message : { role: 'assistant' as const, id: `${turnId}:assistant`, turnId }),
@@ -511,14 +615,52 @@ export function shouldResumeInspirationSession(messages: InspirationChatMessage[
   return messages.some((message) => message.role === 'user')
 }
 
+function visibleProposal(message: InspirationChatMessage): { reply: string; cards: string } {
+  const text = message.content.trim()
+  const artifact = message.inspirationArtifact
+  const legacy = !artifact && text.startsWith(INSPIRATION_OPEN) ? parseInspirationWorkflow(text, message.inspirationFeatures) : undefined
+  const reply = legacy?.reply ?? text
+  const workflow = artifact ? (artifact.finalized ? artifact.workflow : undefined) : legacy?.value
+  if (!workflow || (message.status && message.status !== 'completed')) return { reply, cards: '' }
+  const cards: string[] = []
+  if (workflow.suggestions.length) cards.push('当时可选的建议\n' + workflow.suggestions.map((s, i) => `${i + 1}. ${s.text}${s.reason ? '（' + s.reason + '）' : ''}`).join('\n'))
+  for (const q of workflow.questions) {
+    const options = q.options.map((o, i) => `${i + 1}. ${o.label}${o.reason ? '（' + o.reason + '）' : ''}`)
+    cards.push([`当时的问题：${q.text}`, ...options].join('\n'))
+  }
+  const prompt = message.promptEdit ?? workflow.prompt?.text
+  if (prompt) cards.push((message.promptEdit !== undefined ? '用户编辑后的提示词' : '当时的提示词') + '\n' + prompt)
+  return { reply, cards: cards.join('\n\n') }
+}
+
+/** The model's native history predates edits saved on the latest visible card. */
+export function inspirationNativeProposalContext(messages: InspirationChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'assistant' && !m.kind && m.isFinal && m.phase !== 'commentary') return visibleProposal(m).cards
+  }
+  return ''
+}
+
 export function inspirationConversationHandoff(messages: InspirationChatMessage[], maxChars = 120_000): string {
-  const transcript = messages
-    .filter((message) => !message.kind && (message.role === 'user' || message.isFinal))
-    .map((message) => `${message.role === 'user' ? 'User' : 'Assistant'}: ${message.role === 'user' ? replayUserText(message.content, message.replay) : message.content.trim()}`)
-    .filter((line) => !line.endsWith(':'))
-    .join('\n\n')
-  if (!transcript) return ''
-  return transcript.length <= maxChars ? transcript : transcript.slice(-maxChars)
+  const rows: string[] = []
+  let remaining = maxChars
+  for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
+    const message = messages[i]
+    if (message.kind) continue
+    let body: string
+    if (message.role === 'user') body = replayUserText(message.content, message.replay)
+    else {
+      if (!message.isFinal || message.phase === 'commentary') continue
+      const { reply, cards } = visibleProposal(message)
+      body = [reply, cards].filter(Boolean).join('\n\n')
+    }
+    if (!body) continue
+    const row = `${message.role === 'user' ? 'User' : 'Assistant'}: ${body}`
+    rows.push(row.slice(-remaining))
+    remaining -= row.length + 2
+  }
+  return rows.reverse().join('\n\n')
 }
 
 export function settleInspirationReply(
@@ -528,9 +670,19 @@ export function settleInspirationReply(
   invalidMessage: string,
   createId: IdFactory = defaultId
 ): InspirationChatMessage[] {
-  return settleInspirationActivities(messages, sessionId).flatMap((message) => {
-    if (message.kind === 'reasoning' && message.sessionId === sessionId && message.status === 'streaming') return [{ ...message, status: 'completed', reasoningCompleted: true }]
+  const settled = settleInspirationReasoning(settleInspirationActivities(messages, sessionId), sessionId)
+  const slot = settled.find(message => message.sessionId === sessionId && isInspirationAnswerSlot(message))
+  const streams = settled.filter(message => message.sessionId === sessionId && !message.kind && message.status === 'streaming' && inspirationTextStream(message))
+  if (reply.trim() && streams.length) {
+    const selected = streams.find(message => message.content.trim() === reply.trim())
+    const turnId = slot?.turnId ?? selected?.turnId ?? streams[0]?.turnId
+    return reduceInspirationText(settled, { kind: 'answer', content: reply.trim(), sessionId, turnId,
+      streamId: selected?.streamId, itemId: selected?.itemId, time: new Date().toISOString() })
+  }
+  return settled.flatMap((message) => {
     if (message.kind || message.role !== 'assistant' || message.status !== 'streaming' || message.sessionId !== sessionId) return [message]
+    if (inspirationTextStream(message)) return message.content.trim()
+      ? [{ ...message, phase: 'commentary' as const, status: 'completed' as const }] : []
     const progress = message.content.trim() && message.content.trim() !== reply.trim() ? progressStep(message, sessionId, createId) : null
     const valid = Boolean(reply.trim())
     return [
@@ -559,7 +711,7 @@ export function settleInspirationFailure(
 ): InspirationChatMessage[] {
   return settleInspirationReply(messages, sessionId, '', failure, createId).map(message =>
     message.sessionId === sessionId && message.isFinal && message.content === failure
-      ? { ...message, notice: aiNoticeDetails('error', failure), ...(/连续整理上下文/.test(failure) ? { status: 'warning' as const } : {}) }
+      ? { ...message, notice: aiNoticeDetails('error', failure), ...(/连续整理上下文|检测到异常扣费/.test(failure) ? { status: 'warning' as const } : {}) }
       : message)
 }
 
@@ -571,6 +723,8 @@ export function settleInspirationCancellation(
   return settleInspirationActivities(messages, sessionId).flatMap((message) => {
     if (message.kind === 'reasoning' && message.sessionId === sessionId && message.status === 'streaming') return [{ ...message, status: 'completed', reasoningCompleted: true }]
     if (message.kind || message.role !== 'assistant' || message.status !== 'streaming' || message.sessionId !== sessionId) return [message]
+    if (inspirationTextStream(message)) return message.content.trim() && message.content !== '正在停止任务…'
+      ? [{ ...message, phase: 'commentary' as const, status: 'completed' as const }] : []
     const progress = message.content.trim() && message.content !== '正在停止任务…' ? progressStep(message, sessionId, createId) : null
     return [
       ...(progress ? [progress] : []),

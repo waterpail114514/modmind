@@ -274,7 +274,7 @@ export function isPluginPanelMessage(value: unknown): value is PluginPanelReques
 // ---------------------------------------------------------------------------
 
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/
-const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/
+const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$/
 const RELATIVE_PATH_PATTERN = /^(?!\/)(?!.*[\\:])(?!\.\.(\/|$))[^\0]+$/
 
 export interface ManifestValidationResult {

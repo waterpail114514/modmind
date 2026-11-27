@@ -4,6 +4,14 @@
 
 ## 判断原则
 
+### 2026-11-13：Gemini 目录更新
+
+Gemini 默认按 Carbon、Argon、Hydrogen、3.8 Flash、3.5 Flash-Lite 排列。4 Carbon 定位为旗舰复杂推理与长程开发；4 Argon 面向通用软件工程和知识工作；4 Hydrogen 面向高速日常开发与迭代。只有上游实际提供的型号参与展示，静态描述不增加可用型号或改变线路。
+
+旧版与同型号的 `high / medium / low / xhigh / tiered / nothinking` 等变体收进“更多 Gemini 模型”，按主型号和思考强度排序；保留每个原始 ID 及付费、免费和供应商线路。当前使用、切换失败或搜索命中的变体直接显示。后续新一代型号默认保持可见，避免目录更新滞后时误折叠主力型号。
+
+描述与定位来源：[当前官方模型目录](https://aistudio.google.com/docs/models)、[4 Carbon](https://aistudio.google.com/docs/models/gemini-4-carbon)、[Carbon 发布说明](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/)、[Hydrogen 发布说明](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/)。下文保留 2026-10-02 的历史核查结果，Gemini 当前展示以本节为准。
+
 官方文档用于确认型号、任务定位与标准单价；Artificial Analysis 的独立评测用于交叉检查能力、速度和任务成本。单个综合分数不证明每项任务都胜出，社区热度也不能证明严格上位。下面的“优先”表示当前开发用途的选型建议，不表示旧模型在所有任务上失去优势。
 
 价格为美元 / 百万 tokens，普通文本标准输入（未命中缓存）与输出；不含工具、缓存写入、长上下文、Fast、税费等。官网与 OpenRouter 的不同供应商报价可能不同，不混用。ModMind 按上游线路规则扣费，厂商价格不能直接视为 ModMind 最终价格。

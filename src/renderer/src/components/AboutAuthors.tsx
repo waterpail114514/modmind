@@ -7,9 +7,10 @@ import yecairenAvatar from '../assets/authors/yecairen.webp'
 import sq0Avatar from '../assets/authors/sq0.webp'
 import lihuiAvatar from '../assets/authors/lihui.webp'
 import callAvatar from '../assets/authors/c-all.webp'
+import monianAnxiaAvatar from '../assets/authors/monian-anxia.webp'
 import modmindWordmark from '../assets/logo-wordmark.svg'
 import modmindWordmarkDark from '../assets/logo-wordmark-dark.svg'
-import users from '../assets/about-users-1.4.12.json'
+import users from '../assets/about-users-1.4.27.json'
 import './about-authors.css'
 
 const groups = [
@@ -29,7 +30,8 @@ const groups = [
       { name: '理惠', avatar: lihuiAvatar },
       { name: 'C.all', avatar: callAvatar },
       { name: 'Hydrargyrum', avatar: hydrargyrumAvatar },
-      { name: '野菜仁', avatar: yecairenAvatar }
+      { name: '野菜仁', avatar: yecairenAvatar },
+      { name: '末年安夏', avatar: monianAnxiaAvatar }
     ]
   }
 ]
@@ -61,7 +63,7 @@ export default function AboutAuthors(): React.JSX.Element {
           {group.names.map((name, index) => <span key={index}>{name}</span>)}
         </div>
       </div>)}
-      <p className="about-users-note">（仅含 1.4.12 发布前用户；后续注册用户将在新版本加入）</p>
+      <p className="about-users-note">（仅含 1.4.27 发布前用户；后续注册用户将在新版本加入）</p>
       <div className="about-authors-logo">
         <img className="about-authors-logo-light" src={modmindWordmark} alt="ModMind" />
         <img className="about-authors-logo-dark" src={modmindWordmarkDark} alt="ModMind" />

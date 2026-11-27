@@ -22,6 +22,7 @@ export function resolveFeatureModule(record: FeaturePluginRecord, exports: Recor
       supports: (project, uiMode) => featureScopeApplies(record.manifest, project) && featureScopeApplies(section, project) && featurePageApplies(extra ?? {}, project, uiMode)
     } as FeatureSettingsDefinition
   })
-  return { apiVersion: 2, pages, settings, launcherActions: metadata.launcherActions, backgroundComponents: metadata.backgroundComponents,
+  return { apiVersion: 2, pages, settings, launcherActions: metadata.launcherActions, backgroundComponents: metadata.backgroundComponents, composerActions: metadata.composerActions, recentProjectActions: metadata.recentProjectActions,
+    filePreviews: metadata.filePreviews,
     supports: (project, uiMode) => featureDefinitionApplies(record.manifest, project) && featurePageApplies(metadata, project, uiMode) }
 }

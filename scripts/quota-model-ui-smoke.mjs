@@ -65,7 +65,6 @@ try {
   }
   const errors = []; page.on('pageerror', error => errors.push(error.message))
   await page.waitForFunction(() => Boolean(window.modmind))
-  await page.locator('.expert-mode-toggle').click()
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: 'AI 与图像', exact: true }).click()
   const picker = page.locator('.quota-model-picker')

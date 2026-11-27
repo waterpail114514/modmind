@@ -13,12 +13,12 @@
     document.body.classList.toggle('theme-dark', normalized === 'dark')
     document.documentElement.style.colorScheme = normalized
     for (const [name, value] of Object.entries(palette || {})) document.body.style.setProperty(name, value)
-    let focusStyle = document.getElementById('modmind-theme-controls')
-    if (!focusStyle) {
-      focusStyle = document.createElement('style')
-      focusStyle.id = 'modmind-theme-controls'
-      focusStyle.textContent = 'input { accent-color: var(--link-color); } button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; box-shadow: inset 0 -1px 0 var(--input-border-color-active); }'
-      document.head.appendChild(focusStyle)
+    let controlsStyle = document.getElementById('modmind-theme-controls')
+    if (!controlsStyle) {
+      controlsStyle = document.createElement('style')
+      controlsStyle.id = 'modmind-theme-controls'
+      controlsStyle.textContent = 'input { accent-color: var(--link-color); } :focus { outline: none; } .ui_swatches .swatch_group:focus { box-shadow: none; }'
+      document.head.appendChild(controlsStyle)
     }
     if (typeof scrollbarStyle === 'string') {
       let scrollbars = document.getElementById('modmind-scrollbars')

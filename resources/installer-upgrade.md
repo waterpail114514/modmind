@@ -16,13 +16,16 @@ electron-builder 的卸载器生成和签名流程；不修改 `node_modules`。
 行为：
 
 - 正常执行旧版卸载器，保留 `--updated`、`/KEEP_APP_DATA` 和快捷方式参数。
-- 至多自动尝试两次；失败后显示实际退出码、旧目录和日志位置。
-- 用户可选择修复：仅对同目录、同范围的现有应用，将旧目录改名到同盘的
-  `*-ModMind-backup`，再安装新文件。目录链接、范围迁移、目录不同或缺失
-  应用标记时拒绝修复。文件仍被锁定或权限不足时停止，不强行覆盖。
-- 静默安装默认拒绝修复并返回非零退出码，不把失败当成安装成功。
-- 安装器报告失败或界面退出而未完成时，尝试恢复旧目录；不完整的新目录
-  保留为 `*-ModMind-backup-incomplete`。成功后也保留旧目录并告知用户位置。
+- 至多自动尝试卸载两次。失败后检查修复条件，弹窗列出旧目录和所选安装目录。
+- 同一安装范围内，注册表中的安装位置和预期卸载器路径一致时，卸载器启动失败
+  可以修复残缺的旧目录，也可以改装到独立的新目录。用户确认后，旧目录改名为
+  同盘的 `*-ModMind-backup`，随后安装新文件。旧目录确实不存在时，直接继续安装。
+- 卸载器已启动但退出失败时，修复仍要求使用原目录且旧应用文件完整。目录链接、
+  安装范围迁移、新旧目录嵌套、目录锁定或权限不足时停止。静默安装遇到需要移动
+  旧目录的修复时返回非零退出码。
+- 安装失败时尝试恢复旧目录。同目录安装产生的未完成文件保留为
+  `*-ModMind-backup-incomplete`，换目录安装产生的文件留在新目录。安装成功后
+  保留备份，并在弹窗中显示其位置。
 - 日志为 UTF-16LE，位于 `%TEMP%\ModMind-install-<version>-<pid>.log`。
 
 修复不删除任何备份或个人文件，也不修改 AppData。断电、强杀安装器，或旧
@@ -34,14 +37,15 @@ electron-builder 的卸载器生成和签名流程；不修改 `node_modules`。
 
 ```powershell
 node scripts/installer-upgrade-smoke.mjs
+node scripts/installer-full-upgrade-smoke.mjs
 npx electron-builder --win --prepackaged release/win-unpacked --config.directories.output=test-results/installer-upgrade-build --config.forceCodeSigning=false --publish never
 ```
 
 隔离测试运行实际 NSIS 程序，覆盖新装、成功卸载、失败/缺失卸载器、有限重试、
-参数和日志、目录备份与恢复、未完成文件保留、安装范围/目录变化、目录链接、
-独占文件锁。只写临时目录和唯一的 `HKCU\Software\ModMindInstallerSmokeTest`
-子键，结束时清除测试键。完整安装包编译使用默认 warnings-as-errors，验证宏
-插入位置；升级 electron-builder 后必须重跑。
+参数和日志、同目录与换目录恢复、残缺目录和失效记录、未完成文件保留、安装范围
+变化、目录链接和独占文件锁。完整安装器测试使用独立应用标识验证新装、正常升级
+和旧目录消失后的换目录重装。测试结束时清除隔离的注册表键。完整安装包编译使用
+默认 warnings-as-errors 验证宏插入位置。升级 electron-builder 后重跑测试。
 
 2026-10-14 补齐 PowerShell 初始化后，14 个隔离场景全部通过；实际运行
 `build-unsigned.bat` 并输入 `1.4.20`，BAT 完成并退出 0。安装器与卸载器

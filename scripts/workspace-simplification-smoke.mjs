@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -72,27 +73,11 @@ try {
   await page.evaluate(target => window.modmind.project.openRecent(target), projectPath)
   await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced'))
   await page.reload()
-  const sidebar = page.locator('#main-sidebar')
-  const navigate = async name => {
-    const button = sidebar.getByRole('button', { name, exact: true, includeHidden: true })
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
-  }
+  const navigate = name => navigateRail(page, name)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await sidebar.getByRole('button', { name: '切换项目：精简界面验证', exact: true }).waitFor()
-  await sidebar.locator('.nav-caption').first().waitFor()
-  assert.equal(await sidebar.getByRole('button', { name: '灵感台', exact: true, includeHidden: true }).count(), 1)
-  const contentGroup = sidebar.getByRole('button', { name: '内容', exact: true })
-  assert.equal(await contentGroup.getAttribute('aria-expanded'), 'false')
-  await contentGroup.focus()
-  await page.keyboard.press('Enter')
-  assert.equal(await contentGroup.getAttribute('aria-expanded'), 'true')
-  await contentGroup.click()
-  await page.reload()
-  assert.equal(await contentGroup.getAttribute('aria-expanded'), 'false', 'collapsed groups persist across reloads')
   await navigate('工作台')
-  await page.getByRole('button', { name: '切换对话', exact: true }).waitFor()
+  assert.deepEqual(await page.locator('#workbench-panel [role="tab"]').allTextContents(), ['工作', '灵感'])
+  await page.locator('h1.agent-conversation-title').waitFor()
   assert.equal(await page.locator('.agent-workbench-title').count(), 0)
   await page.locator('.more-actions > summary[aria-label="工作台更多操作"]').click()
   await page.getByRole('button', { name: '重命名项目', exact: true }).waitFor()
@@ -197,9 +182,6 @@ try {
           console.error(name, width, await page.locator('.main-content').evaluate(container => [...container.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > container.getBoundingClientRect().right + 1).slice(0, 12).map(node => ({ tag: node.tagName, className: node.className, text: node.textContent?.slice(0, 80) }))))
         }
         assert.ok(overflow <= 1, `${name} overflow at ${width}px, dark=${dark}: ${overflow}`)
-        for (const button of await sidebar.locator('.sidebar-nav-item:visible').all()) {
-          assert.ok(await button.evaluate(node => Math.abs(node.getBoundingClientRect().width - node.parentElement.getBoundingClientRect().width) <= 1), 'sidebar row must fill group')
-        }
         layouts.push({ name, width, dark })
         if (width === 1440) {
           await page.keyboard.press('Tab')
@@ -220,7 +202,6 @@ try {
             return { surface: style.getPropertyValue('--surface').trim(), text: style.getPropertyValue('--text').trim(), sidebar: style.getPropertyValue('--mm-sidebar').trim() }
           })
           assert.deepEqual(colors, dark ? { surface: '#24262b', text: '#e7e7eb', sidebar: '#202226' } : { surface: '#fafafb', text: '#242529', sidebar: '#f0f1f3' })
-          assert.equal(await sidebar.locator('.sidebar-nav-item[aria-current="page"]').evaluate(node => getComputedStyle(node).boxShadow), 'none', 'selected sidebar row has no colored border or glow')
           if (name === '设置') {
             await page.getByRole('searchbox', { name: '搜索设置' }).focus()
             await page.screenshot({ path: path.join(work, `palette-focus-${dark ? 'dark' : 'light'}.png`) })
@@ -231,7 +212,7 @@ try {
     }
   }
   assert.deepEqual(errors, [])
-  await writeFile(path.join(work, 'report.json'), JSON.stringify({ work, layouts, focusChecks, checked: ['sidebar folding, keyboard and persistence', 'full-width sidebar rows', 'workbench conversation identity', 'secondary action menu keyboard/focus', 'content drafts survive navigation', 'server start/stop/command via stub IPC', 'conditional image inspector and add-node action', 'consistent palette in both themes', 'no focus outlines or colored focus shadows'], errors }, null, 2))
+  await writeFile(path.join(work, 'report.json'), JSON.stringify({ work, layouts, focusChecks, checked: ['work and inspiration tabs', 'workbench conversation identity', 'secondary action menu keyboard/focus', 'content drafts survive navigation', 'server start/stop/command via stub IPC', 'conditional image inspector and add-node action', 'consistent palette in both themes', 'no focus outlines or colored focus shadows'], errors }, null, 2))
   console.log(`PASS: workspace simplification, preserved actions and ${layouts.length} layouts. Artifacts: ${work}`)
 } finally {
   await app?.close()

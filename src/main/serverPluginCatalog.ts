@@ -97,7 +97,7 @@ export class ServerPluginCatalog {
   async resolve(platform: ServerPluginPlatform, version: string): Promise<LoaderVersionOption> {
     if (!supportsPluginTarget(platform, version)) throw new Error(`尚未适配插件目标 ${platform} ${version}`)
     const match = (await this.listPlatform(platform)).find(option => option.minecraftVersion === version)
-    if (!match) throw new Error(`${platform} 官方 API 目录没有 ${version}；请刷新目录或选择已发布版本`)
+    if (!match) throw new Error(`${platform} 官方 API 目录没有 ${version}；请选择已发布版本`)
     return match
   }
 }

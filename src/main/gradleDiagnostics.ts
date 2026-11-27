@@ -143,7 +143,7 @@ async function capture(record: BuildRecord, reason: string): Promise<void> {
       if (!pids.length) error = 'No owned Java process available for thread capture'
     } catch (failure) { error = redactDiagnosticText(String(failure)).slice(0, 2_000) }
     // Preserve a bounded daemon tail before cancellation can remove the daemon.
-    const collector = new DiagnosticArchiveCollector({ maxFileBytes: LOG_BYTES, maxFiles: 8, maxTotalBytes: 8 * LOG_BYTES })
+    const collector = new DiagnosticArchiveCollector({ maxFileBytes: LOG_BYTES, maxFiles: 8 })
     for (const file of (await daemonLogs(record.gradleUserHome).catch(() => [])).slice(0, 2)) {
       await collector.addFile(file, `daemon/${path.basename(path.dirname(file))}/${path.basename(file)}`)
     }
@@ -190,7 +190,7 @@ export function watchGradleBuild(options: BuildOptions): { output: () => void; f
 export async function collectBuildDiagnostics(collector: DiagnosticArchiveCollector, options: { projectPath?: string; dataRoot?: string; gradleUserHome: string }): Promise<void> {
   const active = [...records.values()].filter(record => record.status === 'running' && options.projectPath && samePath(record.projectPath, options.projectPath)).slice(0, 2)
   await Promise.all(active.map(record => capture(record, 'diagnostic-export')))
-  if (options.projectPath) collector.addJson('project/build-diagnostics/state.json', gradleDiagnosticState(options.projectPath))
+  if (options.projectPath) await collector.addJson('project/build-diagnostics/state.json', gradleDiagnosticState(options.projectPath))
   for (const file of await daemonLogs(options.gradleUserHome).catch(() => [])) {
     await collector.addFile(file, `app-runtime/gradle/daemon/${path.basename(path.dirname(file))}/${path.basename(file)}`, LOG_BYTES)
   }

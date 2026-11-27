@@ -3,6 +3,7 @@ import type { ExternalAgentBridgeHandlers } from '../externalAgents'
 import type { FeaturePluginDiscoveredTool, FeaturePluginDefinition } from '../../shared/featurePlugins'
 import type { DeveloperService } from './service'
 import type { DeveloperDebugInput } from '../../shared/developerWorkbench'
+import { communityCatalog, communityTools, invokeCommunityTool, type CommunityToolHost } from '../communityTools'
 
 const object = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({ type: 'object', additionalProperties: false, properties, required })
 const string = { type: 'string', minLength: 1, maxLength: 240 }
@@ -21,7 +22,7 @@ const definitions: FeaturePluginDiscoveredTool[] = [
 const ajv = new Ajv({ strictTypes: false, allowUnionTypes: true })
 const checks = new Map(definitions.map(tool => [tool.action, ajv.compile(tool.inputSchema)]))
 
-export function developerBridge(service: DeveloperService, session: string, capture: (page?: string, dark?: boolean) => Promise<unknown>): ExternalAgentBridgeHandlers {
+export function developerBridge(service: DeveloperService, session: string, capture: (page?: string, dark?: boolean) => Promise<unknown>, community?: CommunityToolHost): ExternalAgentBridgeHandlers {
   const project = service.assert(session)
   const context = `你正在 ModMind 开发者工作台中开发 ${project.kind === 'studio' ? '.mmstudio 自定义工作台' : '.mmfeature 功能包'}：${project.name}。工程根目录：${project.root}。
 这是独立扩展工程。使用内置 @modmind/sdk；先读取 manifest.json、sdk/index.d.ts 和相关源码。reference/ 中包含与当前应用匹配的开发指南；这些指南中的仓库构建命令在本环境由 modmind_dev_build 替代，源码导入统一用 @modmind/sdk。禁止导入 ModMind 源码内部模块或假设存在未公开宿主 API。
@@ -33,10 +34,11 @@ export function developerBridge(service: DeveloperService, session: string, capt
     workspaceContext: context,
     get projectInfo() { const active = service.assert(session); return { name: active.name, path: active.root, kind: 'developer', packageType: active.kind, id: active.id } },
     imageStudioAvailable: () => false,
-    featureCatalog: async () => { service.assert(session); return [{ id: 'developer', name: '开发工具', version: '1.0.0', installed: true, enabled: true, available: true, state: 'ready', installHint: '', manifest }] },
-    featureTools: async () => { service.assert(session); return definitions },
+    featureCatalog: async () => { service.assert(session); return [{ id: 'developer', name: '开发工具', version: '1.0.0', installed: true, enabled: true, available: true, state: 'ready', installHint: '', manifest }, ...(community ? [communityCatalog] : [])] },
+    featureTools: async () => { service.assert(session); return [...definitions, ...(community ? communityTools : [])] },
     featureInvoke: async (id, action, input, invocation) => {
       const active = service.assert(session)
+      if (id === 'community' && community) return invokeCommunityTool(community, action, input, invocation)
       const tool = definitions.find(item => item.action === action)
       if (id !== 'developer' || !tool || invocation.projectPath !== active.root) throw new Error('开发工具作用范围无效')
       if (invocation.readOnly && tool.permission !== 'read') throw new Error('只读会话禁止修改、预览或执行开发工程')

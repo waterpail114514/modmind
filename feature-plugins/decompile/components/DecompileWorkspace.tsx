@@ -1,5 +1,5 @@
 import { reportClientFailure } from '../../../src/renderer/src/lib/clientFailure'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Binary,
@@ -123,6 +123,7 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
   const [inspectionStatus, setInspectionStatus] = useState('')
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<DecompileProgressEvent | null>(null)
+  const [runError, setRunError] = useState('')
   const [error, setError] = useState('')
   const [files, setFiles] = useState<DecompileFileEntry[]>([])
   const [selectedFile, setSelectedFile] = useState<DecompileFileEntry | null>(null)
@@ -137,6 +138,9 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
   const [projectMinecraftVersion, setProjectMinecraftVersion] = useState('')
   const [skipRemap, setSkipRemap] = useState(false)
   const inspectedRef = useRef<DecompileInspectResult | null>(null)
+  const runningJar = useRef<{ path: string; sha256?: string } | null>(null)
+  const inspectionRequest = useRef(0)
+  const fileRequest = useRef(0)
   const initialInspectPathRef = useRef<string | null>(null)
   const takeoverFlow = !projectContext
 
@@ -149,31 +153,36 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
   }, [])
 
   useEffect(() => window.modmind.decompile.onProgress((event) => {
-    setProgress(event)
-    if (event.phase === 'done' || event.phase === 'error' || event.phase === 'cancelled') setRunning(false)
+    const task = runningJar.current
+    if (task && (!event.jarSha256 || !task.sha256 || event.jarSha256 === task.sha256)) setProgress(event)
   }), [])
 
-  const openCachedFiles = useCallback(async (sha256: string): Promise<void> => {
+  const openCachedFiles = useCallback(async (sha256: string, request: number): Promise<void> => {
     const list = await window.modmind.decompile.listFiles(sha256)
+    if (inspectionRequest.current !== request) return
     setFiles(list)
     const first = list.find((file) => !file.hasErrors) ?? list[0]
     if (first) await selectAndLoad(sha256, first)
   }, [])
 
   async function selectAndLoad(sha256: string, file: DecompileFileEntry): Promise<void> {
+    const request = ++fileRequest.current
     setSelectedFile(file)
     setLoadingFile(true)
     try {
-      setFileContent(await window.modmind.decompile.readFile(sha256, file.relativePath))
+      const content = await window.modmind.decompile.readFile(sha256, file.relativePath)
+      if (fileRequest.current === request) setFileContent(content)
     } catch (reason) {
-      setFileContent(`// 无法读取文件：${errorMessage(reason)}`)
+      if (fileRequest.current === request) setFileContent(`// 无法读取文件：${errorMessage(reason)}`)
     } finally {
-      setLoadingFile(false)
+      if (fileRequest.current === request) setLoadingFile(false)
     }
   }
 
   const runPipeline = useCallback(async (jarPath: string, options?: { skipRemap?: boolean; minecraftVersion?: string }): Promise<DecompileRunResult | null> => {
-    setError('')
+    if (runningJar.current) return null
+    runningJar.current = { path: jarPath, sha256: inspectedRef.current?.sha256 }
+    setRunError('')
     setRunning(true)
     setProgress({ jarSha256: '', phase: 'hashing', message: '正在准备…' })
     try {
@@ -185,17 +194,20 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
         displayName: result.provenance.sourceFileName.replace(/\.jar$/i, ''),
         cachedAt: result.provenance.createdAt
       })
-      await openCachedFiles(result.sha256)
+      if (inspectedRef.current?.sha256 === result.sha256) await openCachedFiles(result.sha256, inspectionRequest.current)
       return result
     } catch (reason) {
-      setError(errorMessage(reason))
+      setRunError(errorMessage(reason))
       return null
     } finally {
+      runningJar.current = null
       setRunning(false)
     }
   }, [openCachedFiles, rememberHistory])
 
   const inspectJar = useCallback(async (jarPath: string): Promise<void> => {
+    const request = ++inspectionRequest.current
+    fileRequest.current++
     inspectedRef.current = null
     setInspect(null)
     setError('')
@@ -204,10 +216,12 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
     setFiles([])
     setSelectedFile(null)
     setFileContent('')
+    setLoadingFile(false)
     setReferenceReport(null)
     setSearchResults(null)
     try {
       const result = await window.modmind.decompile.inspect(jarPath)
+      if (inspectionRequest.current !== request) return
       inspectedRef.current = result
       setInspect(result)
       setMcVersionInput(result.minecraftVersions[0] ?? '')
@@ -215,18 +229,14 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
       setProjectMinecraftVersion(result.minecraftVersions[0] ?? '')
       setProjectLoader(result.loader ?? 'fabric')
       setModuleNameInput((result.displayName ?? result.fileName.replace(/\.jar$/i, '')).replace(/[^a-zA-Z0-9_ ]/g, '').slice(0, 40) || 'decompiled-mod')
-      if (result.cached || !result.hasClasses) {
-        // Either reuse the cache immediately or fail fast with a clear error.
-        if (result.cached) await runPipeline(jarPath, { skipRemap: true })
-        else if (!result.hasClasses) setError('该 JAR 中没有 Java 字节码（.class 文件），无法反编译')
-      }
+      if (result.cached) await openCachedFiles(result.sha256, request)
+      else if (!result.hasClasses) setError('该 JAR 中没有 Java 字节码（.class 文件），无法反编译')
     } catch (reason) {
-      setError(errorMessage(reason))
+      if (inspectionRequest.current === request) setError(errorMessage(reason))
     } finally {
-      setInspecting(false)
-      setInspectionStatus('')
+      if (inspectionRequest.current === request) { setInspecting(false); setInspectionStatus('') }
     }
-  }, [runPipeline])
+  }, [openCachedFiles])
 
   const pickJar = useCallback(async (): Promise<void> => {
     const picked = await window.modmind.decompile.pickJar()
@@ -319,10 +329,11 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
       skipRemap,
       ...(minecraftVersion ? { minecraftVersion } : {})
     })
-    if (result) await openTermsDialog('project')
+    if (result && inspectedRef.current?.filePath === inspect.filePath) await openTermsDialog('project')
   }, [inspect, mcVersionInput, openTermsDialog, runPipeline, skipRemap])
 
   const runSearch = useCallback(async (): Promise<void> => {
+    const request = inspectionRequest.current
     const sha = inspectedRef.current?.sha256
     if (!fullTextQuery.trim() || !sha || files.length >= 8000) {
       setSearchResults(null)
@@ -332,6 +343,7 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
     const results: Array<{ relativePath: string; line: number; text: string }> = []
     for (const file of files) {
       const content = await window.modmind.decompile.readFile(sha, file.relativePath).catch(() => '')
+      if (inspectionRequest.current !== request) return
       const lines = content.split('\n')
       for (let index = 0; index < lines.length; index += 1) {
         if (lines[index].toLowerCase().includes(query)) {
@@ -345,13 +357,15 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
   }, [files, fullTextQuery])
 
   const scanReferences = useCallback(async (): Promise<void> => {
+    const request = inspectionRequest.current
     const jarPath = inspectedRef.current?.filePath
     if (!jarPath) return
     setError('')
     try {
-      setReferenceReport(await window.modmind.decompile.scanReferences(jarPath))
+      const report = await window.modmind.decompile.scanReferences(jarPath)
+      if (inspectionRequest.current === request) setReferenceReport(report)
     } catch (reason) {
-      setError(errorMessage(reason))
+      if (inspectionRequest.current === request) setError(errorMessage(reason))
     }
   }, [])
 
@@ -372,7 +386,7 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
           <Binary size={17} />
           <strong>反编译</strong>
         </div>
-        <button className="primary-button decompile-pick" type="button" onClick={() => void pickJar()} disabled={running || inspecting}>
+        <button className="primary-button decompile-pick" type="button" onClick={() => void pickJar()} disabled={inspecting}>
           {inspecting ? <Loader2 className="spin" size={16} /> : <FileSearch size={16} />}
           选择 JAR 文件
         </button>
@@ -380,7 +394,7 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
           <div className="decompile-history">
             <h4>最近分析</h4>
             {history.map((item) => (
-              <button key={item.sha256} type="button" className="decompile-history-item" onClick={() => void inspectJar(item.jarPath)} disabled={running || inspecting}>
+              <button key={item.sha256} type="button" className="decompile-history-item" onClick={() => void inspectJar(item.jarPath)} disabled={inspecting}>
                 <FileCode2 size={14} />
                 <span>{item.displayName}</span>
               </button>
@@ -409,7 +423,8 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
             <button type="button" className="icon-button" onClick={() => setError('')}><X size={14} /></button>
           </div>
         ) : null}
-        {inspecting && !running ? (
+        {runError ? <div className="decompile-banner error" role="alert"><CircleAlert size={15} /><span>{runError}</span><button type="button" className="icon-button" title="关闭错误" onClick={() => setRunError('')}><X size={14} /></button></div> : null}
+        {inspecting ? (
           <div className="decompile-progress decompile-inspection-status" role="status" aria-live="polite">
             <Loader2 className="spin" size={15} />
             <span>{inspectionStatus || '正在识别 JAR，请稍候…'}</span>
@@ -429,12 +444,12 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
             <Loader2 className="spin" size={15} />
             <span>{progress.message}</span>
             <div className="decompile-progress-bar"><div style={{ width: `${Math.round((progress.ratio ?? 0.05) * 100)}%` }} /></div>
-            <button className="secondary-button" type="button" onClick={() => { if (inspectedRef.current) void window.modmind.decompile.cancel(inspectedRef.current.filePath) }}>
+            <button className="secondary-button" type="button" onClick={() => { if (runningJar.current) void window.modmind.decompile.cancel(runningJar.current.path) }}>
               取消
             </button>
           </div>
         ) : null}
-        {inspect && !running ? (
+        {inspect ? (
           <>
             <div className="decompile-jar-summary">
               <CheckCircle2 size={15} />
@@ -447,7 +462,7 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
                 value={mcVersionInput}
                 onChange={(event) => setMcVersionInput(event.target.value)}
               />
-              <button className={takeoverFlow ? 'secondary-button' : 'primary-button'} type="button" disabled={running || (!!inspect.remapRecommended && !mcVersionInput.trim() && !skipRemap)} onClick={() => void runPipeline(inspect.filePath, { skipRemap, ...(mcVersionInput.trim() ? { minecraftVersion: mcVersionInput.trim() } : {}) })}>
+              <button className={takeoverFlow ? 'secondary-button' : 'primary-button'} type="button" disabled={running || inspecting || (!!inspect.remapRecommended && !mcVersionInput.trim() && !skipRemap)} onClick={() => void runPipeline(inspect.filePath, { skipRemap, ...(mcVersionInput.trim() ? { minecraftVersion: mcVersionInput.trim() } : {}) })}>
                 <RefreshCw size={14} /> {takeoverFlow ? '仅反编译浏览' : '开始反编译'}
               </button>
               <button className="secondary-button" type="button" onClick={() => void scanReferences()}>
@@ -516,14 +531,14 @@ export default function DecompileWorkspace({ initialJarPath, projectContext, dar
               ) : loadingFile ? (
                 <div className="decompile-loading"><Loader2 className="spin" size={18} /></div>
               ) : selectedFile ? (
-                <MonacoCodeEditor
+                <Suspense fallback={<div className="decompile-loading"><Loader2 className="spin" size={18} /></div>}><MonacoCodeEditor
                   path={`decompile://${selectedFile.relativePath}`}
                   language="java"
                   value={fileContent}
                   darkMode={darkMode}
                   onChange={() => undefined}
                   onSave={() => undefined}
-                />
+                /></Suspense>
               ) : null}
             </div>
           </div>

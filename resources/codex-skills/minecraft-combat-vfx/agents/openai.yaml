@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minecraft 战斗特效"
+  short_description: "制作并实机检查刀光、护盾、轨道光束和击杀黑白冲击帧"
+  default_prompt: "使用 $minecraft-combat-vfx 给当前项目的技能制作可调的战斗特效。"

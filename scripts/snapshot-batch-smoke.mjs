@@ -81,7 +81,6 @@ try {
   const migration = path.join(project, '.modmind/migrations/migration-protect'); await mkdir(migration, { recursive: true })
   await writeFile(path.join(migration, 'migration.json'), JSON.stringify({ id: 'migration-protect', mode: 'backup', status: 'complete', createdAt: '', sourceSnapshotId: protectedMigration.id }))
   await writeFile(path.join(project, '.modmind/active-ai-task.json'), JSON.stringify({ taskId: 'qa-task', projectPath: project, snapshotId: protectedAi.id, prompt: 'temporary QA protection', state: {} }))
-  if (!await page.getByRole('checkbox', { name: '专业模式', exact: true }).isChecked()) await page.locator('.expert-mode-toggle').click()
   const nav = page.getByRole('button', { name: '版本记录', exact: true }).first()
   await nav.waitFor({ state: 'attached' })
   if (!await nav.isVisible()) { const caption = nav.locator('..').locator('..').locator('button[aria-expanded]').first(); if (await caption.count()) await caption.click() }

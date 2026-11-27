@@ -107,7 +107,7 @@ export class ShaderSessionService {
     const agent = await safeFile(project.path, `${relative}/session-agent.jar`, true), configuration = await safeFile(project.path, `${relative}/session.properties`, true)
     await fs.writeFile(agent, shaderSessionAgentJar(), { flag: 'wx' })
     const port = await unusedPort(), secret = randomBytes(32).toString('hex')
-    await fs.writeFile(configuration, `sessionId=${session.state.sessionId}\nport=${port}\n`, { flag: 'wx' })
+    await fs.writeFile(configuration, `sessionId=${session.state.sessionId}\nport=${port}\nminecraft=${project.minecraftVersion}\n`, { flag: 'wx' })
     await fs.writeFile(await safeFile(project.path, `${relative}/options.txt`, true), 'pauseOnLostFocus:false\nenableVsync:false\nmaxFps:120\nrenderDistance:8\nsimulationDistance:5\nsoundCategory_master:0.0\n')
     signal.throwIfAborted(); this.current(project)
     const currentBinding = await readRuntimeBinding(this.dependencies.bindingDirectory, project)

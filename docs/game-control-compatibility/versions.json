@@ -1,0 +1,5889 @@
+{
+  "schemaVersion": 1,
+  "manifestSha256": "61ef339c58e297c25b69c67f533a6addc73732751f54b8eec88429c4395148e4",
+  "versions": [
+    {
+      "id": "26.2",
+      "type": "release",
+      "releaseTime": "2026-06-16T12:03:33+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/ea228cdd1379853393fd73ad0a562c3f5eb7fd9d/26.2.json",
+      "metadataSha1": "ea228cdd1379853393fd73ad0a562c3f5eb7fd9d",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-epsilon",
+        "majorVersion": 25
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.4.1",
+          "version": "3.4.1",
+          "sha1": "a782b1ddd175c9107bf300fd92920579ea65e2a4",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar",
+          "size": 151893
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86",
+        "unsafe"
+      ],
+      "declaredClient": {
+        "sha1": "2dc72797acbc1b63fc16a11c4ac393605f453754",
+        "size": 39193383,
+        "url": "https://piston-data.mojang.com/v1/objects/2dc72797acbc1b63fc16a11c4ac393605f453754/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 25,
+        "component": "java-runtime-epsilon"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 16,
+          "example": "26.2-65.1.5"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 92,
+          "example": "26.2.0.93",
+          "prefix": "26.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "26.1.2",
+      "type": "release",
+      "releaseTime": "2026-04-09T10:12:23+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/8f9f3c548c892ce41b78561138aeba112cba3490/26.1.2.json",
+      "metadataSha1": "8f9f3c548c892ce41b78561138aeba112cba3490",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-epsilon",
+        "majorVersion": 25
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.4.1",
+          "version": "3.4.1",
+          "sha1": "a782b1ddd175c9107bf300fd92920579ea65e2a4",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar",
+          "size": 151893
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "4e618f09a0c649dde3fdf829df443ce0b8831e65",
+        "size": 38113927,
+        "url": "https://piston-data.mojang.com/v1/objects/4e618f09a0c649dde3fdf829df443ce0b8831e65/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 25,
+        "component": "java-runtime-epsilon"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 23,
+          "example": "26.1.2-64.1.5"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 170,
+          "example": "26.1.2.125",
+          "prefix": "26.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "26.1.1",
+      "type": "release",
+      "releaseTime": "2026-04-01T09:06:36+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/93b7256ce0ec537e8b803991b2b8cac0daaa7660/26.1.1.json",
+      "metadataSha1": "93b7256ce0ec537e8b803991b2b8cac0daaa7660",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-epsilon",
+        "majorVersion": 25
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.4.1",
+          "version": "3.4.1",
+          "sha1": "a782b1ddd175c9107bf300fd92920579ea65e2a4",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar",
+          "size": 151893
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "377031a9e733ba8ab4d355959a8f6fb8eb707556",
+        "size": 38113231,
+        "url": "https://piston-data.mojang.com/v1/objects/377031a9e733ba8ab4d355959a8f6fb8eb707556/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 25,
+        "component": "java-runtime-epsilon"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 3,
+          "example": "26.1.1-63.0.2"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 170,
+          "example": "26.1.2.125",
+          "prefix": "26.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "26.1",
+      "type": "release",
+      "releaseTime": "2026-03-24T12:11:04+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/c4bfc5cc47b28f5dedcb9fac76d6dc1fd1f899a9/26.1.json",
+      "metadataSha1": "c4bfc5cc47b28f5dedcb9fac76d6dc1fd1f899a9",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-epsilon",
+        "majorVersion": 25
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.4.1",
+          "version": "3.4.1",
+          "sha1": "a782b1ddd175c9107bf300fd92920579ea65e2a4",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar",
+          "size": 151893
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.4.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "191771837687b766537a8c4607cb6fad79c533a1",
+        "size": 38113398,
+        "url": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 25,
+        "component": "java-runtime-epsilon"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 8,
+          "example": "26.1-62.0.9"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 170,
+          "example": "26.1.2.125",
+          "prefix": "26.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.11",
+      "type": "release",
+      "releaseTime": "2025-12-09T12:23:30+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/96403ac4a56447675325d2b1b5e320d76a5b5625/1.21.11.json",
+      "metadataSha1": "96403ac4a56447675325d2b1b5e320d76a5b5625",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd",
+        "size": 31152600,
+        "url": "https://piston-data.mojang.com/v1/objects/ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 33,
+          "example": "1.21.11-61.2.4"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 46,
+          "example": "21.11.48",
+          "prefix": "21.11.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.10",
+      "type": "release",
+      "releaseTime": "2025-10-07T09:17:23+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/56eee5164e2944be2b6c879e2eabdd2e28d0cc90/1.21.10.json",
+      "metadataSha1": "56eee5164e2944be2b6c879e2eabdd2e28d0cc90",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "d3bdf582a7fa723ce199f3665588dcfe6bf9aca8",
+        "size": 30592168,
+        "url": "https://piston-data.mojang.com/v1/objects/d3bdf582a7fa723ce199f3665588dcfe6bf9aca8/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 36,
+          "example": "1.21.10-60.1.18"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 63,
+          "example": "21.10.64",
+          "prefix": "21.10.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.9",
+      "type": "release",
+      "releaseTime": "2025-09-30T11:58:43+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/fdef6a1232ea4c98eba1e87194ed2f0be632aab7/1.21.9.json",
+      "metadataSha1": "fdef6a1232ea4c98eba1e87194ed2f0be632aab7",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "ce92fd8d1b2460c41ceda07ae7b3fe863a80d045",
+        "size": 30591861,
+        "url": "https://piston-data.mojang.com/v1/objects/ce92fd8d1b2460c41ceda07ae7b3fe863a80d045/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 6,
+          "example": "1.21.9-59.0.5"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 17,
+          "example": "21.9.16-beta",
+          "prefix": "21.9.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.8",
+      "type": "release",
+      "releaseTime": "2025-07-17T12:04:02+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/b46418622ad2702cc0f021f777f8eea46ad4107d/1.21.8.json",
+      "metadataSha1": "b46418622ad2702cc0f021f777f8eea46ad4107d",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "a19d9badbea944a4369fd0059e53bf7286597576",
+        "size": 29525242,
+        "url": "https://piston-data.mojang.com/v1/objects/a19d9badbea944a4369fd0059e53bf7286597576/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 35,
+          "example": "1.21.8-58.1.26"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 56,
+          "example": "21.8.57",
+          "prefix": "21.8.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.7",
+      "type": "release",
+      "releaseTime": "2025-06-30T09:32:16+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/08a32684a4ae5f090525b7b29c59a8cc6e983277/1.21.7.json",
+      "metadataSha1": "08a32684a4ae5f090525b7b29c59a8cc6e983277",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "a2db1ea98c37b2d00c83f6867fb8bb581a593e07",
+        "size": 29522178,
+        "url": "https://piston-data.mojang.com/v1/objects/a2db1ea98c37b2d00c83f6867fb8bb581a593e07/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 4,
+          "example": "1.21.7-57.0.0"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 26,
+          "example": "21.7.25-beta",
+          "prefix": "21.7.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.6",
+      "type": "release",
+      "releaseTime": "2025-06-17T11:10:28+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/1a133f00ee1e853d331618a95f355d8b2bd8e2ce/1.21.6.json",
+      "metadataSha1": "1a133f00ee1e853d331618a95f355d8b2bd8e2ce",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "740a125b83dd3447feaa3c5e891ead7fbb21ae28",
+        "size": 29516555,
+        "url": "https://piston-data.mojang.com/v1/objects/740a125b83dd3447feaa3c5e891ead7fbb21ae28/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 10,
+          "example": "1.21.6-56.0.0"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 21,
+          "example": "21.6.20-beta",
+          "prefix": "21.6.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.5",
+      "type": "release",
+      "releaseTime": "2025-03-25T12:14:58+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/cd7d9c7e497cc3b036ec6aa6e6baba94a4a790df/1.21.5.json",
+      "metadataSha1": "cd7d9c7e497cc3b036ec6aa6e6baba94a4a790df",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "b88808bbb3da8d9f453694b5d8f74a3396f1a533",
+        "size": 28984409,
+        "url": "https://piston-data.mojang.com/v1/objects/b88808bbb3da8d9f453694b5d8f74a3396f1a533/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 41,
+          "example": "1.21.5-55.1.18"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 99,
+          "example": "21.5.101",
+          "prefix": "21.5.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.4",
+      "type": "release",
+      "releaseTime": "2024-12-03T10:12:57+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/64843a304d7747da779448f853323962233f39ff/1.21.4.json",
+      "metadataSha1": "64843a304d7747da779448f853323962233f39ff",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "a7e5a6024bfd3cd614625aa05629adf760020304",
+        "size": 28335587,
+        "url": "https://piston-data.mojang.com/v1/objects/a7e5a6024bfd3cd614625aa05629adf760020304/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 53,
+          "example": "1.21.4-54.1.22"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 158,
+          "example": "21.4.161",
+          "prefix": "21.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.3",
+      "type": "release",
+      "releaseTime": "2024-10-23T12:28:15+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/653a8814e935d97ffa7478d6b94a504d96f4584b/1.21.3.json",
+      "metadataSha1": "653a8814e935d97ffa7478d6b94a504d96f4584b",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "6f67d19b4467240639cb2c368ffd4b94ba889705",
+        "size": 27844259,
+        "url": "https://piston-data.mojang.com/v1/objects/6f67d19b4467240639cb2c368ffd4b94ba889705/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 57,
+          "example": "1.21.3-53.1.16"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 99,
+          "example": "21.3.100",
+          "prefix": "21.3.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.2",
+      "type": "release",
+      "releaseTime": "2024-10-22T09:58:55+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/f9a39216a6eec3741172571236a5614fdf9aa01b/1.21.2.json",
+      "metadataSha1": "f9a39216a6eec3741172571236a5614fdf9aa01b",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "c7ac2d0d86f4ca416cab9064ff8a281852ad0c7b",
+        "size": 27842947,
+        "url": "https://piston-data.mojang.com/v1/objects/c7ac2d0d86f4ca416cab9064ff8a281852ad0c7b/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 2,
+          "example": "21.2.1-beta",
+          "prefix": "21.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21.1",
+      "type": "release",
+      "releaseTime": "2024-08-08T12:24:45+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/018296bcb207bea6fd25b05f08eee3942dcec406/1.21.1.json",
+      "metadataSha1": "018296bcb207bea6fd25b05f08eee3942dcec406",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "30c73b1c5da787909b2f73340419fdf13b9def88",
+        "size": 26836906,
+        "url": "https://piston-data.mojang.com/v1/objects/30c73b1c5da787909b2f73340419fdf13b9def88/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 69,
+          "example": "1.21.1-52.1.20"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 260,
+          "example": "21.1.265",
+          "prefix": "21.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.21",
+      "type": "release",
+      "releaseTime": "2024-06-13T08:24:03+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/acd88573dd8296a1a93f4e6e52d09641b4dda389/1.21.json",
+      "metadataSha1": "acd88573dd8296a1a93f4e6e52d09641b4dda389",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "0e9a07b9bb3390602f977073aa12884a4ce12431",
+        "size": 26836080,
+        "url": "https://piston-data.mojang.com/v1/objects/0e9a07b9bb3390602f977073aa12884a4ce12431/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 25,
+          "example": "1.21-51.0.0"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 165,
+          "example": "21.0.167",
+          "prefix": "21.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.6",
+      "type": "release",
+      "releaseTime": "2024-04-29T12:40:45+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/1f1a14c96df21844a6e3c1a2026c20e4f5bbe582/1.20.6.json",
+      "metadataSha1": "1f1a14c96df21844a6e3c1a2026c20e4f5bbe582",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "05b6f1c6b46a29d6ea82b4e0d42190e42402030f",
+        "size": 26565641,
+        "url": "https://piston-data.mojang.com/v1/objects/05b6f1c6b46a29d6ea82b4e0d42190e42402030f/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 87,
+          "example": "1.20.6-50.2.14"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 128,
+          "example": "20.6.144",
+          "prefix": "20.6.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.5",
+      "type": "release",
+      "releaseTime": "2024-04-23T11:54:12+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/adae114416c42c64128eccfe23a9c93a14d5dd51/1.20.5.json",
+      "metadataSha1": "adae114416c42c64128eccfe23a9c93a14d5dd51",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-delta",
+        "majorVersion": 21
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.3",
+          "version": "3.3.3",
+          "sha1": "efa1eb78c5ccd840e9f329717109b5e892d72f8e",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar",
+          "size": 135546
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "c6b92b2374a629f20802bb284f98a4ee790e950a",
+        "size": 26565623,
+        "url": "https://piston-data.mojang.com/v1/objects/c6b92b2374a629f20802bb284f98a4ee790e950a/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 21,
+        "component": "java-runtime-delta"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 22,
+          "example": "20.5.21-beta",
+          "prefix": "20.5.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.4",
+      "type": "release",
+      "releaseTime": "2023-12-07T12:56:20+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/053471d173ce21ee51c3d365c839b39c10a7a2f5/1.20.4.json",
+      "metadataSha1": "053471d173ce21ee51c3d365c839b39c10a7a2f5",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.2",
+          "version": "3.3.2",
+          "sha1": "757920418805fb90bfebb3d46b1d9e7669fca2eb",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.2/lwjgl-glfw-3.3.2.jar",
+          "size": 135828
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "fd19469fed4a4b4c15b2d5133985f0e3e7816a8a",
+        "size": 24445539,
+        "url": "https://piston-data.mojang.com/v1/objects/fd19469fed4a4b4c15b2d5133985f0e3e7816a8a/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 79,
+          "example": "1.20.4-49.2.13"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 245,
+          "example": "20.4.253",
+          "prefix": "20.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.3",
+      "type": "release",
+      "releaseTime": "2023-12-04T12:10:32+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/0d71477e4609a39270d56d0a720e68ebefe78987/1.20.3.json",
+      "metadataSha1": "0d71477e4609a39270d56d0a720e68ebefe78987",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.2",
+          "version": "3.3.2",
+          "sha1": "757920418805fb90bfebb3d46b1d9e7669fca2eb",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.2/lwjgl-glfw-3.3.2.jar",
+          "size": 135828
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "b178a327a96f2cf1c9f98a45e5588d654a3e4369",
+        "size": 24445920,
+        "url": "https://piston-data.mojang.com/v1/objects/b178a327a96f2cf1c9f98a45e5588d654a3e4369/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 2,
+          "example": "1.20.3-49.0.1"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 7,
+          "example": "20.3.8-beta",
+          "prefix": "20.3.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.2",
+      "type": "release",
+      "releaseTime": "2023-09-20T09:02:57+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/8e11c01d89d2c0b45329751ac055d2aefca3d483/1.20.2.json",
+      "metadataSha1": "8e11c01d89d2c0b45329751ac055d2aefca3d483",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.2",
+          "version": "3.3.2",
+          "sha1": "757920418805fb90bfebb3d46b1d9e7669fca2eb",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.2/lwjgl-glfw-3.3.2.jar",
+          "size": 135828
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.2"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "82d1974e75fc984c5ed4b038e764e50958ac61a0",
+        "size": 23186213,
+        "url": "https://piston-data.mojang.com/v1/objects/82d1974e75fc984c5ed4b038e764e50958ac61a0/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 39,
+          "example": "1.20.2-48.0.0"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 79,
+          "example": "20.2.93",
+          "prefix": "20.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20.1",
+      "type": "release",
+      "releaseTime": "2023-06-12T13:25:51+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/fff64d6821a97cf12ce5f16df58dd5db0ed210b3/1.20.1.json",
+      "metadataSha1": "fff64d6821a97cf12ce5f16df58dd5db0ed210b3",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "0c3ec587af28e5a785c0b4a7b8a30f9a8f78f838",
+        "size": 23028853,
+        "url": "https://piston-data.mojang.com/v1/objects/0c3ec587af28e5a785c0b4a7b8a30f9a8f78f838/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 137,
+          "example": "1.20.1-47.4.28"
+        },
+        "neoforge": {
+          "status": "prefix-candidate-installer-unverified",
+          "builds": 0,
+          "example": "1.20.1-47.1.106",
+          "prefix": "20.1.",
+          "transitionBuilds": 62
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.20",
+      "type": "release",
+      "releaseTime": "2023-06-02T08:36:17+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/62224e5259e4195dbe7965d86beea0927d9e26c3/1.20.json",
+      "metadataSha1": "62224e5259e4195dbe7965d86beea0927d9e26c3",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "e575a48efda46cf88111ba05b624ef90c520eef1",
+        "size": 23028278,
+        "url": "https://piston-data.mojang.com/v1/objects/e575a48efda46cf88111ba05b624ef90c520eef1/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 7,
+          "example": "1.20-46.0.1"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "20.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.19.4",
+      "type": "release",
+      "releaseTime": "2023-03-14T12:56:18+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/4fc30c189872faebae2617aba033cc17fec5899f/1.19.4.json",
+      "metadataSha1": "4fc30c189872faebae2617aba033cc17fec5899f",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "958928a560c9167687bea0cefeb7375da1e552a8",
+        "size": 23476620,
+        "url": "https://piston-data.mojang.com/v1/objects/958928a560c9167687bea0cefeb7375da1e552a8/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 99,
+          "example": "1.19.4-45.4.5"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "19.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.19.3",
+      "type": "release",
+      "releaseTime": "2022-12-07T08:17:18+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/b21e032c55cbada6a1760a9c105cba48c6bc07d8/1.19.3.json",
+      "metadataSha1": "b21e032c55cbada6a1760a9c105cba48c6bc07d8",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-arm64",
+        "natives-windows-x86"
+      ],
+      "declaredClient": {
+        "sha1": "977727ec9ab8b4631e5c12839f064092f17663f8",
+        "size": 22704188,
+        "url": "https://piston-data.mojang.com/v1/objects/977727ec9ab8b4631e5c12839f064092f17663f8/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 41,
+          "example": "1.19.3-44.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "19.3.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.19.2",
+      "type": "release",
+      "releaseTime": "2022-08-05T11:57:05+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/ed548106acf3ac7e8205a6ee8fd2710facfa164f/1.19.2.json",
+      "metadataSha1": "ed548106acf3ac7e8205a6ee8fd2710facfa164f",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-x86",
+        "natives-windows-arm64"
+      ],
+      "declaredClient": {
+        "sha1": "055b30d860ead928cba3849ba920c88b6950b654",
+        "size": 21644740,
+        "url": "https://piston-data.mojang.com/v1/objects/055b30d860ead928cba3849ba920c88b6950b654/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 116,
+          "example": "1.19.2-43.5.2"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "19.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.19.1",
+      "type": "release",
+      "releaseTime": "2022-07-27T09:25:33+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/39d5e8925d37490c6f2abb2e02b8c6f1b35719df/1.19.1.json",
+      "metadataSha1": "39d5e8925d37490c6f2abb2e02b8c6f1b35719df",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-x86",
+        "natives-windows-arm64"
+      ],
+      "declaredClient": {
+        "sha1": "90d438c3e432add8848a9f9f368ce5a52f6bc4a7",
+        "size": 21643604,
+        "url": "https://piston-data.mojang.com/v1/objects/90d438c3e432add8848a9f9f368ce5a52f6bc4a7/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 8,
+          "example": "1.19.1-42.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "19.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.19",
+      "type": "release",
+      "releaseTime": "2022-06-07T09:42:18+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/14bbfb25fb1c1c798e3c9b9482b081a78d1f3a9d/1.19.json",
+      "metadataSha1": "14bbfb25fb1c1c798e3c9b9482b081a78d1f3a9d",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-gamma",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+          "version": "3.3.1",
+          "sha1": "cbac1b8d30cb4795149c1ef540f912671a8616d0",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar",
+          "size": 128801
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.3.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows",
+        "natives-windows-x86",
+        "natives-windows-arm64"
+      ],
+      "declaredClient": {
+        "sha1": "c0898ec7c6a5a2eaa317770203a1554260699994",
+        "size": 21462385,
+        "url": "https://piston-data.mojang.com/v1/objects/c0898ec7c6a5a2eaa317770203a1554260699994/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 90,
+          "example": "1.19-41.0.1"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "19.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.18.2",
+      "type": "release",
+      "releaseTime": "2022-02-28T10:42:45+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/334b33fcba3c9be4b7514624c965256535bd7eba/1.18.2.json",
+      "metadataSha1": "334b33fcba3c9be4b7514624c965256535bd7eba",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-beta",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "2e9a3e3107cca00d6bc9c97bf7d149cae163ef21",
+        "size": 20259661,
+        "url": "https://piston-data.mojang.com/v1/objects/2e9a3e3107cca00d6bc9c97bf7d149cae163ef21/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 158,
+          "example": "1.18.2-40.3.12"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "18.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED",
+        "WORKSPACE_JAVA_COMPONENT_MISMATCH"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.18.1",
+      "type": "release",
+      "releaseTime": "2021-12-10T08:23:00+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/7ff864e988a2c29907154d5f9701e87e5d5e554a/1.18.1.json",
+      "metadataSha1": "7ff864e988a2c29907154d5f9701e87e5d5e554a",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-beta",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "7e46fb47609401970e2818989fa584fd467cd036",
+        "size": 20042090,
+        "url": "https://piston-data.mojang.com/v1/objects/7e46fb47609401970e2818989fa584fd467cd036/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 77,
+          "example": "1.18.1-39.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "18.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED",
+        "WORKSPACE_JAVA_COMPONENT_MISMATCH"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.18",
+      "type": "release",
+      "releaseTime": "2021-11-30T09:16:29+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/7367ea8b7cad7c7830192441bb2846be0d2ceeac/1.18.json",
+      "metadataSha1": "7367ea8b7cad7c7830192441bb2846be0d2ceeac",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-beta",
+        "majorVersion": 17
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "d49eb6caed53d23927648c97451503442f9e26fd",
+        "size": 20038427,
+        "url": "https://piston-data.mojang.com/v1/objects/d49eb6caed53d23927648c97451503442f9e26fd/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 17,
+        "component": "java-runtime-gamma"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 16,
+          "example": "1.18-38.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "18.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED",
+        "WORKSPACE_JAVA_COMPONENT_MISMATCH"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.17.1",
+      "type": "release",
+      "releaseTime": "2021-07-06T12:01:34+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/e0e7ab5ed6f55bbd874ef95be3c9356d67e64b57/1.17.1.json",
+      "metadataSha1": "e0e7ab5ed6f55bbd874ef95be3c9356d67e64b57",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-alpha",
+        "majorVersion": 16
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "8d9b65467c7913fcf6f5b2e729d44a1e00fde150",
+        "size": 19546842,
+        "url": "https://piston-data.mojang.com/v1/objects/8d9b65467c7913fcf6f5b2e729d44a1e00fde150/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 16,
+        "component": "java-runtime-alpha"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 114,
+          "example": "1.17.1-37.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "17.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.17",
+      "type": "release",
+      "releaseTime": "2021-06-08T11:00:40+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/0d9ace8a2ecfd1f4c782786f4b985a499240ff12/1.17.json",
+      "metadataSha1": "0d9ace8a2ecfd1f4c782786f4b985a499240ff12",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "java-runtime-alpha",
+        "majorVersion": 16
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "1cf89c77ed5e72401b869f66410934804f3d6f52",
+        "size": 19536133,
+        "url": "https://piston-data.mojang.com/v1/objects/1cf89c77ed5e72401b869f66410934804f3d6f52/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 16,
+        "component": "java-runtime-alpha"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "17.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16.5",
+      "type": "release",
+      "releaseTime": "2021-01-14T16:05:32+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/fba9f7833e858a1257d810d21a3a9e3c967f9077/1.16.5.json",
+      "metadataSha1": "fba9f7833e858a1257d810d21a3a9e3c967f9077",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "37fd3c903861eeff3bc24b71eed48f828b5269c8",
+        "size": 17547153,
+        "url": "https://piston-data.mojang.com/v1/objects/37fd3c903861eeff3bc24b71eed48f828b5269c8/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 136,
+          "example": "1.16.5-36.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.5.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16.4",
+      "type": "release",
+      "releaseTime": "2020-10-29T15:49:37+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/596ad61fda7612d9edf8881cf81869276bdb7f82/1.16.4.json",
+      "metadataSha1": "596ad61fda7612d9edf8881cf81869276bdb7f82",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "1952d94a0784e7abda230aae6a1e8fc0522dba99",
+        "size": 17546582,
+        "url": "https://piston-data.mojang.com/v1/objects/1952d94a0784e7abda230aae6a1e8fc0522dba99/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 55,
+          "example": "1.16.4-35.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16.3",
+      "type": "release",
+      "releaseTime": "2020-09-10T13:42:37+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/6485dd131ef68c968041a9f6fd73094b027e42e1/1.16.3.json",
+      "metadataSha1": "6485dd131ef68c968041a9f6fd73094b027e42e1",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "1321521b2caf934f7fc9665aab7e059a7b2bfcdf",
+        "size": 17505781,
+        "url": "https://piston-data.mojang.com/v1/objects/1321521b2caf934f7fc9665aab7e059a7b2bfcdf/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 58,
+          "example": "1.16.3-34.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.3.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16.2",
+      "type": "release",
+      "releaseTime": "2020-08-11T10:13:46+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/998d9ef5770d05c20d760dc16cf85151f35009f2/1.16.2.json",
+      "metadataSha1": "998d9ef5770d05c20d760dc16cf85151f35009f2",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "653e97a2d1d76f87653f02242d243cdee48a5144",
+        "size": 17505439,
+        "url": "https://piston-data.mojang.com/v1/objects/653e97a2d1d76f87653f02242d243cdee48a5144/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 46,
+          "example": "1.16.2-33.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16.1",
+      "type": "release",
+      "releaseTime": "2020-06-24T10:31:40+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/54fa3af57d041d2771e66d390197b2c0288e697c/1.16.1.json",
+      "metadataSha1": "54fa3af57d041d2771e66d390197b2c0288e697c",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "c9abbe8ee4fa490751ca70635340b7cf00db83ff",
+        "size": 17492432,
+        "url": "https://piston-data.mojang.com/v1/objects/c9abbe8ee4fa490751ca70635340b7cf00db83ff/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 92,
+          "example": "1.16.1-32.0.1"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.16",
+      "type": "release",
+      "releaseTime": "2020-06-23T16:20:52+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/e9d21d375f9c961f0e9731d4e463306d76e77c48/1.16.json",
+      "metadataSha1": "e9d21d375f9c961f0e9731d4e463306d76e77c48",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "228fdf45541c4c2fe8aec4f20e880cb8fcd46621",
+        "size": 17492200,
+        "url": "https://piston-data.mojang.com/v1/objects/228fdf45541c4c2fe8aec4f20e880cb8fcd46621/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "16.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.15.2",
+      "type": "release",
+      "releaseTime": "2020-01-17T10:03:52+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/e9d0adb8f642abe422909ede50f651b2b58a3573/1.15.2.json",
+      "metadataSha1": "e9d0adb8f642abe422909ede50f651b2b58a3573",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "e3f78cd16f9eb9a52307ed96ebec64241cc5b32d",
+        "size": 15531492,
+        "url": "https://piston-data.mojang.com/v1/objects/e3f78cd16f9eb9a52307ed96ebec64241cc5b32d/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 149,
+          "example": "1.15.2-31.2.62"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "15.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.15.1",
+      "type": "release",
+      "releaseTime": "2019-12-16T10:29:47+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/18c3063de87ae126b4e017121219ba802be0755b/1.15.1.json",
+      "metadataSha1": "18c3063de87ae126b4e017121219ba802be0755b",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "8b11614bea9293592a947ea8f4fd72981ea66677",
+        "size": 15518397,
+        "url": "https://piston-data.mojang.com/v1/objects/8b11614bea9293592a947ea8f4fd72981ea66677/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 41,
+          "example": "1.15.1-30.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "15.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.15",
+      "type": "release",
+      "releaseTime": "2019-12-09T13:13:38+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/833322370ab320e77717097082effe1d124d48bd/1.15.json",
+      "metadataSha1": "833322370ab320e77717097082effe1d124d48bd",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "7b07fd09d1e3aae1bc7a1304fedc73bfe5d81800",
+        "size": 15517346,
+        "url": "https://piston-data.mojang.com/v1/objects/7b07fd09d1e3aae1bc7a1304fedc73bfe5d81800/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 5,
+          "example": "1.15-29.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "15.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.14.4",
+      "type": "release",
+      "releaseTime": "2019-07-19T09:25:47+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/be146d5f66a3627ed0a87c234c4d8dde8ab35098/1.14.4.json",
+      "metadataSha1": "be146d5f66a3627ed0a87c234c4d8dde8ab35098",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "8c325a0c5bd674dd747d6ebaa4c791fd363ad8a9",
+        "size": 25191691,
+        "url": "https://piston-data.mojang.com/v1/objects/8c325a0c5bd674dd747d6ebaa4c791fd363ad8a9/client.jar"
+      },
+      "declaredClientMappings": true,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "catalog-listed-pair-unverified",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 197,
+          "example": "1.14.4-28.2.30"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "14.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.14.3",
+      "type": "release",
+      "releaseTime": "2019-06-24T12:52:52+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/e21618620e02be5a14543d1d17ffdba941d09aa8/1.14.3.json",
+      "metadataSha1": "e21618620e02be5a14543d1d17ffdba941d09aa8",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+          "version": "3.2.2",
+          "sha1": "d3ad4df38e400b8afba1de63f84338809399df5b",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar",
+          "size": 108907
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.2"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "af100b34ec7ef2b8b9cf7775b544d21d690dddec",
+        "size": 18813147,
+        "url": "https://piston-data.mojang.com/v1/objects/af100b34ec7ef2b8b9cf7775b544d21d690dddec/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 46,
+          "example": "1.14.3-27.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "14.3.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.14.2",
+      "type": "release",
+      "releaseTime": "2019-05-27T11:48:25+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd/1.14.2.json",
+      "metadataSha1": "83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "ca6c5a139045967229975c0c0b7f93e78b4314c2",
+        "size": 18794327,
+        "url": "https://piston-data.mojang.com/v1/objects/ca6c5a139045967229975c0c0b7f93e78b4314c2/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 47,
+          "example": "1.14.2-26.0.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "14.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.14.1",
+      "type": "release",
+      "releaseTime": "2019-05-13T11:10:12+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/183e49ba0fabb5ef8a304f8f5907fa887f40c466/1.14.1.json",
+      "metadataSha1": "183e49ba0fabb5ef8a304f8f5907fa887f40c466",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "55ba86ddcbc3579397f41910463ffd4056e1e523",
+        "size": 18814947,
+        "url": "https://piston-data.mojang.com/v1/objects/55ba86ddcbc3579397f41910463ffd4056e1e523/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "14.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.14",
+      "type": "release",
+      "releaseTime": "2019-04-23T14:52:44+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/0fd01dd81eaa451d3130b1cf025a10f129585b10/1.14.json",
+      "metadataSha1": "0fd01dd81eaa451d3130b1cf025a10f129585b10",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.2.1",
+          "version": "3.2.1",
+          "sha1": "027abb7f64894b61cad163791acd8113f0b21296",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.1/lwjgl-glfw-3.2.1.jar",
+          "size": 116708
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.2.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "7a762a59345c13af7d87111207a93f5a8607f6c0",
+        "size": 18796546,
+        "url": "https://piston-data.mojang.com/v1/objects/7a762a59345c13af7d87111207a93f5a8607f6c0/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "catalog-listed-pair-unverified",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "14.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.13.2",
+      "type": "release",
+      "releaseTime": "2018-10-22T11:41:07+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/fa3ddc22146c46bfeb0e9d322c6f83b937e25005/1.13.2.json",
+      "metadataSha1": "fa3ddc22146c46bfeb0e9d322c6f83b937e25005",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": false,
+      "inheritsFrom": null,
+      "inputFamily": "glfw",
+      "inputLibraries": [
+        {
+          "family": "glfw",
+          "name": "org.lwjgl:lwjgl-glfw:3.1.6",
+          "version": "3.1.6",
+          "sha1": "7fe6af9a51891c9d22ee93c4241c237b4f3a5151",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.1.6/lwjgl-glfw-3.1.6.jar",
+          "size": 114101
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl:lwjgl-glfw:3.1.6"
+        ],
+        "linuxX64": [
+          "org.lwjgl:lwjgl-glfw:3.1.6"
+        ],
+        "macosIntel": [
+          "org.lwjgl:lwjgl-glfw:3.1.6"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl:lwjgl-glfw:3.1.6"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "30bfe37a8db404db11c7edf02cb5165817afb4d9",
+        "size": 16089640,
+        "url": "https://piston-data.mojang.com/v1/objects/30bfe37a8db404db11c7edf02cb5165817afb4d9/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 120,
+          "example": "1.13.2-25.0.9"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "13.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.12.2",
+      "type": "release",
+      "releaseTime": "2017-09-18T08:39:46+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/832d95b9f40699d4961394dcf6cf549e65f15dc5/1.12.2.json",
+      "metadataSha1": "832d95b9f40699d4961394dcf6cf549e65f15dc5",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "0f275bc1547d01fa5f56ba34bdc87d981ee12daf",
+        "size": 10180113,
+        "url": "https://piston-data.mojang.com/v1/objects/0f275bc1547d01fa5f56ba34bdc87d981ee12daf/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 355,
+          "example": "1.12.2-14.23.5.2864"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "12.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.12.1",
+      "type": "release",
+      "releaseTime": "2017-08-03T12:40:39+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/5b3e7d137ea360e1d418f0cf68de160acf93fbff/1.12.1.json",
+      "metadataSha1": "5b3e7d137ea360e1d418f0cf68de160acf93fbff",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "83385d346cf7f97d1e447b888750fb88e9928b93",
+        "size": 10178558,
+        "url": "https://piston-data.mojang.com/v1/objects/83385d346cf7f97d1e447b888750fb88e9928b93/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 39,
+          "example": "1.12.1-14.22.0.2444"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "12.1.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.12",
+      "type": "release",
+      "releaseTime": "2017-06-02T13:50:27+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/da76e0a25ffccf2765f9e86ce61c063e44b2183b/1.12.json",
+      "metadataSha1": "da76e0a25ffccf2765f9e86ce61c063e44b2183b",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "909823f9c467f9934687f136bc95a667a0d19d7f",
+        "size": 10177098,
+        "url": "https://piston-data.mojang.com/v1/objects/909823f9c467f9934687f136bc95a667a0d19d7f/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 112,
+          "example": "1.12-14.21.0.2320"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "12.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.11.2",
+      "type": "release",
+      "releaseTime": "2016-12-21T09:29:12+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/fa3f6d94a9fad648ff97d18fd710997261a421e8/1.11.2.json",
+      "metadataSha1": "fa3f6d94a9fad648ff97d18fd710997261a421e8",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "db5aa600f0b0bf508aaf579509b345c4e34087be",
+        "size": 9198097,
+        "url": "https://piston-data.mojang.com/v1/objects/db5aa600f0b0bf508aaf579509b345c4e34087be/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 127,
+          "example": "1.11.2-13.20.0.2200"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "11.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.11",
+      "type": "release",
+      "releaseTime": "2016-11-14T14:34:40+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/935062464617c9904d20045065515cfd3f1b76d2/1.11.json",
+      "metadataSha1": "935062464617c9904d20045065515cfd3f1b76d2",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "780e46b3a96091a7f42c028c615af45974629072",
+        "size": 9183701,
+        "url": "https://piston-data.mojang.com/v1/objects/780e46b3a96091a7f42c028c615af45974629072/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 60,
+          "example": "1.11-13.19.0.2126-1.11.x"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "11.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.10.2",
+      "type": "release",
+      "releaseTime": "2016-06-23T09:17:32+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/819460dcabf1a2e41b0cf65d342b18ad8dc12281/1.10.2.json",
+      "metadataSha1": "819460dcabf1a2e41b0cf65d342b18ad8dc12281",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "dc8e75ac7274ff6af462b0dcec43c307de668e40",
+        "size": 8857653,
+        "url": "https://piston-data.mojang.com/v1/objects/dc8e75ac7274ff6af462b0dcec43c307de668e40/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 154,
+          "example": "1.10.2-12.18.0.2001-1.10.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "10.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.10",
+      "type": "release",
+      "releaseTime": "2016-06-08T13:06:18+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/a827abf9c022a08ed9c4c7807a8c1b7f2f05deca/1.10.json",
+      "metadataSha1": "a827abf9c022a08ed9c4c7807a8c1b7f2f05deca",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "ba038efbc6d9e4a046927a7658413d0276895739",
+        "size": 8856992,
+        "url": "https://piston-data.mojang.com/v1/objects/ba038efbc6d9e4a046927a7658413d0276895739/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 18,
+          "example": "1.10-12.18.0.1981-1.10.0"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "10.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.9.4",
+      "type": "release",
+      "releaseTime": "2016-05-10T10:17:16+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/b1a314ce2b67b3639bd6407ddcd549ce236de6f6/1.9.4.json",
+      "metadataSha1": "b1a314ce2b67b3639bd6407ddcd549ce236de6f6",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "4a61c873be90bb1196d68dac7b29870408c56969",
+        "size": 8736083,
+        "url": "https://piston-data.mojang.com/v1/objects/4a61c873be90bb1196d68dac7b29870408c56969/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 67,
+          "example": "1.9.4-12.17.0.1908-1.9.4"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "9.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.9",
+      "type": "release",
+      "releaseTime": "2016-02-29T13:49:54+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/9178828493e41a24452841039710f05728c466d6/1.9.json",
+      "metadataSha1": "9178828493e41a24452841039710f05728c466d6",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "2f67dfe8953299440d1902f9124f0f2c3a2c940f",
+        "size": 8697592,
+        "url": "https://piston-data.mojang.com/v1/objects/2f67dfe8953299440d1902f9124f0f2c3a2c940f/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 129,
+          "example": "1.9-12.16.0.1766-1.9"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "9.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.8.9",
+      "type": "release",
+      "releaseTime": "2015-12-03T09:24:39+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/d546f1707a3f2b7d034eece5ea2e311eda875787/1.8.9.json",
+      "metadataSha1": "d546f1707a3f2b7d034eece5ea2e311eda875787",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "3870888a6c3d349d3771a3e9d16c9bf5e076b908",
+        "size": 8461484,
+        "url": "https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 114,
+          "example": "1.8.9-11.15.0.1656"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "8.9.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.8.8",
+      "type": "release",
+      "releaseTime": "2015-07-27T10:31:28+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/690172f1227e1c1d2fa8fceadd0f578f7851a69e/1.8.8.json",
+      "metadataSha1": "690172f1227e1c1d2fa8fceadd0f578f7851a69e",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+          "version": "2.9.4-nightly-20150209",
+          "sha1": "697517568c68e78ae0b4544145af031c81082dfe",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar",
+          "size": 1047168,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "0983f08be6a4e624f5d85689d1aca869ed99c738",
+        "size": 8465313,
+        "url": "https://launcher.mojang.com/v1/objects/0983f08be6a4e624f5d85689d1aca869ed99c738/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 71,
+          "example": "1.8.8-11.14.4.1575-1.8.8"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "8.8.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.8",
+      "type": "release",
+      "releaseTime": "2014-09-02T08:24:35+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/9eb165eef46294062d8698c8a78e8ac914949e7a/1.8.json",
+      "metadataSha1": "9eb165eef46294062d8698c8a78e8ac914949e7a",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.1",
+          "version": "2.9.1",
+          "sha1": "f58c5aabcef0e41718a564be9f8e412fff8db847",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.1/lwjgl-2.9.1.jar",
+          "size": 1014790,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822",
+          "version": "2.9.2-nightly-20140822",
+          "sha1": "7707204c9ffa5d91662de95f0a224e2f721b22af",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.2-nightly-20140822/lwjgl-2.9.2-nightly-20140822.jar",
+          "size": 1045632,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "d722504db9de2b47f46cc592b8528446272ae648",
+        "size": 7746841,
+        "url": "https://launcher.mojang.com/v1/objects/d722504db9de2b47f46cc592b8528446272ae648/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 223,
+          "example": "1.8-11.14.0.1237-1.8"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "8.0.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.7.10",
+      "type": "release",
+      "releaseTime": "2014-05-14T17:29:23+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/ed5d8789ed29872ea2ef1c348302b0c55e3f3468/1.7.10.json",
+      "metadataSha1": "ed5d8789ed29872ea2ef1c348302b0c55e3f3468",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.1",
+          "version": "2.9.1",
+          "sha1": "f58c5aabcef0e41718a564be9f8e412fff8db847",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.1/lwjgl-2.9.1.jar",
+          "size": 1014790
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "e80d9b3bf5085002218d4be59e668bac718abbc6",
+        "size": 5256245,
+        "url": "https://launcher.mojang.com/v1/objects/e80d9b3bf5085002218d4be59e668bac718abbc6/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 163,
+          "example": "1.7.10-10.13.0.1150"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "7.10.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.7.2",
+      "type": "release",
+      "releaseTime": "2013-10-25T13:00:00+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/c2e8ecbf355760a74c93d7210767fa043d53f27c/1.7.2.json",
+      "metadataSha1": "c2e8ecbf355760a74c93d7210767fa043d53f27c",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": {
+        "component": "jre-legacy",
+        "majorVersion": 8
+      },
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.0",
+          "version": "2.9.0",
+          "sha1": "5654d06e61a1bba7ae1e7f5233e1106be64c91cd",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.0/lwjgl-2.9.0.jar",
+          "size": 994633,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.1-nightly-20131017",
+          "version": "2.9.1-nightly-20131017",
+          "sha1": "148d2981251ad796e50922dabfb9354ec26741dd",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.1-nightly-20131017/lwjgl-2.9.1-nightly-20131017.jar",
+          "size": 1016818,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.0"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.0"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1-nightly-20131017"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1-nightly-20131017"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "0c8689f904922af71c7144dcfb81bce976cadd49",
+        "size": 5117607,
+        "url": "https://launcher.mojang.com/v1/objects/0c8689f904922af71c7144dcfb81bce976cadd49/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 159,
+          "example": "1.7.2-10.12.0.967"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "7.2.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    },
+    {
+      "id": "1.6.4",
+      "type": "release",
+      "releaseTime": "2013-09-19T15:52:37+00:00",
+      "metadataUrl": "https://piston-meta.mojang.com/v1/packages/b71bae449192fbbe1582ff32fb3765edf0b9b0a8/1.6.4.json",
+      "metadataSha1": "b71bae449192fbbe1582ff32fb3765edf0b9b0a8",
+      "implementation": "not-implemented",
+      "runtimeVerified": false,
+      "backgroundInputVerified": false,
+      "freshFramesVerified": false,
+      "metadataStatus": "sha1-verified",
+      "java": null,
+      "mainClass": "net.minecraft.client.main.Main",
+      "legacyArguments": true,
+      "inheritsFrom": null,
+      "inputFamily": "lwjgl2",
+      "inputLibraries": [
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.0",
+          "version": "2.9.0",
+          "sha1": "5654d06e61a1bba7ae1e7f5233e1106be64c91cd",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.0/lwjgl-2.9.0.jar",
+          "size": 994633,
+          "rules": [
+            {
+              "action": "allow"
+            },
+            {
+              "action": "disallow",
+              "os": {
+                "name": "osx",
+                "version": "^10\\.5\\.\\d$"
+              }
+            }
+          ]
+        },
+        {
+          "family": "lwjgl2",
+          "name": "org.lwjgl.lwjgl:lwjgl:2.9.1-nightly-20130708-debug3",
+          "version": "2.9.1-nightly-20130708-debug3",
+          "sha1": "884511652c756fac16b37236f863f346bd1ea121",
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.1-nightly-20130708-debug3/lwjgl-2.9.1-nightly-20130708-debug3.jar",
+          "size": 996625,
+          "rules": [
+            {
+              "action": "allow",
+              "os": {
+                "name": "osx",
+                "version": "^10\\.5\\.\\d$"
+              }
+            }
+          ]
+        }
+      ],
+      "selectedInputLibraries": {
+        "windowsX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.0"
+        ],
+        "linuxX64": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.0"
+        ],
+        "macosIntel": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.0"
+        ],
+        "macosLegacy105": [
+          "org.lwjgl.lwjgl:lwjgl:2.9.1-nightly-20130708-debug3"
+        ]
+      },
+      "windowsNatives": [
+        "natives-windows"
+      ],
+      "declaredClient": {
+        "sha1": "1703704407101cf72bd88e68579e3696ce733ecd",
+        "size": 4745096,
+        "url": "https://launcher.mojang.com/v1/objects/1703704407101cf72bd88e68579e3696ce733ecd/client.jar"
+      },
+      "declaredClientMappings": false,
+      "workspaceJavaPolicy": {
+        "majorVersion": 8,
+        "component": "jre-legacy"
+      },
+      "loaders": {
+        "fabric": "not-listed",
+        "quilt": "not-listed",
+        "forge": {
+          "status": "maven-listed-pair-unverified",
+          "builds": 72,
+          "example": "1.6.4-9.11.0.879"
+        },
+        "neoforge": {
+          "status": "not-listed",
+          "builds": 0,
+          "example": null,
+          "prefix": "6.4.",
+          "transitionBuilds": 0
+        }
+      },
+      "requiredWork": [
+        "BACKGROUND_INPUT_UNIMPLEMENTED",
+        "BACKGROUND_FOCUS_CURSOR_UNVERIFIED",
+        "BACKGROUND_FRAMES_UNVERIFIED",
+        "MINIMIZED_HIDDEN_UNVERIFIED",
+        "JAVA_NOT_DECLARED"
+      ],
+      "assessment": "metadata-only-no-runtime-proof"
+    }
+  ]
+}

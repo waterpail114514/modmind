@@ -28,6 +28,8 @@ export interface ImageStudioSettingsInput {
 
 export interface ImageStudioCapabilities {
   models: string[]
+  flexibleSizeModels?: string[]
+  modelSizes?: Record<string, string[]>
   sizes: string[]
   qualities: ImageStudioQuality[]
   moderations: ImageStudioModeration[]
@@ -36,6 +38,7 @@ export interface ImageStudioCapabilities {
 }
 
 export interface ImageGenerationRequest {
+  manualRequestId?: string
   /** Custom API model override. Official image requests always use the model from their fresh lease. */
   model?: string
   presetId?: string

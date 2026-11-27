@@ -62,6 +62,8 @@ export interface DeveloperApi {
   create: (input: { id: string; name: string; kind: 'feature' | 'studio' }) => Promise<DeveloperState | null>
   open: (root?: string) => Promise<DeveloperState | null>
   importPackage: () => Promise<DeveloperState | null>
+  importCommunity: (downloadId: string) => Promise<DeveloperState | null>
+  prepareCommunity: (session: string) => Promise<import('./community').CommunitySource>
   close: (session: string) => Promise<void>
   state: (session: string) => Promise<DeveloperState>
   read: (session: string, file: string) => Promise<DeveloperText>

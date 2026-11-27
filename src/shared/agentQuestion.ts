@@ -48,7 +48,7 @@ export function normalizeAgentQuestions(value: unknown): AgentQuestion[] {
 export function normalizeQuestionAnswers(questions: AgentQuestion[], value: unknown): AgentQuestionAnswers {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('回答格式无效')
   const answers = value as Record<string, unknown>
-  if (Object.keys(answers).some(id => !questions.some(question => question.id === id))) throw new Error('问题已变化，请刷新后重试')
+  if (Object.keys(answers).some(id => !questions.some(question => question.id === id))) throw new Error('问题已更新，请按当前问题重新作答')
   const parts = questions.flatMap(question => {
     const answer = Object.prototype.hasOwnProperty.call(answers, question.id) ? answers[question.id] : undefined
     if (answer === undefined || answer === '') return []
@@ -59,8 +59,19 @@ export function normalizeQuestionAnswers(questions: AgentQuestion[], value: unkn
   return Object.fromEntries(parts)
 }
 
-export function questionAnswerText(questions: AgentQuestion[], value: unknown): string {
+/** Keep references like “都要” or “前两个” meaningful when a reply starts a new turn. */
+export function inspirationQuestionContext(text: string, options: ReadonlyArray<{ label: string }>, answer: string): string {
+  if (!options.length || options.some(option => option.label === answer)) return text
+  return `${text}\n备选：${options.map((option, i) => `${i + 1}. ${option.label}`).join('；')}`
+}
+
+export function questionAnswerText(questions: AgentQuestion[], value: unknown, surface?: WorkbenchQuestionRequest['surface']): string {
   const answers = normalizeQuestionAnswers(questions, value)
-  const parts = questions.flatMap(question => answers[question.id] ? [`${question.question}\n回答：${answers[question.id]}`] : [])
+  const parts = questions.flatMap(question => {
+    const answer = answers[question.id]
+    if (!answer) return []
+    const text = surface === 'inspiration' ? inspirationQuestionContext(question.question, question.options, answer) : question.question
+    return [`${text}\n回答：${answer}`]
+  })
   return `我补充回答刚才的问题：\n\n${parts.join('\n\n')}`
 }

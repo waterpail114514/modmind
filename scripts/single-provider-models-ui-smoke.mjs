@@ -6,15 +6,17 @@ import assert from 'node:assert/strict'
 const root = path.resolve(import.meta.dirname, '..')
 const portraitsOnly = process.env.ADAPTIVE_SMOKE_PORTRAITS_ONLY === '1'
 const catalogPolishOnly = process.env.ADAPTIVE_SMOKE_CATALOG_POLISH_ONLY === '1'
+const geminiCatalogOnly = process.env.ADAPTIVE_SMOKE_GEMINI_CATALOG_ONLY === '1'
 const websiteSyncOnly = process.env.ADAPTIVE_SMOKE_WEBSITE_SYNC_ONLY === '1'
 const independentRoutesOnly = process.env.ADAPTIVE_SMOKE_INDEPENDENT_ROUTES_ONLY === '1'
+const routeRaceOnly = process.env.ADAPTIVE_SMOKE_ROUTE_RACE_ONLY === '1'
 const output = process.env.ADAPTIVE_SMOKE_BUILD || path.join(root, 'out')
 const work = path.join(root, 'test-results/single-provider-models-20261017/ui', String(Date.now()))
 const profile = path.join(work, 'profile'), bootstrap = path.join(work, 'bootstrap.cjs')
 await fs.mkdir(profile, { recursive: true })
 await fs.writeFile(path.join(profile, 'recent-projects.json'), '[]', { flag: 'wx' })
 const snapshot = { protocolVersion: 2, selectionRevision: 1, defaultAccount: 'ls', connections: [{ account: 'ls', label: 'LS', kind: 'paid', baseUrl: 'https://ls.adaptive-smoke.example', inferenceBaseUrl: 'https://ls.adaptive-smoke.example/v1', apiKey: 'fixture-ls-key', model: null, group: '25', node: 'default' }] }
-if (portraitsOnly || catalogPolishOnly || websiteSyncOnly || independentRoutesOnly) snapshot.connections.push({ account: 'trial:one', label: '免费套餐', kind: 'free', baseUrl: 'https://adaptive-smoke.example/api/trial/v1', inferenceBaseUrl: 'https://adaptive-smoke.example/api/trial/v1', apiKey: 'fixture-free-key', model: null, models: ['gpt-6.1-sol', 'deepseek-v4.1-flash'], group: null, node: null })
+if (portraitsOnly || catalogPolishOnly || geminiCatalogOnly || websiteSyncOnly || independentRoutesOnly) snapshot.connections.push({ account: 'trial:one', label: '免费套餐', kind: 'free', baseUrl: 'https://adaptive-smoke.example/api/trial/v1', inferenceBaseUrl: 'https://adaptive-smoke.example/api/trial/v1', apiKey: 'fixture-free-key', model: null, models: ['gpt-6.1-sol', 'deepseek-v4.1-flash'], group: null, node: null })
 await fs.writeFile(bootstrap, `const native=require('electron'),{app,BrowserWindow,safeStorage}=native,fs=require('node:fs'),path=require('node:path');app.disableHardwareAcceleration();const smokeWindows=new Map();class TestWindow extends BrowserWindow{constructor(o){super({...o,show:false,webPreferences:{...o.webPreferences,offscreen:true}});const smokeId=this.id;smokeWindows.set(smokeId,this);this.once('closed',()=>smokeWindows.delete(smokeId))}static getAllWindows(){return [...smokeWindows.values()].filter(window=>!window.isDestroyed())}show(){}}const Module=require('node:module'),load=Module._load,proxy=new Proxy(native,{get:(t,k)=>k==='BrowserWindow'?TestWindow:Reflect.get(t,k)});Module._load=function(n,...a){if(n==='electron')return proxy;const loaded=load.call(this,n,...a);return n==='undici'?new Proxy(loaded,{get:(target,key)=>key==='fetch'?((...args)=>global.fetch(...args)):Reflect.get(target,key)}):loaded};app.setName('modmind-single-provider-smoke');app.setPath('userData',${JSON.stringify(profile)});fs.mkdirSync(${JSON.stringify(path.join(profile, 'documents'))},{recursive:true});app.setPath('documents',${JSON.stringify(path.join(profile, 'documents'))});app.setAppPath(${JSON.stringify(root)});
 const fixture=globalThis.adaptiveSmoke={snapshot:${JSON.stringify(snapshot)},offline:false,failGroup:null,groupDelayMs:120,requests:[],modelsByGroup:{'ls:25':['gpt-6.1-sol','gpt-6-astra','gpt-6-luna','gpt-5.6-terra'],'ls:74':['gpt-6.1-sol','gpt-6-astra','gpt-6-luna','line-only-model'],'ls:75':['gpt-6-luna'],'secondary:90':['gpt-6.1-sol','gpt-6-astra'],'secondary:91':['gpt-6.1-sol','provider-two-model']},providers:[{account:'ls',label:'LS',kind:'paid',groups:[{id:'25',label:'GPT 不降智分组 a'},{id:'74',label:'GPT 高速，稳定性强'},{id:'75',label:'GPT 官方API，效率非常高'}]},{account:'secondary',label:'供应商 2',kind:'paid',groups:[{id:'90',label:'标准组'},{id:'91',label:'补充分组'}]}]};const serverStatePath=path.join(app.getPath('userData'),'..','mock-server-state.json');if(fs.existsSync(serverStatePath))fixture.snapshot=JSON.parse(fs.readFileSync(serverStatePath,'utf8'));
 global.fetch=async(url,init={})=>{const u=String(url),body=init.body?JSON.parse(String(init.body)):undefined,paid=fixture.snapshot.connections.find(c=>c.kind==='paid');fixture.requests.push({url:u,method:init.method||'GET',paidAccount:paid?.account,paidGroup:paid?.group,...(body?{body}:{})});if(!u.includes('adaptive-smoke.example'))throw new Error('Unrelated network blocked');if(fixture.offline)throw new Error('offline');let data={};if(u.endsWith('/api/device/session'))data={routingToken:'fixture-routing-token',routingTokenExpiresAt:new Date(Date.now()+30*86400000).toISOString()};else if(u.includes('/api/device/providers'))data=fixture.snapshot;else if(u.includes('/api/device/group')){if(init.method==='POST'){if(body.expectedAccount&&body.expectedAccount!==paid.account)return new Response('{}',{status:409});if(body.expectedGroup&&body.expectedGroup!==paid.group)return new Response('{}',{status:409});const target=fixture.providers.find(p=>p.account===(body.account||paid.account));if(!target||!target.groups.some(g=>g.id===body.group))return new Response(JSON.stringify({success:false}),{status:409});if(fixture.groupDelayMs)await new Promise(resolve=>setTimeout(resolve,fixture.groupDelayMs));if(target.account!==paid.account)Object.assign(paid,{account:target.account,label:target.label,baseUrl:target.account==='ls'?'https://ls.adaptive-smoke.example':'https://secondary.adaptive-smoke.example',inferenceBaseUrl:target.account==='ls'?'https://ls.adaptive-smoke.example/v1':'https://secondary.adaptive-smoke.example'});paid.group=body.group;paid.apiKey='fixture-'+paid.account+'-'+paid.group+'-key';delete paid.models;fixture.snapshot.defaultAccount=paid.account;fixture.snapshot.selectionRevision++;}data={account:paid.account,current:paid.group,canSwitch:true,canSwitchProvider:true,providers:fixture.providers};}else if(u.endsWith('/models')){const key=new Headers(init.headers).get('Authorization')?.replace('Bearer ','');const c=fixture.snapshot.connections.find(c=>c.apiKey===key);if(c?.kind==='paid'&&fixture.failGroup===c.group)return new Response('temporarily unavailable',{status:503});return new Response(JSON.stringify({data:(c?(c.kind==='free'?c.models||[]:fixture.modelsByGroup[c.account+':'+c.group]||[]):[]).map(id=>({id}))}));}else if(u.endsWith('/api/device/usage'))data={keyStatus:'ACTIVE',balanceCents:'1000',usedQuota:'0',remainQuota:'1000',billedCentsTotal:'0',lastSeenUsedQuota:'0',checkedAt:new Date().toISOString()};else if(u.endsWith('/api/device/image-provider'))data={selection:'follow',provider:paid.account,available:false,choices:[],model:null};return new Response(JSON.stringify({success:true,data}));};
@@ -23,6 +25,9 @@ fixture.readStored=()=>{const raw=fs.readFileSync(path.join(app.getPath('userDat
 await fs.appendFile(bootstrap, `
 globalThis.smokeCredentialReadFailures=[];const originalCredentialRead=fs.promises.readFile.bind(fs.promises);fs.promises.readFile=async function(target,...args){try{return await originalCredentialRead(target,...args)}catch(error){if(String(target).endsWith('device-credentials.json'))globalThis.smokeCredentialReadFailures.push({code:error.code,name:error.name});throw error}};
 globalThis.smokeCredentialReplacementChecks=[];const originalCredentialRename=fs.promises.rename.bind(fs.promises);let credentialRenameRecovery=false;fs.promises.rename=async function(from,to){if(String(to).endsWith('device-credentials.json')){if(globalThis.smokeFailNextCredentialRename){globalThis.smokeFailNextCredentialRename=false;credentialRenameRecovery=true;globalThis.smokeCredentialReplacementChecks.push({phase:'locked',previousExists:fs.existsSync(to)});throw Object.assign(new Error('injected transient credential lock'),{code:'EPERM'})}if(credentialRenameRecovery){credentialRenameRecovery=false;globalThis.smokeCredentialReplacementChecks.push({phase:'retry',previousExists:fs.existsSync(to)});if(!fs.existsSync(to))throw new Error('Original credential file disappeared during replacement')}}return originalCredentialRename(from,to)};
+`)
+if (geminiCatalogOnly || routeRaceOnly) await fs.appendFile(bootstrap, `
+const fetchBeforeCatalog=global.fetch;global.fetch=async(url,init={})=>{const target=new URL(String(url));if(target.pathname!=='/api/device/models')return fetchBeforeCatalog(url,init);const account=target.searchParams.get('account')||fixture.snapshot.defaultAccount,connection=fixture.snapshot.connections.find(connection=>connection.account===account),group=target.searchParams.get('group')??connection?.group??null;fixture.requests.push({url:String(url),method:init.method||'GET'});const models=connection?.kind==='free'?connection.models||[]:fixture.modelsByGroup[account+':'+group]||[];return new Response(JSON.stringify({success:true,data:{account,group,type:'chat',models,version:String(fixture.snapshot.selectionRevision),updatedAt:new Date().toISOString(),stale:false,source:'server-cache'}}))};
 `)
 let app, page
 if (websiteSyncOnly) await fs.appendFile(bootstrap, `
@@ -264,8 +269,63 @@ try {
   await fs.writeFile(path.join(project.path, 'modmind.project.json'), JSON.stringify({ ...project, draft: false }))
   await page.evaluate(projectPath => window.modmind.project.recordDraftMessage('经验水晶', projectPath), project.path)
   await page.reload(); await page.waitForFunction(() => Boolean(window.modmind))
-  if (!await page.getByRole('checkbox', { name: '专业模式', exact: true }).isChecked()) await page.locator('.expert-mode-toggle').click()
-  if (independentRoutesOnly) {
+  if (routeRaceOnly) {
+    await page.evaluate(() => window.modmind.device.selectModel('gpt-6.1-sol', { account: 'ls', group: '25', billing: 'quota', scope: 'inspiration' }))
+    await page.getByRole('button', { name: '灵感台', exact: true }).click()
+    const composer = page.locator('.inspiration-page:not([hidden])')
+    const draft = composer.getByRole('textbox', { name: '灵感提问' })
+    await draft.fill('继续用本机的模型。')
+    await app.evaluate(({ ipcMain }) => {
+      const f = globalThis.adaptiveSmoke
+      f.snapshot.connections[0].group = '74'
+      f.snapshot.selectionRevision++
+      f.sent = []
+      ipcMain.removeHandler('ai:createCode')
+      ipcMain.handle('ai:createCode', (_event, _prompt, _session, _backend, _profile, options) => {
+        f.sent.push({ group: f.snapshot.connections[0].group, model: options.modelSelection.model, prepared: options.preparedPaidRoute?.group })
+        return { finalResponse: '本机模型已收到消息。' }
+      })
+    })
+    const before = (await groupPosts()).length
+    await draft.press('Enter')
+    await composer.getByText('本机模型已收到消息。', { exact: true }).first().waitFor()
+    assert.deepEqual(await app.evaluate(() => globalThis.adaptiveSmoke.sent), [{ group: '25', model: 'gpt-6.1-sol', prepared: '25' }])
+    assert.equal((await groupPosts()).length, before + 1)
+    assert.doesNotMatch(await composer.innerText(), /重新登录|重新同步|刷新连接/)
+    await capture('local-model-after-send')
+    record('One Enter restores this desktop’s paid group and submits its original message exactly once')
+    await app.evaluate(() => {
+      const f = globalThis.adaptiveSmoke
+      f.snapshot.connections[0].group = '74'
+      f.snapshot.selectionRevision++
+      f.providers[0].groups = f.providers[0].groups.filter(g => g.id !== '25')
+    })
+    await page.setViewportSize({ width: 1080, height: 680 })
+    await draft.fill('这段草稿要留下。')
+    await draft.press('Enter')
+    await composer.locator('.composer-ai-feedback').filter({ hasText: '已下线' }).waitFor()
+    assert.equal(await draft.inputValue(), '这段草稿要留下。')
+    assert.equal(await app.evaluate(() => globalThis.adaptiveSmoke.sent.length), 1)
+    assert.equal((await groupPosts()).length, before + 1)
+    await capture('retired-route-composer')
+    record('A removed line leaves the draft in the narrow composer and never submits a chat turn')
+    await page.evaluate(async () => {
+      const settings = await window.modmind.settings.getAgent()
+      await window.modmind.settings.saveAgent({ ...settings, codingBackend: 'quota', workbenchModelMode: 'manual' })
+    })
+    await page.reload()
+    await page.getByRole('button', { name: '工作台', exact: true }).click()
+    const workbench = page.locator('.agent-workbench')
+    const workbenchDraft = workbench.getByRole('textbox', { name: '发送给 AI 的消息' })
+    await workbenchDraft.fill('工作台草稿也要留下。')
+    await workbenchDraft.press('Enter')
+    await workbench.locator('.composer-ai-feedback').filter({ hasText: '已下线' }).waitFor()
+    assert.equal(await workbenchDraft.inputValue(), '工作台草稿也要留下。')
+    assert.equal(await app.evaluate(() => globalThis.adaptiveSmoke.sent.length), 1)
+    await capture('retired-route-workbench')
+    assert.deepEqual(errors, [])
+    record('Workbench checks its manual model before recording the turn and keeps the original draft')
+  } else if (independentRoutesOnly) {
     await app.evaluate(() => {
       const fixture = globalThis.adaptiveSmoke
       fixture.snapshot.connections.find(connection => connection.kind === 'free').models.push('gpt-6-astra')
@@ -490,6 +550,78 @@ try {
     assert.equal(polls.length, 4)
     assert.ok(polls.every(request => request.syncVersion === '2' && request.capabilities === 'provider-ls'))
     assert.deepEqual(errors, [])
+  } else if (geminiCatalogOnly) {
+    // Representative IDs from the local provider catalog; no live credentials or inference.
+    const ids = ['gemini-2.5-flash','gemini-2.5-flash-lite','gemini-2.5-flash-nothinking','gemini-3-flash','gemini-3-flash-preview','gemini-3-flash-thinking-128','gemini-3-pro-preview','gemini-3.1-flash-lite','gemini-3.1-flash-lite-preview','gemini-3.1-pro-high','gemini-3.1-pro-preview','gemini-3.1-pro-preview-low','gemini-3.5-flash','gemini-3.5-flash-high','gemini-3.5-flash-lite','gemini-3.5-flash-low','gemini-3.6-flash','gemini-3.6-flash-high','gemini-3.6-flash-low','gemini-3.6-flash-medium','gemini-3.7-flash','gemini-3.7-flash-high','gemini-3.7-flash-low','gemini-3.7-flash-medium','gemini-3.7-flash-tiered','gemini-3.8-flash','gemini-3.8-flash-high','gemini-3.8-flash-low','gemini-3.8-flash-medium','gemini-3.8-flash-tiered','gemini-4-argon','gemini-4-argon-high','gemini-4-argon-low','gemini-4-argon-medium','gemini-4-carbon','gemini-4-carbon-high','gemini-4-carbon-low','gemini-4-carbon-medium','gemini-4-hydrogen','gemini-4-hydrogen-high','gemini-4-hydrogen-low','gemini-4-hydrogen-medium','gemini-4-hydrogen-xhigh']
+    await app.evaluate((_, ids) => {
+      const fixture = globalThis.adaptiveSmoke
+      fixture.modelsByGroup['ls:25'].push(...ids)
+      fixture.modelsByGroup['ls:74'].push('gemini-4-carbon-high')
+      fixture.modelsByGroup['secondary:90'].push('gemini-4-carbon-high')
+      fixture.snapshot.connections.find(connection => connection.kind === 'free').models.push('gemini-4-carbon-high')
+      fixture.snapshot.selectionRevision++
+    }, ids)
+    await page.evaluate(() => window.modmind.device.discoverModels())
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const categories = page.getByRole('navigation', { name: '设置分类' })
+    await categories.getByRole('button', { name: 'AI 与图像', exact: true }).click()
+    const picker = page.locator('.quota-model-picker')
+    await picker.getByRole('button', { name: 'Gemini', exact: true }).click()
+    const more = picker.locator('.model-catalog-more').filter({ hasText: '更多 Gemini 模型' })
+    const variant = picker.locator('[data-model-id="gemini-4-carbon-high"]')
+    const primaryIds = ['gemini-4-carbon','gemini-4-argon','gemini-4-hydrogen','gemini-3.8-flash','gemini-3.5-flash-lite']
+    assert.deepEqual(await picker.locator('.model-catalog-rows > .model-catalog-item').evaluateAll(rows => rows.map(row => row.dataset.modelId)), primaryIds)
+    assert.equal(await more.getAttribute('open'), null)
+    assert.equal(await variant.isVisible(), false)
+    assert.equal(await more.locator('.model-catalog-item').count(), ids.length - primaryIds.length)
+    assert.ok((await picker.locator('.quota-model-copy').evaluateAll(rows => rows.map(row => row.lastElementChild.textContent))).every(description => description.trim().length > 0))
+    await page.setViewportSize({ width: 1440, height: 1100 })
+    await picker.locator('[data-model-id="gemini-4-carbon"]').scrollIntoViewIfNeeded()
+    await capture('gemini-default-collapsed')
+    const postsBefore = (await groupPosts()).length
+    await more.locator('summary').focus(); await page.keyboard.press('Enter'); await variant.waitFor({ state: 'visible' })
+    assert.equal((await groupPosts()).length, postsBefore)
+    await capture('gemini-variants-expanded')
+    await more.locator('summary').click()
+    const search = picker.getByRole('searchbox', { name: '搜索模型', exact: true })
+    await search.fill('carbon-high'); await variant.waitFor({ state: 'visible' })
+    assert.equal(await picker.locator('.model-catalog-more').count(), 0)
+    await variant.getByRole('button', { name: '选择 Gemini 4 Carbon High 的线路', exact: true }).click()
+    assert.equal(await variant.locator('.model-catalog-route-option').count(), 4)
+    await capture('gemini-variant-search-routes')
+    await variant.getByRole('button', { name: '使用 Gemini 4 Carbon High · LS · GPT 不降智分组 a', exact: true }).click()
+    await variant.getByRole('button', { name: '切换到 Gemini 4 Carbon High', exact: true }).click()
+    await page.waitForFunction(async () => (await window.modmind.device.getModelCatalog()).currentModel === 'gemini-4-carbon-high')
+    await search.fill(''); await variant.waitFor({ state: 'visible' })
+    assert.equal(await picker.locator('.model-catalog-rows > [data-model-id="gemini-4-carbon-high"]').count(), 1)
+    record('Gemini base models stay visible with Carbon first; thinking variants and older models fold; exact search preserves all paid/free routes and selected variants remain visible')
+    for (const dark of [false, true]) {
+      await categories.getByRole('button', { name: '通用', exact: true }).click()
+      await page.getByRole('button', { name: 'ModMind', exact: true }).click()
+      const theme = page.getByRole('switch', { name: '深色模式', exact: true })
+      if (await theme.getAttribute('aria-checked') !== String(dark)) await theme.click()
+      await categories.getByRole('button', { name: 'AI 与图像', exact: true }).click()
+      await picker.getByRole('button', { name: 'Gemini', exact: true }).click()
+      for (const [width, height] of [[1440, 1100], [1080, 680]]) {
+        await page.setViewportSize({ width, height })
+        await picker.locator('[data-model-id="gemini-4-carbon"]').scrollIntoViewIfNeeded()
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+        await capture(`gemini-settings-${dark ? 'dark' : 'light'}-${width}`)
+      }
+    }
+    for (const surface of ['工作台', '灵感台']) {
+      await open(surface)
+      const compact = panel()
+      const compactMore = compact.locator('.model-catalog-more').filter({ hasText: '更多 Gemini 模型' })
+      await compactMore.waitFor()
+      assert.equal(await compact.locator('[data-model-id="gemini-4-carbon-low"]').isVisible(), false)
+      assert.equal(await compact.locator('[data-model-id="gemini-4-carbon-high"]').isVisible(), true)
+      await compactMore.locator('summary').click()
+      await compact.locator('[data-model-id="gemini-4-carbon-low"]').waitFor({ state: 'visible' })
+      await waitBounds(); await capture(`gemini-compact-${surface}-1080`)
+    }
+    assert.deepEqual(errors, [])
+    record('Gemini folding works in settings, workbench and inspiration, both themes, and1080/1440 windows')
   } else if (catalogPolishOnly) {
     await app.evaluate(() => {
       const fixture = globalThis.adaptiveSmoke
@@ -757,17 +889,14 @@ try {
   assert.ok((await catalog()).models.some(model => model.id === 'provider-two-model' && model.group === '91'), 'discovered line directory survives restart')
   record('full Electron restart restores independent exact bindings, encrypted current paid credentials, and the discovered supplier line directory')
 
-  if (await page.getByRole('checkbox', { name: '专业模式', exact: true }).isChecked()) await page.locator('.expert-mode-toggle').click()
-  await page.locator('.minimal-project-trigger').click(); await page.locator('.minimal-project-dropdown').getByRole('button', { name: project.name, exact: true }).click()
-  const beginner = page.locator('.agent-workbench:not(.minimal-project-start)')
-  await beginner.getByRole('button', { name: /模型与思考强度：/ }).click(); await panel().getByRole('button', { name: '全部', exact: true }).click(); await expand()
-  for (const [width, height] of [[1440, 900], [1080, 680]]) { await page.setViewportSize({ width, height }); await waitBounds(); await capture(`beginner-${width}`) }
-  record('beginner uses the same unified visible model picker and remains fully within the viewport at1440/1080')
+  await page.getByRole('button', { name: /模型与思考强度：/ }).first().click(); await panel().getByRole('button', { name: '全部', exact: true }).click(); await expand()
+  for (const [width, height] of [[1440, 900], [1080, 680]]) { await page.setViewportSize({ width, height }); await waitBounds(); await capture(`composer-model-${width}`) }
+  record('the workbench composer exposes the unified model picker and stays within the viewport at 1440/1080')
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
   await app.evaluate(() => { const fixture = globalThis.adaptiveSmoke; fixture.snapshot.selectionRevision++; for (const connection of fixture.snapshot.connections) if (connection.kind === 'free') connection.models = []; for (const key of Object.keys(fixture.modelsByGroup)) fixture.modelsByGroup[key] = [] })
   await new Promise(resolve => setTimeout(resolve, 16_000))
   await page.evaluate(() => window.modmind.device.discoverModels())
-  await beginner.getByRole('button', { name: /模型与思考强度：/ }).click()
+  await page.getByRole('button', { name: /模型与思考强度：/ }).first().click()
   await panel().locator('.composer-ai-caption').filter({ hasText: /暂无可用模型|模型列表尚未就绪/ }).waitFor()
   await panel().getByRole('textbox', { name: '搜索模型', exact: true }).fill('made-up-model')
   assert.equal(await panel().locator('.model-catalog-item').count(), 0)
@@ -777,7 +906,7 @@ try {
   assert.deepEqual(errors, [])
   }
   const rendererEntry = (await fs.readFile(path.join(output, 'renderer/index.html'), 'utf8')).match(/<script[^>]+src="([^"]+)"/)?.[1]
-  const report = { status: 'passed', mode: independentRoutesOnly ? 'independent-routes-only' : websiteSyncOnly ? 'website-sync-only' : catalogPolishOnly ? 'catalog-polish-only' : portraitsOnly ? 'portraits-only' : 'full', work, output, rendererEntry, checks, captures, motion, portraitGeometry, pageErrors: errors }
+  const report = { status: 'passed', mode: routeRaceOnly ? 'local-route-race' : geminiCatalogOnly ? 'gemini-catalog-only' : independentRoutesOnly ? 'independent-routes-only' : websiteSyncOnly ? 'website-sync-only' : catalogPolishOnly ? 'catalog-polish-only' : portraitsOnly ? 'portraits-only' : 'full', work, output, rendererEntry, checks, captures, motion, portraitGeometry, pageErrors: errors }
   await fs.writeFile(path.join(work, 'report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report))
 } catch (error) {
   if (app) {

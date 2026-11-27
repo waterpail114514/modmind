@@ -26,7 +26,7 @@ export async function collectDiagnosticEvidence(collector: DiagnosticArchiveColl
   }
   await collector.addFile(path.join(userData, 'image-studio-history.json'), 'app-runtime/image-history.json', 1024 * 1024)
   await collector.addFile(path.join(userData, 'pending-app-update.json'), 'app-runtime/pending-update.json', 128 * 1024)
-  collector.addJson('app-runtime/settings-integrity.json', await diagnosticFileFingerprint(path.join(userData, 'settings.json')).catch(error => ({ unavailable: String(error) })))
+  await collector.addJson('app-runtime/settings-integrity.json', await diagnosticFileFingerprint(path.join(userData, 'settings.json')).catch(error => ({ unavailable: String(error) })))
   if (projectPath) {
     const normalized = path.resolve(projectPath)
     const identity = createHash('sha256').update(process.platform === 'win32' ? normalized.toLowerCase() : normalized).digest('hex')
@@ -80,7 +80,7 @@ export async function collectDiagnosticEvidence(collector: DiagnosticArchiveColl
         if (options.includeProjectFiles && text.test(relative)) await collector.addFile(file, `project/selected-sources/${relative}`, 1024 * 1024)
       }
     }
-    collector.addJson('project/content-inventory.json', { capturedAt: new Date().toISOString(), inspected, hashedBytes, traversalIncomplete: inspected >= 5000 || queue.length > 0, sourceContentsIncluded: options.includeProjectFiles === true, files: inventory })
+    await collector.addJson('project/content-inventory.json', { capturedAt: new Date().toISOString(), inspected, hashedBytes, traversalIncomplete: inspected >= 5000 || queue.length > 0, sourceContentsIncluded: options.includeProjectFiles === true, files: inventory })
     const testRoot = path.join(projectPath, options.dataDirectory ?? '.modmind', 'player-tests')
     const testEvidenceErrors: string[] = []
     const sessions: Array<{ name: string; modified: number }> = []
@@ -112,8 +112,8 @@ export async function collectDiagnosticEvidence(collector: DiagnosticArchiveColl
         await collector.addFile(image.file, `${prefix}/screenshots/${image.name}`, 8 * 1024 * 1024); imageBytes += image.bytes
       }
     }
-    collector.addJson('project/test-evidence/availability.json', { selectedSessions: Math.min(sessions.length, 6), omittedSessions: Math.max(0, sessions.length - 6), imageBytes, omittedImages, errors: testEvidenceErrors.slice(0, 30), policy: 'Only previously captured test images; no new game capture is requested during export. Per-item errors are listed in collection-report.json.' })
+    await collector.addJson('project/test-evidence/availability.json', { selectedSessions: Math.min(sessions.length, 6), omittedSessions: Math.max(0, sessions.length - 6), imageBytes, omittedImages, errors: testEvidenceErrors.slice(0, 30), policy: 'Only previously captured test images; no new game capture is requested during export. Per-item errors are listed in collection-report.json.' })
   }
-  collector.addJson('evidence-availability.json', { generatedAt: new Date().toISOString(), sources: availability,
+  await collector.addJson('evidence-availability.json', { generatedAt: new Date().toISOString(), sources: availability,
     externalEvidence: ['Billing disputes require provider transaction/refund records correlated with request/job IDs.', 'Another computer or external game requires its own logs, environment and the exact exported artifact.', 'A native dump may establish a native failure; an unconfirmed exit alone cannot distinguish a crash from system termination.'] })
 }

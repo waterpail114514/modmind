@@ -15,7 +15,7 @@ import '../../src/renderer/src/palette.css'
 import '../../src/renderer/src/appearance.css'
 
 const g = window as any
-g.__modmindFeatureHost = { React, ReactDOM, jsxRuntime, dialogs, MiniPaintEditor, MonacoCodeEditor, theme }
+g.__modmindFeatureHost = { React, ReactDOM, jsxRuntime, dialogs, MiniPaintEditor, MonacoCodeEditor, theme, FeatureFilePreview: () => null }
 g.__modmindCreateRoot = createRoot
 const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 const listeners = new Map<string, Set<(value: unknown) => void>>()

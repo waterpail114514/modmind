@@ -1,3 +1,4 @@
+import { navigateRailTool } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -58,13 +59,7 @@ try {
   }
   await page.evaluate(target => window.modmind.project.openRecent(target), packPath)
   await page.reload()
-  const navigate = async () => {
-    const button = page.locator('#main-sidebar [data-sidebar-drag-key="item:production"]')
-    await button.waitFor({ state: 'attached' })
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
-  }
+  const navigate = () => navigateRailTool(page, 'production')
   await navigate()
   const mode = page.getByLabel('导出方式', { exact: true })
   await mode.waitFor()

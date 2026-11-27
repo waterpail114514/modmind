@@ -1,17 +1,21 @@
 import { _electron as electron } from 'playwright'
-import { createServer } from 'vite'
+import { build, createServer } from 'vite'
+import { resolveConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
-// Exercise the actual settings page with isolated storage and deterministic IPC responses.
+// Exercise both composers through real preload and IPC with an isolated build and profile.
 const root = path.resolve(import.meta.dirname, '..')
 const work = path.join(root, 'test-results', 'ai-attachments', String(Date.now()))
 const profile = path.join(work, 'profile')
 await mkdir(profile, { recursive: true })
+const { config } = await resolveConfig({ root, build: { outDir: path.join(work, 'build') } }, 'build', 'production')
+await build(config.main)
+await build(config.preload)
 const bootstrap = path.join(work, 'bootstrap.cjs')
-await writeFile(bootstrap, `const { app } = require('electron'); app.setName('modmind-workspace-smoke-${Date.now()}'); app.setPath('userData', ${JSON.stringify(profile)}); app.setAppPath(${JSON.stringify(root)}); require(${JSON.stringify(path.join(root, 'out/main/index.js'))});`)
+await writeFile(bootstrap, `const { app } = require('electron'); app.setName('modmind-workspace-smoke-${Date.now()}'); app.setPath('userData', ${JSON.stringify(profile)}); app.setAppPath(${JSON.stringify(root)}); require(${JSON.stringify(path.join(work, 'build/main/index.js'))});`)
 const server = await createServer({
   configFile: false, root: path.join(root, 'src/renderer'),
   publicDir: path.join(root, 'resources/renderer-public'), plugins: [react()],
@@ -21,7 +25,7 @@ const server = await createServer({
 let app
 try {
   await server.listen()
-  const env = { ...process.env, ELECTRON_RENDERER_URL: server.resolvedUrls.local[0] }
+  const env = { ...process.env, ELECTRON_RENDERER_URL: server.resolvedUrls.local[0], MODMIND_UI_QA_OFFSCREEN: '1' }
   delete env.ELECTRON_RUN_AS_NODE
   app = await electron.launch({ args: [bootstrap, `--user-data-dir=${profile}`], cwd: root, env })
   await app.firstWindow()
@@ -47,15 +51,17 @@ try {
   await writeFile(path.join(projectPath, 'modmind.project.json'), JSON.stringify({ name: '附件验证', namespace: 'attachment_test', kind: 'modpack', loader: 'fabric', minecraftVersion: '1.21.1', path: projectPath, createdAt: '', projectVersion: '1.4.6' }))
   await writeFile(path.join(projectPath, 'modmind.pack.json'), JSON.stringify({ version: 1, name: '附件验证', loader: 'fabric', minecraftVersion: '1.21.1', mods: [], modules: [] }))
   await page.evaluate(target => window.modmind.project.openRecent(target), projectPath)
-  await page.evaluate(() => localStorage.setItem('modmind-ui-mode', 'advanced'))
+  await page.evaluate(() => {
+    localStorage.setItem('modmind-ui-mode', 'advanced')
+    localStorage.setItem('modmind-onboarding:v1', JSON.stringify({ version: 1, status: 'skipped', phase: 'experience', fieldIndex: 0 }))
+  })
   await page.reload()
   await page.setViewportSize({ width: 1440, height: 900 })
-  const sidebar = page.locator('#main-sidebar')
+  const rail = page.locator('.tool-rail')
+  const sidebar = page.locator('#workbench-panel')
   const navigate = async name => {
-    const button = sidebar.getByRole('button', { name, exact: true, includeHidden: true })
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
+    await rail.getByRole('button', { name: '对话', exact: true }).click()
+    await sidebar.getByRole('tab', { name: name === '工作台' ? '工作' : '灵感', exact: true }).click()
   }
   const source = path.join(work, 'reference.txt')
   const folder = path.join(work, 'textures')
@@ -93,18 +99,51 @@ try {
       const data = new DataTransfer(); data.setData('text/plain', '普通文字')
       return node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
     }), true, 'plain text keeps the default paste behavior')
-    await paste(textarea, 6)
-    await composer.getByRole('alert').filter({ hasText: '8' }).waitFor()
-    assert.equal(await composer.locator('.ai-attachment-chip').count(), 3)
+    await paste(textarea, 12)
+    await composer.getByTitle('移除 screenshot-11.png', { exact: true }).waitFor()
+    assert.equal(await composer.locator('.ai-attachment-chip').count(), 15)
+    assert.equal(await composer.getByRole('alert').count(), 0)
     await composer.getByTitle('移除 reference.txt', { exact: true }).click()
-    assert.equal(await composer.locator('.ai-attachment-chip').count(), 2)
+    assert.equal(await composer.locator('.ai-attachment-chip').count(), 14)
+    await page.setViewportSize({ width: 1080, height: 680 })
+    assert.equal(await composer.getByRole('button', { name: '发送', exact: true }).isVisible(), true)
+    await page.screenshot({ path: path.join(work, `${name}-narrow.png`) })
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.screenshot({ path: path.join(work, `${name}.png`) })
   }
   const { readdir, readFile } = await import('node:fs/promises')
   const stored = await readdir(path.join(projectPath, '.modmind', 'attachments'))
-  assert.equal(stored.length, 6, 'both composers persist all three attachments through real preload and IPC')
+  assert.equal(stored.length, 30, 'both composers persist every attachment through real preload and IPC')
   for (const file of stored.filter(file => file.endsWith('reference.txt'))) assert.equal(await readFile(path.join(projectPath, '.modmind', 'attachments', file), 'utf8'), 'attachment reference')
   for (const file of stored.filter(file => file.endsWith('textures'))) assert.equal(await readFile(path.join(projectPath, '.modmind', 'attachments', file, 'tile.txt'), 'utf8'), 'nested reference')
+  // Native selection and replay validation must also retain the complete batch.
+  const batchSources = []
+  for (let index = 0; index < 24; index++) {
+    const file = path.join(work, `batch-${index}.txt`)
+    await writeFile(file, `reference ${index}`)
+    batchSources.push(file)
+  }
+  await app.evaluate(({ dialog }, files) => {
+    globalThis.attachmentOriginalDialog = dialog.showOpenDialog
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files })
+  }, batchSources)
+  const selected = await page.evaluate(project => window.modmind.ai.pickAttachments('files', project), projectPath)
+  await app.evaluate(({ dialog }) => { dialog.showOpenDialog = globalThis.attachmentOriginalDialog })
+  assert.equal(selected.length, 24)
+  const validated = await page.evaluate(({ selected, project }) => window.modmind.ai.validateAttachments(selected, project), { selected, project: projectPath })
+  assert.deepEqual(validated.map(item => item.path), selected.map(item => item.path))
+  for (const surface of ['workspace', 'inspiration']) {
+    const restored = await page.evaluate(async ({ surface, attachments, projectPath }) => {
+      const api = window.modmind.conversations
+      const replay = { prompt: '分析所有附件', attachments }
+      const item = { id: 'attachment-user', role: 'user', kind: 'user', content: replay.prompt, time: new Date().toISOString(), replay }
+      const view = surface === 'workspace' ? { timeline: [item] } : { messages: [item] }
+      const conversation = await api.create(projectPath, { surface, view })
+      const document = await api.read(projectPath, conversation.id)
+      return (surface === 'workspace' ? document.view.timeline[0] : document.view.messages[0]).replay
+    }, { surface, attachments: validated, projectPath })
+    assert.deepEqual(restored.attachments, validated, `${surface} history preserves all 24 attachments`)
+  }
   // Keep imports pending to exercise keyboard submission, errors and conversation changes.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('ai:importAttachments')
@@ -123,17 +162,14 @@ try {
     await composer.getByRole('alert').filter({ hasText: '附件测试读取失败' }).waitFor()
     await paste(textarea)
     await composer.getByText('正在添加附件…', { exact: true }).waitFor()
-    if (name === '工作台') {
-      await page.getByRole('button', { name: '切换对话', exact: true }).click()
-      await page.getByRole('button', { name: '新建对话', exact: true }).click()
-      await page.getByRole('button', { name: '切换对话', exact: true }).locator('small').filter({ hasText: '2' }).waitFor()
-    } else await page.getByRole('button', { name: '新建灵感对话', exact: true }).click()
+    await sidebar.getByRole('button', { name: name === '工作台' ? '新建工作对话' : '新建灵感对话', exact: true }).click()
+    if (name === '工作台') await page.waitForFunction(() => document.querySelector('.agent-composer textarea')?.value === '')
     if (name === '灵感台') assert.equal(await textarea.inputValue(), '')
     await app.evaluate(() => globalThis.attachmentPending.resolve([{ id: 'late', name: 'late.txt', path: '.modmind/attachments/late.txt', size: 1, isImage: false }]))
     await composer.getByText('正在添加附件…', { exact: true }).waitFor({ state: 'hidden' })
     assert.equal(await composer.getByTitle('移除 late.txt', { exact: true }).count(), 0, 'late imports cannot attach to another conversation')
   }
-  console.log('PASS: both composers paste images, drop native files/folders, preserve text, remove attachments and enforce limits through real IPC; pending imports block send and cannot cross conversations')
+  console.log('PASS: both composers accept more than eight attachments, preserve text and support removal at desktop and narrow widths; native selection, validation and history preserve all 24 attachments; pending imports block send and cannot cross conversations')
   console.log(work)
 } finally {
   await app?.close().catch(() => undefined)

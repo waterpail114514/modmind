@@ -1,7 +1,9 @@
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
-import { BlockbenchBridge } from "./src/main/blockbenchBridge"
+import { BlockbenchBridge, type BlockbenchBridgeOptions } from "./src/main/blockbenchBridge"
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import type {
   AiAttachment,
   AiAttachmentSelectionKind,
@@ -76,6 +78,34 @@ export function activate(options: { host: NativeFeatureHost; pluginDirectory?: s
 const host = options.host
 const actions: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown> = {}
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "model-studio" }, () => handler(host.event(), ...(input.args as any[]))) }
+const specialistContext = new AsyncLocalStorage<{ project: ProjectInfo; bridge: BlockbenchBridge; checkpointPreview?: BlockbenchBridgeOptions['checkpointPreview'] }>()
+const specialistEditors = new Map<AbortSignal, { project: ProjectInfo; bridge: BlockbenchBridge; ready: Promise<unknown>; close: () => void }>()
+const editorEntry = path.join(options.pluginDirectory ?? path.join(app.getAppPath(), 'feature-plugins', 'model-studio'), 'assets', 'blockbench', 'index.html')
+async function withSpecialistWorkspace<T>(project: ProjectInfo, signal: AbortSignal, operation: () => Promise<T>, checkpointPreview?: BlockbenchBridgeOptions['checkpointPreview']): Promise<T> {
+    signal.throwIfAborted()
+    let editor = specialistEditors.get(signal)
+    if (!editor) {
+        const window = host.mainWindow
+        if (!window || window.isDestroyed()) throw new Error('模型工作台窗口不可用')
+        const bridge = new BlockbenchBridge({ window, entryPath: editorEntry, getProjectRoot: () => project.path, partition: 'modmind-specialist-' + randomUUID(),
+            checkpointPreview: async serialize => { await specialistContext.getStore()?.checkpointPreview?.(serialize) } })
+        bridge.setBounds({ x: 0, y: 0, width: 800, height: 640 })
+        const close = () => {
+            if (!specialistEditors.delete(signal)) return
+            signal.removeEventListener('abort', close)
+            window.removeListener('closed', close)
+            bridge.destroy()
+        }
+        editor = { project, bridge, ready: bridge.load(), close }
+        specialistEditors.set(signal, editor)
+        signal.addEventListener('abort', close, { once: true })
+        window.once('closed', close)
+    }
+    if (!sameProjectPath(editor.project.path, project.path)) throw new Error('专项编辑器属于不同工作副本')
+    try { await editor.ready } catch (error) { editor.close(); throw error }
+    signal.throwIfAborted()
+    return specialistContext.run({ project: editor.project, bridge: editor.bridge, checkpointPreview }, operation)
+}
 const bridges = new Map<number, { bridge: BlockbenchBridge; window: BrowserWindow; closed: () => void }>()
 function disposeBridges(): void {
     for (const { bridge, window, closed } of bridges.values()) { window.removeListener('closed', closed); bridge.destroy() }
@@ -86,7 +116,7 @@ function requireBlockbench(): BlockbenchBridge {
     if (!window || window.isDestroyed()) throw new Error('模型工作台窗口不可用')
     const existing = bridges.get(window.id)
     if (existing) return existing.bridge
-    const bridge = new BlockbenchBridge({ window, entryPath: path.join(options.pluginDirectory ?? path.join(app.getAppPath(), 'feature-plugins', 'model-studio'), 'assets', 'blockbench', 'index.html'), getProjectRoot: () => host.currentProject?.path ?? null })
+    const bridge = new BlockbenchBridge({ window, entryPath: editorEntry, getProjectRoot: () => host.currentProject?.path ?? null })
     const closed = () => { if (bridges.get(window.id)?.bridge === bridge) { bridges.delete(window.id); bridge.destroy() } }
     bridges.set(window.id, { bridge, window, closed })
     window.once('closed', closed)
@@ -95,6 +125,8 @@ function requireBlockbench(): BlockbenchBridge {
     return bridge
 }
 function requireBlockbenchForProject(project: ProjectInfo): BlockbenchBridge {
+    const specialist = specialistContext.getStore()
+    if (specialist && sameProjectPath(specialist.project.path, project.path)) return specialist.bridge
     if (!host.currentProject || !sameProjectPath(host.currentProject.path, project.path)) {
         throw new Error('Blockbench 当前属于另一个前台项目；请切回任务项目后重试该操作');
     }
@@ -198,13 +230,13 @@ diagnosticHandle('blockbench:getState', () => {
 diagnosticHandle('blockbench:openProject', () => requireBlockbench().executeAction({ type: 'run-command', command: 'open-project' }));
 diagnosticHandle('blockbench:openYsm', async () => {
     const project = host.requireProject();
-    if (host.runsForProject(project.path).length)
+    if (host.hasProjectWritingRun(project.path))
         throw new Error('项目正在执行任务，请稍后打开模型');
     const result = await dialog.showOpenDialog(host.mainWindow!, { title: '打开 YSM 源模型（ysm.json 或未加密 ZIP）', properties: ['openFile'], filters: [{ name: 'YSM 模型源文件', extensions: ['json', 'zip', 'ysm'] }] });
     if (result.canceled || !result.filePaths[0])
         return null;
     const document = await readYsmSource(result.filePaths[0]);
-    if (host.requireProject().path !== project.path || host.runsForProject(project.path).length)
+    if (host.requireProject().path !== project.path || host.hasProjectWritingRun(project.path))
         throw new Error('项目状态已改变，请重新打开模型');
     await requireBlockbenchForProject(project).loadSourceDocument(document);
     return { name: document.name, animations: document.animations.length };
@@ -333,5 +365,5 @@ actions["asset_compile_reference"] = (input, context) => createMcpHandlers(host.
 actions["asset_preview_reference"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).assetPreviewReference!((input.program && typeof input.program === 'object' ? input.program : input) as Record<string, unknown>, input.capture && typeof input.capture === 'object' ? input.capture as Record<string, unknown> : undefined, typeof input.expectedRevision === 'string' ? input.expectedRevision : undefined)
 actions["asset_apply_reference"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).assetApplyReference!((input.program && typeof input.program === 'object' ? input.program : input) as Record<string, unknown>, typeof input.expectedRevision === 'string' ? input.expectedRevision : undefined)
 actions["asset_visual_review"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).assetVisualReview!(input)
-return { actions, createMcpHandlers, requireBlockbench, requireBlockbenchForProject, previewAssetIntentCandidate, compileAssetRefinementForBridge, previewAssetRefinementCandidate, applyAssetRefinementCandidate, previewAdvancedAssetComparison, previewAdvancedCandidate, previewReferenceImageCandidate, BlockbenchBridge, readYsmSource, compileAssetIntent, compileAssetRefinement, compileAdvancedAsset, compileAdvancedAssetVariants, optimizeAdvancedProgram, compileReferenceImageAsset, reviewAssetCaptures, describeBlockbenchActions, dispose: disposeBridges, projectChanged: disposeBridges }
+return { actions, createMcpHandlers, requireBlockbench, requireBlockbenchForProject, previewAssetIntentCandidate, compileAssetRefinementForBridge, previewAssetRefinementCandidate, applyAssetRefinementCandidate, previewAdvancedAssetComparison, previewAdvancedCandidate, previewReferenceImageCandidate, BlockbenchBridge, readYsmSource, compileAssetIntent, compileAssetRefinement, compileAdvancedAsset, compileAdvancedAssetVariants, optimizeAdvancedProgram, compileReferenceImageAsset, reviewAssetCaptures, describeBlockbenchActions, withSpecialistWorkspace, stopForSignal: (signal: AbortSignal) => specialistEditors.get(signal)?.close(), dispose: () => { for (const editor of specialistEditors.values()) editor.close(); disposeBridges() }, projectChanged: disposeBridges }
 }

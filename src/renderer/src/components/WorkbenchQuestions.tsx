@@ -31,7 +31,7 @@ export default function WorkbenchQuestions({ projectPath, conversationId, surfac
     if (active) {
       if (!await window.modmind.ai.answerQuestion(request, answers)) throw new Error('回答正在发送，请稍候')
     } else {
-      const text = questionAnswerText(request.questions, answers)
+      const text = questionAnswerText(request.questions, answers, request.surface)
       if (present) await window.modmind.ai.dismissQuestion(request)
       onDraft(text)
     }

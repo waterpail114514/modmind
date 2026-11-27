@@ -40,9 +40,9 @@ const owner = (c: RoutingCredentials): string => createHash('sha256').update(`${
 const sameRoute = (a: QuotaRoute, b: QuotaRoute): boolean => a.account === b.account && a.group === b.group
 const noCacheMark = (label: string | undefined): { noCache?: true } => label && /无缓存|\bno[\s-]+cache\b/i.test(label) ? { noCache: true } : {}
 const messages: Record<number, string> = {
-  400: '线路选项已变化，请刷新模型列表', 401: '账号授权已失效，请重新连接账号',
+  400: '线路选项已变化，请重新选择模型', 401: '账号授权已失效，请重新连接账号',
   402: '余额不足，请充值后重试', 403: '当前账号暂时不能使用这条线路',
-  409: '线路状态发生变化，请刷新后重试', 429: '切换过于频繁，请稍后重试',
+  409: '线路状态发生变化，请稍后重试', 429: '切换过于频繁，请稍后重试',
   502: '模型服务暂时不可用，请稍后重试', 503: '模型服务暂时不可用，请稍后重试'
 }
 /** One active account cache, bounded lists, no credentials in public results. */
@@ -265,15 +265,18 @@ export class QuotaModelRouting {
     const recovered = await this.recovered(c, session)
     const models = await this.scan(recovered.credentials, recovered.state)
     const model = models.find(m => m.id === session.pending!.model)?.id
-    if (!sameRoute(recovered.state, session.pending.route) || !model) throw new RouteError('上次切换尚未完成，请在设置中重新选择模型')
+    if (!sameRoute(recovered.state, session.pending.route) || !model) throw new RouteError('上次切换还没完成，请到 设置 → AI 与图像 重新选择模型')
     await this.deps.applyModel(model, recovered.state)
     await this.updateSession(c, session.token, latest => ({ ...latest, pending: undefined }))
   }
   async select(model: string, selection?: QuotaModelSelection): Promise<QuotaModelSwitchResult> {
     if (!isSelectableQuotaModel(model)) throw new Error('请选择有效的工作台模型')
     const version = validateQuotaModelSelection(selection), billing = version.billing ?? 'quota'
-    if (this.switching) throw new Error('正在切换模型，请稍候')
-    if (this.now() < this.cooldownUntil) throw new Error('模型服务正在恢复，请稍后重试')
+    if (this.switching) throw new Error('正在切换模型，请稍候几秒后重试')
+    if (this.now() < this.cooldownUntil) {
+      const seconds = Math.max(1, Math.ceil((this.cooldownUntil - this.now()) / 1000))
+      throw new Error(`模型服务正在恢复，${seconds} 秒后可重试`)
+    }
     this.switching = true
     let session: RoutingSession | null = null, c: RoutingCredentials | null = null
     try {
@@ -303,8 +306,8 @@ export class QuotaModelRouting {
             return { status: 'error', message, catalog: await this.snapshot(c, false, message) }
           }
           const route = matches[0]
-          if (!route) throw new RouteError('当前账号没有支持这个模型的线路，请刷新或选择付费分组')
-          if (!route.models?.includes(model)) throw new RouteError('这条线路尚未验证支持所选模型，请刷新后选择有模型目录的线路')
+          if (!route) throw new RouteError('当前账号没有支持这个模型的线路，请选择其他模型或付费分组')
+          if (!route.models?.includes(model)) throw new RouteError('这条线路尚未验证支持所选模型，请选择有模型目录的线路')
           if (!state.canSwitch) throw new RouteError('当前账号暂时不能切换线路')
           target = { account: route.account, group: route.id }
         }
@@ -330,7 +333,7 @@ export class QuotaModelRouting {
           if (!sameRoute(state, target)) throw error
         }
         state = await this.readState(c, session)
-        if (!sameRoute(state, target)) throw new RouteError('线路已被其他客户端修改，请刷新后重试')
+        if (!sameRoute(state, target)) throw new RouteError('线路已被其他客户端修改，请稍后重试')
         models = await this.scan(c, state)
         if (!models.some(m => m.id === model)) throw new RouteError('目标线路没有返回所选模型，请重新选择模型')
       }

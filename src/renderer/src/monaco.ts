@@ -26,14 +26,14 @@ export function defineEditorTheme(name: string, preset: string, dark: boolean, c
     colors: {
       'scrollbar.shadow': 'transparent', 'scrollbarSlider.background': scrollbars.idle,
       'scrollbarSlider.hoverBackground': scrollbars.hover, 'scrollbarSlider.activeBackground': scrollbars.active,
-      focusBorder: p.canvas, activeContrastBorder: p.canvas,
+      focusBorder: 'transparent', activeContrastBorder: p.canvas,
       'editor.background': p.canvas, 'editor.foreground': p.text, 'editorGutter.background': p.canvas,
       'editor.lineHighlightBorder': p.canvas, 'editor.lineHighlightBackground': p.panel,
       'editor.selectionBackground': p.selection, 'editor.inactiveSelectionBackground': p.selection,
       'editorWidget.background': p.raised, 'editorWidget.border': p.line,
       'input.background': p.surface, 'input.foreground': p.text, 'input.border': p.line,
       'inputOption.activeBorder': p.focus,
-      'list.focusOutline': p.selection, 'list.focusAndSelectionOutline': p.selection,
+      'list.focusOutline': 'transparent', 'list.focusAndSelectionOutline': 'transparent',
       'list.focusBackground': p.selection, 'list.focusForeground': p.text,
       'list.activeSelectionBackground': p.selection, 'list.activeSelectionForeground': p.text
     }

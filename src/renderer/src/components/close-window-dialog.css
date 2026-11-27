@@ -7,7 +7,6 @@
 .close-window-options { display: grid; gap: 9px; padding: 0 24px 23px; }
 .close-window-option { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 68px; padding: 12px 14px; border: 1px solid var(--theme-line); border-radius: 8px; color: var(--theme-text); background: var(--theme-surface); text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease; }
 .close-window-option:hover { border-color: var(--theme-accent); background: var(--theme-panel); }
-.close-window-option:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
 .close-window-option:disabled { opacity: .65; cursor: default; }
 .close-window-option-primary { border-color: var(--theme-accent); background: var(--theme-selected); }
 .close-window-option-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 7px; color: var(--theme-accent); background: var(--theme-panel); }

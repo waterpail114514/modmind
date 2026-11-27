@@ -20,7 +20,7 @@ import { encodeRGBA } from '../../src/png.mjs'
 import { createSceneAssets, findInstanceDir } from '../../preview/scene-assets.mjs'
 import { readBuildFile } from '../../src/schem-reader.mjs'
 import { writeSchem, writeLitematic, toApiJson, computeMaterials, safeName } from '../../preview/api.mjs'
-import { selectedData, projectDataPath, packKey } from '../../src/project-data.mjs'
+import { selectedData, optionalSelectedData, projectDataPath, packKey } from '../../src/project-data.mjs'
 
 function dataDirOf(projectPath) { return selectedData(projectPath) }
 
@@ -97,25 +97,41 @@ function getItems(dir) {
   return v
 }
 
-export function activate() {
+export function activate({ vanillaItems, createItemSearch, vanillaResources } = {}) {
   return {
     /** 起始建筑（功能包模式没有静态文件可 fetch，由后端给） */
     preview_open: () => ({ build: starterBuild() }),
 
     /** 按需打包：只给这批方块状态 → 小图集(data URL) + 配套模型表 + 默认态 + 标志位 */
-    preview_scene: (input) => {
+    preview_scene: async (input) => {
       // ★ 截断必须**回传标记**（审核员 U4）：静默截断是这类工具最贵的 bug —— 看着正常、结果少了。
       //   以前这里 slice(0,20000) 与 missing.slice(0,20) 都是**无声**的。
       const rawStates = Array.isArray(input && input.states) ? input.states.filter((s) => typeof s === 'string') : []
       const states = rawStates.slice(0, 20000)
       // 空建造世界（新建出来的那个）本来就没有方块 ⇒ states 为空是**正常**情况，给一份空场景而不是抛错
       if (!states.length) return emptyScene()
-      const provider = getScene(input.projectPath)
+      let provider, resourceSource
+      if (!vanillaResources || optionalSelectedData(input.projectPath)) {
+        provider = getScene(input.projectPath)
+        resourceSource = 'instance'
+      } else {
+        const { version, client, catalog, dataVersion } = await vanillaResources(input.projectPath)
+        const key = JSON.stringify(['vanilla', input.projectPath, version, client?.fingerprint])
+        if (key !== sceneKey || Date.now() - sceneAt >= 120000) {
+          const catalogBlocks = new Set(catalog.filter(item => item.kind === 'block').map(item => 'minecraft:' + item.id))
+          scene = createSceneAssets({ clientFile: client?.file, catalogBlocks, dataVersion })
+          sceneKey = key
+          sceneAt = Date.now()
+        }
+        provider = scene
+        resourceSource = client ? 'client' : 'schematic'
+      }
       const out = provider.buildForStates(states)
       const missingAll = out.missing || []
       return {
         key: createHash('sha256').update(sceneKey).update(JSON.stringify(states)).update(out.png).digest('hex'),
         dataVersion: provider.load().dataVersion,
+        resourceSource, simplifiedBlocks: out.simplifiedBlocks || [],
         blockstates: out.blockstates, models: out.models, uv: out.uv,
         atlas: 'data:image/png;base64,' + Buffer.from(out.png).toString('base64'),
         defaults: out.defaults || {}, flags: out.flags || null,
@@ -126,24 +142,33 @@ export function activate() {
     },
 
     /** 物品表（18k+ 项：id / 中文名 / 是否方块 / 图标文件名）；数据目录由 projectPath 决定（见 dataDirOf） */
-    preview_items: (input) => {
-      const dir = dataDirOf(input && input.projectPath)
-      const it = getItems(dir)
-      // 只回前端真正需要的字段（icons 是文件名，图标本体走 preview:icons）
-      const query = String(input.query || '').toLowerCase()
-      const namespaces = [...new Set(it.ids.map(id => id.split(':')[0]))].sort()
-      const rows = it.ids.map((id, i) => ({ id, name: it.names[i] || id, icon: it.icons[i] || '', block: it.block[i] === true }))
-        .filter(row => (!query || `${row.id} ${row.name}`.toLowerCase().includes(query)) && (!input.blocksOnly || row.block) && (!input.namespace || row.id.split(':')[0] === input.namespace) && (!input.ids || input.ids.includes(row.id)))
+    preview_items: async (input) => {
+      const dir = vanillaItems ? optionalSelectedData(input.projectPath) : dataDirOf(input.projectPath)
+      let catalog
+      if (dir) {
+        const it = getItems(dir)
+        catalog = it.ids.map((id, i) => ({ id, name: it.names[i] || id, icon: it.icons[i] || '', block: it.block[i] === true }))
+      } else {
+        const vanilla = await vanillaItems(input.projectPath)
+        catalog = vanilla.map(item => ({ id: 'minecraft:' + item.id, name: item.name, englishName: item.englishName, icon: '', block: item.kind === 'block' }))
+      }
+      const query = String(input.query || '')
+      const matches = createItemSearch ? createItemSearch(query) : (id, name) => `${id} ${name}`.toLowerCase().includes(query.trim().toLowerCase())
+      const namespaces = [...new Set(catalog.map(row => row.id.split(':')[0]))].sort()
+      const ids = input.ids ? new Set(input.ids) : null
+      const rows = catalog.filter(row => (!input.blocksOnly || row.block) && (!ids || ids.has(row.id))
+        && (!input.namespace || row.id.startsWith(input.namespace + ':')) && matches(row.id, row.name, row.englishName))
       const offset = Number(input.offset || 0), limit = Math.min(500, Number(input.limit || 500))
       const items = rows.slice(offset, offset + limit)
-      return { items, count: rows.length, offset, nextOffset: offset + items.length < rows.length ? offset + items.length : null, namespaces }
+      return { items, count: rows.length, offset, nextOffset: offset + items.length < rows.length ? offset + items.length : null, namespaces, source: dir ? 'instance' : 'vanilla' }
     },
 
     /** 图标：只回这一页要用的，转成 data URL（包内不能靠静态路径取 18k 张图） */
     preview_icons: (input) => {
-      const dir = dataDirOf(input && input.projectPath)
       const rawIds = Array.isArray(input && input.ids) ? input.ids : []
       const ids = rawIds.slice(0, 200)
+      const dir = optionalSelectedData(input.projectPath)
+      if (!dir) return { icons: {}, truncated: { icons: rawIds.length - ids.length } }
       const it = getItems(dir)
       const index = new Map(it.ids.map((id, i) => [id, i]))
       const icons = {}

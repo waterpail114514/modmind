@@ -29,7 +29,6 @@
 .user-skill-editor-heading input { accent-color: var(--agent-primary); }
 .user-skill-content { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; font-size: 12px; color: var(--agent-text-3); }
 .user-skill-content textarea { width: 100%; box-sizing: border-box; flex: 1; min-height: 100px; padding: 12px; resize: none; border: 1px solid var(--agent-fill-3); border-radius: 4px; background: var(--agent-fill-1); color: var(--agent-text-1); font: 13px/1.65 Consolas, monospace; tab-size: 2; }
-.user-skill-content textarea:focus { outline: 2px solid var(--agent-primary); outline-offset: -2px; }
 .user-skill-editor-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-shrink: 0; }
 .user-skill-editor-actions > button:last-child { margin-left: auto; }
 .user-skills-dialog .user-skill-remove { color: var(--theme-danger); }

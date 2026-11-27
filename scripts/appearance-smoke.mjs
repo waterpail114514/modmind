@@ -1,3 +1,4 @@
+import { navigateRail } from './fixtures/rail-navigation.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -42,10 +43,7 @@ try {
   await page.reload()
   await page.setViewportSize({ width: 1440, height: 960 })
   const openSettings = async () => {
-    const button = page.locator('#main-sidebar [data-sidebar-drag-key="item:settings"]')
-    const caption = button.locator('..').locator('..').locator('.nav-caption')
-    if (await caption.getAttribute('aria-expanded') === 'false') await caption.click()
-    await button.click()
+    await navigateRail(page, '设置')
     await page.getByRole('heading', { name: '外观', exact: true }).waitFor()
   }
   const saved = async predicate => {
