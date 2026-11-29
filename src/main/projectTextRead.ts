@@ -14,7 +14,7 @@ function isAllowed(base: string, target: string, tools: string, uploads: string)
     && (!isInside(tools, target) || isInside(uploads, target))
 }
 
-export async function resolveReadablePath(project: ProjectInfo, requestedPath: unknown) {
+export async function resolveReadablePath(project: Pick<ProjectInfo, 'path' | 'toolDataDirectory'>, requestedPath: unknown) {
   if (typeof requestedPath !== 'string' || !requestedPath.trim() || requestedPath.length > 8192
     || /[\0\r\n:]/.test(requestedPath) || path.posix.isAbsolute(requestedPath) || path.win32.isAbsolute(requestedPath)) {
     throw new Error('Provide a project-relative file path')
@@ -61,7 +61,7 @@ export async function listProjectDirectory(project: ProjectInfo, requestedPath: 
   }
 }
 
-export async function readProjectTextFile(project: ProjectInfo, requestedPath: unknown, startLine: unknown = 1, lineCount: unknown = 200) {
+export async function readProjectTextFile(project: Pick<ProjectInfo, 'path' | 'toolDataDirectory'>, requestedPath: unknown, startLine: unknown = 1, lineCount: unknown = 200) {
   if (typeof startLine !== 'number' || !Number.isSafeInteger(startLine) || startLine < 1
     || typeof lineCount !== 'number' || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 500) {
     throw new Error('startLine must be a positive integer; lineCount must be between 1 and 500')
