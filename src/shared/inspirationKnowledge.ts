@@ -27,6 +27,7 @@ export interface InspirationKnowledgeChange {
   before?: InspirationNote
 }
 export interface InspirationWorkflowRecord {
+  workflow?: import('./inspirationWorkflow').InspirationWorkflow
   id: string
   conversationId: string
   turnId: string

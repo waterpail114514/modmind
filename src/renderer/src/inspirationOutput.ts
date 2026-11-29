@@ -29,7 +29,9 @@ export function applyInspirationArtifact(messages: InspirationChatMessage[], eve
   const index = messages.findIndex(m => isInspirationAnswerSlot(m)
     && (event.turnId ? m.turnId === event.turnId : m.sessionId === event.sessionId))
   const previous = messages[index]
-  if (previous?.inspirationArtifact && previous.sequence !== undefined && event.sequence !== undefined && previous.sequence >= event.sequence) return messages
+  if (previous?.inspirationArtifact?.finalized && !event.inspirationArtifact.finalized) return messages
+  const confirmsDraft = event.inspirationArtifact.finalized && !previous?.inspirationArtifact?.finalized
+  if (!confirmsDraft && previous?.inspirationArtifact && previous.sequence !== undefined && event.sequence !== undefined && previous.sequence >= event.sequence) return messages
   const next = inspirationArtifactMessage(previous, event)
   return index < 0 ? [...messages, next] : messages.map((m, i) => i === index ? next : m)
 }
@@ -403,6 +405,7 @@ class InspirationReplayList {
   artifact(event: AiOutputEvent, historical = false): void {
     const node = this.assistant(event.turnId ?? '')
     const previous = node?.message.inspirationArtifact
+    if (previous?.finalized && !event.inspirationArtifact?.finalized) return
     if (historical && (!node || previous && (previous.finalized || !event.inspirationArtifact?.finalized))) return
     const message = inspirationArtifactMessage(node?.message, event)
     if (node) this.replace(node, message)

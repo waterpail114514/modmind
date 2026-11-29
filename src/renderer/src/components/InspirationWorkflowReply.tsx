@@ -21,23 +21,26 @@ export default function InspirationWorkflowReply({ message, features, projectPat
 }): React.JSX.Element {
   const displayText = message.content
   const selection = message.inspirationFeatures ?? features
-  const preview = useMemo(() => message.inspirationArtifact ? {
-    protocol: true, complete: message.inspirationArtifact.finalized, reply: displayText,
-    promptText: message.inspirationArtifact.workflow.prompt?.text ?? '', candidates: message.inspirationArtifact.workflow.knowledgeCandidates,
-    value: message.inspirationArtifact.workflow, error: undefined
-  } : parseInspirationWorkflow(displayText, selection), [displayText, selection, message.inspirationArtifact])
+  const [record, setRecord] = useState<InspirationWorkflowRecord | null>(null)
+  const identity = useMemo(() => ({ conversationId, turnId: message.turnId ?? '', generation: message.generation ?? generation }), [conversationId, message.turnId, message.generation, generation])
+  const confirmed = record?.conversationId === conversationId && record.turnId === identity.turnId && record.generation === identity.generation && record.status !== 'staged'
+  const artifact = message.inspirationArtifact && confirmed && record.workflow ? { workflow: record.workflow, finalized: true } : message.inspirationArtifact
+  const preview = useMemo(() => artifact ? {
+    protocol: true, complete: artifact.finalized, reply: displayText,
+    promptText: artifact.workflow.prompt?.text ?? '', candidates: artifact.workflow.knowledgeCandidates,
+    value: artifact.workflow, error: undefined
+  } : parseInspirationWorkflow(displayText, selection), [displayText, selection, artifact])
 
   const complete = preview.complete && message.isFinal && message.status === 'completed'
   const editing = promptDraft !== undefined
   const [error, setError] = useState('')
-  const [record, setRecord] = useState<InspirationWorkflowRecord | null>(null)
   const [knowledgeOpen, setKnowledgeOpen] = useState(false)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
-  const identity = useMemo(() => ({ conversationId, turnId: message.turnId ?? '', generation: message.generation ?? generation }), [conversationId, message.turnId, message.generation, generation])
+  const lookup = message.isFinal && message.status === 'completed' && (Boolean(message.inspirationArtifact) || preview.complete)
   const loadToken = useRef(0)
   useEffect(() => {
     const token = ++loadToken.current
-    if (!complete || !identity.turnId || !window.modmind.inspiration.readWorkflow) return
+    if (!lookup || !identity.turnId || !window.modmind.inspiration.readWorkflow) return
     void window.modmind.inspiration.readWorkflow(projectPath, identity).then(value => {
       if (loadToken.current === token) {
         setRecord(value)
@@ -45,7 +48,7 @@ export default function InspirationWorkflowReply({ message, features, projectPat
       }
     }).catch(e => { if (loadToken.current === token) setError(e instanceof Error ? e.message : String(e)) })
     return () => { loadToken.current++ }
-  }, [complete, identity, projectPath])
+  }, [lookup, identity, projectPath, message.inspirationArtifact?.finalized])
   const promptText = message.promptEdit ?? preview.promptText
   const reason = !latest ? '此前版本，请先根据最新需求重新整理' : !complete
     ? preview.error ?? (message.status === 'streaming' ? '提示词仍在生成' : '回答未完整生成，请重试')

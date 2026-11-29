@@ -1503,6 +1503,7 @@ export interface AiPlan {
 }
 
 export interface CodingResult extends AiPlan {
+  inspirationArtifact?: import('./inspirationSubmission').InspirationArtifact
   snapshot: SnapshotInfo
   changedFiles: string[]
   intent?: 'engineering' | 'informational'

@@ -8986,6 +8986,7 @@ async function runExternalCodingAgent(
     const finalIntent = hasTargetChanges ? 'engineering' : declaredIntent ?? (changedFiles.length ? 'engineering' : 'informational')
     activeTask.changedFiles = changedFiles
     const finalResponse = (specialists?.delivery(completedAnswer(result)) ?? completedAnswer(result)).slice(-120_000)
+    let inspirationArtifact: CodingResult['inspirationArtifact']
     if (surface === 'inspiration' && inspirationFeatures && context.conversationId && context.turnId) {
       try {
         throwIfAborted(signal, '灵感任务已停止')
@@ -8993,10 +8994,10 @@ async function runExternalCodingAgent(
         if (currentConversation?.generation !== (context.generation ?? 0)) throw new Error('对话已回退或删除，知识变更未保存')
         const identity = { conversationId: context.conversationId, turnId: context.turnId, generation: context.generation ?? 0 }
         const record = await projectInspirationWorkflowStore().finalize(project.path, identity, signal)
-        if (record?.workflow) sendAiOutput(event, 'tool', '', sessionId, project.path, context.runId, {
-          inspirationArtifact: { workflow: record.workflow, finalized: true }
-        })
-        else {
+        if (record?.workflow) {
+          inspirationArtifact = { workflow: record.workflow, finalized: record.status !== 'staged' }
+          sendAiOutput(event, 'tool', '', sessionId, project.path, context.runId, { inspirationArtifact })
+        } else {
           // Old native threads may still emit the legacy envelope. Ordinary Markdown is valid.
           const parsed = parseInspirationWorkflow(finalResponse, inspirationFeatures)
           if (parsed.complete) await projectInspirationWorkflowStore().register(project.path, identity,
@@ -9083,6 +9084,7 @@ async function runExternalCodingAgent(
     return {
       summary,
       finalResponse,
+      ...(inspirationArtifact ? { inspirationArtifact } : {}),
       tasks: activeTask.state.tasks,
       files: changedFiles.map((file) => ({ path: file, purpose: '本轮期间检测到变更' })),
       tests,
