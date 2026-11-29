@@ -923,9 +923,8 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
     signal?.addEventListener('abort', abortBuild, { once: true })
     const recentLines: string[] = []
     let gradleDownloadActivityId = ''
-    const capture = (chunk: Buffer, level: MinecraftRuntimeEvent['level']): void => {
+    const capture = (text: string, level: MinecraftRuntimeEvent['level']): void => {
       diagnostics.output()
-      const text = chunk.toString('utf8')
       log.write(text)
       const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       recentLines.push(...lines)
@@ -938,8 +937,8 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
         gradleDownloadActivityId = downloadActivities.start({ label: fileName, detail: 'Gradle Wrapper' })
       }
     }
-    child.stdout.on('data', (chunk: Buffer) => capture(chunk, 'info'))
-    child.stderr.on('data', (chunk: Buffer) => capture(chunk, 'warning'))
+    child.stdout.setEncoding('utf8').on('data', (text: string) => capture(text, 'info'))
+    child.stderr.setEncoding('utf8').on('data', (text: string) => capture(text, 'warning'))
     const termination = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       child.once('close', (code, closeSignal) => resolve({ code: normalizeProcessExitCode(code), signal: closeSignal }))
     })
@@ -1093,9 +1092,8 @@ protected async runGradleBuild(project: ProjectInfo, signal?: AbortSignal, toolc
       if (child.pid) this.killProcessTree(child)
     }
     signal?.addEventListener('abort', abort, { once: true })
-    const capture = (chunk: Buffer, level: MinecraftRuntimeEvent['level']): void => {
+    const capture = (text: string, level: MinecraftRuntimeEvent['level']): void => {
       diagnostics.output()
-      const text = chunk.toString('utf8')
       output = `${output}${text}`.slice(-200_000)
       log.write(text)
       const line = text.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).at(-1)
@@ -1106,8 +1104,8 @@ protected async runGradleBuild(project: ProjectInfo, signal?: AbortSignal, toolc
         gradleDownloadActivityId = downloadActivities.start({ label: fileName, detail: 'Gradle Wrapper' })
       }
     }
-    child.stdout.on('data', (chunk: Buffer) => capture(chunk, 'info'))
-    child.stderr.on('data', (chunk: Buffer) => capture(chunk, 'warning'))
+    child.stdout.setEncoding('utf8').on('data', (text: string) => capture(text, 'info'))
+    child.stderr.setEncoding('utf8').on('data', (text: string) => capture(text, 'warning'))
     const termination = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       child.once('close', (code, closeSignal) => resolve({ code: normalizeProcessExitCode(code), signal: closeSignal }))
     })

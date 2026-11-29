@@ -42,8 +42,9 @@ export async function buildMavenPlugin(project: ProjectInfo, options: { javaPath
   await fs.mkdir(logRoot, { recursive: true })
   let output = ''
   const child = spawnManaged(invocation.command, invocation.args, { cwd: project.path, windowsHide: true, shell: false, windowsVerbatimArguments: invocation.windowsVerbatimArguments, stdio: ['ignore', 'pipe', 'pipe'], env: managedJavaEnvironment({ ...process.env, JAVA_HOME: path.dirname(path.dirname(options.javaPath)) }) })
-  const capture = (chunk: Buffer): void => { const text = chunk.toString('utf8'); output = (output + text).slice(-2_000_000); options.onOutput(text) }
-  child.stdout?.on('data', capture); child.stderr?.on('data', capture)
+  const capture = (text: string): void => { output = (output + text).slice(-2_000_000); options.onOutput(text) }
+  child.stdout?.setEncoding('utf8').on('data', capture)
+  child.stderr?.setEncoding('utf8').on('data', capture)
   const abort = (): void => { void terminateProcessTree(child).catch(() => undefined) }
   options.signal?.addEventListener('abort', abort, { once: true })
   if (options.signal?.aborted) abort()

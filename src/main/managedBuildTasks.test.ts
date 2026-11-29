@@ -24,6 +24,22 @@ it('returns a task promptly, deduplicates starts and retains real completion evi
   await tasks.close()
 })
 
+it('collects a successful retry at delivery even after a missed failed-build reply', async () => {
+  let succeed!: (value: { success: boolean }) => void
+  const run = vi.fn<() => Promise<{ success: boolean }>>()
+    .mockRejectedValueOnce(new Error('compile error')).mockImplementationOnce(() => new Promise(resolve => { succeed = resolve }))
+  const tasks = new ManagedBuildTasks(new AbortController().signal, run, () => ({}))
+  await tasks.invoke({ waitSeconds: 0 })
+  await tasks.waitForLatest()
+  await expect(tasks.collectForDelivery()).rejects.toThrow('compile error')
+  await tasks.invoke({ waitSeconds: 0 })
+  const delivery = tasks.collectForDelivery()
+  succeed({ success: true })
+  await delivery
+  expect(() => tasks.assertCollected()).not.toThrow()
+  await tasks.close()
+})
+
 it('reports cancelling until process cleanup finishes and cancels on owner abort', async () => {
   const owner = new AbortController()
   let cleanup!: () => void
