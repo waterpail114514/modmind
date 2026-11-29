@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { readProjectTextFile } from './projectTextRead'
 import { WORKBENCH_SKILL_ROUTES, workbenchAgentInstructions } from './workbenchSkillPolicy'
 
 const AGENT_BLOCK_START = '<!-- modmind:skill-routing:start -->'
@@ -47,4 +48,20 @@ export async function syncWorkbenchSkills(sourceDirectory: string, targetRoot: s
   }
   await fs.writeFile(ownershipFile, JSON.stringify([...known]), 'utf8')
   await syncAgentInstructions(targetRoot)
+}
+
+export async function readInspirationSkill(reference: string, allowed: readonly string[], roots: string[], startLine?: unknown, lineCount?: unknown) {
+  const parts = /^skill:([a-z][a-z0-9-]{0,63})\/(.+)$/.exec(reference)
+  if (!parts || !allowed.includes(parts[1])) throw new Error('请选择本灵感台列出的 skill')
+  const [, name, resource] = parts
+  for (const root of roots) {
+    const directory = path.join(root, name)
+    const entry = await fs.lstat(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!entry?.isDirectory() || entry.isSymbolicLink()) continue
+    const result = await readProjectTextFile({ path: directory }, resource, startLine, lineCount)
+    return { ...result, path: reference }
+  }
+  throw new Error('当前工作台尚未安装此 skill')
 }

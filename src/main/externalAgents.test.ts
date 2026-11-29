@@ -208,7 +208,7 @@ describe('MCP session capability discovery', () => {
     const dispatch = source.slice(source.indexOf('switch (body.action)'))
     for (const [name, action] of Object.entries(MCP_TOOL_ROUTES)) {
       const branch = new RegExp(`case '${action}':([\\s\\S]*?)(?=\\n        case |\\n        default:)`).exec(dispatch)?.[1] ?? ''
-      const handler = /this\.handlers\.(\w+)/.exec(branch)?.[1]
+      const handler = /this\.handlers\.(\w+)(?:\?\.)?\(/.exec(branch)?.[1]
       if (handler && handler !== 'projectInfo') expect(MCP_TOOL_HANDLERS[name as keyof typeof MCP_TOOL_HANDLERS], name).toBe(handler)
     }
   })
@@ -3529,7 +3529,7 @@ describe('ModMind external agent MCP bridge', () => {
     await fs.copyFile(path.resolve('src/main/__fixtures__/documents/text-and-empty.pdf'), path.join(root, folder, 'src', '讲义.pdf'))
     const edits = vi.fn(async () => ({}))
     const build = vi.fn(async () => ({}))
-    const bridge = new ModMindBridge(project, { ...stubBridgeHandlers(project), applyEdits: edits, build }, 'test', undefined, true)
+    const bridge = new ModMindBridge(project, { ...stubBridgeHandlers(project), applyEdits: edits, build }, 'test', path.resolve('resources/codex-skills'), true)
     bridges.push(bridge)
     const { mcpConfigPath } = await bridge.start(); await bridge.writeMcpConfig(mcpConfigPath)
     const config = JSON.parse(await fs.readFile(mcpConfigPath, 'utf8')).mcpServers.modmind
@@ -3541,6 +3541,12 @@ describe('ModMind external agent MCP bridge', () => {
     let id = 1
     const call = (name: string, args: object) => rpc(child, { jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })
     const content = (reply: Record<string, unknown>) => JSON.parse((reply.result as { content: Array<{ text: string }> }).content[0].text)
+    const manual = content(await call('modmind_read_project_file', { path: 'skill:modmind-inspiration/SKILL.md', lineCount: 2 }))
+    expect(manual).toMatchObject({ startLine: 1, endLine: 2, nextStartLine: 3 })
+    const deniedSkill = await call('modmind_read_project_file', { path: 'skill:modmind-inspiration/../another/SKILL.md' })
+    expect(deniedSkill.result).toHaveProperty('isError', true)
+    const unlistedSkill = await call('modmind_read_project_file', { path: 'skill:not-advertised/SKILL.md' })
+    expect(unlistedSkill.result).toHaveProperty('isError', true)
     const directory = content(await call('modmind_list_project_directory', { path: folder, limit: 1 }))
     expect(directory.entries).toEqual([{ name: 'src', path: `${folder}/src`, type: 'directory' }])
     const nested = content(await call('modmind_list_project_directory', { path: directory.entries[0].path }))

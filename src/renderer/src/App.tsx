@@ -2277,8 +2277,10 @@ export default function App(): React.JSX.Element {
   })
   const [featureActions, setFeatureActions] = useState<{ id: ViewId; label: string; x: number; y: number }>()
   const [railPanel, setRailPanel] = useState<'chats' | null>('chats')
-  const [lastSidebarSurface, setLastSidebarSurface] = useState<AiSurface>('workspace')
-  const sidebarSurface: AiSurface = view === 'inspiration' || view === 'workspace' ? view : lastSidebarSurface
+  const [lastSidebarSurface, setLastSidebarSurface] = useState<AiSurface>(() => {
+    try { return localStorage.getItem('modmind-last-chat-surface') === 'inspiration' ? 'inspiration' : 'workspace' }
+    catch { return 'workspace' }
+  })
   const [inspirationSelection, setInspirationSelection] = useState<{path:string; id:string}>()
   const sidebarIntent = useRef(0)
   const latestThreadIntent = useRef(0)
@@ -4151,7 +4153,7 @@ export default function App(): React.JSX.Element {
   const openRecentProject = async (recent: ProjectInfo, reportToLauncher = false): Promise<void> => {
     // Returning from the project library does not reopen the active project.
     if (project && normalizeProjectPath(project.path) === normalizeProjectPath(recent.path)) {
-      setView('workspace')
+      setView(lastSidebarSurface)
       setProjectLauncherOpen(false)
       return
     }
@@ -4160,7 +4162,7 @@ export default function App(): React.JSX.Element {
       await waitForAppLoadingCover()
       const opened = await window.modmind.project.openRecent(recent.path)
       setProject(opened)
-      setView('workspace')
+      setView(lastSidebarSurface)
       setProjectLauncherOpen(false)
       void refreshRecentProjects()
     } catch (error) {
@@ -5855,6 +5857,15 @@ export default function App(): React.JSX.Element {
   const projectIndependentView = view === 'settings' || view === 'plugins' || view === 'features' || installedPages.some(page => page.id === view && (!page.supports || page.supports(null, uiMode)))
     || view.startsWith('plugin:')
 
+  const showLauncher = !isDetachedWindow && !projectIndependentView && (projectLauncherOpen || !project || (featurePlugins.ready && !project.draft && !activeStudio?.available) || (Boolean(project.draft) && view !== 'workspace' && view !== 'inspiration'))
+  const showProjectContent = !developerOpen && !showLauncher
+  const sidebarSurface: AiSurface = showProjectContent && (view === 'inspiration' || view === 'workspace') ? view : lastSidebarSurface
+  useLayoutEffect(() => {
+    if (!showProjectContent || !project || isDetachedWindow || (view !== 'inspiration' && view !== 'workspace')) return
+    setLastSidebarSurface(view)
+    try { localStorage.setItem('modmind-last-chat-surface', view) } catch { /* Session state still remembers the surface. */ }
+  }, [showProjectContent, project?.path, view])
+
 
   return (
     <div className={`app-shell ${settings.darkMode ? 'dark-mode' : ''} ${isDetachedWindow ? 'detached-window' : ''}`}>
@@ -5937,7 +5948,7 @@ export default function App(): React.JSX.Element {
             setWorkbenchConversations(current => row.archived ? current.filter(entry => entry.id !== row.id) : mergeWorkbenchConversationIndexes(current, [row]))
           }}
         />}
-        {!isDetachedWindow && !projectIndependentView && (projectLauncherOpen || !project || (featurePlugins.ready && !project.draft && !activeStudio?.available) || (Boolean(project.draft) && view !== 'workspace' && view !== 'inspiration')) ? (
+        {showLauncher && (
           <ProjectLauncher
             projects={recentProjects}
             activeProject={project}
@@ -5962,8 +5973,10 @@ export default function App(): React.JSX.Element {
             onRename={setRenamingProject}
             onRefresh={refreshRecentProjects}
           />
-        ) : (
-          <main ref={mainContentRef} className="main-content" data-view={view}>
+        )}
+        </>}
+        <main ref={mainContentRef} className="main-content" data-view={view} hidden={!showProjectContent}>
+          {showProjectContent && <>
             <FeaturePluginRoutes pages={installedPages} view={view} context={featureContext} routeData={featureRouteData} />
             {project && knowledgeRoute?.projectPath === project.path ? <ProjectKnowledgePage
               key={project.path}
@@ -6092,14 +6105,18 @@ export default function App(): React.JSX.Element {
             /> : null}
             </div>
 
-            {[...new Map([...(project ? [project] : []), ...recentProjects].map((entry) => [normalizeProjectPath(entry.path), entry])).values()].map((inspirationProject) => (
+          </>}
+
+          {[...new Map([...(project ? [project] : []), ...recentProjects].map((entry) => [normalizeProjectPath(entry.path), entry])).values()].map((inspirationProject) => {
+            const key = normalizeProjectPath(inspirationProject.path)
+            const visible = showProjectContent && view === 'inspiration' && Boolean(project && normalizeProjectPath(project.path) === key)
+            return <KeepAliveRoute key={key} active={visible}>
               <InspirationWorkspace
-                key={inspirationProject.path}
                 project={inspirationProject}
                 onSelected={setInspirationSelection}
                 sidebarRequest={sidebarRequest}
                 sidebarChange={sidebarChange?.project === inspirationProject.path ? sidebarChange.row : undefined}
-                visible={view === 'inspiration' && Boolean(project && normalizeProjectPath(project.path) === normalizeProjectPath(inspirationProject.path))}
+                visible={visible}
                 deviceState={deviceState}
                 codingBackend={settings.codingBackend}
                 aiDefaults={beginnerAiPreferences}
@@ -6114,7 +6131,7 @@ export default function App(): React.JSX.Element {
                 } : undefined}
                 onBusyChange={() => undefined}
                 onConnectionRequired={() => setDeviceAccountOpen(true)}
-                composerActions={<FeatureComposerActions modules={featurePlugins.modules} context={{ ...featureContext, visible: view === 'inspiration' && project?.path === inspirationProject.path }} surface="inspiration" />}
+                composerActions={<FeatureComposerActions modules={featurePlugins.modules} context={{ ...featureContext, visible }} surface="inspiration" />}
                 onOpenProjectKnowledge={content => {
                   if (project?.path === inspirationProject.path) openProjectKnowledge('inspiration', content)
                 }}
@@ -6125,9 +6142,10 @@ export default function App(): React.JSX.Element {
                   setNotice('已发送到工作台，请确认后开始开发')
                 }}
               />
-            ))}
+            </KeepAliveRoute>
+          })}
 
-
+          {showProjectContent && <>
             {view === 'code' && project ? (
               <div className="code-layout">
                 <aside className="file-panel">
@@ -6555,9 +6573,8 @@ export default function App(): React.JSX.Element {
                 </SettingsSections>
               </div>
             ) : null}
-          </main>
-        )}
-        </>}
+          </>}
+        </main>
       </div>
 
       <GlobalDownloadIndicator />
