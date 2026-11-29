@@ -8921,15 +8921,15 @@ async function runExternalCodingAgent(
     if (gate) {
       externalRunOptions.pauseOnExhaustedRetryBatch = gate.requireDelivery
       externalRunOptions.reviewWorkbenchTurn = async (candidate, attemptSignal, undispatched) => {
-        if (specialists) {
-          await awaitWithAbort(specialists.settle(), attemptSignal)
-          const receipts = await awaitWithAbort(specialists.collectUnread(), attemptSignal)
-          if (receipts) return { kind: 'continue' as const, followUp: receipts }
-        }
+        if (specialists) await awaitWithAbort(specialists.settle(), attemptSignal)
         throwIfAborted(attemptSignal)
         const timeout = AbortSignal.timeout(BOOKKEEPING_TIMEOUT_MS)
         const reviewSignal = AbortSignal.any([attemptSignal, timeout])
         try {
+          if (specialists) {
+            const receipts = await awaitWithAbort(specialists.collectUnread(), reviewSignal)
+            if (receipts) return { kind: 'continue' as const, followUp: receipts }
+          }
           const [hashes, targets] = await awaitWithAbort(Promise.all([managedCodingHashes(project, reviewSignal), creation.finishTargets(creationTaskId, reviewSignal)]), reviewSignal)
           const state = await awaitWithAbort(creation.state(), reviewSignal)
           const task = state.tasks.find(item => item.id === creationTaskId)
