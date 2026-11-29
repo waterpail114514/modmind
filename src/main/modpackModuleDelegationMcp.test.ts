@@ -41,8 +41,9 @@ it('discovers, cancels, persists and restores module work over stdio MCP with re
   const module: ProjectInfo = { ...project, kind: 'mod', path: path.join(root, 'module'), name: 'Cards', namespace: 'cards' }
   let ready!: () => void
   const childReady = new Promise<void>(resolve => { ready = resolve })
-  const run = vi.fn(async (input: Record<string, unknown>, signal: AbortSignal, context: { attachChild: (value: { projectPath: string; conversationId: string; turnId: string; sessionId: string }) => Promise<void> }) => delegateModpackModule(project, input, {
+  const run = vi.fn(async (input: Record<string, unknown>, signal: AbortSignal, context: { bindInput: import('./delegatedMessages').BindDelegatedInput; attachChild: (value: { projectPath: string; conversationId: string; turnId: string; sessionId: string }) => Promise<void> }) => delegateModpackModule(project, input, {
     signal, run: async selected => {
+      context.bindInput(async message => { expect(message).toContain('保留透明度') })
       await context.attachChild({ projectPath: selected.path, conversationId: 'child-conversation', turnId: 'child-turn', sessionId: 'child-session' })
       await fs.writeFile(path.join(selected.path, 'src/Card.java'), input.request === 'slow' ? 'class Card { int value = 2; }' : 'class Card { int value = 5; }')
       signal.throwIfAborted()
@@ -83,10 +84,14 @@ it('discovers, cancels, persists and restores module work over stdio MCP with re
     await addModpackModule(project, { namespace: 'cards', name: 'Cards', path: module.path, linked: true, createdAt: '' })
     const api = await start(project, () => tasks)
     const discovery = await api.list()
-    expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'modmind_modpack_module_task').inputSchema.properties.operation.enum).toEqual(['get', 'list', 'cancel'])
+    expect(discovery.result.tools.find((tool: { name: string }) => tool.name === 'modmind_modpack_module_task').inputSchema.properties.operation.enum).toEqual(['get', 'list', 'cancel', 'message'])
     const pending = await api.call('modmind_modpack_delegate_module', { namespace: 'cards', request: 'slow' })
     expect(pending.error).toBe(false)
     await childReady
+    const note = { operation: 'message', taskId: pending.value.taskId, message: '保留透明度' }
+    const reader = await start(project, () => tasks, true)
+    expect((await reader.call('modmind_modpack_module_task', note)).error).toBe(true)
+    expect((await api.call('modmind_modpack_module_task', note)).value).toMatchObject({ message: { status: 'received' } })
     expect((await api.call('modmind_modpack_module_task', { operation: 'list' })).value.tasks).toMatchObject([{ taskId: pending.value.taskId, child: { conversationId: 'child-conversation' } }])
     expect(() => tasks.assertCollected()).toThrow('本轮已暂停')
     expect((await api.call('modmind_modpack_module_task', { operation: 'cancel', taskId: pending.value.taskId, waitSeconds: 1 })).value).toMatchObject({ status: 'cancelled', success: false })
