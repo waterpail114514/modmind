@@ -2434,13 +2434,16 @@ export default function App(): React.JSX.Element {
       actionIcon: 'restore'
     })) return
     try {
-      if (workbenchHistoryPageRef.current) await persistPagedWorkbenchWindow(projectPathRef.current, conversationId, aiTimelineRef.current)
+      const projectPath = projectPathRef.current
+      const paged = Boolean(workbenchHistoryPageRef.current)
+      if (paged) await persistPagedWorkbenchWindow(projectPath, conversationId, aiTimelineRef.current)
+      if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
       const view = workbenchRewindTimelineTo(aiTimelineRef.current, id)
-      const fork = await window.modmind.conversations.fork(projectPathRef.current, { sourceConversationId: conversationId, ...(workbenchHistoryPageRef.current ? { historyItemId: id } : {}), ...(selected.turnId ? selected.kind === 'user' ? { beforeTurnId: selected.turnId } : { throughTurnId: selected.turnId } : { throughSequence: aiTimelineRef.current.findIndex((item) => item.id === id) }), view: { timeline: view }, backend: settingsRef.current.codingBackend })
+      const fork = await window.modmind.conversations.fork(projectPath, { sourceConversationId: conversationId, ...(paged ? { historyItemId: id } : {}), ...(selected.turnId ? selected.kind === 'user' ? { beforeTurnId: selected.turnId } : { throughTurnId: selected.turnId } : { throughSequence: aiTimelineRef.current.findIndex((item) => item.id === id) }), view: { timeline: view }, backend: settingsRef.current.codingBackend })
+      if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
       setWorkbenchConversations((current) => [...current, { id: fork.id, title: fork.title, createdAt: fork.createdAt, updatedAt: fork.updatedAt, sessionScope: workbenchSessionScope(fork.id) }])
-      setActiveWorkbenchConversationId(fork.id)
+      activateWorkbenchConversation(fork.id)
       if (fork.parent?.nativeMode !== 'native') sessionResetConversationIdsRef.current.add(fork.id)
-      setAiTimeline((fork.view.timeline as AiTimelineItem[] | undefined) ?? view)
       setNotice('已从此处创建新的对话分支；原对话仍保留')
     } catch (error) {
       if (workbenchHistoryPageRef.current) { setNotice(`分支保存失败，原对话已保留：${errorMessage(error)}`); return }
@@ -2664,14 +2667,14 @@ export default function App(): React.JSX.Element {
   }, [specialistRoute])
 
   const aiRunTokensRef = useRef<Map<string, number>>(new Map())
-  const nextAiRunToken = (projectPath: string): number => {
-    const key = JSON.stringify([normalizeProjectPath(projectPath), activeWorkbenchConversationId])
+  const nextAiRunToken = (projectPath: string, conversationId = activeWorkbenchConversationId): number => {
+    const key = JSON.stringify([normalizeProjectPath(projectPath), conversationId])
     const token = (aiRunTokensRef.current.get(key) ?? 0) + 1
     aiRunTokensRef.current.set(key, token)
     return token
   }
-  const isCurrentAiRunToken = (projectPath: string, token: number): boolean => aiRunTokensRef.current.get(JSON.stringify([normalizeProjectPath(projectPath), activeWorkbenchConversationId])) === token
-    && activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId && isForegroundProject(projectPath)
+  const isCurrentAiRunToken = (projectPath: string, token: number, conversationId = activeWorkbenchConversationId): boolean => aiRunTokensRef.current.get(JSON.stringify([normalizeProjectPath(projectPath), conversationId])) === token
+    && activeWorkbenchConversationIdRef.current === conversationId && isForegroundProject(projectPath)
   const selectedRunIdentity = useRef<{ conversationId: string; sessionId?: string; runId: string } | undefined>(undefined)
   const workspaceSessionRef = useRef('')
   const [workbenchConversations, setWorkbenchConversations] = useState<WorkbenchConversation[]>([])
@@ -3050,9 +3053,9 @@ export default function App(): React.JSX.Element {
   const workbenchHistoryPageRequestRef = useRef(0)
   const workbenchHistorySavingRef = useRef(false)
   const workbenchHistorySaveChainRef = useRef<Promise<unknown>>(Promise.resolve())
-  const persistPagedWorkbenchWindow = (projectPath: string, id: string, timeline: AiTimelineItem[]): Promise<import('../../shared/types').ConversationHistoryPage | null> => {
+  const persistPagedWorkbenchWindow = (projectPath: string, id: string, timeline: AiTimelineItem[], forkPage?: import('../../shared/types').ConversationHistoryPage): Promise<import('../../shared/types').ConversationHistoryPage | null> => {
     const saving = workbenchHistorySaveChainRef.current.catch(() => undefined).then(async () => {
-      const page = workbenchHistoryPageRef.current
+      const page = forkPage ?? workbenchHistoryPageRef.current
       if (projectPathRef.current !== projectPath || !page || page.document.id !== id || !window.modmind.conversations.saveHistoryWindow) throw new Error('对话位置已变化，未覆盖旧历史')
       if (persistedProjectionTimelinesRef.current.has(timeline) && page.document.checkpointSequence >= page.document.lastSequence) return page
       workbenchHistorySavingRef.current = true
@@ -4715,13 +4718,14 @@ export default function App(): React.JSX.Element {
     let baseTimeline = editIndex >= 0 ? aiTimelineRef.current.slice(0, editIndex) : editItemId ? [] : aiTimelineRef.current
     const isRewind = needsReset
     const dialogueContext = isRewind ? workbenchDialogueToText(workbenchFinalDialogue(baseTimeline)) : ''
-    const fallbackDialogue = (timeline: AiTimelineItem[]): string => [workbenchHistoryPageRef.current?.dialoguePrefix ?? '', workbenchDialogueToText(workbenchFinalDialogue(timeline).map(item => item.kind === 'answer' || item.kind === 'response' ? { ...item, content: splitDiscussionChoices(item.content).content } : item))].filter(Boolean).join('\n').slice(-120_000)
+    const fallbackDialogue = (timeline: AiTimelineItem[], prefix = workbenchHistoryPageRef.current?.dialoguePrefix ?? ''): string => [prefix, workbenchDialogueToText(workbenchFinalDialogue(timeline).map(item => item.kind === 'answer' || item.kind === 'response' ? { ...item, content: splitDiscussionChoices(item.content).content } : item))].filter(Boolean).join('\n').slice(-120_000)
     let fallbackDialogueContext = fallbackDialogue(baseTimeline)
     const repeated = isRepeatedAiPrompt(requestPrompt, taskPromptHistory)
     let promptForAgent = isRewind
       ? `用户已重置对话上下文。项目文件保持当前状态，并且是判断现状的唯一依据。${dialogueContext ? `\n\n保留的最近对话：\n${dialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
       : requestPrompt
     let fallbackPromptForAgent = `以下为备用的可见对话记录。需要从文字历史接续时使用，不要重复已经完成的工作。项目文件是当前实现状态的唯一依据。${fallbackDialogueContext ? `\n\n完整可见对话：\n${fallbackDialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
+    let forkPage: import('../../shared/types').ConversationHistoryPage | undefined
     if (editItemId) {
       const source = activeConversation
       const selected = pendingWorkbenchEdit?.item ?? aiTimelineRef.current[editIndex]
@@ -4741,11 +4745,12 @@ export default function App(): React.JSX.Element {
           const branch = await readWorkbenchHistoryWindow(window.modmind.conversations, taskProjectPath, fork.id, {}, () => false, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
           if (!branch) throw new Error('分支历史无法读取')
           if (!isSourceCurrent()) return
-          baseTimeline = branch.timeline; workbenchHistoryPageRef.current = branch.page
-          fallbackDialogueContext = fallbackDialogue(baseTimeline)
+          baseTimeline = branch.timeline; forkPage = branch.page
+          fallbackDialogueContext = fallbackDialogue(baseTimeline, branch.page.dialoguePrefix ?? '')
           fallbackPromptForAgent = `以下为备用的可见对话记录。需要从文字历史接续时使用，不要重复已经完成的工作。项目文件是当前实现状态的唯一依据。${fallbackDialogueContext ? `\n\n保留的最近对话：\n${fallbackDialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
           if (fork.parent?.nativeMode !== 'native') promptForAgent = fallbackPromptForAgent
         }
+        if (!forkPage && Array.isArray(fork.view.timeline)) baseTimeline = parseStoredWorkbenchTimeline(fork.view.timeline)
         nextConversations = [...nextConversations, activeConversation]
         promptHistoryKey = workbenchPromptHistoryStorageKey(taskProjectPath, activeConversation)
         if (fork.parent?.nativeMode === 'native') promptForAgent = requestPrompt
@@ -4780,7 +4785,7 @@ export default function App(): React.JSX.Element {
     const nextHistoryKey = `${taskProjectPath}:${activeConversation.id}`
     let conversationGeneration: number | undefined
     try {
-      const conversationDocument = (workbenchHistoryPageRef.current?.document.id === activeConversation.id ? workbenchHistoryPageRef.current.document : null) ?? await ensureConversationProjection(taskProjectPath, {
+      const conversationDocument = forkPage?.document ?? (workbenchHistoryPageRef.current?.document.id === activeConversation.id ? workbenchHistoryPageRef.current.document : null) ?? await ensureConversationProjection(taskProjectPath, {
         id: activeConversation.id,
         surface: 'workspace',
         title: nextConversations.find((item) => item.id === activeConversation!.id)?.title,
@@ -4789,8 +4794,8 @@ export default function App(): React.JSX.Element {
       conversationGeneration = conversationDocument.generation
       if (!isSourceCurrent()) return
       conversationGenerationRef.current.set(activeConversation.id, conversationGeneration)
-      if (workbenchHistoryPageRef.current?.document.id === activeConversation.id && window.modmind.conversations.saveHistoryWindow) {
-        await persistPagedWorkbenchWindow(taskProjectPath, activeConversation.id, nextTimeline)
+      if ((forkPage || workbenchHistoryPageRef.current?.document.id === activeConversation.id) && window.modmind.conversations.saveHistoryWindow) {
+        await persistPagedWorkbenchWindow(taskProjectPath, activeConversation.id, nextTimeline, forkPage)
       } else await saveConversationProjection(taskProjectPath, activeConversation.id, conversationGeneration, { timeline: nextTimeline }, nextConversations.find(item => item.id === activeConversation.id)?.title)
     } catch (error) {
       if (!isSourceCurrent()) return
@@ -4817,10 +4822,17 @@ export default function App(): React.JSX.Element {
     taskPromptHistory = [...taskPromptHistory, requestPrompt].slice(-50)
     workspacePromptHistoryRef.current.set(promptHistoryKey, taskPromptHistory)
     try { localStorage.setItem(promptHistoryKey, JSON.stringify(taskPromptHistory)) } catch { /* repetition history is optional */ }
-    const runToken = nextAiRunToken(taskProjectPath)
+    const targetId = activeConversation.id
+    const runToken = nextAiRunToken(taskProjectPath, targetId)
+    const isSubmittedRunCurrent = (): boolean => isCurrentAiRunToken(taskProjectPath, runToken, targetId)
     workspaceSessionRef.current = sessionId
     setWorkbenchConversations(nextConversations)
-    if (activeConversation.id !== activeWorkbenchConversationId) setActiveWorkbenchConversationId(activeConversation.id)
+    if (targetId !== activeWorkbenchConversationId) {
+      workbenchHistoryCancelRef.current()
+      activeWorkbenchConversationIdRef.current = targetId
+      setActiveWorkbenchConversationId(targetId)
+      try { localStorage.setItem('modmind-selected-chat:' + taskProjectPath, targetId) } catch { /* The active selection is already in memory. */ }
+    }
     setAiTimeline(nextTimeline)
     if (!queued) { setPrompt(''); setAiAttachments([]) }
     // A follow-up turn has its own report and Todo state. The conversation
@@ -4843,13 +4855,12 @@ export default function App(): React.JSX.Element {
       ...current
     ])
     try {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
+      if (!isSubmittedRunCurrent()) return
       await refreshFilesFor(taskProjectPath)
       await refreshExportArtifactFor(taskProjectPath)
     } catch (error) {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (await handleContextPause(error, taskProjectPath, activeWorkbenchConversationId)) return
+      if (!isSubmittedRunCurrent()) return
+      if (await handleContextPause(error, taskProjectPath, targetId)) return
       storeProjectFailure(taskProjectPath, `任务未能开始：${aiFailureMessage(error)}`, sessionId)
       if (isForegroundProject(taskProjectPath)) {
         setPrompt(current => current || submittedPrompt)
@@ -4870,7 +4881,7 @@ export default function App(): React.JSX.Element {
       ...current
     ])
     try {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
+      if (!isSubmittedRunCurrent()) return
       const operation = window.modmind.ai.createCode(
         promptForAgent,
         sessionId,
@@ -4880,7 +4891,7 @@ export default function App(): React.JSX.Element {
       )
       finishPreparing()
       let plan = await operation
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
+      if (!isSubmittedRunCurrent()) return
       storeProjectPlan(taskProjectPath, plan)
       if (baseTimeline.every(item => item.kind !== 'user')) {
         const answerForTitle = typeof plan.finalResponse === 'string' ? plan.finalResponse : typeof plan.summary === 'string' ? plan.summary : ''
@@ -4917,8 +4928,8 @@ export default function App(): React.JSX.Element {
         setNotice(informational ? 'AI 已完成回答，项目未发生修改' : '本轮处理已结束，请查看回复中的修改结果和验证情况')
       }
     } catch (error) {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (await handleContextPause(error, taskProjectPath, activeWorkbenchConversationId)) return
+      if (!isSubmittedRunCurrent()) return
+      if (await handleContextPause(error, taskProjectPath, targetId)) return
       const failureDetail = aiFailureMessage(error)
       if (isWorkflowAuditRejection(error)) {
         if (isForegroundProject(taskProjectPath)) {
@@ -4926,7 +4937,7 @@ export default function App(): React.JSX.Element {
           setAiOutputStatus('idle')
           setNotice('还差最后一步验证。点输入框里的「继续」，AI 会把这项做完。')
         }
-        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, activeWorkbenchConversationId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
+        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, targetId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
         if (recovery.pending) {
           if (isForegroundProject(taskProjectPath)) setAiRecovery(recovery)
           else {
@@ -4939,12 +4950,12 @@ export default function App(): React.JSX.Element {
       }
       storeProjectFailure(taskProjectPath, failureDetail, sessionId)
       if (shouldOfferAiRecovery(error)) {
-        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, activeWorkbenchConversationId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
+        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, targetId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
         if (recovery.pending && isForegroundProject(taskProjectPath)) setAiRecovery(recovery)
       }
     } finally {
-      if (isCurrentAiRunToken(taskProjectPath, runToken) && isForegroundProject(taskProjectPath)) setPlanning(false)
-      else if (isCurrentAiRunToken(taskProjectPath, runToken)) {
+      if (isSubmittedRunCurrent() && isForegroundProject(taskProjectPath)) setPlanning(false)
+      else if (isSubmittedRunCurrent()) {
         const key = normalizeProjectPath(taskProjectPath)
         const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
         projectWorkbenchCacheRef.current.set(key, {...current, planning: false})

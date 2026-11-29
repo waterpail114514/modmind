@@ -18,6 +18,20 @@ async function fixture() {
 }
 
 describe('bounded conversation history pages', () => {
+  it('keeps inherited branch rows at their original offsets when an older renderer appended stale duplicates', async () => {
+    const { project, store } = await fixture()
+    const branch = await store.fork(project, { sourceConversationId: 'ws-test', historyItemId: 'row-250', view: {}, backend: 'codex' })
+    const original = (await store.readProjection(project, branch.id))!.view.timeline!
+    const stale = original.slice(0, 120).map((item, index) => ({ ...(item as Record<string, unknown>), content: 'stale', sequence: index + 1000 }))
+    await store.saveProjection(project, branch.id, branch.generation, { timeline: [...original, ...stale] })
+    const page = (await store.historyPage(project, branch.id))!
+    expect(page.total).toBe(250)
+    expect(page.items).toEqual(original.slice(-100))
+    const first = (await store.historyPage(project, branch.id, { after: 0 }))!
+    expect(first.items).toEqual(original.slice(0, first.end))
+    expect((await store.historyPage(project, 'ws-test'))?.total).toBe(350)
+  })
+
   it('reads forward from an exact boundary without skipping byte-limited rows', async () => {
     const { project, store } = await fixture()
     const rows = Array.from({ length: 30 }, (_, i) => ({ id: `big-${i}`, kind: 'answer', content: 'x'.repeat(190_000) }))

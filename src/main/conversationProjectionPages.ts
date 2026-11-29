@@ -45,6 +45,7 @@ export class ConversationProjectionPages {
       const result = await this.data.streamDocument(project, key, async chunks => {
         const handle = await fs.open(temporary, 'w', 0o600)
         const document: Record<string, unknown> = {}, rows: Offset[] = []
+        const timelineKeys: Array<{ id?: string; sequence?: number }> = []
         let offset = 0, embeddedEvents = 0, pending: string[] = []
         const viewHash = createHash('sha256')
         const parser = new JSONParser({ paths: [...fields.map(name => `$.${name}`), '$.view.timeline.*', '$.view.messages.*', '$.events.*'], keepStack: false, stringBufferSize: 64 * 1024 })
@@ -53,6 +54,10 @@ export class ConversationProjectionPages {
           if (stack.length === 2 && stack[1]?.key === 'events') { embeddedEvents++; return }
           if (stack.length !== 3 || stack[1]?.key !== 'view') return
           const line = JSON.stringify(value) + '\n', bytes = Buffer.byteLength(line)
+          if (stack[2]?.key === 'timeline') {
+            const item = value as { id?: string; sequence?: number } | null
+            timelineKeys.push({ id: item?.id, sequence: item?.sequence })
+          }
           rows.push({ start: offset, bytes }); offset += bytes; pending.push(line); viewHash.update(line)
         }
         try {
@@ -64,6 +69,22 @@ export class ConversationProjectionPages {
           if (pending.length) await handle.write(pending.join(''))
         } finally { await handle.close() }
         if (document.id !== id || !['workspace', 'inspiration'].includes(String(document.surface)) || !Number.isSafeInteger(document.generation) || !Number.isSafeInteger(document.lastSequence)) throw new Error('对话数据无法通过完整性校验')
+        // Older rewind builds appended parent-sequence rows to inherited branch rows.
+        // Keep the newest valid copy at its original position, across page boundaries.
+        if (document.parent && document.surface === 'workspace' && timelineKeys.length === rows.length) {
+          const positions = new Map<string, number>(), unique: Offset[] = []
+          timelineKeys.forEach(({ id, sequence }, index) => {
+            const position = id ? positions.get(id) : undefined
+            if (position !== undefined) {
+              if (sequence === undefined || sequence <= Number(document.lastSequence)) unique[position] = rows[index]
+            } else {
+              if (id) positions.set(id, unique.length)
+              unique.push(rows[index])
+            }
+          })
+          rows.length = 0
+          for (const row of unique) rows.push(row)
+        }
         return { signature, token: viewHash.digest('hex'), document: { ...document, events: [], view: {}, native: document.native ?? {}, nativeTurns: document.nativeTurns ?? {} } as unknown as ConversationDocument, rows, embeddedEvents, file: temporary }
       })
       if (!result) { await fs.rm(temporary, { force: true }); return null }
