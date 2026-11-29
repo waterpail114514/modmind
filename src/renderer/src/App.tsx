@@ -1920,9 +1920,14 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
       if (reply && !run.answered) {
         run.answered = true
         updateConversationMessages(conversationId, (current) => settleInspirationReply(current, sessionId, reply, ''))
-      } else if (!reply && !run.answered) {
+      } else if (!reply && !run.answered && !result.inspirationArtifact?.finalized) {
         updateConversationMessages(conversationId, (current) => settleInspirationReply(current, sessionId, '', '上游模型完成了请求，但没有返回可显示的回答。灵感台没有把状态信息当作答案，请重试。'))
       }
+      // The IPC result can arrive before the journal publishes its final artifact event.
+      if (result.inspirationArtifact) updateConversationMessages(conversationId, current => applyInspirationArtifact(current, {
+        kind: 'tool', content: '', time: new Date().toISOString(), turnId: `turn-${sessionId}`, sessionId,
+        generation: conversationGeneration, inspirationArtifact: result.inspirationArtifact
+      }))
       if (reply && baseMessages.every(message => message.role !== 'user')) {
         void window.modmind.conversations.generateTitle(project.path, conversationId, content, reply, selectedBackend, activeAiOverride).then(document => {
           setConversations(current => current.map(entry => entry.id === conversationId && entry.titleSource !== 'manual'

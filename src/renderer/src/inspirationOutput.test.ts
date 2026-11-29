@@ -292,3 +292,14 @@ it('persists MCP artifacts through live completion, replay and interrupted draft
   expect(replay).toHaveLength(1)
   expect(replay[0]).toMatchObject({ content: '已整理要求', status: 'completed', inspirationArtifact: { workflow, finalized: true } })
 })
+
+
+it('keeps host confirmation when the final text has a newer sequence or a draft arrives late', () => {
+  const workflow = { version: 1 as const, reply: '', prompt: { state: 'ready' as const, text: '制作冒险整合包', blockingQuestionIds: [] }, questions: [], suggestions: [], knowledgeCandidates: [] }
+  const draft = { role: 'assistant' as const, status: 'completed' as const, isFinal: true, phase: 'final_answer' as const,
+    content: '已整理设计', turnId: 't', sessionId: 's', sequence: 266, inspirationArtifact: { workflow, finalized: false } }
+  const event = { kind: 'tool' as const, sessionId: 's', turnId: 't', time: 'T', sequence: 265, content: '', inspirationArtifact: { workflow, finalized: true } }
+  const confirmed = applyInspirationArtifact([draft], event)
+  expect(confirmed[0]).toMatchObject({ sequence: 266, content: draft.content, inspirationArtifact: { finalized: true } })
+  expect(applyInspirationArtifact(confirmed, { ...event, sequence: undefined, inspirationArtifact: draft.inspirationArtifact })).toEqual(confirmed)
+})
