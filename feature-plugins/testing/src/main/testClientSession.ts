@@ -1,3 +1,4 @@
+import { headlessProfileArgument } from './headlessMcService'
 import { createHash } from 'node:crypto'
 import { createWriteStream, promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -39,7 +40,8 @@ export class TestClientSession {
   }
   async start(input: TestClientStart, signal?: AbortSignal): Promise<void> {
     if (this.isRunning()) throw new Error('测试客户端已在运行')
-    if (!/^[\w.+:-]+$/.test(input.profile) || !/^[A-Za-z0-9_]{3,16}$/.test(input.username)) throw new Error('测试 profile 或角色名称无效')
+    const profile = headlessProfileArgument(input.profile)
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(input.username)) throw new Error('测试 profile 或角色名称无效')
     if (input.readyTimeoutMs !== undefined && (!Number.isInteger(input.readyTimeoutMs) || input.readyTimeoutMs < 30000 || input.readyTimeoutMs > 900000)) throw new Error('readyTimeoutMs 需要在 30000–900000 之间')
     this.inventorySupported = input.inventorySupported; this.keysSupported = input.keysSupported
     this.mode = input.mode; this.directory = input.gameDirectory; this.sequence = 0; this.entries = []; this.commands.clear()
@@ -69,7 +71,7 @@ export class TestClientSession {
     }
     try {
       await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject) })
-      child.stdin.write(`launch ${input.profile}${input.mode === 'headless' ? ' -lwjgl' : ''}${input.offline ? ' -offline' : ''}\n`)
+      child.stdin.write(`launch ${profile}${input.mode === 'headless' ? ' -lwjgl' : ''}${input.offline ? ' -offline' : ''}\n`)
       let deadline = Date.now() + (input.readyTimeoutMs ?? 300_000)
       let progressCursor = 0
       while (Date.now() < deadline) {

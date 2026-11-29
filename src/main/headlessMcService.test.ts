@@ -25,6 +25,8 @@ describe('HeadlessMC smoke-test integration', () => {
     expect(headlessMcLaunchCommand('fabric', '1.21.1')).toBe('launch fabric:1.21.1 -lwjgl')
     expect(headlessMcLaunchCommand('fabric', '1.21.1', true)).toBe('launch fabric:1.21.1 -lwjgl -offline')
     expect(headlessMcLaunchCommand('fabric', '1.21.1', true, 'fabric-loader-0.19.3-1.21.1')).toBe('launch fabric-loader-0.19.3-1.21.1 -lwjgl -offline')
+    expect(headlessMcLaunchCommand('fabric', '1.21.1', true, '本地 Fabric 0.20.1')).toBe('launch "本地 Fabric 0.20.1" -lwjgl -offline')
+    expect(() => headlessMcLaunchCommand('fabric', '1.21.1', true, 'bad" -flag')).toThrow()
     expect(() => headlessMcLaunchCommand('quilt', '1.21.1')).toThrow(/暂不支持/)
   })
 

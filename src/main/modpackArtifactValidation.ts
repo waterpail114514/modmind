@@ -92,6 +92,16 @@ export async function inspectImportedModArtifact(filePath: string, loader: Loade
   }
 }
 
+async function isFabricResourceMod(file: string, entries: string[]): Promise<boolean> {
+  if (!entries.includes('fabric.mod.json') || entries.some(entry => /\.(?:java|kt|scala)$/i.test(entry))) return false
+  if (!entries.some(entry => /^(?:data|assets)\/[a-z0-9_.-]+\/[^/]+\/.+[^/]$/.test(entry))) return false
+  const mod = JSON.parse((await archiveRead(file, 'fabric.mod.json')).toString('utf8'))
+  if (mod?.schemaVersion !== 1 || typeof mod.id !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(mod.id)
+    || typeof mod.version !== 'string' || !mod.version.trim() || mod.accessWidener) return false
+  return ['entrypoints', 'languageAdapters', 'mixins', 'jars'].every(key => mod[key] === undefined
+    || (mod[key] !== null && typeof mod[key] === 'object' && Object.keys(mod[key]).length === 0))
+}
+
 /** Match launcher-accepted archive shapes without unpacking every texture and sound. */
 export async function validateRuntimeModArtifact(filePath: string, loader: LoaderKind, displayPath = filePath, importedPack = false, connectorBridge = false): Promise<string[]> {
   try {
@@ -119,7 +129,7 @@ export async function validateRuntimeModArtifact(filePath: string, loader: Loade
         catch { /* An invalid embedded archive does not prove this container contains code. */ }
       }
     }
-    if (!compiled && !lowCode) throw new Error('Mod JAR does not contain compiled class files')
+    if (!compiled && !lowCode && !(loader === 'fabric' && await isFabricResourceMod(filePath, files))) throw new Error('Mod JAR does not contain compiled class files')
     if (foreignNeoForge) {
       const dependencies = parsedToml?.dependencies
       const minecraftRanges = dependencies && typeof dependencies === 'object'
