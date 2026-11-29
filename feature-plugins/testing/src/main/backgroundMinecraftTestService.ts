@@ -13,6 +13,7 @@ import { assertContentTarget } from '../../../../src/main/contentInstallTransact
 import { isSafeModJarFileName } from '../../../../src/main/modpackFilename'
 import { copyNativeTestInstance } from './nativeMinecraftTestService'
 import { GameControlActions } from './gameControlActions'
+import { loaderFailure, readClientLaunchLog, waitForClientControl } from './clientLaunchLogs'
 import { gameDirectoryForLaunch } from './minecraftLaunchPreferences'
 import type { MinecraftRuntimeManager } from './minecraftRuntime'
 import type { LocalServerManager } from './localServerService'
@@ -139,7 +140,8 @@ export class BackgroundMinecraftTestService {
       player = available[0] ?? matching.at(-1)
     }
     if (!player) throw new Error('测试会话已过期，请读取当前会话')
-    if (signal && !player.owns(signal) && !(category === 'session' && input.operation === 'state')) throw new Error('该玩家由其他任务持有')
+    const readOnly = category === 'session' && input.operation === 'state' || category === 'observe' && input.operation === 'logs'
+    if (signal && !player.owns(signal) && !readOnly) throw new Error('该玩家由其他任务持有')
     return player.execute(project, category, input, signal)
   }
 }
@@ -148,6 +150,7 @@ class BackgroundPlayer {
   private preparation = new OwnedTestPreparation()
   private lane = new SerialState()
   private session?: Session
+  private lastLogs?: { id: string; directory: string }
   private stopping?: Promise<void>
   constructor(private readonly dependencies: Dependencies) {}
   private username?: string
@@ -190,6 +193,9 @@ class BackgroundPlayer {
       if (preparing) { void stopping.catch(() => undefined); return { sessionId: this.preparation.id, status: 'cancelling', stopped: false } }
       await stopping; return { status: 'stopped', stopped: true }
     }
+    if (category === 'observe' && input.operation === 'logs' && this.lastLogs && this.lastLogs.id === input.sessionId) {
+      return { sessionId: this.lastLogs.id, logs: await readClientLaunchLog(this.lastLogs.directory, input.after) }
+    }
     const session = this.require(project, input.sessionId)
     const combined = signal ? AbortSignal.any([signal, session.controller.signal]) : session.controller.signal
     if (!session.actions || !session.runtime.getState().running) throw new Error('后台客户端尚未就绪或已退出')
@@ -203,7 +209,6 @@ class BackgroundPlayer {
     if (category === 'action') return { sessionId: session.id, ...await session.actions.action(input, combined) }
     if (category === 'observe') {
       if (input.operation === 'result') return { sessionId: session.id, ...session.actions.result(input.requestId) }
-      if (input.operation === 'logs') return this.logs(session, input.after)
       return { sessionId: session.id, observation: await this.state(combined), semanticGui: false, instruction: 'Use test_capture to inspect the actual screen.' }
     }
     if (category === 'scenario') throw new Error('后台桥不生成游戏语义断言；请使用 test_action 的 batch，再读取真实截图判断')
@@ -238,6 +243,7 @@ class BackgroundPlayer {
     const launchDirectory = gameDirectoryForLaunch(directory, !vanilla && input.withoutProjectMod === true)
     const session: Session = { id, project: { ...project }, directory: launchDirectory, runtime, controller, owner, phase: 'preparing' }
     this.session = session
+    this.lastLogs = { id, directory: launchDirectory }
     const abort = () => { controller.abort(); void this.stop().catch(() => undefined) }
     owner?.addEventListener('abort', abort, { once: true }); session.releaseAbort = () => owner?.removeEventListener('abort', abort)
     try {
@@ -297,7 +303,7 @@ class BackgroundPlayer {
       await this.phase(session, 'connecting')
       combined.throwIfAborted()
       const bridge = runtime.getBackgroundGameControl()
-      await bridge.waitUntilReady(combined, Number(input.readyTimeoutMs ?? 300_000))
+      await waitForClientControl(launchDirectory, combined, signal => bridge.waitUntilReady(signal, Number(input.readyTimeoutMs ?? 300_000)))
       bridge.assertProject(project.path)
       if (modServer && joinCursor !== undefined) {
         await this.phase(session, 'joining')
@@ -309,7 +315,13 @@ class BackgroundPlayer {
       session.heartbeat = setInterval(() => { if (!controller.signal.aborted) void bridge.status().catch(() => undefined) }, 2000); session.heartbeat.unref()
       await this.phase(session, 'ready')
       return this.snapshot()
-    } catch (error) { await this.phase(session, combined.aborted ? 'cancelled' : 'failed'); await this.cleanup(); throw error }
+    } catch (error) {
+      const detail = !combined.aborted && ['launching', 'connecting'].includes(session.phase)
+        ? await loaderFailure(launchDirectory).catch(() => undefined) : undefined
+      await this.phase(session, combined.aborted ? 'cancelled' : 'failed')
+      await this.cleanup()
+      throw detail ? new Error(detail) : error
+    }
   }
   stop(): Promise<void> {
     if (this.stopping) return this.stopping
@@ -326,15 +338,5 @@ class BackgroundPlayer {
     await session.runtime.stop()
     if (session.serverOwned && this.dependencies.server) { const server = this.dependencies.server(); if (server.getState().sessionId === session.serverId) await server.stop() }
     session.releaseAbort?.(); this.session = undefined
-  }
-  private async logs(session: Session, after: unknown) {
-    if (after !== undefined && (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)) throw new Error('日志游标无效')
-    const file = path.join(session.directory, 'logs', 'latest.log')
-    const handle = await fs.open(file, 'r').catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return fs.open(path.join(session.directory, 'launcher-console.log'), 'r')
-    })
-    try { const stat = await handle.stat(); const start = Math.max(0, Math.min(Number(after ?? 0), stat.size), stat.size - 65536); const bytes = Buffer.alloc(Math.min(65536, stat.size - start)); const read = await handle.read(bytes, 0, bytes.length, start); return { sessionId: session.id, logs: { text: bytes.subarray(0, read.bytesRead).toString('utf8'), cursor: start + read.bytesRead, truncated: start > Number(after ?? 0) } } }
-    finally { await handle.close() }
   }
 }

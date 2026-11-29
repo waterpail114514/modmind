@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { BackgroundMinecraftTestService } from '../../feature-plugins/testing/src/main/backgroundMinecraftTestService'
 import { PlayerTestService } from '../../feature-plugins/testing/src/main/playerTestService'
+import { gameDirectoryForLaunch } from '../../feature-plugins/testing/src/main/minecraftLaunchPreferences'
 import type { MinecraftRuntimeManager } from '../../feature-plugins/testing/src/main/minecraftRuntime'
 import type { ProjectInfo } from '../shared/types'
 
@@ -39,6 +40,23 @@ it('does not use control-Mod catalogs to gate existing Java versions/loaders', a
   const capture = await f.service.execute(f.project, 'capture', { sessionId: start.sessionId }) as { captures: Array<{ dataUrl: string }> }
   expect(capture.captures[0].dataUrl).toMatch(/^data:image\/png;base64,/)
   await expect(f.service.execute(f.project, 'action', { sessionId: 'wrong', operation: 'key', key: 'W' })).rejects.toThrow('过期')
+})
+
+it('exposes startup logs before the bridge connects and preserves the loader error after exit', async () => {
+  const f = await fixture()
+  const router = new PlayerTestService({ currentProject: () => f.project, background: f.service, server: vi.fn(), headless: vi.fn(), javaPreferences: async () => ({ game: '', build: '', tools: '' }) })
+  const start = await router.execute(f.project, 'session', { operation: 'start', mode: 'rendered', withoutProjectMod: true }) as { sessionId: string }
+  await vi.waitFor(() => expect(f.transport.waitUntilReady).toHaveBeenCalled())
+  const directory = path.join(f.project.path, '.modmind/player-tests', start.sessionId, 'game')
+  const actual = gameDirectoryForLaunch(directory, true)
+  await fs.writeFile(path.join(actual, 'launcher-console.log'), 'Starting client')
+  const logs = () => router.execute(f.project, 'observe', { operation: 'logs', sessionId: start.sessionId }, new AbortController().signal)
+  expect(await logs()).toMatchObject({ logs: { text: 'Starting client' } })
+  await fs.mkdir(path.join(actual, 'logs'), { recursive: true })
+  await fs.writeFile(path.join(actual, 'logs/latest.log'), 'Incompatible mods found!\nTerralith 2.6.2 requires Lithostitched >=1.7.7, installed 1.2.5a')
+  const end = await router.execute(f.project, 'session', { operation: 'state', sessionId: start.sessionId, waitSeconds: 5 })
+  expect(end).toMatchObject({ status: 'failed', ready: false, error: expect.stringContaining('installed 1.2.5a') })
+  expect(await logs()).toMatchObject({ logs: { source: 'logs/latest.log', text: expect.stringContaining('Terralith') } })
 })
 
 it('cancels preparation, deduplicates concurrent starts, and prevents stale project actions', async () => {

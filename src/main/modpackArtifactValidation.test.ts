@@ -169,6 +169,18 @@ describe('launcher-compatible modpack JAR validation', () => {
     await expect(validateRuntimeModArtifact(target, 'forge')).rejects.toThrow('forge descriptor')
     await expect(validateRuntimeModArtifact(target, 'forge', target, true)).resolves.toEqual([expect.stringContaining('仅声明 Fabric')])
   })
+  it('recognizes Fabric resource-only mods and rejects missing declared code or empty archives', async () => {
+    const fabric = { schemaVersion: 1, id: 'adventure_data', version: '1.6.6' }
+    const assets = { 'data/adventure_data/worldgen/structure/village.json': '{}' }
+    const pack = await jar({ 'fabric.mod.json': JSON.stringify(fabric), ...assets })
+    await expect(validateRuntimeModArtifact(pack, 'fabric')).resolves.toEqual([])
+    for (const extra of [{ entrypoints: { main: ['missing.Entry'] } }, { mixins: ['missing.json'] }, { jars: [{ file: 'missing.jar' }] }]) {
+      const broken = await jar({ 'fabric.mod.json': JSON.stringify({ ...fabric, ...extra }), ...assets })
+      await expect(validateRuntimeModArtifact(broken, 'fabric')).rejects.toThrow('compiled class')
+    }
+    const empty = await jar({ 'fabric.mod.json': JSON.stringify(fabric) })
+    await expect(validateRuntimeModArtifact(empty, 'fabric')).rejects.toThrow('compiled class')
+  })
   it('still rejects ordinary code mods that have no code', async () => {
     const target = await jar({ 'META-INF/mods.toml': "modLoader='javafml'" })
     await expect(validateRuntimeModArtifact(target, 'forge', target, true)).rejects.toThrow('compiled class')
