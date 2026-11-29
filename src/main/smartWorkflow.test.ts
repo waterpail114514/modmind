@@ -292,6 +292,42 @@ it('limits specialist MCP reads and writes to the declared files and keeps the i
   await resumed.close()
 })
 
+it('forwards a supplement to the original specialist and returns its acknowledgement and final receipt', async () => {
+  const root = await fixture()
+  let open!: () => void, finish!: () => void
+  const ready = new Promise<void>(resolve => { open = resolve })
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const received = vi.fn(async (_message: string) => {})
+  const service = new WorkbenchSpecialists(root, 'messages', 'turn', 'fixture', [], new AbortController().signal, async order => {
+    await ready
+    const release = order.bindInput!(received)
+    try { await done; return { summary: '已核对透明度' } }
+    finally { release() }
+  }, vi.fn())
+  try {
+    const { taskId } = await service.call({ operation: 'start', key: 'club', skill: 'diagnosis', request: '检查模型', acceptance: '回传结果', inputs: [], outputs: [] }) as { taskId: string }
+    const input = { operation: 'message', taskId, message: '保留透明度' }
+    await expect(service.call(input)).resolves.toMatchObject({ message: { status: 'pending' } })
+    open()
+    await vi.waitFor(() => expect(received).toHaveBeenCalledWith(expect.stringContaining('保留透明度')))
+    await expect(service.call(input)).resolves.toMatchObject({ message: { status: 'received' } })
+    expect(received).toHaveBeenCalledTimes(1)
+    const time = new Date().toISOString()
+    service.recordTrail(taskId, { kind: 'output', payload: { kind: 'tool', content: '读取模型', time,
+      activity: { kind: 'tool', title: '读取模型', status: 'completed', startedAt: time } } })
+    await expect(service.call({ operation: 'get', taskId, waitMs: 0 })).resolves.toMatchObject({
+      status: 'running', progress: { stage: '读取模型', lastSuccess: '读取模型' }
+    })
+    finish(); await service.settle()
+    expect(await service.collectUnread()).toContain('已核对透明度')
+    expect(await service.collectUnread()).toBeUndefined()
+    const trail = await service.readSession(taskId)
+    expect(trail?.events.filter(event => event.kind === 'output' && event.payload.content === '已收到主代理补充')).toHaveLength(1)
+    await expect(service.call({ operation: 'get', taskId })).resolves.toMatchObject({ status: 'completed', messages: [{ text: '保留透明度', status: 'received' }] })
+    await expect(service.call(input)).rejects.toThrow('工单')
+  } finally { open(); finish(); await service.close() }
+})
+
 it('reveals two independent diagnostic conclusions together and reuses both receipts on replay', async () => {
   const root = await fixture()
   await fs.writeFile(path.join(root, 'reference.txt'), 'same evidence')

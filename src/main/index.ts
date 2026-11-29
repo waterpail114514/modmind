@@ -6039,7 +6039,7 @@ function remoteInvokeEvent(onActivity: (text: string, progress?: number) => void
 
 async function runModpackModuleWorkbench(
   pack: ProjectInfo, input: Record<string, unknown>, backend: AgentSettings['codingBackend'], signal: AbortSignal,
-  callbacks: { beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; onChild?: (child: ModuleChildReference) => Promise<void>; workbenchFeatures?: WorkbenchFeatures; backgroundLink?: boolean } = {}
+  callbacks: { bindInput?: import('./delegatedMessages').BindDelegatedInput; beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; onChild?: (child: ModuleChildReference) => Promise<void>; workbenchFeatures?: WorkbenchFeatures; backgroundLink?: boolean } = {}
 ) {
   return delegateModpackModule(pack, input, {
     signal,
@@ -6073,7 +6073,7 @@ async function runModpackModuleWorkbench(
             remoteInvokeEvent(text => callbacks.onActivity?.(`[${module.name}] ${text}`)),
             request, sessionId, backend, 'standard', undefined,
             { ...prepared.options, runId: run.id, surface: 'workspace', workbenchFeatures: callbacks.workbenchFeatures }, controller.signal,
-            { backgroundLink: callbacks.backgroundLink, onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
+            { bindInput: callbacks.bindInput, backgroundLink: callbacks.backgroundLink, onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
           )
         })
         // A child answer is separate from build evidence and pack integration.
@@ -6890,7 +6890,7 @@ function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?:
 async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: AbortSignal): Promise<ExternalAgentBridgeHandlers> {
   let publicMcpIntent: 'engineering' | 'informational' = 'informational'
   let todoWrites: Promise<unknown> = Promise.resolve()
-  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal, { onChild: childContext.attachChild }))
+  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal, { onChild: childContext.attachChild, bindInput: childContext.bindInput }))
   const testOwnerSignal = signal
   const buildTasks = new ManagedBuildTasks(signal, async buildSignal => {
     moduleTasks.assertCollected()
@@ -7656,7 +7656,7 @@ async function runExternalCodingAgent(
   recovery?: ActiveAiTask,
   context: AiCreateCodeOptions = {},
   taskSignal?: AbortSignal,
-  lifecycle: { onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void; backgroundLink?: boolean } = {}
+  lifecycle: { bindInput?: import('./delegatedMessages').BindDelegatedInput; onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void; backgroundLink?: boolean } = {}
 ): Promise<CodingResult> {
   const project = requireProject()
   const guardAbort = new AbortController()
@@ -8012,7 +8012,7 @@ async function runExternalCodingAgent(
   const moduleTasks = new ModpackModuleTasks(signal, (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, backend, childSignal, {
     workbenchFeatures,
     backgroundLink: lifecycle.backgroundLink,
-    onChild: childContext.attachChild,
+    onChild: childContext.attachChild, bindInput: childContext.bindInput,
     beforeRun: async module => { await creation.target(creationTaskId, module.path) },
     onActivity: text => sendCodingProgress(pipelineEvent('writing', '自制模组工作台正在处理委派', text, 'running'))
   }), {
@@ -8105,6 +8105,7 @@ async function runExternalCodingAgent(
     }
     const manualSkills = () => delegation.requiredSkills.filter(skill => !packGuidance || skill !== 'diagnosis')
     const workflowGuidance = () => smart ? [
+      '需求有补充时，用原 taskId 和 operation=message 联系相关专员或自制模组工作台。通过 get 查看投递状态和结果；专员工单可用 waitForProgress 等待新的工作阶段。已送达代表子代理收到要求，交付仍以最终回执和产物为准。',
       SMART_WORKFLOW_GUIDANCE,
       packGuidance,
       pendingInstall && '继续原任务，沿用当前项目已完成的操作。原请求为：' + pendingInstall,
@@ -8126,7 +8127,8 @@ async function runExternalCodingAgent(
     const externalRunOptions: ExternalAgentRunOptions = {
       workflowSkill: smart && !project.draft && !delegation.coordinator ? plan.skill : undefined,
       workflowGuidance: workflowGuidance(),
-      ...(smart ? { forceCodexAppServer: true } : {}),
+      onActiveInput: lifecycle.bindInput,
+      ...(smart || lifecycle.bindInput ? { forceCodexAppServer: true } : {}),
       inspirationFeatures,
       workbenchFeatures,
       kind: externalBackend,
@@ -8770,11 +8772,11 @@ async function runExternalCodingAgent(
           const result = await aiProjectContext.run(stage, () => runExternalAgent({
             ...configuration, kind: externalBackend, project: stage, appVersion: app.getVersion(), runId: childId,
             sessionScope: 'workspace/specialist', sessionLane: backend, resumeSession: true,
-            forceCodexAppServer: true, specialistSandbox: 'read-only',
+            forceCodexAppServer: true, specialistSandbox: 'read-only', onActiveInput: order.bindInput,
             readOnly: order.skill === 'diagnosis', approvalMode: externalRunOptions.approvalMode, onApproval: externalRunOptions.onApproval,
             completedDelivery: async () => order.outputs.length ? (order.projectFile ? '专项会话已结束，已写项目文件仍待验收。' : '专项会话已结束，宿主将检查可编辑草稿。') + '\nMODMIND_DRAFT' : undefined,
             signal: childLifetime, workbenchFeatures, workflowSkill: order.light ? undefined : order.skill, workflowSourceDirectory: bundledCodexSkillsDirectory(),
-            prompt: [order.request, '验收要求 ' + order.acceptance, '输入 ' + JSON.stringify(order.inputs), order.sourceDirectory && '只读源目录 ' + order.sourceDirectory + '。用 list-source 列目录，用 read 读项目相对路径。', '交付路径 ' + JSON.stringify(order.outputs),
+            prompt: [order.request, ...(order.messages ?? []).filter(item => item.status === 'received').map(item => '之前已收到的本工单补充：' + item.text), '验收要求 ' + order.acceptance, '输入 ' + JSON.stringify(order.inputs), order.sourceDirectory && '只读源目录 ' + order.sourceDirectory + '。用 list-source 列目录，用 read 读项目相对路径。', '交付路径 ' + JSON.stringify(order.outputs),
               order.projectFile && '你负责直接实施。用 modmind_specialist_file 的 read 查看现有内容，write 立即保存到当前真实项目的约定输出。逐项回读再验收。已写文件在中断后保留。',
               firstModelDraft && studio === 'model-studio' ? '用户只要第一版可编辑草稿。先用 modmind_specialist_file read 查看每张参考图，再一次制作完整轮廓。完整候选成功预览，或写入并 preview-model 重开后，把草稿回执交给主代理。' : ''].filter(Boolean).join('\n'),
             systemPrompt: order.skill === 'diagnosis'
@@ -8924,6 +8926,10 @@ async function runExternalCodingAgent(
         const timeout = AbortSignal.timeout(BOOKKEEPING_TIMEOUT_MS)
         const reviewSignal = AbortSignal.any([attemptSignal, timeout])
         try {
+          if (specialists) {
+            const receipts = await awaitWithAbort(specialists.collectUnread(), reviewSignal)
+            if (receipts) return { kind: 'continue' as const, followUp: receipts }
+          }
           const [hashes, targets] = await awaitWithAbort(Promise.all([managedCodingHashes(project, reviewSignal), creation.finishTargets(creationTaskId, reviewSignal)]), reviewSignal)
           const state = await awaitWithAbort(creation.state(), reviewSignal)
           const task = state.tasks.find(item => item.id === creationTaskId)

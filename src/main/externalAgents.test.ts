@@ -483,7 +483,12 @@ describe('MC百科 MCP boundary', () => {
     await restored.close()
 
     const recipe = 'overrides/kubejs/server_scripts/exploration.js'
+    const received = vi.fn(async (_message: string) => {})
+    let proceed!: () => void
+    const instruction = new Promise<void>(resolve => { proceed = resolve })
     const author = new WorkbenchSpecialists(root, 'chat', 'edit', 'fixture', skills, new AbortController().signal, async (order, stage, signal) => {
+      const release = order.bindInput!(received)
+      try { await instruction } finally { release() }
       const scope = { ...project, path: stage }
       const child = await connect(new ModMindBridge(scope, { ...stubBridgeHandlers(scope), workspaceContext: '整合包脚本制作',
         specialistFile: input => specialistFile(order, stage, input, signal, undefined, project) }, 'fixture'))
@@ -499,8 +504,13 @@ describe('MC百科 MCP boundary', () => {
     const assigned = read(await parent.call('modmind_workflow_delegate', { operation: 'batch', orders: [{ key: 'quest-script', skill: skills[0],
       request: '编写 KubeJS 脚本', acceptance: '保存并回读', inputs: ['modmind.pack.json'], outputs: [recipe] }] }))
     expect(assigned[0].fileMode).toBe('project')
+    try {
+      const note = read(await parent.call('modmind_workflow_delegate', { operation: 'message', taskId: assigned[0].taskId, message: '保留原配方编号' }))
+      expect(['received', 'pending']).toContain(note.message.status)
+      await vi.waitFor(() => expect(received).toHaveBeenCalledWith(expect.stringContaining('保留原配方编号')))
+    } finally { proceed() }
     const result = read(await parent.call('modmind_workflow_delegate', { operation: 'get', taskId: assigned[0].taskId }))
-    expect(result, result.error).toMatchObject({ status: 'completed', files: [recipe] })
+    expect(result, result.error).toMatchObject({ status: 'completed', files: [recipe], messages: [{ status: 'received' }] })
     await author.close()
   })
 
@@ -1419,6 +1429,8 @@ describe('ModMind external agent MCP bridge', () => {
       { delayMs: 650, method: 'turn/completed', params: { threadId: owner.threadId, turn: { id: owner.turnId, status: 'completed' } } }
     ]
     const reasoning: unknown[] = []
+    let steerActive!: (text: string) => Promise<void>
+    const released = vi.fn()
     let interaction!: import('../shared/agentQuestion').AgentQuestionInteraction
     let signal!: AbortSignal
     let offered!: () => void
@@ -1426,6 +1438,7 @@ describe('ModMind external agent MCP bridge', () => {
     const running = runExternalAgent({ kind: 'codex', executable: fake.executable, forceCodexAppServer: true, project, prompt: '测试',
       readOnly, ...(readOnly ? { inspirationFeatures: normalizeInspirationFeatures() } : {}),
       env: { FAKE_APP_SERVER_LOG: fake.log, FAKE_TURN_EVENTS: JSON.stringify(events) }, signal: new AbortController().signal,
+      onActiveInput: send => { steerActive = send; return released },
       onUserInput: (_questions, lifetime, controls) => { interaction = controls; signal = lifetime; offered(); return true },
       onReasoning: (update, content, identity) => reasoning.push({ update, content, identity }),
       onOutput: () => undefined, onProgress: () => undefined, bridge: stubBridgeHandlers(project) })
@@ -1434,11 +1447,14 @@ describe('ModMind external agent MCP bridge', () => {
     expect((await readRequests()).filter(request => request.id === 'question')).toEqual([])
     expect(interaction.reply!({ style: '简洁' })).toBe(true)
     expect(interaction.reply!({})).toBe(false)
+    await steerActive('调整当前任务')
     await interaction.steer('稍后补充的信息')
     expect((await running).summary).toBe('完成')
     const requests = await readRequests()
     expect(requests.filter(request => request.id === 'question')).toEqual([{ id: 'question', result: { answers: { style: { answers: ['简洁'] } } } }])
-    expect(requests.filter(request => request.method === 'turn/steer')).toMatchObject([{ params: { threadId: owner.threadId, expectedTurnId: owner.turnId, input: [{ type: 'text', text: '稍后补充的信息' }] } }])
+    expect(requests.filter(request => request.method === 'turn/steer')).toMatchObject(['调整当前任务', '稍后补充的信息'].map(text => ({ params: { threadId: owner.threadId, expectedTurnId: owner.turnId, input: [{ type: 'text', text }] } })))
+    expect(requests.filter(request => request.method === 'turn/interrupt')).toHaveLength(0)
+    expect(released).toHaveBeenCalledOnce()
     expect(requests.filter(request => request.method === 'turn/start')).toHaveLength(1)
     expect(reasoning).toHaveLength(4)
     expect(reasoning.at(-1)).toMatchObject({ update: { phase: 'completed', summary: ['概要'], text: ['过程'] } })

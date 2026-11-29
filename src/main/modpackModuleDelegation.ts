@@ -4,6 +4,8 @@ import { throwIfAborted } from './asyncControl'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { DelegatedMessages, type BindDelegatedInput, type DelegatedMessage } from './delegatedMessages'
+
 const activeModules = new Set<string>()
 
 /** Hold ownership until the child has actually stopped, including cancellation cleanup. */
@@ -52,6 +54,7 @@ export interface ModpackModuleTaskSnapshot<T = unknown> {
   child?: ModuleChildReference
   result?: T
   error?: string
+  messages?: DelegatedMessage[]
   collected: boolean
 }
 
@@ -72,12 +75,14 @@ const isActive = (task: { status: string }): boolean => ['running', 'cancelling'
 /** Long agent tasks must not hold one MCP request open beyond its timeout. */
 export class ModpackModuleTasks<T> {
   private readonly tasks = new Map<string, DelegatedTask<T>>()
+  private readonly channels = new Map<string, DelegatedMessages>()
   private closed = false
   private pendingWrite = Promise.resolve()
   private readonly abort = (): void => { for (const task of this.tasks.values()) this.abortTask(task) }
 
   constructor(private readonly parentSignal: AbortSignal, private readonly run: (input: Record<string, unknown>, signal: AbortSignal, context: {
     taskId: string
+    bindInput: BindDelegatedInput
     attachChild: (child: ModuleChildReference) => Promise<void>
   }) => Promise<T>, private readonly options: {
     restore?: ModpackModuleTaskSnapshot<T>[]
@@ -92,7 +97,7 @@ export class ModpackModuleTasks<T> {
         || typeof saved.startedAt !== 'string' || this.tasks.has(saved.id)) continue
       const interrupted = isActive(saved)
       this.tasks.set(saved.id, {
-        ...saved, collected: interrupted ? false : saved.collected === true,
+        ...saved, messages: saved.messages?.map(message => message.status === 'pending' ? { ...message, status: 'undelivered' } : { ...message }), collected: interrupted ? false : saved.collected === true,
         ...(interrupted ? { status: 'interrupted', finishedAt: new Date().toISOString(), error: '上轮委派已中断，已完成的修改已保留。核对文件与子对话后，可重新委派剩余工作。', result: undefined } : {}),
         controller: new AbortController(), finished: Promise.resolve()
       })
@@ -103,7 +108,7 @@ export class ModpackModuleTasks<T> {
   }
 
   snapshot(): ModpackModuleTaskSnapshot<T>[] {
-    return [...this.tasks.values()].map(({ controller: _controller, finished: _finished, ...task }) => ({ ...task }))
+    return [...this.tasks.values()].map(({ controller: _controller, finished: _finished, ...task }) => ({ ...task, ...(task.messages?.length ? { messages: task.messages.map(message => ({ ...message })) } : {}) }))
   }
 
   private changed(): void {
@@ -139,29 +144,47 @@ export class ModpackModuleTasks<T> {
       id: randomUUID(), namespace: input.namespace, request: input.request.trim(), startedAt: new Date().toISOString(),
       status: 'running', collected: false, controller: new AbortController(), finished: Promise.resolve()
     }
+    const channel = new DelegatedMessages(task.messages = [], async () => { this.changed(); await this.flush() })
+    this.channels.set(task.id, channel)
     this.tasks.set(task.id, task)
     this.changed()
     task.finished = Promise.resolve().then(async () => {
       await this.flush()
       throwIfAborted(task.controller.signal)
       return this.run({ namespace: task.namespace, request: task.request }, task.controller.signal, {
-        taskId: task.id,
+        taskId: task.id, bindInput: channel.bind,
         attachChild: async child => { task.child = { ...child }; this.changed(); await this.flush() }
       })
-    }).then(result => {
+    }).then(async result => {
+      const delivered = await channel.finish()
       if (task.controller.signal.aborted) task.status = 'cancelled'
-      else { task.status = 'completed'; task.result = result }
-    }, error => {
+      else {
+        task.result = result
+        task.status = delivered ? 'completed' : 'failed'
+        if (!delivered) task.error = '有补充消息未送达，请核对子对话中的成果'
+      }
+    }).catch(async error => {
+      await channel.finish()
       task.status = task.controller.signal.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed'
       task.error = error instanceof Error ? error.message : String(error)
-    }).finally(() => { task.finishedAt = new Date().toISOString(); this.changed() })
+    }).finally(() => {
+      this.channels.delete(task.id)
+      task.finishedAt = new Date().toISOString(); this.changed()
+    })
     return { taskId: task.id, namespace: task.namespace, status: task.status, instruction: 'Use modmind_modpack_module_task operation=get with taskId and waitSeconds<=20 until finished; read the result. operation=list finds saved tasks after recovery; operation=cancel stops only this task. Wait for cancellation cleanup before delegating again. Failed/cancelled/interrupted tasks may have partial edits.' }
   }
 
   async read(input: Record<string, unknown>) {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['operation', 'taskId', 'waitSeconds'].includes(key))) throw new Error('委派查询参数包含未知字段')
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['operation', 'taskId', 'waitSeconds', 'message'].includes(key))) throw new Error('委派查询参数包含未知字段')
     const operation = input.operation ?? 'get'
-    if (typeof operation !== 'string' || !['get', 'list', 'cancel'].includes(operation)) throw new Error('委派 operation 必须是 get、list 或 cancel')
+    if (operation !== 'message' && input.message !== undefined) throw new Error('仅 message 操作接受补充内容')
+    if (operation === 'message') {
+      if (input.waitSeconds !== undefined) throw new Error('message 不接受 waitSeconds')
+      const channel = typeof input.taskId === 'string' ? this.channels.get(input.taskId) : undefined
+      if (!channel) throw new Error('该自制模组工单已结束或不属于当前任务，请读取回执')
+      return { taskId: input.taskId, message: await channel.post(input.message) }
+    }
+    if (typeof operation !== 'string' || !['get', 'list', 'cancel'].includes(operation)) throw new Error('委派 operation 必须是 get、list、cancel 或 message')
     if (operation === 'list') {
       if (input.taskId !== undefined || input.waitSeconds !== undefined) throw new Error('list 不接受 taskId 或 waitSeconds')
       await this.flush()
@@ -181,7 +204,7 @@ export class ModpackModuleTasks<T> {
     await this.flush()
     return {
       taskId: task.id, namespace: task.namespace, request: task.request, status: task.status,
-      startedAt: task.startedAt, finishedAt: task.finishedAt, child: task.child,
+      startedAt: task.startedAt, finishedAt: task.finishedAt, child: task.child, messages: task.messages?.length ? task.messages : undefined,
       ...(task.result !== undefined ? { result: task.result } : {}), ...(task.error ? { error: task.error } : {}),
       ...(['failed', 'cancelled', 'interrupted'].includes(task.status) ? { success: false, nextStep: '先核对子对话与磁盘上的部分修改，再将剩余工作交给 modmind_modpack_delegate_module。' } : {})
     }
