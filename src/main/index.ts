@@ -8920,6 +8920,7 @@ async function runExternalCodingAgent(
       externalRunOptions.pauseOnExhaustedRetryBatch = gate.requireDelivery
       externalRunOptions.reviewWorkbenchTurn = async (candidate, attemptSignal, undispatched) => {
         if (specialists) await awaitWithAbort(specialists.settle(), attemptSignal)
+        await awaitWithAbort(buildTasks.waitForLatest(), attemptSignal)
         throwIfAborted(attemptSignal)
         const timeout = AbortSignal.timeout(BOOKKEEPING_TIMEOUT_MS)
         const reviewSignal = AbortSignal.any([attemptSignal, timeout])
@@ -8966,7 +8967,7 @@ async function runExternalCodingAgent(
       throw Object.assign(new Error('本轮已结束，但未收到完整回复。已保留当前修改和会话，请检查后再继续。'), { name: 'ExternalAgentOutputError' })
     }
     moduleTasks.assertCollected()
-    buildTasks.assertCollected()
+    await awaitWithAbort(buildTasks.collectForDelivery(), signal)
     optionalTestingService()?.playerTestService?.assertReadyForSignal(signal)
     if (activeTask.conversationId && result.sessionId) {
       await conversationStore.setNativeState(project.path, activeTask.conversationId, generation, backend, result.sessionId, result.nativeTurnId, turnId, externalRunOptions.sessionHome).catch(() => undefined)
