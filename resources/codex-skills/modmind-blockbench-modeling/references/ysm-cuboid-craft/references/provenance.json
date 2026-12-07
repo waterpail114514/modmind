@@ -1,0 +1,44 @@
+{
+  "contract": "ysm-cuboid-craft-v1",
+  "scope": "Construction methods and final user corrections; NOT character identity or discarded experiments",
+  "sources": [
+    {
+      "name": "blockbench-use",
+      "sha256": "733e6158074533d9f8fabf0ed62bf10bf0758160f507a664d34d63b29787208a"
+    },
+    {
+      "name": "blockbench-modeling",
+      "sha256": "c45eb3ccbf180d8acbdc4d0f6ba2a2ca6445cc939fe8aa9701a7218f97a5905a"
+    },
+    {
+      "name": "blockbench-texturing",
+      "sha256": "304d5e7500ef1f44fc2d9d1ce23e16b3869fc9aa60fe11e955694cdca2a9ee23"
+    },
+    {
+      "name": "blockbench-animation",
+      "sha256": "9e7bc54c3b79dc48cbe7ca389da28cd29d5c315d38d3cd5a0108ef5ee45860a8"
+    },
+    {
+      "name": "ysm-code-modeling",
+      "sha256": "6315426d156830b849f599897adfccf663620004cc0efad02df30235dfc96928"
+    },
+    {
+      "name": "mcbe-model-shape-language",
+      "sha256": "20d769c3778cb20e5e3894e28ec69f9b64ae11cdec4c42dd56547689a0636150"
+    },
+    {
+      "name": "mcbe-model-fundamentals",
+      "sha256": "7974d6c64f237530f9f55c5c5d68610ebd995e6b0edf7ceb1031b90be9f08d46"
+    },
+    {
+      "name": "approved-silver-wolf-final-builder",
+      "sha256": "3736010ea52199fadc1685efe63327ca08f36c44ab8feeb5466f97a9d8c5a0bb",
+      "methods": [
+        "layered_lock",
+        "eye_octagon",
+        "fitted_band",
+        "final head/body/hand geometry"
+      ]
+    }
+  ]
+}

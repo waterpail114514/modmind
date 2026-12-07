@@ -1,6 +1,6 @@
 ---
 name: modmind-blockbench-modeling
-description: Create, edit, texture, rig, animate, visually review, validate, save, and export production-ready Blockbench assets through the existing ModMind MCP tools. Use for Minecraft block, item, entity, Bedrock, GeckoLib-style, low-poly, reference-image, .bbmodel, UV, texture, bone, pivot, or animation work where an AI must generate or improve a model instead of merely describing one.
+description: Create, edit, texture, rig, animate, visually review, validate, save, and export production-ready Blockbench assets through the existing ModMind MCP tools. Use for YSM characters, MC 风格人物, Minecraft block, item, entity, Bedrock, GeckoLib-style, low-poly, reference-image, .bbmodel, UV, texture, bone, pivot, or animation work where an AI must generate or improve a model instead of merely describing one.
 ---
 
 # ModMind Blockbench Modeling
@@ -36,6 +36,10 @@ Read [tool-routing.md](references/tool-routing.md) before choosing a generation 
 
 ### 1. Establish the target
 
+Resolve “MC 风格” from the subject in the user's natural-language request. For a character, use the YSM character route. For an ordinary item, held prop, or piece of equipment, use the Minecraft item route. Style, level of detail, and motion are independent choices. Read [Minecraft styles by subject](references/minecraft-styles.md) for either route.
+
+For YSM humanoid creation, repair or review, read the [original YSM craft guide](references/ysm-cuboid-craft/guide.md) and its full [construction contract](references/ysm-cuboid-craft/references/ysm-cuboid-craft-v1.md), [hair checks](references/ysm-cuboid-craft/references/hair-self-check-v1.md) and [face update](references/ysm-cuboid-craft/references/pixel-relief-face-20261004.md) before working on the model. Reuse these texts while they remain in context. The face update takes precedence over the older eye construction. Apply the craft rules to the supplied character. VOXSMITH deployment details and source paths describe the upstream environment. Use ModMind's available tools, project limits and [editor workflow](references/ysm-editor.md) for execution and delivery.
+
 Determine the asset type, target format, approximate scale, texture resolution, animation needs, and delivery paths from the request and neighboring project assets. Infer conservative defaults when they do not alter compatibility. Ask only when the missing choice would materially change the format, topology, rig, or export.
 
 Write a compact internal model brief containing:
@@ -53,9 +57,15 @@ Record the reference's defining shape landmarks and their relative placement: wh
 
 ### When three-view references help
 
-For a complex subject whose single reference leaves thickness, side/back shapes or connections ambiguous, recommend a front/side/back design sheet before building. Reuse an existing sheet when available. Simple forms, clear existing references and focused edits can proceed directly.
+For an object modeling request, read the user's desired resemblance in everyday language. “按照这些截图，做的和截图一摸一样”, “照着做，一模一样” and “每个细节都对上” ask for the closest supported replica on the first delivery. Use the highest applicable reference-matching workflow without making the user name a tier. A single screenshot still expresses that intent; use it to fit the visible shape and mark occluded depth as inferred. If the user specifies MC, YSM or a blockout, keep that constraint and pursue resemblance within it. “参考一下这几张图” on its own leaves the detail budget at the normal default.
 
-If generating the sheet is part of the task and Image Studio is enabled, read `modmind-image-assets` and `modmind_image_studio_info`, then use the matching preset: `equipment-views`, `creature-views` or `machine-views`. Pass the supplied image as a real reference and preserve its defining design. Inspect the returned sheet for equal scale, alignment, matching parts and coherent thickness across views; resolve contradictions before using it. Mark newly invented side/back details as design proposals. Keep this step optional and respect the current feature selection and generation permissions.
+Choose the construction style and detail budget from the user's words before selecting references. Any number of images can support a cuboid Minecraft prop, a rough blockout or a fine replica. For "照这几张图做个 MC 方块背包", keep cuboids and pixel UVs; use the extra views to locate hinges, recover side depth and separate the pack from the wearer. For "先搭个粗模", keep the large volumes even if a full turnaround is attached. For "就这一张，尽量精细", spend the detail budget on visible surfaces and record the inferred depth. When the user adds another view to an existing draft, preserve its agreed style and budget unless they ask to change them.
+
+For a close object replica, a disputed part or an explicit overlay comparison, follow the full [reference reconstruction workflow](references/reference-model-rebuild.md). Read its linked topics at the relevant step, starting with observation and camera calibration. Use the [ModMind assembly checks](references/reference-fit.md) for layered or moving parts. Resolve links relative to the document containing them. Reuse the working notes and captures within the current task's allowed workspace and output scope. For a quick blockout, check the major masses directly against the supplied views.
+
+Reuse a supplied sheet when it covers the important views. For a detailed design without a reference, generate a single concept first when Image Studio is enabled. Reserve a separately generated sheet for an explicit request or an ultra-detailed object with missing construction-critical views. A rough blockout or a focused edit can proceed directly.
+
+If generating a sheet, read `modmind-image-assets` and `modmind_image_studio_info`. Select `object-orthographic-views` for general props, or the matching equipment, creature or machine preset. For buildings, use `building-exterior-views` for massing and `building-interior-layout` when room connections or circulation are part of the request. Pass the supplied image as a real reference and preserve its defining design. Check equal scale, alignment, distinct camera directions, matching parts and coherent thickness. Resolve contradictions against the original image. Mark inferred side or back details as design proposals. Respect the current feature selection and generation permissions.
 
 ### 2. Inspect and protect the workspace
 
@@ -67,6 +77,7 @@ Choose the narrowest path that represents the design cleanly:
 
 - Use Asset Intent for ordinary cuboid Minecraft models with named semantic parts.
 - Use Advanced Asset for curves, wedges, cylinders, spheres, extrusions, tubes, meshes, rigs, weights, locators, IK, complex animation, or meaningful variants.
+- For parametric hard-surface parts with cuts, holes or bevels in free-format models, use the Advanced Asset `forma` primitive when listed in the live schema. See [tool routing](references/tool-routing.md) for its offline Pipe syntax.
 - Use Reference Asset only for a supplied image with a useful transparent silhouette that should become an editable shallow mesh.
 - Use Asset Refinement for proportion, offset, rotation, inflation, or animation changes to compatible named parts in the current model.
 - Use raw Blockbench actions for exact local edits, face UVs, texture assignment or painting, saving, and exporting.
@@ -110,7 +121,7 @@ If the result regresses or a mutation targets stale state, stop. Re-inspect or r
 
 Finish UV and texture work only after geometry is stable. Use deterministic Blockbench texture operations for native pixel work. Use ModMind Image Studio when generated raster material is genuinely useful, inspect the image, refine it as needed, and then hand its `dataUrl` to a `create-texture` action.
 
-Auto-unwrap meshes before painting them. Preserve semantic face assignments during UV repairs. Keep all visible UVs in bounds, use compatible atlases for single-texture formats, and check for black faces, missing bindings, bleeding, stretching, and unintended transparency.
+Before applying detailed materials, reusing swatches on different shapes or fixing blurry textures, follow the [UV scale and distortion checks](references/uv-scale-and-distortion.md) using available ModMind tools. Unwrap new unmapped meshes before painting. Preserve existing islands and semantic face assignments during local repairs. Keep all visible UVs in bounds, use compatible atlases for single-texture formats, and check for black faces, missing bindings, bleeding, stretching, and unintended transparency.
 
 Build the hierarchy and pivots before animation. Check key poses for detachment and intersections. For loops, verify both the motion arc and the transition from the final frame to the first.
 

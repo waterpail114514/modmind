@@ -74,10 +74,6 @@ ui-check*.jpg
 /feature-plugin-dist/
 /resources/bundled-studios/
 /feature-release/
-/resources/codex-skills/modmind-blockbench-modeling/references/*
-!/resources/codex-skills/modmind-blockbench-modeling/references/tool-routing.md
-!/resources/codex-skills/modmind-blockbench-modeling/references/quality-gates.md
-/resources/codex-skills/modmind-blockbench-modeling/scripts/
 /dist-x1/
 /--backend-only/
 
@@ -91,7 +87,6 @@ ui-check*.jpg
 /.github/workflows/publish-macos-preview.yml
 /.github/workflows/release-macos.yml
 /.github/workflows/twa-build.yml
-/.github/workflows/build-macos.yml
 /.github/workflows/build-windows-linux.yml
 /scripts/notarize-macos-dmg.mjs
 /tools/release-publisher/
