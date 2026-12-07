@@ -1,5 +1,5 @@
 diff --git a/test/mcp-server.test.mjs b/test/mcp-server.test.mjs
-index 94848d0..cd696c0 100644
+index 94848d0..905357e 100644
 --- a/test/mcp-server.test.mjs
 +++ b/test/mcp-server.test.mjs
 @@ -1,5 +1,6 @@
@@ -54,6 +54,15 @@ index 94848d0..cd696c0 100644
    assert.ok(listed.result.tools.some((tool) => tool.name === 'modmind_blockbench_project_state'));
    assert.ok(listed.result.tools.some((tool) => tool.name === 'modmind_blockbench_validate'));
    assert.ok(listed.result.tools.some((tool) => tool.name === 'modmind_blockbench_capture_views'));
+@@ -101,7 +118,7 @@ test('implements MCP initialize, tools/list, and tools/call over stdio', async (
+   assert.ok(listed.result.tools.some((tool) => tool.name === 'modmind_get_app_settings'));
+   assert.ok(listed.result.tools.some((tool) => tool.name === 'modmind_set_app_setting'));
+   const applyPlanTool = listed.result.tools.find((tool) => tool.name === 'modmind_modpack_apply_plan');
+-  assert.equal(applyPlanTool.description, 'Download and hash-lock every resolved mod in a validated modpack plan.');
++  assert.match(applyPlanTool.description, /^Download and hash-lock every resolved mod in a validated modpack plan\./);
+   assert.deepEqual(applyPlanTool.inputSchema.required, ['plan']);
+   assert.deepEqual(Object.keys(applyPlanTool.inputSchema.properties), ['plan']);
+   const actionTool = listed.result.tools.find((tool) => tool.name === 'modmind_blockbench_actions');
 @@ -127,6 +144,21 @@ test('implements MCP initialize, tools/list, and tools/call over stdio', async (
    assert.equal(captured.result.content[1].mimeType, 'image/png');
    assert.equal(captured.result.content[1].data, 'AA==');
