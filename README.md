@@ -24,7 +24,7 @@ ModMind 主线已进入 2.0 正式系列：
 - **智能工作流与长上下文管理**：支持专员并行修改与回放、灵感台多角色评审、长任务日志整理与按行回读，并提供托管三档选模、多组自定义 API 及本机 Codex 订阅额度支持。
 - **模块化功能与协作**：创作工具拆分为独立功能包按需安装与更新，内置开发者工作台、桌面云空间加密备份、项目协作、手机设备联动，以及图像无限画布、数据包编辑、建筑与离线预览、后台游戏测试等能力。
 
-当前官方发布提供 **Windows x64** 安装包。**macOS 端暂未维护 2.0 预构建版本**（如需在 Mac 上使用，可通过源码自行构建，或参考已停更的 1.4 历史归档）。
+当前官方发布提供 **Windows x64** 与 **macOS（Apple Silicon arm64 / Intel x64）** 安装包；Linux 提供源码构建命令。
 
 ## 版本与仓库
 
@@ -45,10 +45,13 @@ ModMind 主线已进入 2.0 正式系列：
 | 你的设备 | 获取方式 |
 | --- | --- |
 | Windows 10 及以上（x64） | 下载 `ModMind-Setup-<版本>.exe` |
-| macOS（Apple Silicon / Intel） | 2.0 暂未维护预构建包；可按下方步骤从源码构建，或参考已停更的 [1.4.26 历史归档](https://github.com/waterpail114514/modmind-1.4/releases/tag/1.4.26) |
+| Mac · Apple Silicon（M 系列） | 下载文件名包含 `arm64` 的 `.dmg` 或 `.zip` |
+| Mac · Intel | 下载文件名包含 `x64` 的 `.dmg` 或 `.zip` |
 | Linux | 按下方步骤运行 `npm run dist:linux` 从源码构建 |
 
-> 当前发布包未进行代码签名，首次安装或打开时可能出现系统安全提示。请务必从官网或本仓库发布页获取文件。
+macOS 最低版本按当前构建配置为 **macOS 13**。
+
+> 当前发布包未进行代码签名，macOS 也未进行 Apple 公证，首次安装或打开时可能出现系统安全提示。请务必从官网或本仓库发布页获取文件；Mac 安装遇到拦截时，可按系统“隐私与安全性”中的提示处理。
 
 下载后，按官网流程连接账号，或在应用设置中配置所需的 AI 服务，然后创建或导入项目。官网模型服务按实际使用计费，开源软件许可证不包含模型服务额度。
 
@@ -139,6 +142,8 @@ npm run build
 | macOS 签名与公证 | `npm run dist:mac` | 对应架构的 Mac，以及 Apple 签名和公证凭据 |
 | Linux | `npm run dist:linux` | 输出 AppImage 和 ZIP |
 
+**没有 Mac 也可以构建。** 在 GitHub Actions 中运行 [Validate macOS](https://github.com/waterpail114514/modmind/actions/workflows/build-macos.yml)，云端会分别构建 arm64 和 x64，执行打包应用烟雾测试与归档校验，通过后可从运行页面下载附件。
+
 <details>
 <summary><strong>维护者配置与更新分发</strong></summary>
 
@@ -165,6 +170,7 @@ Windows 更新文件位于 `release/update`。稳定版使用 `latest.yml`，预
 | [问题反馈](https://github.com/waterpail114514/modmind/issues) | 报告问题与提出建议 |
 | [mmfeature 与 mmstudio 开发](docs/extensions-development.zh-CN.md) | 原生功能包、领域工作台、最小示例、MCP 与构建安装 |
 | [ModMind 开发者工作台](docs/developer-workbench.zh-CN.md) | 应用内独立开发工程、AI 创作、UI 预览、动作与 MCP 调试、扩展包导出 |
+| [第三方插件开发指南](docs/plugin-development.zh-CN.md) | iframe 面板、plugin.json、工具与权限 |
 | [界面与功能设计规范](docs/design-spec.zh-CN.md) | ModMind 桌面界面设计、功能评审与 MCP 适配规范 |
 | [全局主题系统](docs/theme-system.zh-CN.md) | 共享语义主题变量与浅色/深色/自定义主题规则 |
 | [ModMind-MCP](https://github.com/waterpail114514/ModMind-MCP) | 独立维护的 MCP 服务 |
