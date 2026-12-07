@@ -52,6 +52,7 @@ test('rejects a missing Wrapper asset', async (t) => {
 })
 
 test('verifies the installer payload independently of healthy source files', async (t) => {
+  if (process.platform !== 'win32') await fs.chmod(sevenZip.path7za, 0o755)
   const f = await fixture(t)
   const good = path.join(f.root, 'valid installer.exe')
   run(sevenZip.path7za, ['a', '-t7z', good, 'resources'], f.root)
@@ -66,6 +67,7 @@ test('verifies the installer payload independently of healthy source files', asy
 })
 
 test('rejects an installer missing a bundled script', async (t) => {
+  if (process.platform !== 'win32') await fs.chmod(sevenZip.path7za, 0o755)
   const f = await fixture(t)
   await fs.unlink(path.join(f.assets, 'gradlew.bat'))
   const installer = path.join(f.root, 'missing script.exe')
