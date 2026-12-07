@@ -17,5 +17,10 @@ it.skipIf(process.platform !== 'win32')('executes a verified native file beyond 
     await fs.copyFile(process.execPath, executable)
     expect(executable.length).toBeGreaterThan(260)
     expect(await probeCodexExecutable(executable)).toBe(process.versions.node)
+    const aborted = AbortSignal.abort()
+    await expect(probeCodexExecutable(executable, aborted)).rejects.toMatchObject({ name: 'AbortError' })
+    // A different valid Windows program at the same path cannot reuse Node's version.
+    await fs.copyFile(path.join(process.env.SystemRoot!, 'System32', 'where.exe'), executable)
+    await expect(probeCodexExecutable(executable)).rejects.toThrow('无法运行')
   } finally { await fs.rm(root, { recursive: true, force: true }) }
-})
+}, 15_000)

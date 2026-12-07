@@ -2,7 +2,7 @@
 //
 // ## 为什么要有它
 // 审计（docs/audit/initial-audit.md §5.1）实测：本仓库有 **5 类路径写死在代码里、共 8 处**，
-// 全部指向开发机（`E:/mc/.minecraft`、`E:/AI工作台/mc-offline-tool/...`）。
+// 全部指向开发机（`<minecraft-directory>`、`<workspace>/mc-offline-tool/...`）。
 // 后果：换个用户、换个盘符就静默跑不起来 —— 而"静默"正是 §0.6 明令禁止的
 // （「不支持格式、未知字段、损坏资源、缺失依赖或未实现能力都必须输出明确诊断，
 //   不得静默丢弃、回退或伪造成功」）。
@@ -22,7 +22,7 @@
 //   const p = requirePath('REGISTRY')   // 拿不到就抛**可操作**的错（含 tried 清单）
 //
 // ## 配置文件形状（键名 = env 名去掉前缀）
-//   { "MC_ROOT": "E:/mc/.minecraft", "DATA_DIR": "...", "REGISTRY": "...",
+//   { "MC_ROOT": "<minecraft-directory>", "DATA_DIR": "...", "REGISTRY": "...",
 //     "PROBE_DIR": "...", "PROBE_JAR": "" }
 import fs from 'node:fs'
 import os from 'node:os'

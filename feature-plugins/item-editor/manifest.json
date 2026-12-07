@@ -4,8 +4,10 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "item-editor",
   "name": "物品与装备",
-  "version": "1.5.5",
+  "version": "1.7.1",
+  "assets": { "placement": "feature-plugins/item-editor/assets" },
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [

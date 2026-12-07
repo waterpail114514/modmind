@@ -24,6 +24,16 @@ Do not use it when topology, UV layout, rig structure, or primitive type must ch
 
 Use `modmind_asset_compile_advanced` first to inspect editable primitive, rig, animation, and variant diagnostics. Then use `modmind_asset_preview_advanced` and `modmind_asset_apply_advanced` when the model requires primitives beyond cubes, native meshes, curves, a rig, weights, locators, IK, multiple animations, or candidate variants.
 
+When the live schema lists `forma`, use the bundled offline Forma engine for parametric solids, holes, cutouts, bevels and rotational profiles in the `free` format. Keep cuboid-only targets on the cube path. Example program for a perforated collar:
+
+```json
+{"version":1,"metadata":{"name":"Collar"},"model":{"format":"free","primitives":[{"id":"collar","type":"forma","code":"ring = cyl(4,2,segs=8) | cut(cyl(2,4,segs=16))","center":[0,4,0]}]}}
+```
+
+Each `code` is an isolated Forma Pipe program. The last assigned solid becomes one editable mesh. Compose solids with `box(x,y,z)`, `cyl(radius,height,segs=16)`, `| cut(...)`, `| add(...)`, `| intersect(...)`, `| bevel(vertical,0.2,segs=2)` or `| move(x,y,z)`. Forma is Z-up. Coordinates map to Blockbench (x,z,-y), multiplied by `unitScale` (default 1), then placed by the primitive's Blockbench center and rotation. Keep moving pieces in separate primitives with stable IDs. Use at most 8192 characters, 4096 vertices and 8192 triangles per Forma mesh. Reduce segment counts or split a complex part if needed.
+
+Use the returned summary and preview images to check cut depth and wall thickness. Reuse the chosen candidate's program as the base for apply, with its preview revision. The saved bbmodel contains editable mesh geometry. Retain the compact program in the current working context for parametric changes.
+
 Create variants that test meaningful design decisions such as silhouette, scale, taper, or accent placement. Do not create cosmetic duplicates. The base plus up to two variants provides at most three candidates. Use `maxIterations` no greater than 3 and normally set `targetScore` to 82.
 
 The built-in optimizer can improve framing and contrast, but it cannot judge identity, anatomy, appeal, or reference fidelity. Select the candidate using both rendered evidence and the design brief.
@@ -68,6 +78,8 @@ Use `modmind_image_generate` for concept art or texture source material only whe
 Pass a final returned `dataUrl` to the Blockbench `create-texture` action. Establish geometry and UV intent first. Never assign an arbitrary concept image across all faces and call it a finished texture.
 
 ## Evidence tools
+
+For a wearable with a static Java item appearance, use the item editor's `modmind_items_query` with `operation: "placement-image"`, the project's item ID and `slot: "back"` or `"chest"`. Capture `view: "left"` and `view: "oblique"` at the same pose before detailing. Set `guides: true` to compare wing tips and lower pods with shoulder and waist height. An optional pose returns both saved and proposed fits. The scene uses a standing slim player and a project preview preset. Check custom renderer transforms, animation and exhaust in the game.
 
 - Use `modmind_blockbench_validate` for structure, texture, UV, and animation references.
 - Use `modmind_blockbench_capture_views` to inspect exact live views.

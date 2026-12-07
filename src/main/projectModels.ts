@@ -1,6 +1,5 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import sharp from 'sharp'
 import { projectModelReference, type ProjectModelPreview } from '../shared/projectModels'
 
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {}
@@ -25,6 +24,7 @@ export async function readProjectModel(projectRoot: string, reference: string): 
   const result: ProjectModelPreview = { path: path.relative(root, target).replaceAll('\\', '/'), name: path.basename(target), warnings: [] }
   let texturePixels = 0
   const texture = async (bytes: Buffer): Promise<string> => {
+    const { default: sharp } = await import('sharp')
     const image = sharp(bytes, { limitInputPixels: 16_777_216 })
     const info = await image.metadata()
     texturePixels += (info.width ?? 0) * (info.height ?? 0)

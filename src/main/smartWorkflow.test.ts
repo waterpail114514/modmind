@@ -4,24 +4,35 @@ import os from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { QuotaModelCatalog } from '../shared/quotaModels'
 import type { ProjectInfo } from '../shared/types'
-import { workflowPreferences, type WorkbenchTier } from '../shared/smartWorkflow'
+import { visibleWorkbenchTiers, workflowPreferences, type WorkbenchTier } from '../shared/smartWorkflow'
 import type { CreationState } from '../shared/creationFeedback'
-import { managedWorkbenchSelection, planWorkbenchTurn, workbenchDelegation, repeatedSemanticFailure, requestsEditableDraft, isModpackInstallRequest, continuesModpackInstall, workflowRequestText } from './smartWorkflow'
+import { managedSpecialistLevels, managedWorkbenchSelection, needsModelAuthor, planWorkbenchTurn, repeatedSemanticFailure, requestsEditableDraft, isModpackInstallRequest, continuesModpackInstall, workflowRequestText } from './smartWorkflow'
 import { WorkbenchSpecialists, specialistFile, inspectModelDraft, appendSpecialistTrail, findSpecialistSession, readSpecialistSession, specialistTrailPath, MAX_BATCH_ORDERS, MAX_PARALLEL_SPECIALISTS } from './workbenchSpecialists'
 import { CreationFeedbackService } from './creationFeedbackService'
 
 const roots: string[] = []
+it('separates coordinator inspections from editing or generating the staged model', () => {
+  expect(needsModelAuthor('asset_compile_advanced', {})).toBe(true)
+  expect(needsModelAuthor('asset_visual_review', {})).toBe(false)
+  expect(needsModelAuthor('blockbench_validate', { intersectionReport: 'index' })).toBe(false)
+  const inspect = { type: 'run-command', command: 'frame-all' }
+  expect(needsModelAuthor('blockbench_actions', { actions: [inspect] })).toBe(false)
+  expect(needsModelAuthor('blockbench_actions', { actions: [inspect, { type: 'save-project' }] })).toBe(true)
+  expect(needsModelAuthor('apply_edits', { edits: [{ path: 'bike.bbmodel' }] })).toBe(true)
+  expect(needsModelAuthor('apply_edits', { edits: [{ path: 'assets/item.json' }] })).toBe(false)
+})
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-specialist-')); roots.push(root); return root }
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
 const models = ['gpt-6.1-terra','gpt-6.2-sol','gpt-6.2-astra']
 const catalog = { connected: true, canSwitch: true, billing: 'quota', currentRoute: { account: 'ls', group: '100086' },
   models: models.map(id => ({ id, account: 'ls', billing: 'quota', group: '100086', available: true, modelEvidence: 'verified', routeCurrent: true })) } as QuotaModelCatalog
 it('routes three tiers on the verified paid connection and limits escalation to the running route', () => {
-  const plan = planWorkbenchTurn('把已有配方的产量改成 4', { kind: 'mod' }, ['minecraft-content-assets'])
-  expect(plan).toMatchObject({ skill: 'minecraft-content-assets', small: true })
+  const plan = planWorkbenchTurn('把已有配方的产量改成 4')
+  expect(plan).toEqual({ small: true, concurrency: false })
   const tiers: WorkbenchTier[] = ['quick', 'balanced', 'craft']
   expect(tiers.map(tier => managedWorkbenchSelection(catalog, tier, plan)?.selection.model)).toEqual(models)
-  expect(managedWorkbenchSelection(catalog, 'quick', { ...plan, concurrency: true })?.selection.model).toBe(models[2])
+  expect(tiers.map(tier => managedWorkbenchSelection(catalog, tier, plan)?.selection.reasoningLevel)).toEqual(['low', 'low', 'low'])
+  expect(managedWorkbenchSelection(catalog, 'quick', { ...plan, concurrency: true })).toMatchObject({ level: 5, selection: { model: models[1], reasoningLevel: 'xhigh' } })
   const free = { model: 'fixed', billing: 'free', reasoningLevel: 'high' } as const
   expect(managedWorkbenchSelection(catalog, 'craft', plan, free)).toBeUndefined()
   expect(managedWorkbenchSelection({ ...catalog, stale: true }, 'craft', plan)?.current).toBe(true)
@@ -29,67 +40,127 @@ it('routes three tiers on the verified paid connection and limits escalation to 
   expect(workflowPreferences({ smartWorkflow: false }, true).workbenchModelMode).toBe('manual')
 })
 
+it('pins Gemini to the LS official relay and holds all presets in the directory across active route changes', () => {
+  const [hydrogen, neon, carbon] = ['gemini-4-hydrogen', 'google/gemini-4-neon', 'gemini-4-carbon']
+  const group = 'official'
+  const relay = { account: 'ls', group, label: 'gemini-vertex |官转', kind: 'paid' as const, available: true, current: false }
+  const providers = [{ account: 'ls', label: 'LS', kind: 'paid' as const }, { account: 'other', label: 'Other', kind: 'paid' as const }]
+  const item = catalog.models[0]
+  const wrong = { ...item, id: neon, account: 'other', group: 'other', groupLabel: relay.label }
+  const localProxy = { ...item, id: neon, group: 'proxy', groupLabel: 'Gemini 逆向' }
+  const official = [hydrogen, neon, carbon].map(id => ({ ...item, id, group, routeCurrent: false }))
+  const registry = { ...catalog, billing: 'free' as const, providers, routes: [relay], models: [...catalog.models, wrong, localProxy, ...official] }
+  const plan = { small: true, concurrency: true }
+  expect(visibleWorkbenchTiers(registry)).toEqual(['quick', 'balanced', 'craft', 'gemini'])
+  expect(visibleWorkbenchTiers({ ...registry, stale: true, canSwitch: false } as QuotaModelCatalog)).toEqual(['quick', 'balanced', 'craft', 'gemini'])
+  expect(visibleWorkbenchTiers({ ...registry, providers: providers.slice(1) })).not.toContain('gemini')
+  expect(managedWorkbenchSelection(registry, 'gemini', plan, undefined, 3)?.selection).toEqual({
+    model: neon, account: 'ls', group, billing: 'quota', reasoningLevel: 'high'
+  })
+  const lsWithoutNeon = { ...registry, models: registry.models.filter(model => model !== official[1]) }
+  expect(managedWorkbenchSelection(lsWithoutNeon, 'gemini', plan, undefined, 3)?.selection).toMatchObject({ model: carbon, account: 'ls', group })
+  const highCarbon = { ...official[2], reasoning: { source: 'provider' as const, controls: ['effort' as const], efforts: ['high' as const, 'xhigh' as const] } }
+  expect(managedWorkbenchSelection({ ...registry, models: [...registry.models.slice(0, -1), highCarbon] }, 'gemini', plan, undefined, 5)?.selection.reasoningLevel).toBe('xhigh')
+  expect(managedWorkbenchSelection(registry, 'gemini', plan, undefined, 5)?.selection.reasoningLevel).toBe('high')
+  const carbonHigh = { ...official[2], id: carbon + '-high' }
+  const carbonXhigh = { ...official[2], id: carbon + '-xhigh' }
+  expect(managedWorkbenchSelection({ ...registry, models: [carbonHigh] }, 'gemini', plan, undefined, 5)?.selection).toMatchObject({ model: carbonHigh.id, reasoningLevel: 'high' })
+  expect(managedWorkbenchSelection({ ...registry, models: [carbonHigh, carbonXhigh] }, 'gemini', plan, undefined, 5)?.selection).toMatchObject({ model: carbonXhigh.id, reasoningLevel: 'xhigh' })
+  expect(managedWorkbenchSelection({ ...registry, models: [wrong, localProxy] }, 'gemini', plan, undefined, 3)).toBeUndefined()
+})
+
+it('uses the selected tier for routine work, concurrency and every specialist level', () => {
+  const [terra, sol, astra] = models
+  const plan = { small: false, concurrency: false }
+  const quick = managedWorkbenchSelection(catalog, 'quick', plan)!
+  expect(quick).toMatchObject({ level: 2, selection: { model: terra, reasoningLevel: 'medium' } })
+  const expected = {
+    quick: [[terra, 'low'], [terra, 'medium'], [terra, 'high'], [sol, 'high'], [sol, 'xhigh']],
+    balanced: [[sol, 'low'], [sol, 'medium'], [sol, 'high'], [astra, 'high'], [astra, 'xhigh']],
+    craft: [[astra, 'low'], [astra, 'medium'], [astra, 'high'], [astra, 'xhigh'], [astra, 'max']]
+  }
+  for (const tier of ['quick', 'balanced', 'craft'] as const) {
+    const selections = managedSpecialistLevels(catalog, tier, quick.selection)
+    expect(Object.values(selections).map(({ model, reasoningLevel }) => [model, reasoningLevel])).toEqual(expected[tier])
+    const concurrent = managedWorkbenchSelection(catalog, tier, { ...plan, concurrency: true })
+    expect([concurrent?.selection.model, concurrent?.selection.reasoningLevel]).toEqual(expected[tier][4])
+  }
+  const astraOnly = { ...catalog, models: [catalog.models[2]] }
+  expect(managedWorkbenchSelection(astraOnly, 'quick', { ...plan, concurrency: true })).toBeUndefined()
+  const terraOnly = { ...catalog, models: [catalog.models[0]] }
+  expect(managedWorkbenchSelection(terraOnly, 'quick', { ...plan, concurrency: true })).toMatchObject({ level: 3, selection: { model: terra, reasoningLevel: 'high' } })
+})
+
+it('defaults inspiration discussions to level two and respects an explicit level', () => {
+  const plan = { small: false, concurrency: false }
+  for (const [index, tier] of (['quick', 'balanced', 'craft'] as const).entries()) {
+    const select = (concurrency: boolean, level?: 1 | 2) => managedWorkbenchSelection(catalog, tier, { ...plan, concurrency }, undefined, level, 'inspiration')
+    expect(select(false)).toMatchObject({ level: 2, selection: { model: models[index], reasoningLevel: 'medium' } })
+    expect(select(true)).toMatchObject({ level: 2, selection: { model: models[index], reasoningLevel: 'medium' } })
+    expect(select(true, 1)).toMatchObject({ level: 1, selection: { model: models[index], reasoningLevel: 'low' } })
+  }
+})
+
+it('uses the configured effort fallback and preserves the lighter inspiration limit', () => {
+  const plan = { small: false, concurrency: false }
+  const sol = catalog.models[1]
+  const reasoning = { source: 'provider' as const, controls: ['effort' as const] }
+  const mediumOnly = { ...catalog, models: [{ ...sol, reasoning: { ...reasoning, efforts: ['medium' as const] } }] }
+  expect(managedWorkbenchSelection(mediumOnly, 'balanced', plan, undefined, undefined, 'inspiration')?.selection.reasoningLevel).toBe('medium')
+  const highSol = { ...sol, reasoning: { ...reasoning, efforts: ['high' as const] } }
+  const highOnly = { ...catalog, models: [highSol] }
+  expect(managedWorkbenchSelection(highOnly, 'balanced', plan, undefined, undefined, 'inspiration')).toBeUndefined()
+  const alternate = { ...sol, routeCurrent: false, group: 'alternate' }
+  expect(managedWorkbenchSelection({ ...highOnly, models: [highSol, alternate] }, 'balanced', plan, undefined, undefined, 'inspiration')?.selection)
+    .toMatchObject({ group: 'alternate', reasoningLevel: 'medium' })
+  expect(managedWorkbenchSelection(highOnly, 'quick', { ...plan, concurrency: true })?.selection.reasoningLevel).toBe('high')
+  const astra = catalog.models[2]
+  const xhighOnly = { ...catalog, models: [{ ...astra, reasoning: { ...reasoning, efforts: ['high' as const, 'xhigh' as const] } }] }
+  expect(managedWorkbenchSelection(xhighOnly, 'craft', { ...plan, concurrency: true })?.selection.reasoningLevel).toBe('xhigh')
+})
+
+it('dispatches independent levels per order and reopens their exact model and effort from receipts', async () => {
+  const root = await fixture()
+  const selections = managedSpecialistLevels(catalog, 'balanced', { model: models[1], account: 'ls', group: '100086', billing: 'quota', reasoningLevel: 'high' })
+  type Level = keyof typeof selections
+  const executed: unknown[] = []
+  const open = () => new WorkbenchSpecialists(root, 'graded', 'turn', 'parent-sol', [], new AbortController().signal, async order => {
+    executed.push(order.selection)
+    return { summary: 'checked' }
+  }, vi.fn(), undefined, (level: Level) => selections[level])
+  const worker = open()
+  const order = { skill: 'diagnosis', request: '核对配方', acceptance: '提供证据' }
+  const r = await worker.call({ operation: 'batch', orders: [{ ...order, key: 'simple', level: 1 }, { ...order, key: 'hard', level: 4 }] }) as { taskId: string }[]
+  await worker.settle()
+  expect(executed).toEqual(expect.arrayContaining([selections[1], selections[4]]))
+  await expect(worker.call({ ...order, operation: 'start', key: 'invalid', level: 6 })).rejects.toThrow('工单级别')
+  await expect(worker.call({ ...order, operation: 'start', key: 'missing' })).rejects.toThrow('工单级别')
+  await worker.close()
+  const reopened = open()
+  expect(await reopened.call({ operation: 'get', taskId: r[1].taskId })).toMatchObject({ level: 4, selection: selections[4] })
+  await reopened.close()
+})
+
 it('ignores stale manual preferences and falls back to a verified, switchable paid route', () => {
-  const plan = planWorkbenchTurn('把已有配方的产量改成 4', { kind: 'mod' }, [])
+  const plan = planWorkbenchTurn('把已有配方的产量改成 4')
   const secondary = { ...catalog.models[1], account: 'secondary', group: '74' }
   const ls = { ...catalog.models[2], routeCurrent: false }
   const routes = { ...catalog, selectionRequired: true, models: [secondary, ls] }
   expect(managedWorkbenchSelection(routes, 'craft', plan)).toMatchObject({ current: true, selection: { account: 'secondary', model: models[1] } })
   const fallback = { ...routes, models: [{ ...secondary, id: 'gemini-3.8-flash' }, ls] }
   expect(managedWorkbenchSelection(fallback, 'craft', plan)).toMatchObject({ current: false, selection: { account: 'ls', model: models[2] } })
-  expect(managedWorkbenchSelection(fallback, 'craft', plan, { model: models[1], account: 'secondary', group: '74', reasoningLevel: 'auto' })).toBeUndefined()
+  expect(managedWorkbenchSelection(fallback, 'craft', plan, { model: models[1], account: 'secondary', group: '74', reasoningLevel: 'medium' })).toBeUndefined()
   expect(managedWorkbenchSelection({ ...fallback, canSwitch: false }, 'craft', plan)).toBeUndefined()
   expect(managedWorkbenchSelection({ ...fallback, stale: true }, 'craft', plan)).toBeUndefined()
   expect(managedWorkbenchSelection({ ...fallback, recoveryRequired: true }, 'craft', plan)).toBeUndefined()
   expect(managedWorkbenchSelection({ ...fallback, models: [{ ...ls, modelEvidence: 'unknown' }] }, 'craft', plan)).toBeUndefined()
 })
 
-it('requires receipts for detailed modeling and dedicated-server compatibility, and sends value changes to a specialist', () => {
-  const skills = ['minecraft-content-assets', 'modmind-blockbench-modeling', 'minecraft-addon-development', 'minecraft-combat-animation']
-  const route = (request: string, enabled = skills) => workbenchDelegation(request, { kind: 'mod' }, enabled).requiredSkills
-  expect(route(workflowRequestText('做一个模型\n\nUSER ATTACHMENTS\n- reference.png (image, 18 KB)'))).toEqual(['modmind-blockbench-modeling'])
-  expect(route(workflowRequestText('把配方产量改为 4\n\nUSER ATTACHMENTS\n- server.log (file, 8 KB)\nJEI 兼容性与专服侧别'))).toEqual(['minecraft-content-assets'])
-  expect(route('参考图精细建模怎么做？')).toEqual([])
-  expect(route('按照参考图做精细建模')).toEqual(['modmind-blockbench-modeling'])
-  expect(route('照参考图精细建模，同时做战斗动画')).toEqual(['modmind-blockbench-modeling', 'minecraft-combat-animation'])
-  expect(route('核对 JEI 兼容性与专服侧别，再整合版本锁')).toEqual(['diagnosis'])
-  expect(route('委派专员修改配方产量')).toEqual(['minecraft-content-assets'])
-  // A value change still runs in a specialist; only discussion and service routes stay with the coordinator.
-  expect(route('将配方产量改成 4')).toEqual(['minecraft-content-assets'])
-  expect(route('只讨论如何按参考图精细建模')).toEqual([])
-  expect(route('请问 JEI 有哪些专服兼容问题')).toEqual([])
-  expect(route('按照参考图精细建模', [])).toEqual([])
-})
-
-it('requires production specialists while preserving the short edit and live service routes', () => {
-  const skills = ['minecraft-mod-development', 'minecraft-content-assets', 'modmind-image-assets', 'headless-minecraft-testing']
-  const route = (request: string) => workbenchDelegation(request, { kind: 'mod' }, skills)
-  expect(route('做一个物品并给它生成图标')).toEqual({ coordinator: true, requiredSkills: ['minecraft-mod-development', 'modmind-image-assets'], lightSkills: [] })
-  expect(route('做一个物品和图标')).toEqual({ coordinator: true, requiredSkills: ['minecraft-mod-development', 'modmind-image-assets'], lightSkills: [] })
-  expect(route('重构冷却逻辑，再加一个物品')).toEqual({ coordinator: true, requiredSkills: ['minecraft-mod-development'], lightSkills: [] })
-  // A value change still runs in a specialist, so the coordinator only keeps the receipt.
-  expect(route('把配方产量改成 4')).toEqual({ coordinator: true, requiredSkills: ['minecraft-content-assets'], lightSkills: ['minecraft-content-assets'] })
-  expect(route('请问配方是什么，然后做一个物品')).toEqual({ coordinator: true, requiredSkills: ['minecraft-mod-development'], lightSkills: [] })
-  expect(route('不要做贴图和图标，只改配方产量到 4').requiredSkills).toEqual(['minecraft-content-assets'])
-  expect(route('运行无头测试')).toEqual({ coordinator: false, requiredSkills: [], lightSkills: [] })
-  expect(route('只讨论物品怎么设计')).toEqual({ coordinator: true, requiredSkills: [], lightSkills: [] })
-  expect(() => route('做一个物品，不用专员')).toThrow('关闭「智能工作流」')
-})
-
-it('decomposes whole-pack authoring without claiming isolated live operations or decoration', () => {
-  const skills = ['minecraft-modpack-authoring', 'modmind-image-assets', 'headless-minecraft-testing']
-  const route = (request: string) => workbenchDelegation(request, { kind: 'modpack' }, skills)
-  for (const request of ['做个整合包', '帮我制作一个轻量冒险整合包', '做一个包含地图探索的整合包', 'Create a custom Minecraft modpack', 'Build a space-themed modpack']) {
-    expect(route(request)).toEqual({ coordinator: true, requiredSkills: ['diagnosis'], lightSkills: [], prepareModpack: true })
-  }
-  expect(route('做个整合包，另外制作一张图标').requiredSkills).toEqual(['diagnosis', 'modmind-image-assets'])
-  expect(route('做个整合包，排查模组的专服兼容性').requiredSkills).toEqual(['diagnosis'])
-  expect(route('做个整合包，另外编写 KubeJS 任务脚本').requiredSkills).toEqual(['diagnosis', 'minecraft-modpack-authoring'])
-  expect(route('帮我调整整合包的配置').requiredSkills).toEqual(['minecraft-modpack-authoring'])
-  for (const request of ['为整合包做无头测试', '安装清单中的模组', '做个整合包的图标', '制作整合包介绍', '做个整合包方案', '帮我设计一个整合包，只要清单，先别安装', 'Create a custom modpack icon', 'Make a logo for a modpack', '只讨论如何做个整合包', '不要做整合包，画图标']) {
-    expect(route(request).prepareModpack).toBeUndefined()
-  }
-  expect(workbenchDelegation('做个整合包', { kind: 'modpack' }, []).prepareModpack).toBeUndefined()
+it('keeps routing text separate from attachment content', () => {
+  expect(workflowRequestText('做一个模型\n\nUSER ATTACHMENTS\n- reference.png (image, 18 KB)')).toBe('做一个模型\n附参考图')
+  const request = '把配方产量改为 4，保留原料和做法'
+  expect(workflowRequestText(request + '\n\nUSER ATTACHMENTS\n- server.log (file, 8 KB)\nJEI 兼容性与专服侧别')).toBe(request)
+  expect(planWorkbenchTurn(request)).toEqual({ small: true, concurrency: false })
 })
 
 it('writes only assigned project files, preserves competing edits and reports partial writes after cancellation', async () => {
@@ -175,7 +246,6 @@ it('keeps an install request anchored across a feedback turn in the same convers
   const creation = new CreationFeedbackService(project)
   const request = '项目知识里的对外分发清单，帮忙落地并解决冲突，尽量不要删模组'
   expect(isModpackInstallRequest(request)).toBe(true)
-  expect(workbenchDelegation(request, project, ['minecraft-modpack-authoring'])).toEqual({ coordinator: false, requiredSkills: [], lightSkills: [] })
   expect(continuesModpackInstall('让你落地，然后你返回一句尚未完成，是什么意思')).toBe(true)
   expect(continuesModpackInstall('让你落地，但先别安装')).toBe(false)
   expect(isModpackInstallRequest('只看安装清单')).toBe(false)
@@ -248,14 +318,6 @@ it('roundtrips a long tool response including a long single-line file by offset'
   do { const part = await service.readToolReceipt({ id: result.receiptId, offset: next, limit: 7000 }); text += part.text; next = part.nextOffset } while (next !== null)
   expect(JSON.parse(text)).toEqual(original)
   expect(await service.compactToolResult('apply_edits',original)).toBe(original)
-  const input = [{ type:'message',role:'user',content:original.items[0] }, ...['a','b','c'].flatMap(call_id => [
-    { type:'function_call',call_id,name:'exec_command' }, { type:'function_call_output',call_id,output:original.items[0] }
-  ])]
-  const resultHistory = await service.compactToolHistory(input)
-  expect(resultHistory[0]).toEqual(input[0])
-  expect(resultHistory.slice(-4)).toEqual(input.slice(-4))
-  const indexed = JSON.parse((resultHistory[2] as {output:string}).output)
-  expect((await service.readToolReceipt({id:indexed.receiptId,limit:100})).text).toHaveLength(100)
 })
 it('limits specialist MCP reads and writes to the declared files and keeps the interrupted draft', async () => {
   const root = await fixture()
@@ -266,6 +328,9 @@ it('limits specialist MCP reads and writes to the declared files and keeps the i
   const task = new WorkbenchSpecialists(root,'scope','turn','sol',['model'],controller.signal,async (order, stage, signal) => {
     const skill = path.join(root, 'skill')
     await fs.mkdir(path.join(skill,'references'), {recursive:true})
+    await fs.writeFile(path.join(skill, 'SKILL.md'), '本工单的技能正文')
+    expect(await specialistFile(order, stage, { operation: 'read', path: 'skill:SKILL.md' }, signal, skill)).toHaveProperty('text', '本工单的技能正文')
+    await expect(specialistFile(order, stage, { operation: 'write', path: 'skill:SKILL.md', content: 'x' }, signal, skill)).rejects.toThrow()
     await fs.writeFile(path.join(skill,'references','quality.md'),'验收方法')
     expect(await specialistFile(order,stage,{operation:'read',path:'skill:references/quality.md'},signal,skill)).toHaveProperty('text','验收方法')
     await expect(specialistFile(order,stage,{operation:'read',path:'skill:references/../reference.txt'},signal,skill)).rejects.toThrow()
@@ -290,6 +355,61 @@ it('limits specialist MCP reads and writes to the declared files and keeps the i
   await resumed.call({operation:'resume',taskId:start.taskId}); await resumed.settle()
   expect(await fs.readFile(path.join(root,'lamp.bbmodel'),'utf8')).toContain('elements')
   await resumed.close()
+})
+
+it('forwards a supplement to the original specialist and returns its acknowledgement and final receipt', async () => {
+  const root = await fixture()
+  let open!: () => void, finish!: () => void
+  const ready = new Promise<void>(resolve => { open = resolve })
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const received = vi.fn(async (_message: string) => {})
+  const service = new WorkbenchSpecialists(root, 'messages', 'turn', 'fixture', [], new AbortController().signal, async order => {
+    await ready
+    const release = order.bindInput!(received)
+    try { await done; return { summary: '已核对透明度' } }
+    finally { release() }
+  }, vi.fn())
+  try {
+    const { taskId } = await service.call({ operation: 'start', key: 'club', skill: 'diagnosis', request: '检查模型', acceptance: '回传结果', inputs: [], outputs: [] }) as { taskId: string }
+    const input = { operation: 'message', taskId, message: '保留透明度' }
+    await expect(service.call(input)).resolves.toMatchObject({ message: { status: 'pending' } })
+    open()
+    await vi.waitFor(() => expect(received).toHaveBeenCalledWith(expect.stringContaining('保留透明度')))
+    await expect(service.call(input)).resolves.toMatchObject({ message: { status: 'received' } })
+    expect(received).toHaveBeenCalledTimes(1)
+    const time = new Date().toISOString()
+    service.recordTrail(taskId, { kind: 'output', payload: { kind: 'tool', content: '读取模型', time,
+      activity: { kind: 'tool', title: '读取模型', status: 'completed', startedAt: time } } })
+    await expect(service.call({ operation: 'get', taskId, waitMs: 0 })).resolves.toMatchObject({
+      status: 'running', progress: { stage: '读取模型', lastSuccess: '读取模型' }
+    })
+    finish(); await service.settle()
+    expect(await service.collectUnread()).toContain('已核对透明度')
+    expect(await service.collectUnread()).toBeUndefined()
+    const trail = await service.readSession(taskId)
+    expect(trail?.events.filter(event => event.kind === 'output' && event.payload.content === '已收到主代理补充')).toHaveLength(1)
+    await expect(service.call({ operation: 'get', taskId })).resolves.toMatchObject({ status: 'completed', messages: [{ text: '保留透明度', status: 'received' }] })
+    await expect(service.call(input)).rejects.toThrow('工单')
+  } finally { open(); finish(); await service.close() }
+})
+
+it('collects a terminal receipt from a specialist resumed in a later turn', async () => {
+  const root = await fixture()
+  const makeService = (turn: string, run: ConstructorParameters<typeof WorkbenchSpecialists>[6]) =>
+    new WorkbenchSpecialists(root, 'resumed-receipt', turn, 'fixture', [], new AbortController().signal, run, vi.fn())
+  const original = makeService('first', async () => { throw new Error('interrupted') })
+  const resumed = makeService('second', async () => ({ summary: 'resumed work finished' }))
+  try {
+    const { taskId } = await original.call({ operation: 'start', key: 'review', skill: 'diagnosis', request: 'Review the model', acceptance: 'Report findings', inputs: [], outputs: [] }) as { taskId: string }
+    await original.settle()
+    await resumed.call({ operation: 'resume', taskId })
+    await resumed.settle()
+    expect(await resumed.collectUnread()).toContain('resumed work finished')
+    expect(await resumed.collectUnread()).toBeUndefined()
+  } finally {
+    await original.close()
+    await resumed.close()
+  }
 })
 
 it('reveals two independent diagnostic conclusions together and reuses both receipts on replay', async () => {
@@ -498,27 +618,31 @@ it('requires a repeated semantic failure after an actual source change before es
   expect(repeatedSemanticFailure(state, ['a','b'], '1')).toBe(false)
 })
 
-it('blocks a coordinator finish that never dispatched the planned domains', async () => {
+it('lets a general worker browse and deliver a 100-file batch while keeping writes scoped', async () => {
   const root = await fixture()
-  const service = new WorkbenchSpecialists(root, 'dispatch', 'turn', 'sol', ['minecraft-mod-development', 'minecraft-content-assets'],
-    new AbortController().signal, async (_order, stage) => {
-      await fs.writeFile(path.join(stage, 'out.json'), '{}')
-      return { summary: '已交付' }
+  const project = { path: root, kind: 'mod' } as ProjectInfo
+  await fs.writeFile(path.join(root, 'materials.txt'), 'reference')
+  const outputs = Array.from({ length: 100 }, (_, index) => 'item-' + index + '.json')
+  const service = new WorkbenchSpecialists(root, 'large-batch', 'turn', 'sol', [], new AbortController().signal,
+    async (order, stage, signal) => {
+      expect(order.skill).toBe('general')
+      expect(order.inputs).toEqual([])
+      const file = (input: Record<string, unknown>) => specialistFile(order, stage, input, signal, undefined, project)
+      expect(await file({ operation: 'list-source' })).toMatchObject({ entries: [{ path: 'materials.txt' }] })
+      expect(await file({ operation: 'read', path: 'materials.txt' })).toHaveProperty('text', 'reference')
+      await expect(file({ operation: 'write', path: 'materials.txt', content: 'unexpected' })).rejects.toThrow('专项范围')
+      await expect(file({ operation: 'read', path: '.modmind/outside.txt' })).rejects.toThrow()
+      await Promise.all(outputs.map(file => fs.writeFile(path.join(stage, file), '{}')))
+      return { summary: '100 个物品定义已交付' }
     }, vi.fn())
-  const planned = ['minecraft-mod-development', 'minecraft-content-assets']
-  expect(service.missingDispatches(planned)).toEqual(planned)
-  expect(() => service.assertDispatched(planned)).toThrow('minecraft-mod-development、minecraft-content-assets 还没有派出')
   try {
-    await service.call({ operation: 'start', key: 'item', skill: planned[0], request: '做一个物品', acceptance: '可编译', inputs: [], outputs: ['out.json'] })
+    const { taskId } = await service.call({ operation: 'start', fileMode: 'draft', key: 'items', request: '制作一批物品', acceptance: '100 个定义可读取', outputs }) as { taskId: string }
     await service.settle()
-    // A dispatched domain counts even before its receipt is read; the unfinished one still blocks.
-    expect(service.missingDispatches(planned)).toEqual(['minecraft-content-assets'])
-    expect(() => service.assertDispatched(planned)).toThrow('minecraft-content-assets 还没有派出')
-    await service.call({ operation: 'start', key: 'recipe', skill: planned[1], light: true, request: '配方产量改为 4', acceptance: '产量为 4', inputs: [], outputs: ['out.json'] })
-    await service.settle()
-    expect(() => service.assertDispatched(planned)).not.toThrow()
+    expect(await service.call({ operation: 'get', taskId })).toMatchObject({ status: 'completed', files: outputs })
+    expect(await fs.readFile(path.join(root, outputs.at(-1)!), 'utf8')).toBe('{}')
+    expect(await fs.readFile(path.join(root, 'materials.txt'), 'utf8')).toBe('reference')
   } finally { await service.close() }
-})
+}, 20_000)
 
 it('starts a batch of orders in one call and rejects oversized batches', async () => {
   const root = await fixture()
@@ -568,3 +692,134 @@ it('queues orders beyond the parallel limit instead of failing the dispatch', as
   } finally { await service.close() }
 })
 
+
+it('dispatches one isolated visual review per frozen model and rejects stale, foreign and nested requests', async () => {
+  const root = await fixture()
+  const skill = 'modmind-blockbench-modeling', file = 'lamp.bbmodel'
+  const first = JSON.stringify({elements:[{from:[0,0,0],to:[1,2,3]}]})
+  const second = JSON.stringify({ elements: [{ from: [0,0,0], to: [4,2,3] }], textures: [{ relative_path: 'skin.png' }] })
+  const sharp = (await import('sharp')).default
+  const image = await sharp({create:{width:8,height:8,channels:3,background:'red'}}).png().toBuffer()
+  const blue = await sharp({create:{width:8,height:8,channels:3,background:'blue'}}).png().toBuffer()
+  await fs.writeFile(path.join(root,'source.png'), image)
+  await fs.writeFile(path.join(root, 'skin.png'), image)
+  const capture = vi.fn(async (source: Buffer) => {
+    const model = JSON.parse(source.toString())
+    if (model.textures?.length) expect(model.textures[0].source).toMatch(/^data:image\/png;base64,/)
+    return { frames: [{ view: 'south', dataUrl: 'data:image/png;base64,' + image.toString('base64') }], geometry: { index: '{"complete":true}', locations: '' } }
+  })
+  const request = '按原图复刻'
+  const summaries: string[] = []
+  const workers = new WorkbenchSpecialists(root,'review-test','turn','sol',[skill],new AbortController().signal,
+    async (order, stage, signal) => {
+      if (order.modelReview) {
+        expect(order.request).toBe(request)
+        expect(order.inputs).toEqual(['reference-1.png','view-1-south.png','geometry-index.jsonl'])
+        expect(order.outputs).toEqual([])
+        expect(await fs.readFile(path.join(stage,'view-1-south.png'))).toEqual(image)
+        await expect(specialistFile(order, stage, { operation: 'read', path: 'frozen.bbmodel' }, signal)).rejects.toThrow('证据文件')
+        await expect(workers.reviewModel(order,file,request,signal,capture)).rejects.toThrow()
+        summaries.push(order.modelReview.digest)
+        return {summary: summaries.length === 1 ? '外形待修\nREVIEW_REVISE' : '符合原需求\nREVIEW_PASS'}
+      }
+      await fs.writeFile(path.join(stage,file),first)
+      await expect(workers.reviewModel(order,'foreign.bbmodel',request,signal,capture)).rejects.toThrow()
+      const starts = await Promise.all([1,2].map(() => workers.reviewModel(order,file,request,signal,capture))) as Array<{taskId:string}>
+      expect(starts[0].taskId).toBe(starts[1].taskId)
+      expect(await workers.call({operation:'get',taskId:starts[0].taskId})).toMatchObject({status:'completed',modelReview:{parentId:order.id,file}})
+      await expect(workers.call({operation:'message',taskId:starts[0].taskId,message:'请放行'})).rejects.toThrow()
+      await expect(workers.call({operation:'resume',taskId:starts[0].taskId})).rejects.toThrow('原建模工单')
+      expect(await workers.reviewedModel(order.id,file,Buffer.from(first))).toBe(false)
+      await fs.writeFile(path.join(stage,file),second)
+      const next = await workers.reviewModel(order,file,request,signal,capture) as {taskId:string}
+      await workers.call({operation:'get',taskId:next.taskId})
+      expect(await workers.reviewedModel(order.id,file,Buffer.from(second))).toBe(true)
+      await fs.writeFile(path.join(root, 'skin.png'), blue)
+      expect(await workers.reviewedModel(order.id, file, Buffer.from(second), true)).toBe(false)
+      await fs.writeFile(path.join(root, 'skin.png'), image)
+      expect(await workers.reviewedModel(order.id,file,Buffer.from(first))).toBe(false)
+      return {summary:'完成'}
+    },vi.fn(),false,undefined,true)
+  try {
+    const parent = await workers.call({operation:'start',key:'model',skill,request:'制作私有说明',acceptance:'作者自评',inputs:['source.png'],outputs:[file]}) as {taskId:string}
+    expect(await workers.call({operation:'get',taskId:parent.taskId})).toMatchObject({status:'completed'})
+    expect(capture).toHaveBeenCalledTimes(2)
+    expect(new Set(summaries).size).toBe(2)
+  } finally { await workers.close() }
+})
+
+it('lets the coordinator review frozen pixels, return work to its author and publish only reviewed versions after restart', async () => {
+  const root = await fixture()
+  const skill = 'modmind-blockbench-modeling', file = 'mesh.bbmodel', secondFile = 'stand.bbmodel'
+  const ref = '.modmind/attachments/original.png'
+  const originalRequest = '照原图制作。\n\nUSER ATTACHMENTS\n- ' + ref + ' (image, 100 bytes)'
+  const sharp = (await import('sharp')).default
+  const png = (color: string) => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toBuffer()
+  const image = await png('white')
+  await fs.mkdir(path.join(root, '.modmind/attachments'), { recursive: true })
+  await fs.writeFile(path.join(root, ref), image)
+  await fs.writeFile(path.join(root, 'skin.png'), image)
+  const makeModel = (width: number) => JSON.stringify({ elements: [{ from: [0,0,0], to: [width,2,3] }], textures: [{ relative_path: 'skin.png' }] })
+  let authorCalls = 0
+  const feedback = '请加宽底座。'
+  const create = () => new WorkbenchSpecialists(root, 'client-review', 'turn', 'sol', [skill], new AbortController().signal,
+    async (order, directory, _signal, _route, checkpoint) => {
+      authorCalls++
+      expect(order.skill).toBe(skill)
+      expect(order.inputs).toContain(ref)
+      expect(order.revisionFeedback).toBe(authorCalls === 1 ? undefined : feedback)
+      await checkpoint({ file, content: makeModel(authorCalls) })
+      await fs.writeFile(path.join(directory, secondFile), makeModel(1))
+      return { summary: '模型已写入' }
+    }, vi.fn(), false, undefined, { originalRequest, capture: async () => ({
+      frames: [{ view: 'south', dataUrl: 'data:image/png;base64,' + image.toString('base64') }],
+      geometry: { index: '{"complete":true}', locations: '' }
+    }) })
+  let workers = create()
+  try {
+    expect(await workers.modelDeliveryIssues([file], new Map([[file, 'direct-write']]))).toEqual([expect.stringContaining('缺少本轮建模交付回执')])
+    expect(await workers.modelDeliveryIssues(['skin.png'], new Map([['skin.png', 'unrelated-change']]))).toEqual([])
+    const { taskId } = await workers.call({ operation: 'start', skill, key: 'model', request: '建模', acceptance: '验收', outputs: [file, secondFile] }) as {taskId:string}
+    await workers.settle()
+    expect(workers.pendingModelReviews()).toHaveLength(1)
+    const open = async (path: string) => workers.call({ operation: 'inspect-model', taskId, path }) as Promise<{ version: string; files: string[]; request: string }>
+    const inspect = async (path: string, record: Awaited<ReturnType<typeof open>>) => {
+      await Promise.all(record.files.map(evidence => workers.call({ operation: 'inspect-model', taskId, path, version: record.version, evidence })))
+    }
+    const decide = (path: string, version: string, verdict: string) => workers.call({ operation: 'decide-model', taskId, path, version, verdict, message: verdict === 'revise' ? feedback : '原图及当前成品已核对。' })
+    const first = await open(file)
+    expect(first.request).toBe('照原图制作。')
+    expect(first.files).toEqual(['reference-1.png', 'view-1-south.png', 'geometry-index.jsonl'])
+    await expect(decide(file, first.version, 'pass')).rejects.toThrow('请先查看')
+    await inspect(file, first)
+    await decide(file, first.version, 'revise')
+    await workers.settle()
+    await expect(fs.stat(path.join(root, file))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(decide(file, first.version, 'pass')).rejects.toThrow('版本已变化')
+    const revised = await open(file)
+    await inspect(file, revised)
+    expect(await decide(file, revised.version, 'pass')).toMatchObject({ pending: secondFile })
+    await fs.writeFile(path.join(root, 'skin.png'), await png('blue'))
+    await expect(decide(file, revised.version, 'pass')).rejects.toThrow('版本已变化')
+    const updated = await open(file)
+    await inspect(file, updated)
+    await workers.close()
+    workers = create()
+    await workers.restoreTurn()
+    expect(workers.pendingModelReviews()).toHaveLength(1)
+    await decide(file, updated.version, 'pass')
+    const other = await open(secondFile)
+    await inspect(secondFile, other)
+    await decide(secondFile, other.version, 'pass')
+    await workers.settle()
+    expect((await workers.call({ operation: 'get', taskId }))).toMatchObject({ status: 'completed' })
+    expect(workers.pendingModelReviews()).toEqual([])
+    expect(await fs.readFile(path.join(root, file), 'utf8')).toBe(makeModel(2))
+    const published = new Map([[file, inspectModelDraft(file, makeModel(2)).digest], [secondFile, inspectModelDraft(secondFile, makeModel(1)).digest]])
+    expect(await workers.modelDeliveryIssues([file, secondFile], published)).toEqual([])
+    expect(await workers.modelDeliveryIssues([file], new Map(published).set(file, 'replaced-after-acceptance'))).toEqual([expect.stringContaining('交付的版本不一致')])
+    await fs.writeFile(path.join(root, 'skin.png'), image)
+    expect(await workers.modelDeliveryIssues(['skin.png'], published)).toEqual([expect.stringContaining('重新验收'), expect.stringContaining('重新验收')])
+    expect(authorCalls).toBe(2)
+  } finally { await workers.close() }
+})

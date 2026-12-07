@@ -29,7 +29,7 @@ import { boundedGradleJavaOptions, GRADLE_NETWORK_TIMEOUTS } from './gradleNetwo
 import { ensureManagedJdk,type ManagedJdkProgress } from './jdkDownload'
 import { gradleChecksumForVersion, buildJavaRangeForProject,gradleVersionForProject,javaRuntimeTargetForJavaVersion,javaRuntimeTargetForMinecraft,javaVersionForMinecraft } from './loaderCompatibility'
 import { buildMavenPlugin } from './mavenBuild'
-import { validateRuntimeModArtifact } from './modpackArtifactValidation'
+import { isBuildModJar, validateRuntimeModArtifact } from './modpackArtifactValidation'
 import { collectBuiltModpackModuleArtifacts,writeModrinthPackArchive,readModpackManifest,readModpackModuleProject } from './modpackService'
 import { getNetworkProxyUrl } from './networkRequest'
 import { spawnManaged,stopProcessTree } from './processTree'
@@ -923,9 +923,8 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
     signal?.addEventListener('abort', abortBuild, { once: true })
     const recentLines: string[] = []
     let gradleDownloadActivityId = ''
-    const capture = (chunk: Buffer, level: MinecraftRuntimeEvent['level']): void => {
+    const capture = (text: string, level: MinecraftRuntimeEvent['level']): void => {
       diagnostics.output()
-      const text = chunk.toString('utf8')
       log.write(text)
       const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       recentLines.push(...lines)
@@ -938,8 +937,8 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
         gradleDownloadActivityId = downloadActivities.start({ label: fileName, detail: 'Gradle Wrapper' })
       }
     }
-    child.stdout.on('data', (chunk: Buffer) => capture(chunk, 'info'))
-    child.stderr.on('data', (chunk: Buffer) => capture(chunk, 'warning'))
+    child.stdout.setEncoding('utf8').on('data', (text: string) => capture(text, 'info'))
+    child.stderr.setEncoding('utf8').on('data', (text: string) => capture(text, 'warning'))
     const termination = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       child.once('close', (code, closeSignal) => resolve({ code: normalizeProcessExitCode(code), signal: closeSignal }))
     })
@@ -972,7 +971,7 @@ protected async buildProjectInternal(signal?: AbortSignal, toolchainRetryAttempt
       }
       throw new Error(`Gradle 构建失败（${describeProcessTermination(termination.code, termination.signal)}）${detail ? `\n${detail}` : ''}\n完整日志：${logPath}`)
     }
-    const artifact = await this.finishBuildArtifact()
+    const artifact = await this.finishBuildArtifact(project)
     if (!artifact) throw new Error('Gradle 构建成功，但 build/libs 中没有找到可运行的 Mod JAR')
     this.emit('syncing-mod', '项目构建完成')
     return artifact
@@ -1093,9 +1092,8 @@ protected async runGradleBuild(project: ProjectInfo, signal?: AbortSignal, toolc
       if (child.pid) this.killProcessTree(child)
     }
     signal?.addEventListener('abort', abort, { once: true })
-    const capture = (chunk: Buffer, level: MinecraftRuntimeEvent['level']): void => {
+    const capture = (text: string, level: MinecraftRuntimeEvent['level']): void => {
       diagnostics.output()
-      const text = chunk.toString('utf8')
       output = `${output}${text}`.slice(-200_000)
       log.write(text)
       const line = text.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).at(-1)
@@ -1106,8 +1104,8 @@ protected async runGradleBuild(project: ProjectInfo, signal?: AbortSignal, toolc
         gradleDownloadActivityId = downloadActivities.start({ label: fileName, detail: 'Gradle Wrapper' })
       }
     }
-    child.stdout.on('data', (chunk: Buffer) => capture(chunk, 'info'))
-    child.stderr.on('data', (chunk: Buffer) => capture(chunk, 'warning'))
+    child.stdout.setEncoding('utf8').on('data', (text: string) => capture(text, 'info'))
+    child.stderr.setEncoding('utf8').on('data', (text: string) => capture(text, 'warning'))
     const termination = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
       child.once('close', (code, closeSignal) => resolve({ code: normalizeProcessExitCode(code), signal: closeSignal }))
     })
@@ -1205,11 +1203,14 @@ protected emitProgress(stage: MinecraftRuntimeStage, message: string, progress: 
     this.updateState({ stage, message })
   }
 
-  protected async finishBuildArtifact(): Promise<MinecraftManagedMod | null> {
-    const project = this.requireProject()
+  protected async finishBuildArtifact(project: ProjectInfo): Promise<MinecraftManagedMod | null> {
     const directory = path.join(project.path, 'build', 'libs')
-    const candidates = await Promise.all((await fs.readdir(directory, { withFileTypes: true }).catch(() => []))
-      .filter(entry => entry.isFile() && entry.name.endsWith('.jar') && !/(sources|javadoc|dev|shadow)/i.test(entry.name))
+    const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const candidates = await Promise.all(entries
+      .filter(entry => entry.isFile() && isBuildModJar(entry.name))
       .map(async entry => { const file = path.join(directory, entry.name); return { file, stat: await fs.stat(file) } }))
     const latest = candidates.sort((a,b) => b.stat.mtimeMs-a.stat.mtimeMs)[0]
     if (!latest) return null

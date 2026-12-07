@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, Plus, RefreshCw, X } from 'lucide-react'
 import type { LoaderVersionOption, ProjectInfo } from '../../../shared/types'
 import { fabricSnapshot } from '../../../shared/minecraftExperimentalTargets'
+import { isJavaLoader } from '../../../shared/projectPlatform'
 import { studioFieldVisible, studioFormInput, studioFormValues, studioCreationRecords, type StudioDefinition, type StudioFormField } from '../../../shared/studios'
 import { useFeaturePlugins } from '../featurePlugins'
 
@@ -23,8 +24,8 @@ function reconcile(definition: StudioDefinition, values: Record<string, string>,
   return next
 }
 
-export function StudioFields({ definition, values, onChange, disabled = false, lockedBindings = [], versionCandidates, fieldId, preserveEmptyLoader = false }: {
-  definition: StudioDefinition; values: Record<string, string>; onChange: (values: Record<string, string>) => void; disabled?: boolean; lockedBindings?: Array<NonNullable<StudioFormField['bind']>>; versionCandidates?: string[]; fieldId?: string; preserveEmptyLoader?: boolean
+export function StudioFields({ definition, values, onChange, disabled = false, lockedBindings = [], versionCandidates, fieldId, fieldIds, preserveEmptyLoader = false, showVersionMigrationHint = false }: {
+  definition: StudioDefinition; values: Record<string, string>; onChange: (values: Record<string, string>) => void; disabled?: boolean; lockedBindings?: Array<NonNullable<StudioFormField['bind']>>; versionCandidates?: string[]; fieldId?: string; fieldIds?: string[]; preserveEmptyLoader?: boolean; showVersionMigrationHint?: boolean
 }): React.JSX.Element {
   const [manualVersion, setManualVersion] = useState(false)
   const dynamic = Boolean(definition.creation?.fields.some(field => field.source))
@@ -47,9 +48,11 @@ export function StudioFields({ definition, values, onChange, disabled = false, l
   }, [definition, values, catalog, onChange, preserveEmptyLoader])
   const change = (id: string, value: string): void => onChange(reconcile(definition, { ...values, [id]: value }, catalog, preserveEmptyLoader))
   return <div className="studio-declared-fields">
-    {(definition.creation?.fields ?? []).filter(field => studioFieldVisible(field.when, values) && (!fieldId || field.id === fieldId)).map(field => {
+    {(definition.creation?.fields ?? []).filter(field => studioFieldVisible(field.when, values) && (!fieldId || field.id === fieldId) && (!fieldIds || fieldIds.includes(field.id))).map(field => {
       const options = fieldOptions(field, values, catalog, definition.projectKind)
       const fieldDisabled = disabled || field.readOnly || Boolean(field.bind && lockedBindings.includes(field.bind))
+      const versionHintId = showVersionMigrationHint && field.bind === 'minecraftVersion'
+        && field.source && isJavaLoader(values[field.source.loaderField]) ? `studio-field-${field.id}-hint` : undefined
       return <div className="field-label studio-declared-field" key={field.id} data-onboarding-field={field.id} data-onboarding-bind={field.bind} data-onboarding-readonly={Boolean(fieldDisabled)}>
         <label htmlFor={`studio-field-${field.id}`}>{field.title}</label>
         {field.bind === 'minecraftVersion' && versionCandidates && versionCandidates.length > 1 ? <>
@@ -57,10 +60,11 @@ export function StudioFields({ definition, values, onChange, disabled = false, l
           {manualVersion ? <input aria-label="手动填写 Minecraft 版本" value={values[field.id] ?? ''} disabled={fieldDisabled} onChange={event => change(field.id, event.target.value)} /> : null}
         </> : field.type === 'input' ? <input id={`studio-field-${field.id}`} value={values[field.id] ?? ''} maxLength={field.maxLength} placeholder={field.placeholder} required={field.required} disabled={fieldDisabled} onChange={event => change(field.id, event.target.value)} />
           : field.type === 'options' ? <div id={`studio-field-${field.id}`} className="segmented-control" role="group" aria-label={field.title}>{options.map(option => <button data-onboarding-value={option.value} type="button" key={option.value} disabled={fieldDisabled} aria-pressed={values[field.id] === option.value} className={values[field.id] === option.value ? 'active' : ''} onClick={() => change(field.id, option.value)}>{option.title}</button>)}</div>
-            : <div className="studio-field-select"><select id={`studio-field-${field.id}`} value={values[field.id] ?? ''} required={field.required} disabled={fieldDisabled || Boolean(field.source && loading)} onChange={event => change(field.id, event.target.value)}>
+            : <div className="studio-field-select"><select id={`studio-field-${field.id}`} aria-describedby={versionHintId} value={values[field.id] ?? ''} required={field.required} disabled={fieldDisabled || Boolean(field.source && loading)} onChange={event => change(field.id, event.target.value)}>
               {!options.some(option => option.value === values[field.id]) && values[field.id] ? <option value={values[field.id]}>{values[field.id]}</option> : null}
               {options.map(option => <option key={option.value} value={option.value}>{option.title}</option>)}
             </select>{field.source ? <button type="button" className="icon-button" disabled={disabled || loading} title="刷新版本目录" onClick={() => setRevision(value => value + 1)}>{loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}</button> : null}</div>}
+        {versionHintId ? <small id={versionHintId}>没想好？先新建，项目内用“版本迁移”功能随时能改！</small> : null}
       </div>
     })}
     {error ? <div className="inline-error" role="alert"><CircleAlert size={15} />{error}</div> : null}
@@ -76,6 +80,7 @@ export default function CreateProjectDialog({ onClose, onCreated, initialStudioI
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const definition = selected?.definition
+  const showVersionMigrationHint = definition?.id === 'minecraft-mod' || definition?.id === 'minecraft-modpack'
   const optionsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const options = optionsRef.current
@@ -111,7 +116,7 @@ export default function CreateProjectDialog({ onClose, onCreated, initialStudioI
       <div className="segmented-control studio-selector" role="group" aria-label="工作台">
         {records.length ? <div className="studio-selector-options" ref={optionsRef}>{records.map(record => <button data-onboarding-studio={record.definition.id} type="button" key={record.definition.id} disabled={busy} aria-pressed={selected?.definition.id === record.definition.id} className={selected?.definition.id === record.definition.id ? 'active' : ''} onClick={() => setStudioId(record.definition.id)}>{record.definition.name.replace(/工作台$/, '')}</button>)}</div> : null}
       </div>
-      {definition ? <StudioFields key={definition.id} definition={definition} values={values} onChange={setValues} disabled={busy} /> : <div className="adapter-note"><span>{features.ready ? '暂无可用于新建项目的工作台' : '正在加载工作台'}</span>{!features.ready ? <LoaderCircle className="spin" size={16} /> : null}</div>}
+      {definition ? <StudioFields key={definition.id} definition={definition} values={values} onChange={setValues} disabled={busy} showVersionMigrationHint={showVersionMigrationHint} /> : <div className="adapter-note"><span>{features.ready ? '暂无可用于新建项目的工作台' : '正在加载工作台'}</span>{!features.ready ? <LoaderCircle className="spin" size={16} /> : null}</div>}
       {error ? <div data-onboarding="create-error" className="inline-error" role="alert"><CircleAlert size={15} />{error}</div> : null}
       <div className="dialog-footer"><button className="secondary-button" disabled={busy} onClick={onClose}>取消</button><button data-onboarding="create-submit" className="primary-button" disabled={busy || !selected?.available || !definition?.creation} onClick={() => void create()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}创建项目</button></div>
     </div>

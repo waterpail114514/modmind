@@ -64,6 +64,37 @@ async function harness(bundles:Awaited<ReturnType<typeof bundle>>[]){
   return{root,manager,store,files,requests,setBusy:(value:boolean)=>{busy=value},setSlow:()=>{slow=true},setCatalogGate:(gate:Promise<void>)=>{catalogGate=gate},setOffline:()=>{offline=true},setIndex:(value:OfficialFeatureIndex)=>{index=value},publish:async(next:Awaited<ReturnType<typeof bundle>>)=>{files.set('/'+next.release.path,next.bytes);index.features=index.features.filter(item=>item.id!==next.release.id).concat(next.release);now+=6000;await store.refresh(true)},refresh:()=>{now+=6000;return store.refresh(true)}}
 }
 describe('official feature downloads',()=>{
+  it('discovers downloadable features from the online index and drops uninstalled entries that disappear', async () => {
+    const shipped = await bundle('old-feature')
+    const online = await bundle('online-only')
+    const h = await harness([shipped])
+    const index: OfficialFeatureIndex = {
+      format: 'modmind-feature-catalog', schemaVersion: 1, generatedAt: new Date().toISOString(),
+      features: [{ ...shipped.release, groups: ['资源'] }, online.release]
+    }
+    expect(h.manager.catalog().map(entry => entry.id)).toContain(shipped.release.id)
+    expect(h.store.agentCatalog()).toEqual([])
+
+    h.setIndex(index)
+    await h.refresh()
+    expect(h.store.snapshot().entries).toEqual([
+      expect.objectContaining({ id: 'old-feature', groups: ['资源'] }),
+      expect.objectContaining({ id: 'online-only' })
+    ])
+
+    h.setIndex({ ...index, features: [online.release] })
+    await h.refresh()
+    expect(h.store.agentCatalog().map(entry => entry.id)).toEqual(['online-only'])
+    await expect(h.store.recommend({ recommendations: [{ id: 'old-feature', reason: '旧目录条目' }] }, false)).rejects.toThrow('官方目录')
+
+    h.setOffline()
+    await h.refresh()
+    expect(h.store.snapshot()).toMatchObject({ cached: true, error: expect.any(String), entries: [expect.objectContaining({ id: 'online-only' })] })
+    const restarted = new FeatureStoreService(path.join(h.root, 'cache'), h.manager, () => undefined)
+    await restarted.initialize()
+    expect(restarted.snapshot().entries.map(entry => entry.id)).toEqual(['online-only'])
+  })
+
   it('prompts on a withdrawn official installation without disabling or removing it, including after restart',async()=>{
     const feature=await bundle(),h=await harness([feature]);await h.store.installOfficial('test-feature')
     await fs.writeFile(path.join(h.root,'project-content.txt'),'keep project content')
@@ -82,15 +113,15 @@ describe('official feature downloads',()=>{
     await h.manager.install({manifest:feature.manifest,files:feature.files});await h.refresh()
     expect(h.store.snapshot().entries.find(entry=>entry.id==='test-feature')).toMatchObject({installationSource:'local',withdrawn:false})
     h.setIndex({format:'modmind-feature-catalog',schemaVersion:1,generatedAt:'2026-11-01T00:00:00.000Z',features:[]});await h.refresh()
-    expect(h.store.snapshot().entries.find(entry=>entry.id==='test-feature')).toMatchObject({installationSource:'local',withdrawn:false,available:true})
+    expect(h.store.snapshot().entries.find(entry=>entry.id==='test-feature')).toMatchObject({inHostCatalog:true,installationSource:'local',withdrawn:false,available:true})
     const offline=await bundle('offline-feature');await h.manager.install({manifest:offline.manifest,files:offline.files});h.setOffline();await h.refresh()
-    expect(h.store.snapshot().entries.find(entry=>entry.id==='offline-feature')).toMatchObject({installationSource:'local',withdrawn:false,available:true})
+    expect(h.store.snapshot().entries.find(entry=>entry.id==='offline-feature')).toMatchObject({inHostCatalog:false,installationSource:'local',withdrawn:false,available:true})
   })
   it('does not call a changed local replacement an official or withdrawn package',async()=>{
     const feature=await bundle(),h=await harness([feature]);await h.store.installOfficial('test-feature')
     const local=await bundle('test-feature','1.1.0');await h.manager.update({manifest:local.manifest,files:local.files})
     h.setIndex({format:'modmind-feature-catalog',schemaVersion:1,generatedAt:'2026-11-01T00:00:00.000Z',features:[]});await h.refresh()
-    expect(h.store.snapshot().entries.find(entry=>entry.id==='test-feature')).toMatchObject({installationSource:'local',withdrawn:false,version:'1.1.0',available:true})
+    expect(h.store.snapshot().entries.find(entry=>entry.id==='test-feature')).toMatchObject({installationSource:'local',withdrawn:false,version:'1.1.0',hostCatalogVersion:'1.0.0',available:true})
   })
   it('downloads verified dependencies with GET only and keeps existing functionality when the source is offline',async()=>{
     const base=await bundle('support-runtime'),feature=await bundle('test-feature','1.0.0',['support-runtime']),h=await harness([base,feature])

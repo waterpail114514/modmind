@@ -18,3 +18,13 @@ export function shiftedHistoryIndex(previous: { id: string }[], next: { id: stri
   }
   return firstIndex
 }
+
+export function shouldExitHistoryBrowseAtBottom(input: {
+  browsing?: boolean
+  hasNewer?: boolean
+  busy?: boolean
+  intent: 'older' | 'newer' | null
+  distanceFromBottom: number
+}): boolean {
+  return Boolean(input.browsing && !input.hasNewer && !input.busy && input.intent === 'newer' && input.distanceFromBottom <= 4)
+}

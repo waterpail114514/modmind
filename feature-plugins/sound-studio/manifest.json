@@ -7,7 +7,7 @@
     "media-runtime"
   ],
   "name": "声音",
-  "version": "1.5.6",
+  "version": "1.5.8",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",

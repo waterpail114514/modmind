@@ -8,10 +8,11 @@ import {
 import { buildCanvasNodeTaskDescriptor } from "../../components/open-canvas/upstream/shared/lib/canvas/execution";
 import { useCanvasStore } from "../../components/open-canvas/upstream/shared/stores/canvas-store";
 import { setCanvasAccount, canvasStorageKey } from "./identity";
-import { CanvasDatabase, CanvasRevisionConflict, type LocalCanvasRun, type LocalCanvasTemplate } from "./storage";
+import { CanvasDatabase, CanvasRevisionConflict, isMissingRecordFile, type LocalCanvasRun, type LocalCanvasTemplate } from "./storage";
 import { loadCanvasSettings, saveCanvasSettings, type CanvasProviderSettings } from "./settings";
 import { setCanvasCatalog } from "./catalog";
 import { normalizeUploadedImage, blobDataUrl, generateCanvasImages, imageBlob } from "./transport";
+import { rawErrorText } from "../../../../../../src/shared/rawError";
 
 type Job = { run: LocalCanvasRun; controller: AbortController; settings: CanvasProviderSettings; graph: SerializedCanvasGraph };
 type QueueSummary = { id: string; title: string; status: string; error: string | null };
@@ -27,7 +28,6 @@ export class OpenCanvasRuntime {
   private jobs: Job[] = [];
   private running = false;
   private disposed = false;
-  private queueEpoch = 0;
   private releaseLifetime?: () => void;
   private listeners = new Set<() => void>();
   private summaries: QueueSummary[] = [];
@@ -61,7 +61,12 @@ export class OpenCanvasRuntime {
       run.errorMessage = "上次生成的页面已关闭，结果未能保存。上游可能仍在处理，请先确认任务情况后再手动生成";
       run.finishedAt = new Date().toISOString();
       run.nodePatch = { nodeId: run.nodeId, status: "error", errorMessage: run.errorMessage };
-      await this.database.completeRun(run);
+      try { await this.database.completeRun(run); }
+      catch (error) {
+        if (!isMissingRecordFile(error)) throw error;
+        // The canvas read aborted the joint transaction. Finish only the abandoned run.
+        await this.database.put("runs", run);
+      }
     }
   }
 
@@ -107,28 +112,27 @@ export class OpenCanvasRuntime {
   }
 
   async enqueue(canvasId: string, nodeId: string, revision: number) {
-    const epoch = this.queueEpoch;
     if (this.disposed) throw new Error("画布已关闭，请刷新页面");
+    const settings = structuredClone(this.settings);
     const canvas = await this.database.get<CanvasDocumentRecord>("canvases", canvasId);
     const node = canvas?.graph.nodes.find(item => item.id === nodeId);
     if (!canvas || !node) throw new Error("画布节点不存在");
-    const data = normalizeCanvasNodeData(node.type, node.data);
     if (node.type === "note") throw new Error("便签仅用于说明，无需生成");
     if (node.type === "audio") throw new Error("音频节点支持上传与连线，当前未接入音频生成 API");
-    const descriptor = buildCanvasNodeTaskDescriptor(canvas.graph, nodeId);
+    const descriptor = buildCanvasNodeTaskDescriptor(canvas.graph, nodeId, settings);
     if (!("kind" in descriptor)) throw new Error(descriptor.message);
     const now = new Date().toISOString();
     const run: LocalCanvasRun = {
       id: crypto.randomUUID(), ownerId: this.ownerId, canvasId, userId: this.userId, nodeId, nodeType: node.type,
-      status: "pending", triggerType: "manual", scene: descriptor.scene, provider: this.settings.route, model: data.model,
+      status: "pending", triggerType: "manual", scene: descriptor.scene, provider: settings.route, model: descriptor.model,
       prompt: descriptor.prompt, aiTaskId: null, costCredits: 0, inputSummary: null, requestPayload: null, responsePayload: null,
       outputAsset: null, errorCode: null, errorMessage: null, finishedAt: null, createdAt: now, updatedAt: now,
     };
     run.nodePatch = { nodeId, status: "queued", errorMessage: null, lastRunId: run.id };
     const updated = await this.database.enqueueRun(run, revision);
     this.jobs = this.jobs.filter(job => !finalStatus(job.run.status));
-    const job = { run, controller: new AbortController(), settings: structuredClone(this.settings), graph: canvas.graph };
-    if (this.disposed || epoch !== this.queueEpoch) {
+    const job = { run, controller: new AbortController(), settings, graph: canvas.graph };
+    if (this.disposed) {
       await this.finishJob(job, "canceled", "已离开画布，排队任务已取消");
       throw new Error("已离开画布，排队任务已取消");
     }
@@ -172,13 +176,13 @@ export class OpenCanvasRuntime {
         const sourceData = normalizeCanvasNodeData(source.type, source.data);
         if (sourceData.nodeType === "image" && !sourceData.image?.url) throw new Error(`上游「${sourceData.title}」尚无图片，请先上传或生成参考图`);
       }
-      const descriptor = buildCanvasNodeTaskDescriptor(job.graph, node.id);
+      const descriptor = buildCanvasNodeTaskDescriptor(job.graph, node.id, job.settings);
       if (!("kind" in descriptor)) throw new Error(descriptor.message);
       const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(3_600_000)]);
       let patch: CanvasNodePatch;
       const references = [...descriptor.inputs.imageInputs, ...descriptor.inputs.styleReferenceInputs, ...descriptor.inputs.omniReferenceInputs].map(item => item.url);
       if (data.nodeType === "image") {
-        const result = await generateCanvasImages({ settings: job.settings, node: data, prompt: descriptor.prompt, references, signal });
+        const result = await generateCanvasImages({ settings: job.settings, node: { ...data, model: descriptor.model }, prompt: descriptor.prompt, references, signal });
         const outputs: CanvasNodeMedia[] = result.assets.map(asset => ({ url: asset.dataUrl, assetId:asset.id, source:"generated", mimeType:asset.dataUrl.slice(5,asset.dataUrl.indexOf(";")) }));
         if (!outputs.length) throw new Error(result.error || "图片服务没有返回结果");
         patch = {nodeId:node.id, image:outputs[0], imageOutputs:outputs, selectedImageIndex:0};
@@ -189,7 +193,7 @@ export class OpenCanvasRuntime {
 
     } catch (error) {
       const canceled = job.controller.signal.aborted;
-      const message = canceled ? "已取消等待。已提交的上游任务可能仍在处理，请确认后再重新生成" : error instanceof Error ? error.name === "TimeoutError" ? "等待图片超时，上游可能仍在生成，请勿立即重复提交" : error.message : "生成失败，请检查线路后重试";
+      const message = canceled ? "已取消等待。已提交的上游任务可能仍在处理，请确认后再重新生成" : error instanceof Error && error.name === "TimeoutError" ? "等待图片超时，上游可能仍在生成，请勿立即重复提交" : rawErrorText(error);
       await this.finishJob(job, canceled ? "canceled" : "failed", message);
     }
   }
@@ -220,18 +224,13 @@ export class OpenCanvasRuntime {
 
   hasActiveJobs() { return this.jobs.some(job => !finalStatus(job.run.status)); }
 
-  stopJobs() {
-    this.queueEpoch++;
+  dispose() {
+    this.disposed = true;
     for (const job of this.jobs) {
       if (finalStatus(job.run.status) || job.controller.signal.aborted) continue;
       if (job.run.status === "pending") void this.cancel(job.run.id);
       else job.controller.abort();
     }
-  }
-
-  dispose() {
-    this.disposed = true;
-    this.stopJobs();
     this.releaseLifetime?.();
     if (activeRuntime === this) activeRuntime = null;
   }

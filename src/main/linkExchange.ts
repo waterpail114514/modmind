@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LinkExchangeView, LinkPackagePreview, LinkProjectTransfer, LinkReceivedPreview, LinkSessionView, LinkSpaceView, LinkStorageVersionView } from '../shared/deviceLink'
 import type { ProjectInfo } from '../shared/types'
@@ -7,11 +8,13 @@ import { LinkApi, LinkError, linkId, linkKey, linkPage, sha256, writeLinkFile } 
 import { LinkObjects, linkEntity, STORAGE_LIMIT, storageKey, TRANSFER_LIMIT, type LinkObject } from './linkObjects'
 import { compareProjectVersions, exportProjectBundle, PROJECT_LINK_FORMAT, PROJECT_MANIFEST, projectVersion, receiveProjectBundle, type PortableConversation, type ProjectBundle } from './linkProjectFiles'
 import { ensureLinkProjectId, LinkProjectJobs, visibleLinkHistory } from './linkProjectJobs'
+import { sameProjectPath } from './projectPath'
 import type { LinkJob, LinkRun, LinkWorkbench } from './linkWorkbench'
 import type { LinkArtifact } from './linkArtifacts'
 import { copyProjectDirectory } from './projectStorage'
 import { cloudSpace } from '../shared/cloudStorage'
 import { applyLinkBundle } from './linkApply'
+import { downloadActivities } from './downloadActivityService'
 import { appendProjectBatch, checkProjectDownloadBudget, PROJECT_ARCHIVE_LIMIT, PROJECT_BATCH_FORMAT, PROJECT_TRANSFER_TIMEOUT,
   projectBatchCipherBytes, projectBatchHeader, projectBatchKey, projectBatchLength, projectCipherBytes, retryProjectBatch } from './linkProjectBatches'
 
@@ -24,7 +27,19 @@ interface Session extends LinkSessionView {
   negotiated?: { formats?: string[]; transports?: string[] }
 }
 
-type Objects = (LinkObject & { objectId?: string; id?: string; index?: number; status?: string; state?: string })[]
+type Objects = (LinkObject & { objectId?: string; id?: string; index?: number; ordinal?: number; status?: string; state?: string; confirmedAt?: string | null })[]
+export type LinkTransferProgress = (phase: string, done?: number, total?: number) => void
+export function linkActivityProgress(id: string): LinkTransferProgress {
+  let last = 0
+  let phase = ''
+  return (detail, done, total) => {
+    const now = Date.now()
+    if (phase === detail && done !== undefined && done !== total && now - last < 120) return
+    phase = detail
+    last = now
+    downloadActivities.update(id, { detail, downloadedBytes: done ?? 0, totalBytes: total ?? 0 })
+  }
+}
 interface Transfer {
   id: string
   transferId?: string
@@ -42,6 +57,7 @@ interface StorageVersion extends LinkStorageVersionView {
   versionId?: string
   state?: string
   objects: Objects
+  retainedUntil?: string
 }
 interface Prepared {
   summary: LinkPackagePreview
@@ -51,6 +67,8 @@ interface Prepared {
   targetDeviceId?: string
   transferId?: string
   storageVersionId?: string
+  storageRequestKey?: string
+  managedKey?: string
   action?: 'handoff' | 'private' | 'backup'
   storage?: { keyFingerprint: string; retentionDays?: number }
 }
@@ -61,6 +79,7 @@ interface Received {
   name: string
   transferId?: string
   installed?: string
+  installedRevision?: string
 }
 
 function byteCount(value: unknown): number | undefined {
@@ -113,14 +132,17 @@ function versionOf(value: unknown): StorageVersion {
 
 function normalizeObjects(objects: Objects): Objects {
   return Array.isArray(objects) ? objects.map(item => ({
-    ...item, sizeBytes: byteCount(item.sizeBytes) ?? -1, status: item.state ?? item.status
+    ...item, index: item.index ?? item.ordinal, sizeBytes: byteCount(item.sizeBytes) ?? -1,
+    status: item.state ?? item.status ?? (item.confirmedAt ? 'confirmed' : undefined)
   })) : []
 }
 
 function displayVersion(value: StorageVersion): LinkStorageVersionView {
-  const { id, kind, projectId, revision, label, status, expiresAt, createdAt } = value
+  const { id, kind, projectId, revision, label, status, managedRecovery, recoveryPending, createdAt } = value
+  const expiresAt = value.expiresAt ?? value.retainedUntil
   const sizeBytes = byteCount(value.sizeBytes) ?? value.objects?.reduce((total, object) => total + (byteCount(object.sizeBytes) ?? 0), 0) ?? 0
-  return { id, kind, projectId, revision, label, status, expiresAt, createdAt, sizeBytes }
+  return { id, kind, projectId, revision, label, status, expiresAt, createdAt, sizeBytes,
+    ...(managedRecovery === true ? { managedRecovery } : {}), ...(recoveryPending === true ? { recoveryPending } : {}) }
 }
 
 export class LinkExchange {
@@ -169,6 +191,10 @@ export class LinkExchange {
     let packageId: string | undefined
     let replyId: string | undefined
     let transferId: string | undefined
+    const activity = downloadActivities.start({ direction: direction === 'send' ? 'upload' : 'download',
+      label: '设备联动项目', detail: direction === 'send' ? '正在连接接收设备' : '等待发送设备上传' })
+    const progress = linkActivityProgress(activity)
+    const sending = (done: number, total: number) => progress('正在上传项目到联动设备', done, total)
     const abort = () => this.stop()
     signal.addEventListener('abort', abort, { once: true })
     const monitor = new AbortController()
@@ -198,6 +224,7 @@ export class LinkExchange {
         if (!project) throw new LinkError('PROJECT_NOT_FOUND', '电脑上的项目已移除')
         const view = this.phoneTransfer?.view
         if (view) { view.project = project.name; changed({ ...view }) }
+        downloadActivities.update(activity, { label: project.name, detail: '正在准备设备联动项目包' })
         const item = await this.prepare(session.projectId, [], undefined, batches ? PROJECT_ARCHIVE_LIMIT : TRANSFER_LIMIT - 160, signal)
         packageId = item.id
         signal.throwIfAborted()
@@ -212,12 +239,15 @@ export class LinkExchange {
           await delay(950, undefined, { signal })
         }
         if (batches) {
-          await this.operation(local => this.sendProjectBatches(current, item, AbortSignal.any([local, signal])))
+          downloadActivities.update(activity, { detail: '正在上传项目到联动设备' })
+          await this.operation(local => this.sendProjectBatches(current, item, AbortSignal.any([local, signal]), sending))
           finished = true
           return
         }
-        const sent = await this.uploadHandoff(item.id)
+        downloadActivities.update(activity, { detail: '正在上传项目到联动设备' })
+        const sent = await this.uploadHandoff(item.id, sending, signal)
         transferId = sent.transferId
+        progress('等待接收设备确认')
         for (;;) {
           const result = transferOf(await this.api.request('/transfers/' + transferId, { signal }))
           if (result.appliedAt || ['applied', 'completed'].includes(result.status)) break
@@ -226,9 +256,12 @@ export class LinkExchange {
         }
       } else {
         if (batches) {
-          const preview = await this.operation(local => this.receiveProjectBatches(ready, AbortSignal.any([local, signal])))
+          downloadActivities.update(activity, { detail: '正在下载设备联动项目' })
+          const preview = await this.operation(local => this.receiveProjectBatches(ready, AbortSignal.any([local, signal]),
+            (done, total) => progress('正在下载设备联动项目', done, total)))
           packageId = preview.id
           signal.throwIfAborted()
+          progress('正在安装项目')
           await this.installCopy(preview.id, signal)
           finished = true
           return
@@ -242,16 +275,21 @@ export class LinkExchange {
           await delay(1200, undefined, { signal })
         }
         signal.throwIfAborted()
-        const preview = await this.receiveHandoff(session.id, transferId)
+        downloadActivities.update(activity, { detail: '正在下载设备联动项目' })
+        const preview = await this.receiveHandoff(session.id, transferId, progress, signal)
         packageId = preview.id
         signal.throwIfAborted()
+        progress('正在安装项目')
         await this.installCopy(preview.id, signal)
       }
       finished = true
     } catch (error) {
+      if (signal.aborted || error instanceof LinkError && ['STOPPED', 'TRANSFER_CANCELLED'].includes(error.code)) downloadActivities.markCancelled(activity)
+      else downloadActivities.fail(activity, error)
       if (!signal.aborted) this.host.transferError?.(error)
       // The originating phone observes the closed session and stops its own work.
     } finally {
+      if (finished) downloadActivities.complete(activity, direction === 'send' ? '接收设备已确认' : '项目已加入最近项目')
       monitor.abort()
       await cancelWatch
       signal.removeEventListener('abort', abort)
@@ -320,11 +358,14 @@ export class LinkExchange {
       const id = entry.name
       if (packageName.test(id)) {
         const item = await this.read<Prepared>(path.join(root, id, 'prepared.sealed')).catch(() => undefined)
-        if (item && (!storageOnly || item.action !== 'handoff')) packages.push({ ...item.summary, action: item.action, sessionId: item.sessionId, transferId: item.transferId,
+        if (item && (!storageOnly || item.action !== 'handoff')) packages.push({ ...item.summary, projectId: item.projectId, managed: Boolean(item.managedKey), action: item.action, sessionId: item.sessionId, transferId: item.transferId,
           targetDeviceId: item.targetDeviceId, storageVersionId: item.storageVersionId })
       } else if (receivedName.test(id)) {
         const item = await this.read<Received>(path.join(root, id, 'received.sealed')).catch(() => undefined)
-        if (item && !item.installed && (!storageOnly || item.source === 'storage')) received.push({ id, name: item.name })
+        if (item && !item.installed && (!storageOnly || item.source === 'storage')) {
+          const entry = { id, name: item.name }
+          received.push(storageOnly ? { ...entry, projectId: item.bundle.projectId } : entry)
+        }
       }
     }
     return { packages, received }
@@ -339,18 +380,18 @@ export class LinkExchange {
     })
   }
 
-  async overview(storageOnly = false): Promise<LinkExchangeView> {
-    const policy = await this.api.policy()
+  async overview(storageOnly = false, signal?: AbortSignal): Promise<LinkExchangeView> {
+    const policy = await this.api.policy(signal)
     const result: LinkExchangeView = {
       ros: policy.enabled && policy.ros?.enabled === true, storage: policy.enabled && policy.storage?.enabled === true,
       sessions: [], spaces: [], versions: [], packages: [], received: [], progress: this.progress
     }
     if (!this.api.identity || !policy.enabled) return result
     if (result.ros && !storageOnly) {
-      const sessions = (await this.api.list<unknown>('/sessions', 'sessions')).map(sessionOf)
+      const sessions = (await this.api.list<unknown>('/sessions', 'sessions', signal)).map(sessionOf)
         .filter(item => item.sourceDeviceId === this.api.identity?.deviceId || item.targetDeviceId === this.api.identity?.deviceId)
       const transfers = sessions.some(item => item.status === 'ready' && item.targetDeviceId === this.api.identity?.deviceId)
-        ? (await this.api.list<unknown>('/transfers', 'transfers')).map(transferOf) : []
+        ? (await this.api.list<unknown>('/transfers', 'transfers', signal)).map(transferOf) : []
       result.sessions = sessions.map(({ id, sourceDeviceId, targetDeviceId, projectId, status, expiresAt, negotiated, sizeBytes }) => {
         const match = transfers.find(item => item.sessionId === id && item.sourceDeviceId === sourceDeviceId &&
           item.targetDeviceId === targetDeviceId && item.projectId === projectId &&
@@ -361,9 +402,9 @@ export class LinkExchange {
     }
     if (result.storage) {
       const [spaces, backups, privateVersions] = await Promise.all([
-        this.api.list<LinkSpaceView & { usage?: LinkSpaceView; confirmedBytes?: number }>('/storage/spaces', 'spaces'),
-        this.api.list<unknown>('/storage/versions?kind=backup', 'versions'),
-        this.api.list<unknown>('/storage/versions?kind=private', 'versions')
+        this.api.list<LinkSpaceView & { usage?: LinkSpaceView; confirmedBytes?: number }>('/storage/spaces', 'spaces', signal),
+        this.api.list<unknown>('/storage/versions?kind=backup', 'versions', signal),
+        this.api.list<unknown>('/storage/versions?kind=private', 'versions', signal)
       ])
       result.spaces = spaces.map(cloudSpace)
       result.versions = [...backups, ...privateVersions].map(value => displayVersion(versionOf(value)))
@@ -376,13 +417,20 @@ export class LinkExchange {
     return Promise.all(projects.map(async project => ({ id: await ensureLinkProjectId(project), name: project.name })))
   }
 
+  async projectId(projectPath: string): Promise<string> {
+    if (typeof projectPath !== 'string' || !path.isAbsolute(projectPath)) throw new LinkError('INVALID_INPUT', '项目路径无效')
+    const project = (await this.host.jobs.host.projects()).find(item => sameProjectPath(item.path, projectPath))
+    if (!project) throw new LinkError('PROJECT_NOT_FOUND', '项目已不存在，请返回项目主页重新打开')
+    return ensureLinkProjectId({ ...project, projectId: undefined })
+  }
+
   async conversations(projectId: string): Promise<{ id: string; title: string }[]> {
     const project = await this.host.jobs.find(safeId(projectId))
     if (!project) throw new LinkError('PROJECT_NOT_FOUND', '工程已不存在')
     return (await this.host.jobs.host.conversations.list(project.path, undefined, true)).map(({ id, title }) => ({ id, title }))
   }
 
-  prepare(projectId: string, conversationIds: string[], baseRevision?: string, limit = STORAGE_LIMIT - 640, transferSignal?: AbortSignal): Promise<LinkPackagePreview> {
+  prepare(projectId: string, conversationIds: string[], baseRevision?: string, limit = STORAGE_LIMIT - 640, transferSignal?: AbortSignal, managed = false): Promise<LinkPackagePreview> {
     return this.operation(async local => {
       const signal = transferSignal ? AbortSignal.any([local, transferSignal]) : local
       const project = await this.host.jobs.find(safeId(projectId))
@@ -397,9 +445,10 @@ export class LinkExchange {
       const zip = path.join(folder, 'bundle.zip')
       try {
         const manifest = await exportProjectBundle(project.path, zip, projectId, baseRevision || null, conversations, signal, limit)
-        const summary = { id, name: project.name, sizeBytes: (await fs.stat(zip)).size, fileCount: manifest.files.length,
+        const summary = { id, projectId, name: project.name, sizeBytes: (await fs.stat(zip)).size, fileCount: manifest.files.length,
           revision: manifest.revision, conversationCount: conversations.length }
-        await this.save(path.join(folder, 'prepared.sealed'), { summary, projectId, baseRevision: manifest.baseRevision } satisfies Prepared)
+        const managedKey = managed ? randomBytes(32).toString('base64url') : undefined
+        await this.save(path.join(folder, 'prepared.sealed'), { summary, projectId, baseRevision: manifest.baseRevision, managedKey } satisfies Prepared)
         return summary
       } catch (error) {
         await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
@@ -469,7 +518,7 @@ export class LinkExchange {
     })
   }
 
-  uploadHandoff(id: string): Promise<LinkSessionView> {
+  uploadHandoff(id: string, progress?: (done: number, total: number) => void, transferSignal?: AbortSignal): Promise<LinkSessionView> {
     return this.operation(async signal => {
       const folder = path.join(this.root(), safeId(id))
       const stateFile = path.join(folder, 'prepared.sealed')
@@ -488,13 +537,16 @@ export class LinkExchange {
         prepared.transferId = transfer.id
         await this.save(stateFile, prepared)
         this.checkTransfer(transfer, session)
-        await this.objects.upload('/transfers/' + transfer.id, transfer.objects, folder, TRANSFER_LIMIT, signal, this.setProgress)
+        await this.objects.upload('/transfers/' + transfer.id, transfer.objects, folder, TRANSFER_LIMIT, signal, (done, total) => {
+          this.setProgress(done, total)
+          progress?.(done, total)
+        })
         return { ...session, transferId: transfer.id, transport: 'ros', sizeBytes: objects.reduce((sum, item) => sum + item.sizeBytes, 0) }
       } finally { key.fill(0) }
-    })
+    }, transferSignal)
   }
 
-  receiveHandoff(sessionId: string, transferId: string): Promise<LinkReceivedPreview> {
+  receiveHandoff(sessionId: string, transferId: string, progress?: LinkTransferProgress, transferSignal?: AbortSignal): Promise<LinkReceivedPreview> {
     return this.operation(async signal => {
       const session = await this.getSession(sessionId, signal)
       if (session.targetDeviceId !== this.api.identity?.deviceId) throw new LinkError('WRONG_DEVICE', '这不是发给本机的交接')
@@ -503,14 +555,14 @@ export class LinkExchange {
       this.checkTransfer(transfer, session)
       const key = await this.requireCloudSession(session, session.sourceDeviceId, signal)
       try {
-        const preview = await this.receive(route, transfer.id, transfer.objects, key, 'handoff', session.projectId, undefined, signal)
+        const preview = await this.receive(route, transfer.id, transfer.objects, key, 'handoff', session.projectId, undefined, signal, progress)
         await this.api.request(route + '/receipts', { method: 'POST', body: { status: 'verified' }, key: 'verified-' + transfer.id, signal })
         return preview
       } finally { key.fill(0) }
-    })
+    }, transferSignal)
   }
 
-  private async sendProjectBatches(session: Session, item: LinkPackagePreview, signal: AbortSignal): Promise<void> {
+  private async sendProjectBatches(session: Session, item: LinkPackagePreview, signal: AbortSignal, progress: (done: number, total: number) => void): Promise<void> {
     if (!session.negotiated?.formats?.includes(PROJECT_BATCH_FORMAT)) throw new LinkError('CAPABILITY_UNAVAILABLE', '手机需要更新才能分批接收项目')
     const total = projectCipherBytes(item.sizeBytes)
     await checkProjectDownloadBudget(this.api, item.sizeBytes, signal)
@@ -546,7 +598,7 @@ export class LinkExchange {
           const current = transferOf(await this.api.request(route, { signal }))
           this.checkTransfer(current, session)
           await this.objects.upload(route, current.objects, directory, TRANSFER_LIMIT, signal,
-            bytes => this.setProgress(done + bytes, total))
+            bytes => { this.setProgress(done + bytes, total); progress(done + bytes, total) })
         }, signal)
         await fs.rm(directory, { recursive: true, force: true })
         for (;;) {
@@ -565,7 +617,7 @@ export class LinkExchange {
     }
   }
 
-  private async receiveProjectBatches(session: Session, signal: AbortSignal): Promise<LinkReceivedPreview> {
+  private async receiveProjectBatches(session: Session, signal: AbortSignal, progress: (done: number, total: number) => void): Promise<LinkReceivedPreview> {
     const key = await this.requireCloudSession(session, session.sourceDeviceId, signal)
     const folder = await this.cacheFolder('receive-' + sha256('batches/' + session.id).slice(0, 24))
     const zip = path.join(folder, 'bundle.zip')
@@ -591,7 +643,7 @@ export class LinkExchange {
           try {
             const batch = await retryProjectBatch(() => this.objects.download(route, current.objects, batchFolder, TRANSFER_LIMIT,
               batchKey, signal, bytes => {
-                if (total) this.setProgress(done + bytes, projectCipherBytes(total))
+                if (total) { this.setProgress(done + bytes, projectCipherBytes(total)); progress(done + bytes, projectCipherBytes(total)) }
               }, true), signal)
             const result = await appendProjectBatch(batch, archive, total, offset, signal)
             total = result.total
@@ -603,6 +655,7 @@ export class LinkExchange {
             await fs.rm(batchFolder, { recursive: true, force: true })
           }
           this.setProgress(done, projectCipherBytes(total))
+          progress(done, projectCipherBytes(total))
           await retryProjectBatch(() => this.api.request(route + '/receipts', {
             method: 'POST', body: { status: 'verified' }, key: 'verified-' + incoming.id, signal
           }), signal)
@@ -698,68 +751,181 @@ export class LinkExchange {
       }
   }
 
-  saveStorage(id: string, kind: 'backup' | 'private', recoveryKey: string, retentionDays?: number, transferSignal?: AbortSignal): Promise<LinkStorageVersionView> {
+  saveStorage(id: string, kind: 'backup' | 'private', recoveryKey: string | undefined, retentionDays?: number, transferSignal?: AbortSignal, progress?: LinkTransferProgress): Promise<LinkStorageVersionView> {
     return this.operation(async signal => {
       if (kind !== 'backup' && kind !== 'private') throw new LinkError('INVALID_INPUT', '空间类型无效')
       if (kind === 'backup' && (!Number.isInteger(retentionDays) || retentionDays! < 1 || retentionDays! > 30)) throw new LinkError('INVALID_INPUT', '备份保留期为 1 至 30 天')
       const folder = path.join(this.root(), safeId(id))
       const file = path.join(folder, 'prepared.sealed')
       const prepared = await this.read<Prepared>(file)
-      const fingerprint = sha256(recoveryKey)
+      const managed = recoveryKey === undefined
+      const secret = recoveryKey ?? prepared.managedKey
+      if (!secret || managed !== Boolean(prepared.managedKey)) throw new LinkError('INVALID_RECOVERY_KEY', '此备份包使用其他密钥方式，请重新准备')
+      const fingerprint = sha256(secret)
       if (prepared.action && (prepared.action !== kind || prepared.storage?.keyFingerprint !== fingerprint ||
           prepared.storage?.retentionDays !== retentionDays)) throw new LinkError('PACKAGE_IN_USE', '请使用原备份密钥和保留期重试')
-      const key = storageKey(recoveryKey, prepared.projectId, prepared.summary.revision)
+      const key = storageKey(secret, prepared.projectId, prepared.summary.revision)
       try {
         const policy = await this.api.policy(signal)
         if (!policy.enabled || !policy.storage?.enabled) throw new LinkError('STORAGE_DISABLED', '云空间暂不可用')
+        if (managed && policy.storage.managedRecovery !== true) throw new LinkError('MANAGED_RECOVERY_UNAVAILABLE', '云端项目暂不能上传，请稍后重试')
+        progress?.('正在加密工程包')
         const objects = await this.objects.prepare(path.join(folder, 'bundle.zip'), folder, key, STORAGE_LIMIT, signal)
+        prepared.storageRequestKey ??= prepared.action ? 'storage-' + id : linkKey()
         prepared.action = kind
         prepared.storage = { keyFingerprint: fingerprint, retentionDays }
         await this.save(file, prepared)
         const route = '/storage/versions'
-        const version = prepared.storageVersionId
-          ? versionOf(await this.api.request(route + '/' + safeId(prepared.storageVersionId), { signal }))
-          : versionOf(await this.api.request(route, { method: 'POST', key: 'storage-' + id, signal, body: {
+        let version: StorageVersion
+        if (prepared.storageVersionId) {
+          version = versionOf(await this.api.request(route + '/' + safeId(prepared.storageVersionId), { signal }))
+        } else {
+          try {
+            version = versionOf(await this.api.request(route, { method: 'POST', key: prepared.storageRequestKey, signal, body: {
               kind, projectId: prepared.projectId, revision: prepared.summary.revision,
-              label: prepared.summary.name, scope: 'project', objects, ...(kind === 'backup' ? { retentionDays } : {})
+              label: prepared.summary.name, scope: 'full', objects, ...(kind === 'backup' ? { retentionDays } : {}), ...(managed ? { keyMode: 'managed' } : {})
             } }))
-        prepared.storageVersionId = version.id
-        await this.save(file, prepared)
-        if (version.projectId !== prepared.projectId || version.revision !== prepared.summary.revision || version.kind !== kind) {
+          } catch (error) {
+            if (!(error instanceof LinkError) || error.status !== 400 || error.code !== 'INVALID_INPUT' || error.retryable) throw error
+            // The server explicitly rejected this creation. A changed request needs a
+            // fresh key. Keep the original key on timeouts and other ambiguous results.
+            prepared.storageRequestKey = linkKey()
+            await this.save(file, prepared)
+            await fs.rm(path.join(folder, 'blocks.json'), { force: true })
+            delete prepared.action
+            delete prepared.storage
+            await this.save(file, prepared)
+            throw new LinkError(error.code, '云端拒绝创建备份版本，文件尚未上传。' + error.message, false, 0, undefined, error.details, error.status)
+          }
+        }
+        if ((prepared.storageVersionId && version.id !== prepared.storageVersionId) || version.projectId !== prepared.projectId ||
+            version.revision !== prepared.summary.revision || version.kind !== kind) {
           throw new LinkError('WRONG_VERSION', '云端版本与本机备份不符')
         }
-        await this.objects.upload(route + '/' + version.id, version.objects, folder, STORAGE_LIMIT, signal, this.setProgress)
-        return displayVersion(versionOf(await this.api.request(route + '/' + version.id, { signal })))
+        const ordered = [...version.objects].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+        if (ordered.length !== objects.length || ordered.some((item, i) => (item.index ?? i) !== i ||
+            item.sizeBytes !== objects[i].sizeBytes || item.sha256 !== objects[i].sha256)) {
+          throw new LinkError('INVALID_RESPONSE', '云端分块清单与本机备份不一致')
+        }
+        prepared.storageVersionId = version.id
+        await this.save(file, prepared)
+        const versionRoute = route + '/' + version.id
+        if (!transferable.has(version.status)) {
+          progress?.('正在上传', 0, ordered.reduce((total, item) => total + item.sizeBytes, 0))
+          await this.objects.upload(versionRoute, ordered, folder, STORAGE_LIMIT, signal, (done, total) => {
+            this.setProgress(done, total)
+            progress?.('正在上传', done, total)
+          })
+        }
+        progress?.('正在确认云端版本')
+        const confirmed = versionOf(await this.api.request(versionRoute, { signal }))
+        if (confirmed.id !== version.id || confirmed.kind !== kind || confirmed.projectId !== version.projectId || confirmed.revision !== version.revision) {
+          throw new LinkError('WRONG_VERSION', '云端确认的版本与本机备份不符')
+        }
+        if (!transferable.has(confirmed.status)) throw new LinkError('UPLOAD_UNCONFIRMED', '云端尚未确认备份完成，可继续重试', true)
+        if (managed && !confirmed.managedRecovery) {
+          progress?.('正在确认密钥托管')
+          await this.storeManagedRecoveryKey(confirmed.id, key, signal)
+          confirmed.managedRecovery = true
+          confirmed.recoveryPending = false
+        }
+        return displayVersion(confirmed)
       } finally { key.fill(0) }
     }, transferSignal)
   }
 
-  restoreStorage(id: string, recoveryKey: string, transferSignal?: AbortSignal): Promise<LinkReceivedPreview> {
+  private async storageVersion(id: string, signal?: AbortSignal): Promise<StorageVersion> {
+    const version = versionOf(await this.api.request('/storage/versions/' + safeId(id), { signal }))
+    if (version.id !== id || !linkId(version.projectId) || !revision(version.revision)) throw new LinkError('WRONG_VERSION', '云端备份版本无效')
+    return version
+  }
+
+  deleteStorageVersion(id: string): Promise<void> {
+    return this.operation(async signal => {
+      const safe = safeId(id)
+      const result = versionOf(await this.api.request('/storage/versions/' + safe, { method: 'DELETE', key: 'delete-version-' + safe, signal }))
+      if (result.id !== safe || result.status !== 'deleted') throw new LinkError('VERSION_NOT_DELETED', '云端尚未确认删除此备份，请刷新后查看')
+    })
+  }
+
+  private async storeManagedRecoveryKey(id: string, key: Buffer, signal?: AbortSignal): Promise<void> {
+    const result = await this.api.request<{ managedRecovery?: boolean }>('/storage/versions/' + safeId(id) + '/recovery-key', {
+      method: 'PUT', body: { key: key.toString('base64url') }, signal
+    })
+    if (result.managedRecovery !== true) throw new LinkError('RECOVERY_UNCONFIRMED', '云端尚未确认密钥已保存，请重试')
+  }
+
+  async migrateRecoveryKey(id: string, getKey: (projectId: string, versionId: string) => Promise<string>, signal?: AbortSignal): Promise<void> {
+    const version = await this.storageVersion(id, signal)
+    if (!transferable.has(version.status) || version.managedRecovery || version.recoveryPending) return
+    const key = storageKey(await getKey(version.projectId, version.id), version.projectId, version.revision)
+    try { await this.storeManagedRecoveryKey(version.id, key, signal) }
+    finally { key.fill(0) }
+  }
+
+  async matchingCloudProject(id: string, signal?: AbortSignal): Promise<ProjectInfo | undefined> {
+    const version = await this.storageVersion(id, signal)
+    if (!transferable.has(version.status) || version.recoveryPending) throw new LinkError('VERSION_NOT_READY', '此云端版本暂不可打开')
+    const local = await this.host.jobs.find(version.projectId)
+    if (local && (await projectVersion(local.path, signal).catch(() => undefined))?.revision === version.revision) return local
+    signal?.throwIfAborted()
+    return undefined
+  }
+
+  restoreStorage(id: string, recoveryKey: string | undefined, transferSignal?: AbortSignal,
+    getLocalKey?: (projectId: string, versionId: string) => Promise<string>, progress?: LinkTransferProgress, projectPath?: string): Promise<LinkReceivedPreview> {
     return this.operation(async signal => {
       const route = '/storage/versions/' + safeId(id)
-      const version = versionOf(await this.api.request(route, { signal }))
-      if (version.id !== id || !linkId(version.projectId) || !revision(version.revision)) throw new LinkError('WRONG_VERSION', '云端备份版本无效')
-      const key = storageKey(recoveryKey, version.projectId, version.revision)
+      const version = await this.storageVersion(id, signal)
+      if (!transferable.has(version.status) || version.recoveryPending) throw new LinkError('VERSION_NOT_READY', '此云端版本暂不可打开')
+      if (projectPath !== undefined && await this.projectId(projectPath) !== version.projectId) throw new LinkError('PROJECT_CHANGED', '这份云端备份属于另一个项目')
+      const owner = this.root()
+      let key: Buffer
+      if (recoveryKey === undefined && version.managedRecovery) {
+        const data = await this.api.request<{ key?: string }>(route + '/recovery-key', { signal })
+        if (typeof data.key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.key)) throw new LinkError('INVALID_RESPONSE', '云端版本密钥无效')
+        key = Buffer.from(data.key, 'base64url')
+      } else {
+        const secret = recoveryKey ?? await getLocalKey?.(version.projectId, version.id)
+        if (!secret) throw new LinkError('RECOVERY_KEY_REQUIRED', '需要旧备份密钥')
+        key = storageKey(secret, version.projectId, version.revision)
+      }
       try {
-        return await this.receive(route, version.id, version.objects, key, 'storage', version.projectId, version.revision, signal)
+        signal.throwIfAborted()
+        if (this.root() !== owner) throw new LinkError('DEVICE_CHANGED', '云空间账号已切换')
+        return await this.receive(route, version.id, version.objects, key, 'storage', version.projectId, version.revision, signal, progress, projectPath)
+      } catch (error) {
+        if (recoveryKey === undefined && !version.managedRecovery && error instanceof LinkError && error.code === 'INVALID_BLOCK' && error.message === '对象密钥或完整性校验失败') {
+          throw new LinkError('RECOVERY_KEY_REQUIRED', '本机保存的密钥与此版本不符，请输入原密钥')
+        }
+        throw error
       } finally { key.fill(0) }
     }, transferSignal)
   }
 
-  private async receive(route: string, id: string, objects: Objects, key: Buffer, source: Received['source'], projectId: string, expected: string | undefined, signal: AbortSignal): Promise<LinkReceivedPreview> {
+  private async receive(route: string, id: string, objects: Objects, key: Buffer, source: Received['source'], projectId: string, expected: string | undefined, signal: AbortSignal, progress?: LinkTransferProgress, projectPath?: string): Promise<LinkReceivedPreview> {
     const folder = await this.cacheFolder('receive-' + sha256(route).slice(0, 24))
     const stateFile = path.join(folder, 'received.sealed')
     const previous = await this.read<Received>(stateFile).catch(error => {
       if (error.code !== 'ENOENT') throw error
       return undefined
     })
-    if (previous) return this.preview(path.basename(folder), previous, signal)
-    const download = await this.objects.download(route, objects, folder, source === 'handoff' ? TRANSFER_LIMIT : STORAGE_LIMIT, key, signal, this.setProgress)
-    return this.stageArchive(folder, download, source, projectId, expected, source === 'handoff' ? id : undefined, signal)
+    if (previous) {
+      const received = projectPath && previous.installed ? { ...previous, installed: undefined, installedRevision: undefined } : previous
+      if (received !== previous) await this.save(stateFile, received)
+      return this.preview(path.basename(folder), received, signal, projectPath)
+    }
+    progress?.('正在下载', 0, objects.reduce((total, item) => total + item.sizeBytes, 0))
+    const download = await this.objects.download(route, objects, folder, source === 'handoff' ? TRANSFER_LIMIT : STORAGE_LIMIT, key, signal, (done, total) => {
+      this.setProgress(done, total)
+      progress?.('正在下载', done, total)
+    })
+    progress?.('正在解包并校验')
+    return this.stageArchive(folder, download, source, projectId, expected, source === 'handoff' ? id : undefined, signal, projectPath)
   }
 
   private async stageArchive(folder: string, download: string, source: Received['source'], projectId: string, expected: string | undefined,
-    transferId: string | undefined, signal: AbortSignal): Promise<LinkReceivedPreview> {
+    transferId: string | undefined, signal: AbortSignal, projectPath?: string): Promise<LinkReceivedPreview> {
     const stateFile = path.join(folder, 'received.sealed')
     const stage = await fs.mkdtemp(path.join(folder, 'project-'))
     try {
@@ -769,7 +935,7 @@ export class LinkExchange {
       if (typeof manifest.name !== 'string' || typeof manifest.loader !== 'string' || typeof manifest.minecraftVersion !== 'string' ||
           typeof manifest.namespace !== 'string') throw new LinkError('INVALID_PROJECT', '工程版本信息不完整')
       const received: Received = { bundle, source, stage: path.basename(stage), name: manifest.name.slice(0, 100), transferId }
-      const preview = await this.preview(path.basename(folder), received, signal)
+      const preview = await this.preview(path.basename(folder), received, signal, projectPath)
       await this.save(stateFile, received)
       return preview
     } catch (error) {
@@ -778,18 +944,19 @@ export class LinkExchange {
     } finally { await fs.rm(download, { force: true }).catch(() => undefined) }
   }
 
-  previewReceived(id: string): Promise<LinkReceivedPreview> {
+  previewReceived(id: string, projectPath?: string): Promise<LinkReceivedPreview> {
     return this.operation(async signal => {
       if (!receivedName.test(id)) throw new LinkError('INVALID_ID', '接收记录标识无效')
       const received = await this.read<Received>(path.join(this.root(), id, 'received.sealed'))
       if (received.installed) throw new LinkError('ALREADY_INSTALLED', '此版本已安装')
-      return this.preview(id, received, signal)
+      return this.preview(id, received, signal, projectPath)
     })
   }
 
-  private async preview(id: string, received: Received, signal: AbortSignal): Promise<LinkReceivedPreview> {
-    const project = await this.host.jobs.find(received.bundle.projectId)
-    const before = project && await projectVersion(project.path, signal)
+  private async preview(id: string, received: Received, signal: AbortSignal, projectPath?: string): Promise<LinkReceivedPreview> {
+    if (projectPath !== undefined && await this.projectId(projectPath) !== received.bundle.projectId) throw new LinkError('PROJECT_CHANGED', '这份云端备份属于另一个项目')
+    const targetPath = projectPath ?? (await this.host.jobs.find(received.bundle.projectId))?.path
+    const before = targetPath ? await projectVersion(targetPath, signal) : undefined
     const changes = before ? compareProjectVersions(before, received.bundle) : []
     return {
       id, name: received.name, fileCount: received.bundle.files.length, sizeBytes: received.bundle.sizeBytes, revision: received.bundle.revision,
@@ -798,17 +965,19 @@ export class LinkExchange {
     }
   }
 
-  installCopy(id: string, transferSignal?: AbortSignal): Promise<{ name: string; projectId: string }> {
+  installCopy(id: string, transferSignal?: AbortSignal, requireUnchanged = false): Promise<{ name: string; projectId: string; project: ProjectInfo }> {
     return this.operation(async localSignal => {
       const signal = transferSignal ? AbortSignal.any([localSignal, transferSignal]) : localSignal
       if (!/^receive-[a-f0-9]{24}$/.test(id)) throw new LinkError('INVALID_ID', '接收记录标识无效')
       const folder = path.join(this.root(), id)
       const stateFile = path.join(folder, 'received.sealed')
       const received = await this.read<Received>(stateFile)
-      if (received.installed) {
+      const matchesInstalled = received.installed && (!requireUnchanged || received.installedRevision &&
+        (await projectVersion(received.installed, signal).catch(() => undefined))?.revision === received.installedRevision)
+      if (received.installed && matchesInstalled) {
         await this.appliedReceipt(received, signal)
         const project = await this.host.install(received.installed)
-        return { name: project.name, projectId: project.projectId! }
+        return { name: project.name, projectId: project.projectId!, project }
       }
       const local = await this.host.jobs.find(received.bundle.projectId)
       // A conflicting copy gets its own ID. It remains editable and leaves the
@@ -830,36 +999,43 @@ export class LinkExchange {
         await writeLinkFile(manifest, JSON.stringify({ ...data, createdAt: data.createdAt ?? new Date().toISOString(), projectId, path: destination }, null, 2))
         await this.importConversations(destination, received.bundle.conversations)
         signal.throwIfAborted()
-        await this.save(stateFile, { ...received, installed: destination })
+        const installedRevision = requireUnchanged ? (await projectVersion(destination, signal)).revision : undefined
+        await this.save(stateFile, { ...received, installed: destination, installedRevision })
       } catch (error) {
         await fs.rm(destination, { recursive: true, force: true }).catch(() => undefined)
         throw error
       }
       const project = await this.host.install(destination)
       await this.appliedReceipt(received, signal)
-      return { name: project.name, projectId }
-    })
+      return { name: project.name, projectId, project }
+    }, transferSignal)
   }
 
-  applyToProject(id: string, localRevision: string): Promise<{ name: string; recovery: string }> {
+  applyToProject(id: string, localRevision: string, target?: ProjectInfo): Promise<{ name: string; recovery: string; project: ProjectInfo }> {
     return this.operation(async signal => {
       if (!/^receive-[a-f0-9]{24}$/.test(id) || !revision(localRevision)) throw new LinkError('INVALID_ID', '接收记录或工程版本无效')
-      const folder = path.join(this.root(), id)
+      const owner = this.root()
+      const folder = path.join(owner, id)
       const stateFile = path.join(folder, 'received.sealed')
       const received = await this.read<Received>(stateFile)
-      const project = await this.host.jobs.find(received.bundle.projectId)
+      if (target && (received.source !== 'storage' || (target.projectId && target.projectId !== received.bundle.projectId) ||
+        await this.projectId(target.path) !== received.bundle.projectId)) {
+        throw new LinkError('PROJECT_CHANGED', '这份云端备份属于另一个项目')
+      }
+      const project = target ?? await this.host.jobs.find(received.bundle.projectId)
       if (!project) throw new LinkError('PROJECT_NOT_FOUND', '找不到原工程，请安装为新工程')
       if (received.installed) throw new LinkError('ALREADY_INSTALLED', '此版本已安装')
       if (received.source === 'handoff' && localRevision !== received.bundle.baseRevision) throw new LinkError('REVISION_MISMATCH', '双方都有改动，请将接收版本安装为副本')
       this.host.jobs.host.assertIdle(project)
-      this.host.assertCanApply(project)
+      if (!target) this.host.assertCanApply(project)
+      if (this.root() !== owner) throw new LinkError('DEVICE_CHANGED', '云空间账号已切换')
       const bundle = { ...received.bundle, baseRevision: localRevision }
       const recovery = await applyLinkBundle(project.path, path.join(folder, received.stage), bundle, signal)
       await this.importConversations(project.path, bundle.conversations)
       await this.save(stateFile, { ...received, installed: project.path })
       const installed = await this.host.install(project.path)
       await this.appliedReceipt(received, signal)
-      return { name: installed.name, recovery }
+      return { name: installed.name, recovery, project: installed }
     })
   }
 

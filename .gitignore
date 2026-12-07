@@ -15,6 +15,10 @@ test-results/
 .agents/
 .zcode/
 /.codex-*.ps1
+/docx/
+/true
+/$p/
+/NVIDIA Corporation/
 *.log
 *.tsbuildinfo
 .DS_Store
@@ -49,34 +53,19 @@ ui-check*.jpg
 /modmind-mcp-open-source.zip
 /docs/*
 !/docs/design-spec.zh-CN.md
-!/docs/project-library.zh-CN.md
 !/docs/developer-workbench.zh-CN.md
-!/docs/app-changelog.zh-CN.md
-!/docs/sidebar-layout.zh-CN.md
-!/docs/diagnostics-audit-2026-09-16.zh-CN.md
-!/docs/plugin-development.zh-CN.md
-!/docs/fabric-api-test-policy.zh-CN.md
-!/docs/creation-experience-development-plan.zh-CN.md
-!/docs/minecraft-mcp-integration.zh-CN.md
-!/docs/native-game-testing-plan.zh-CN.md
-!/docs/game-control-compatibility/
-/docs/game-control-compatibility/*
-!/docs/game-control-compatibility/README.md
-!/docs/game-control-compatibility/versions.md
-!/docs/game-control-compatibility/versions.json
-!/docs/game-control-compatibility/loader-combinations.md
-!/docs/game-control-compatibility/server-and-other-targets.md
-!/docs/game-control-compatibility/compatibility-matrix.json
-!/docs/game-control-compatibility/ui.html
-!/docs/game-control-compatibility/ui-fixture.tsx
-!/docs/quota-model-switching.zh-CN.md
-!/docs/model-selection-research.zh-CN.md
-!/docs/user-skills.zh-CN.md
+!/docs/extensions-development.zh-CN.md
+!/docs/mmfeature-development.zh-CN.md
+!/docs/mmstudio-development.zh-CN.md
+!/docs/theme-system.zh-CN.md
 /modmind-mcp-open-source/
 /resources/server-pack-creator/.parts/
 /resources/server-pack-creator/*.partial
 /work/
 /video-assets/
+/scripts/dist-plugintest.mjs
+/scripts/package-plugintest-zip.mjs
+/scripts/port-game-control-to-1.4.mjs
 /scripts/inspect-loader-ui.mjs
 /scripts/inspect-production-ui.mjs
 /scripts/restore-timeline.py
@@ -85,28 +74,16 @@ ui-check*.jpg
 /feature-plugin-dist/
 /resources/bundled-studios/
 /feature-release/
-!/docs/feature-plugins.zh-CN.md
-!/docs/branch-workspaces.zh-CN.md
-!/docs/studio-protocol.zh-CN.md
-!/docs/extensions-development.zh-CN.md
-!/docs/mmfeature-development.zh-CN.md
-!/docs/mmstudio-development.zh-CN.md
-!/docs/shader-studio.zh-CN.md
-!/docs/shader-studio-promax.zh-CN.md
-!/docs/shader-studio-development.zh-CN.md
-!/docs/shader-studio-mcp.zh-CN.md
-!/docs/onboarding.zh-CN.md
-!/docs/desktop-link-v1.zh-CN.md
-!/docs/desktop-cloud-space.zh-CN.md
+/resources/codex-skills/modmind-blockbench-modeling/references/*
+!/resources/codex-skills/modmind-blockbench-modeling/references/tool-routing.md
+!/resources/codex-skills/modmind-blockbench-modeling/references/quality-gates.md
+/resources/codex-skills/modmind-blockbench-modeling/scripts/
 /dist-x1/
 /--backend-only/
 
 # Build inputs under otherwise ignored dist directories
 !/feature-plugins/model-studio/assets/blockbench/dist/
 !/feature-plugins/model-studio/assets/blockbench/dist/bundle.js
-
-# Documentation embedded in the developer kit
-!/docs/theme-system.zh-CN.md
 
 # Maintainer publishing, signing and upload
 /.github/scripts/assemble-release-assets.mjs

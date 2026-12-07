@@ -1,15 +1,21 @@
 import { createHash } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { syncPreparedText } from './preparationFiles'
 import path from 'node:path'
 import builtinCatalog from './codexBuiltinModels.json'
+import legacyCatalog from './codexLegacyModels.json'
 import { resolveModelContextBudget, UNKNOWN_MODEL_CONTEXT, type ModelBudgetOptions } from './modelContextRegistry'
 import type { ModelReasoningCapabilities } from '../shared/types'
 import { validModelContext } from '../shared/modelContext'
-interface CatalogOptions extends ModelBudgetOptions { reasoning?: ModelReasoningCapabilities }
+interface CatalogOptions extends ModelBudgetOptions {
+  reasoning?: ModelReasoningCapabilities
+  directWorkflowTools?: boolean
+}
 
-// Snapshot of the managed 0.154.0 runtime, including its original instructions.
+// Snapshot of the managed 0.172.0 runtime, including its original instructions.
 // model_catalog_json REPLACES the built-in catalog; always retain these entries.
-export const CODEX_MODEL_CATALOG_VERSION = '0.154.0'
+export const CODEX_MODEL_CATALOG_VERSION = '0.172.0'
+// Older provider profiles may still expose models removed from the CLI's default list.
+const knownModels = [...builtinCatalog.models, ...legacyCatalog.models]
 
 /** Default working budget for unknown models, not a provider capacity claim. */
 export const THIRD_PARTY_CONTEXT_BUDGET = UNKNOWN_MODEL_CONTEXT
@@ -44,12 +50,12 @@ export function buildCodexModelCatalog(model: string, options: CatalogOptions = 
   const budget = resolveModelContextBudget(model, options)
   const exact = builtinCatalog.models.find(entry => entry.slug === model)
   const customizeNative = budget.source === 'override' || budget.source === 'declared' || budget.source === 'provider' || budget.source === 'registry'
-  if (exact && !customizeNative && !options.reasoning) return undefined
-
   // Codex recognizes dated/suffixed variants by prefix. Preserve those capabilities.
-  const native = exact ?? [...builtinCatalog.models]
+  const native = exact ?? legacyCatalog.models.find(entry => entry.slug === model) ?? [...knownModels]
     .sort((a, b) => b.slug.length - a.slug.length)
     .find(entry => model.startsWith(`${entry.slug}-`) && /^\d{4}-\d{2}-\d{2}$/.test(model.slice(entry.slug.length + 1)))
+  const useDirectTools = options.directWorkflowTools && native && 'tool_mode' in native && native.tool_mode === 'code_mode_only'
+  if (exact && !customizeNative && !options.reasoning && !useDirectTools) return undefined
   const nativeBudget = native && customizeNative
     ? { context_window: budget.contextWindow, max_context_window: budget.contextWindow, auto_compact_token_limit: budget.autoCompactTokenLimit } : {}
   const custom = native ? { ...native, ...nativeBudget, slug: model, display_name: exact ? native.display_name : model } : {
@@ -88,10 +94,18 @@ export function buildCodexModelCatalog(model: string, options: CatalogOptions = 
     input_modalities: ['text', 'image']
   }
   const reasoningMetadata = options.reasoning ? {
-    default_reasoning_level: null,
+    default_reasoning_level: options.reasoning.defaultEffort ?? null,
     supported_reasoning_levels: options.reasoning.efforts.map(effort => ({ effort, description: effort }))
   } : {}
-  return { models: [...builtinCatalog.models.filter(entry => entry.slug !== model), { ...custom, ...reasoningMetadata }] }
+  // The coordinator and its workers use ModMind's own orders. Declare their
+  // scoped MCP tools in the first request, including on relays without tool search.
+  const workflowTools = useDirectTools ? {
+    tool_mode: 'direct',
+    supports_search_tool: false,
+    multi_agent_version: null,
+    experimental_supported_tools: custom.experimental_supported_tools.filter(tool => tool !== 'multi_agent_v2_in_code_mode')
+  } : {}
+  return { models: [...builtinCatalog.models.filter(entry => entry.slug !== model), { ...custom, ...reasoningMetadata, ...workflowTools }] }
 }
 
 export async function prepareCodexModelCatalog(home: string, model: string, options: CatalogOptions = {}): Promise<{ path?: string; changed: boolean }> {
@@ -101,8 +115,5 @@ export async function prepareCodexModelCatalog(home: string, model: string, opti
   // Immutable, content-addressed files avoid races between runs switching models.
   const hash = createHash('sha256').update(content).digest('hex')
   const catalogPath = path.resolve(home, 'model-catalogs', `${hash}.json`)
-  if (await fs.readFile(catalogPath, 'utf8').catch(() => '') === content) return { path: catalogPath, changed: false }
-  await fs.mkdir(path.dirname(catalogPath), { recursive: true })
-  await fs.writeFile(catalogPath, content, 'utf8')
-  return { path: catalogPath, changed: true }
+  return { path: catalogPath, changed: await syncPreparedText(catalogPath, content) }
 }

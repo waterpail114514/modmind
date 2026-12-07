@@ -7,6 +7,7 @@ import type {
 } from "../../../../src/shared/advancedAsset"
 import type {BlockbenchAction, BlockbenchMeshFaceInput, BlockbenchVector3} from "../../../../src/shared/blockbench"
 import {validateAction} from "./blockbenchBridge"
+import {buildFormaMeshes, type FormaMesh} from './formaMeshes'
 
 interface MeshGeometry {
   vertices: Record<string, BlockbenchVector3>
@@ -15,7 +16,12 @@ interface MeshGeometry {
 
 const DEFAULT_TEXTURE_SIZE = 64
 
-export function compileAdvancedAsset(input: unknown, variantId = 'base'): AdvancedAssetCandidate {
+export function prepareFormaMeshes(input: unknown, workerPath: string, signal?: AbortSignal) {
+  const {model} = normalizeAdvancedProgram(input)
+  return buildFormaMeshes(model.primitives, workerPath, signal)
+}
+
+export function compileAdvancedAsset(input: unknown, variantId = 'base', forma?: ReadonlyMap<string, FormaMesh>): AdvancedAssetCandidate {
   const source = normalizeAdvancedProgram(input)
   const variant = variantId === 'base' ? undefined : source.variants?.find((candidate) => candidate.id === variantId)
   if (variantId !== 'base' && !variant) throw new Error(`Unknown advanced asset variant: ${variantId}`)
@@ -74,12 +80,12 @@ export function compileAdvancedAsset(input: unknown, variantId = 'base'): Advanc
       })
       continue
     }
-    const geometry = geometryForPrimitive(primitive)
+    const geometry = geometryForPrimitive(primitive, forma)
     meshGeometry.set(primitive.id, geometry)
     actions.push({
       type: 'add-mesh', name: `${primitive.id}_mesh`, vertices: geometry.vertices,
       faces: geometry.faces.map((face) => ({...face, textureName})), origin: center,
-      shading: primitive.shading ?? (primitive.type === 'wedge' || primitive.type === 'extrude' ? 'flat' : 'smooth'),
+      shading: primitive.shading ?? (primitive.type === 'wedge' || primitive.type === 'extrude' || primitive.type === 'forma' ? 'flat' : 'smooth'),
       parentGroupName: primitive.id
     })
     actions.push({type: 'auto-unwrap-mesh', meshName: `${primitive.id}_mesh`, textureWidth, textureHeight, padding: 1})
@@ -135,10 +141,10 @@ export function compileAdvancedAsset(input: unknown, variantId = 'base'): Advanc
   }
 }
 
-export function compileAdvancedAssetVariants(input: unknown): AdvancedAssetCandidate[] {
+export function compileAdvancedAssetVariants(input: unknown, forma?: ReadonlyMap<string, FormaMesh>): AdvancedAssetCandidate[] {
   const program = normalizeAdvancedProgram(input)
   return ['base', ...(program.variants ?? []).slice(0, 2).map((variant) => variant.id)]
-    .map((variantId) => compileAdvancedAsset(program, variantId))
+    .map((variantId) => compileAdvancedAsset(program, variantId, forma))
 }
 
 export function optimizeAdvancedProgram(input: AdvancedAssetProgram, mode: 'occupancy-up' | 'occupancy-down' | 'contrast'): AdvancedAssetProgram {
@@ -176,6 +182,9 @@ function normalizeAdvancedProgram(input: unknown): AdvancedAssetProgram {
   }
   if (program.variants && (!Array.isArray(program.variants) || program.variants.length > 2)) throw new Error('Advanced assets support at most two variants in addition to the base candidate')
   program.model.primitives.forEach((primitive, index) => validatePrimitiveShape(primitive, index))
+  if (program.model.format && program.model.format !== 'free' && program.model.primitives.some(p => p.type === 'forma')) {
+    throw new Error('Forma requires model.format "free" for editable meshes')
+  }
   const variantIds = new Set<string>()
   for (const variant of program.variants ?? []) {
     if (typeof variant.id !== 'string' || !variant.id.trim() || variantIds.has(variant.id)) throw new Error('Advanced asset variant IDs must be non-empty and unique')
@@ -211,32 +220,39 @@ function scalePrimitive(primitive: AdvancedAssetPrimitive, scale: number): Advan
   if ('radius' in scaled) scaled.radius *= scale
   if ('height' in scaled) scaled.height *= scale
   if ('depth' in scaled) scaled.depth *= scale
+  if (scaled.type === 'forma') scaled.unitScale = (scaled.unitScale ?? 1) * scale
   if (scaled.type === 'tube') scaled.path = scaled.path.map((point) => point.map((value) => value * scale) as BlockbenchVector3)
   if (scaled.type === 'extrude') scaled.profile = scaled.profile.map(([x, y]) => [x * scale, y * scale])
   return scaled
 }
 
-function geometryForPrimitive(primitive: Exclude<AdvancedAssetPrimitive, {type: 'cube'}>): MeshGeometry {
+function geometryForPrimitive(primitive: Exclude<AdvancedAssetPrimitive, {type: 'cube'}>, forma?: ReadonlyMap<string, FormaMesh>): MeshGeometry {
+  // Blockbench mesh vertices are local to the origin set by add-mesh.
   switch (primitive.type) {
-    case 'wedge': return wedgeGeometry(primitive.size, primitive.center ?? [0, 0, 0])
-    case 'cylinder': return cylinderGeometry(primitive.radius, primitive.height, clampInteger(primitive.segments ?? 12, 3, 64), primitive.center ?? [0, 0, 0])
-    case 'sphere': return sphereGeometry(primitive.radius, clampInteger(primitive.segments ?? 16, 3, 64), clampInteger(primitive.rings ?? 8, 2, 32), primitive.center ?? [0, 0, 0])
-    case 'extrude': return extrudeGeometry(primitive.profile, primitive.depth, primitive.center ?? [0, 0, 0])
+    case 'forma': {
+      const mesh = forma?.get(primitive.code)
+      if (!mesh) throw new Error(`Missing Forma geometry for ${primitive.id}`)
+      return meshFromPoints(mesh.points.map(point => scale(point, primitive.unitScale ?? 1)), mesh.faces, false)
+    }
+    case 'wedge': return wedgeGeometry(primitive.size)
+    case 'cylinder': return cylinderGeometry(primitive.radius, primitive.height, clampInteger(primitive.segments ?? 12, 3, 64))
+    case 'sphere': return sphereGeometry(primitive.radius, clampInteger(primitive.segments ?? 16, 3, 64), clampInteger(primitive.rings ?? 8, 2, 32))
+    case 'extrude': return extrudeGeometry(primitive.profile, primitive.depth)
     case 'tube': return tubeGeometry(primitive)
   }
 }
 
-function wedgeGeometry(size: BlockbenchVector3, center: BlockbenchVector3): MeshGeometry {
+function wedgeGeometry(size: BlockbenchVector3): MeshGeometry {
   const [hx, hy, hz] = size.map((value) => value / 2)
   const points: BlockbenchVector3[] = [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz], [-hx, hy, hz], [hx, hy, hz]]
-  return meshFromPoints(points.map((point) => add(point, center)), [[0, 3, 2, 1], [3, 4, 5, 2], [0, 1, 5, 4], [0, 4, 3], [1, 2, 5]])
+  return meshFromPoints(points, [[0, 3, 2, 1], [3, 4, 5, 2], [0, 1, 5, 4], [0, 4, 3], [1, 2, 5]])
 }
 
-function cylinderGeometry(radius: number, height: number, segments: number, center: BlockbenchVector3): MeshGeometry {
+function cylinderGeometry(radius: number, height: number, segments: number): MeshGeometry {
   const points: BlockbenchVector3[] = []
   for (let ring = 0; ring < 2; ring += 1) for (let segment = 0; segment < segments; segment += 1) {
     const angle = segment / segments * Math.PI * 2
-    points.push(add([Math.cos(angle) * radius, (ring - 0.5) * height, Math.sin(angle) * radius], center))
+    points.push([Math.cos(angle) * radius, (ring - 0.5) * height, Math.sin(angle) * radius])
   }
   const faces: number[][] = []
   faces.push([...Array(segments).keys()].reverse())
@@ -245,16 +261,16 @@ function cylinderGeometry(radius: number, height: number, segments: number, cent
   return meshFromPoints(points, faces)
 }
 
-function sphereGeometry(radius: number, segments: number, rings: number, center: BlockbenchVector3): MeshGeometry {
-  const points: BlockbenchVector3[] = [add([0, radius, 0], center)]
+function sphereGeometry(radius: number, segments: number, rings: number): MeshGeometry {
+  const points: BlockbenchVector3[] = [[0, radius, 0]]
   for (let ring = 1; ring < rings; ring += 1) {
     const phi = ring / rings * Math.PI
     for (let segment = 0; segment < segments; segment += 1) {
       const theta = segment / segments * Math.PI * 2
-      points.push(add([Math.sin(phi) * Math.cos(theta) * radius, Math.cos(phi) * radius, Math.sin(phi) * Math.sin(theta) * radius], center))
+      points.push([Math.sin(phi) * Math.cos(theta) * radius, Math.cos(phi) * radius, Math.sin(phi) * Math.sin(theta) * radius])
     }
   }
-  const bottom = points.push(add([0, -radius, 0], center)) - 1
+  const bottom = points.push([0, -radius, 0]) - 1
   const faces: number[][] = []
   for (let segment = 0; segment < segments; segment += 1) faces.push([0, 1 + segment, 1 + (segment + 1) % segments])
   for (let ring = 0; ring < rings - 2; ring += 1) for (let segment = 0; segment < segments; segment += 1) {
@@ -267,10 +283,10 @@ function sphereGeometry(radius: number, segments: number, rings: number, center:
   return meshFromPoints(points, faces)
 }
 
-function extrudeGeometry(profile: [number, number][], depth: number, center: BlockbenchVector3): MeshGeometry {
+function extrudeGeometry(profile: [number, number][], depth: number): MeshGeometry {
   if (profile.length < 3 || profile.length > 128) throw new Error('Extrude profile requires 3 to 128 points')
   const points: BlockbenchVector3[] = []
-  for (const z of [-depth / 2, depth / 2]) for (const [x, y] of profile) points.push(add([x, y, z], center))
+  for (const z of [-depth / 2, depth / 2]) for (const [x, y] of profile) points.push([x, y, z])
   const count = profile.length
   const faces: number[][] = [[...Array(count).keys()].reverse(), [...Array(count).keys()].map((index) => count + index)]
   for (let index = 0; index < count; index += 1) faces.push([index, (index + 1) % count, count + (index + 1) % count, count + index])
@@ -310,8 +326,8 @@ function tubeGeometry(primitive: Extract<AdvancedAssetPrimitive, {type: 'tube'}>
   return meshFromPoints(points, faces)
 }
 
-function meshFromPoints(points: BlockbenchVector3[], faceIndices: number[][]): MeshGeometry {
-  const vertices = Object.fromEntries(points.map((point, index) => [`v${index}`, roundVector(point)]))
+function meshFromPoints(points: BlockbenchVector3[], faceIndices: number[][], round = true): MeshGeometry {
+  const vertices = Object.fromEntries(points.map((point, index) => [`v${index}`, round ? roundVector(point) : point]))
   const faces = faceIndices.map((indices, index) => ({id: `f${index}`, vertices: indices.map((item) => `v${item}`)}))
   return {vertices, faces}
 }
@@ -341,7 +357,8 @@ function appendWeightActions(
     }
     const axis = rule.axis ?? 1
     const values = Object.values(mesh.vertices).map((vertex) => vertex[axis])
-    const split = rule.split ?? (Math.min(...values) + Math.max(...values)) / 2
+    const origin = program.model.primitives.find(part => part.id === rule.mesh)?.center?.[axis] ?? 0
+    const split = rule.split === undefined ? (Math.min(...values) + Math.max(...values)) / 2 : rule.split - origin
     const blend = Math.max(0, rule.blend ?? 0)
     const weights = Object.fromEntries(Object.entries(mesh.vertices).map(([vertex, position]) => {
       const upper = blend === 0 ? (position[axis] >= split ? 1 : 0) : clamp((position[axis] - (split - blend / 2)) / blend, 0, 1)
@@ -395,6 +412,13 @@ function validatePrimitiveShape(primitive: AdvancedAssetPrimitive, index: number
     if (!Array.isArray(primitive.profile) || primitive.profile.length < 3 || primitive.profile.length > 128) throw new Error(`model.primitives[${index}].profile is invalid`)
     primitive.profile.forEach((point) => assertFiniteVector(point, `model.primitives[${index}].profile`, 2))
     if (!Number.isFinite(primitive.depth) || primitive.depth <= 0 || primitive.depth > 512) throw new Error(`model.primitives[${index}].depth is invalid`)
+  } else if (primitive.type === 'forma') {
+    if (typeof primitive.code !== 'string' || !primitive.code.trim() || primitive.code.length > 8192) {
+      throw new Error(`model.primitives[${index}].code requires 1 to 8192 characters of Forma Pipe`)
+    }
+    if (primitive.unitScale !== undefined && (!Number.isFinite(primitive.unitScale) || primitive.unitScale <= 0)) {
+      throw new Error(`model.primitives[${index}].unitScale must be positive`)
+    }
   } else if (primitive.type === 'tube') {
     if (!Array.isArray(primitive.path) || primitive.path.length < 2 || primitive.path.length > 64) throw new Error(`model.primitives[${index}].path is invalid`)
     primitive.path.forEach((point) => assertFiniteVector(point, `model.primitives[${index}].path`, 3))

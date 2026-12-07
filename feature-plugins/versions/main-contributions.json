@@ -481,6 +481,8 @@
               "push",
               "merge",
               "rebase",
+              "createSnapshot",
+              "restoreSnapshot",
               "deleteSnapshots"
             ]
           },
@@ -489,6 +491,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
           },
           "remote": {
             "type": "string"
@@ -527,7 +538,7 @@
     {
       "name": "modmind_version_manage",
       "action": "manage",
-      "description": "Perform version-management commands in the current project: initialize, commit, createBranch, fetch, pull, push, merge or rebase. Use operation-specific fields and review project status before changes. deleteSnapshots permanently removes the explicit ids after the user confirms (confirmed=true). Migration and active AI recovery backups remain protected. Returns deletedIds, per-item failures, and remainingCount; never imply failed items were removed."
+      "description": "Perform version-management commands in the current project: initialize, commit, createBranch, fetch, pull, push, merge, rebase, createSnapshot (optional label), restoreSnapshot (id + confirmed=true), or deleteSnapshots (ids + confirmed=true). Never proactively call push, merge, rebase, restoreSnapshot, or deleteSnapshots unless the user explicitly asks for that specific action. Migration and active AI recovery backups remain protected."
     }
   ]
 }

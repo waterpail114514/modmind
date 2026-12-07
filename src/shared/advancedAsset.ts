@@ -24,6 +24,7 @@ export type AdvancedAssetPrimitive =
   | (AdvancedPrimitiveBase & {type: 'cylinder'; radius: number; height: number; segments?: number})
   | (AdvancedPrimitiveBase & {type: 'sphere'; radius: number; segments?: number; rings?: number})
   | (AdvancedPrimitiveBase & {type: 'extrude'; profile: BlockbenchVector2[]; depth: number})
+  | (AdvancedPrimitiveBase & {type: 'forma'; code: string; unitScale?: number})
   | (AdvancedPrimitiveBase & {
       type: 'tube'
       path: BlockbenchVector3[]

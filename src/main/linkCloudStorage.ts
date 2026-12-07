@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
-import { cloudOrderPending, cloudRecord, cloudSpace, cloudUnits, type CloudOrder, type CloudOverview, type CloudPrices, type CloudSpec } from '../shared/cloudStorage'
+import { CLOUD_BASE_PERIOD_REQUIRED, CLOUD_DOWNLOAD_STEPS_MAX, cloudBasePeriodRequired, cloudOrderPending, cloudRecord, cloudSpace, cloudUnits, type CloudOrder, type CloudOverview, type CloudPrices, type CloudSpec } from '../shared/cloudStorage'
 import { LinkApi, LinkError, linkId, linkKey, linkPage, sha256, writeLinkFile } from './linkApi'
 
 interface LocalState { pending?: { key: string; spec: CloudSpec }; keys?: Record<string, string>; versionKeys?: Record<string, { projectId: string; key: string }> }
@@ -39,16 +39,19 @@ export class LinkCloudStorage {
     // The account changed under us; reopening the page re-reads it, so ask for that
     // instead of an unexplainable "refresh".
     if (JSON.stringify(this.api.identity) !== owner) throw new LinkError('DEVICE_CHANGED', '云空间账号已切换，请重新打开云空间')
-    const result: CloudOverview = { ...identity, enrollment: this.api.enrollment, enabled: policy.enabled && policy.storage?.enabled === true,
+    const result: CloudOverview = { ...identity, enrollment: this.api.enrollment, enabled: policy.enabled && policy.storage?.enabled === true, managedRecovery: policy.storage?.managedRecovery === true,
       ordersEnabled: policy.enabled && policy.storage?.enabled === true && policy.storage.ordersEnabled === true, pendingOrder: false, errors: [] }
     if (!identity) {
       if (this.api.revoked) result.errors.push('云空间授权已失效，请重新连接账号')
       return result
     }
     const context = await this.context()
-    result.pendingOrder = !!(await this.read(context.file)).pending
+    const state = await this.read(context.file)
+    result.pendingOrder = !!state.pending
     if (!result.enabled) return result
-    const [profile, spaces] = await Promise.allSettled([this.api.request('/account'), this.api.request('/storage/spaces')])
+    const [profile, spaces, migration] = await Promise.allSettled([this.api.request('/account'), this.api.request('/storage/spaces'),
+      result.managedRecovery ? this.legacyMigrationEnabled() : false])
+    if (migration.status === 'fulfilled') result.legacyMigration = migration.value
     if (this.api.revoked && !this.api.identity) return { enabled: result.enabled, ordersEnabled: result.ordersEnabled, pendingOrder: false, errors: ['云空间授权已失效，请重新连接账号'] }
     context.assert()
     const authFailure = [profile, spaces].some(item => item.status === 'rejected' && item.reason instanceof LinkError &&
@@ -98,9 +101,14 @@ export class LinkCloudStorage {
     return this.serial(async () => {
       const context = await this.context(), state = await this.read(context.file)
       context.assert()
+      if (state.pending && state.pending.spec.downloadSteps > CLOUD_DOWNLOAD_STEPS_MAX) {
+        delete state.pending
+        await this.save(context.file, state); context.assert()
+        if (!spec) throw new LinkError('INVALID_INPUT', '上次选择的下载额度超过 10 份，请重新选择。已生成的报价可在购买记录中查看。')
+      }
       if (spec) {
         if (!['private', 'backup'].includes(spec.kind) || Object.keys(spec).some(key => !['kind', 'basePeriods', 'storageSteps', 'downloadSteps'].includes(key)) ||
-          !([['basePeriods', 2], ['storageSteps', 5], ['downloadSteps', 100]] as const).every(([key, max]) => Number.isInteger(spec[key]) && spec[key] >= 0 && spec[key] <= max) ||
+          !([['basePeriods', 2], ['storageSteps', 5], ['downloadSteps', CLOUD_DOWNLOAD_STEPS_MAX]] as const).every(([key, max]) => Number.isInteger(spec[key]) && spec[key] >= 0 && spec[key] <= max) ||
           spec.basePeriods + spec.storageSteps + spec.downloadSteps === 0) throw new LinkError('INVALID_INPUT', '请选择有效的空间规格')
         if (state.pending && (['kind', 'basePeriods', 'storageSteps', 'downloadSteps'] as const).some(key => state.pending!.spec[key] !== spec[key])) throw new LinkError('ORDER_PENDING', '请先找回上次报价')
       }
@@ -108,6 +116,12 @@ export class LinkCloudStorage {
       if (!policy.enabled || !policy.storage?.enabled || !policy.storage.ordersEnabled) throw new LinkError('ORDERS_DISABLED', '云空间购买当前暂停')
       if (!state.pending) {
         if (!spec) throw new LinkError('NO_PENDING_ORDER', '没有待找回的报价')
+        if (spec.basePeriods === 0) {
+          const reply = await this.api.request('/storage/spaces')
+          context.assert()
+          const spaces = linkPage<unknown>(reply, 'spaces').items.map(cloudSpace)
+          if (cloudBasePeriodRequired(spaces, spec.kind, spec.storageSteps)) throw new LinkError('BASE_PERIOD_REQUIRED', CLOUD_BASE_PERIOD_REQUIRED)
+        }
         state.pending = { key: linkKey(), spec: { kind: spec.kind, basePeriods: spec.basePeriods, storageSteps: spec.storageSteps, downloadSteps: spec.downloadSteps } }
         await this.save(context.file, state); context.assert()
       }
@@ -180,5 +194,27 @@ export class LinkCloudStorage {
     const key = versionKey?.projectId === projectId ? versionKey.key : state.keys?.[projectId]
     if (!key) throw new LinkError('RECOVERY_KEY_REQUIRED', '请先在云空间为当前项目保存恢复密钥')
     return key
+  }
+  enableLegacyMigration(): Promise<void> {
+    return this.serial(async () => {
+      const context = await this.context()
+      const result = await this.api.request<{ allowed?: boolean }>('/storage/recovery-policy', { method: 'PUT', body: { allowed: true } })
+      context.assert()
+      if (result.allowed !== true) throw new LinkError('RECOVERY_UNCONFIRMED', '未能确认旧密钥托管授权')
+    })
+  }
+
+  async legacyMigrationEnabled(): Promise<boolean> {
+    const context = await this.context()
+    const state = await this.api.request<{ allowed?: boolean }>('/storage/recovery-policy')
+    context.assert()
+    return state.allowed === true
+  }
+
+  async localVersionKeys(): Promise<NonNullable<LocalState['versionKeys']>> {
+    const context = await this.context()
+    const state = await this.read(context.file)
+    context.assert()
+    return state.versionKeys ?? {}
   }
 }

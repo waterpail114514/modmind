@@ -18,13 +18,19 @@
 .reply-image-dialog header strong { font-size: 14px; }
 .reply-image-dialog header span, .reply-image-dialog footer { font-size: 12px; color: var(--muted); }
 .reply-image-dialog footer { padding: 12px 20px; text-align: center; }
-.reply-image-dialog .resource-image-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.reply-image-dialog .resource-preview-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
-.reply-image-dialog .resource-preview-controls > span { margin-right: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
-.reply-image-dialog .resource-image-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; background: repeating-conic-gradient(var(--surface-alt) 0% 25%, var(--surface) 0% 50%) 0 0 / 20px 20px; }
-.reply-image-dialog .resource-image-viewport:active { cursor: grabbing; }
-.reply-image-dialog .resource-image-viewport > .react-transform-wrapper { position: absolute; inset: 0; }
-.reply-image-dialog .resource-image-viewport img { display: block; max-width: none; image-rendering: pixelated; }
+.chat-image-lightbox { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; outline: 0; overflow: hidden; background: transparent; }
+.chat-image-lightbox::backdrop {
+  background: color-mix(in srgb, var(--theme-canvas) 36%, transparent);
+  backdrop-filter: blur(3px);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .chat-image-lightbox::backdrop { background: var(--theme-canvas); backdrop-filter: none; }
+}
+.chat-image-lightbox .resource-image-preview { display: flex; flex-direction: column; height: 100%; }
+.chat-image-lightbox .resource-image-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: transparent; cursor: zoom-out; }
+.chat-image-lightbox .resource-image-viewport img { display: block; max-width: none; image-rendering: auto; pointer-events: auto; cursor: grab; }
+.chat-image-lightbox .resource-image-viewport img[data-small-texture] { image-rendering: pixelated; }
+.chat-image-lightbox .resource-image-viewport img:active { cursor: grabbing; }
 @media (hover: hover) and (pointer: fine) { .reply-image-card:not(:disabled):hover { border-color: var(--accent); box-shadow: 0 4px 16px color-mix(in srgb, var(--theme-shadow) 10%, transparent); } }
 @media (max-width: 600px) { .reply-image-dialog { width: calc(100vw - 16px); height: calc(100dvh - 32px); border-radius: 14px; } .reply-image-dialog header { padding: 12px; } .reply-image-dialog footer { font-size: 11px; padding: 10px; } .reply-image-stage { height: 200px; } }
 @media (prefers-reduced-motion: reduce) { .reply-image-card { transition: none; } }

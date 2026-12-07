@@ -51,7 +51,7 @@ function parseListing(output: string): ListedEntry[] {
   return entries
 }
 
-async function listArchive(source: string, signal?: AbortSignal): Promise<ListedEntry[]> {
+export async function listArchive(source: string, signal?: AbortSignal): Promise<ListedEntry[]> {
   signal?.throwIfAborted()
   try {
     const result = await execFileAsync(executablePath(), ['l', '-slt', '-sccUTF-8', source], { windowsHide: true, maxBuffer: LISTING_LIMIT, signal })

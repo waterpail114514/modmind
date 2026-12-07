@@ -1,3 +1,5 @@
+import { applyRendererModelPolicy } from './useModelPolicy'
+import IconButtonHints from './components/IconButtonHints'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
@@ -11,6 +13,7 @@ import './workspace-chrome.css'
 import './palette.css'
 import './appearance.css'
 import './floating-surfaces.css'
+import './motion.css'
 import './theme'
 import { diagnosticErrorPayload } from '../../shared/diagnostics'
 import { selectStyles } from '../../shared/selectStyles'
@@ -29,13 +32,22 @@ if (externalPluginOverlay) {
   setAppLoading(false, true)
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const root = ReactDOM.createRoot(document.getElementById('root')!)
+root.render(
   <React.StrictMode>
     <AppErrorBoundary>
       <AppScrollbars />
+      <IconButtonHints />
       <style>{selectStyles}</style>
       {!externalPluginOverlay && <AppBackground />}
       {externalPluginOverlay ? <ExternalPluginOverlayRoot /> : <App />}
     </AppErrorBoundary>
   </React.StrictMode>
 )
+
+if (!externalPluginOverlay && window.modmind.device.getModelPolicy) {
+  let receivedUpdate = false
+  const unsubscribe = window.modmind.device.onModelPolicy(policy => { receivedUpdate = true; applyRendererModelPolicy(policy) })
+  void window.modmind.device.getModelPolicy().then(policy => { if (!receivedUpdate) applyRendererModelPolicy(policy) }).catch(() => {})
+  if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
+}

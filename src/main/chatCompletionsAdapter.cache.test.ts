@@ -1,9 +1,53 @@
 import { createServer } from 'node:http'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as network from './networkRequest'
+import { CODEX_ACCOUNT_BACKEND } from './apiEndpoint'
 import { ChatCompletionsAdapter } from './chatCompletionsAdapter'
 import { diagnosticJournal } from './diagnosticLog'
 
 describe('Responses cache routing', () => {
+  it('uses committed history for native compaction and preserves its reply, catalog, counting and affinity', async () => {
+    const upstream = vi.spyOn(network, 'networkFetch').mockImplementation(async () => new Response('fixture', { headers: { 'x-codex-turn-state': 'affinity' } }))
+    const adapter = new ChatCompletionsAdapter()
+    const control = new AbortController()
+    const project = vi.fn(async (items: unknown[], purpose: 'inference' | 'compaction') =>
+      items.map(item => item === 'original' ? (purpose === 'compaction' ? 'committed lines' : 'selected lines') : item))
+    try {
+      const route = await adapter.subscriptionRoute(control.signal, project)
+      const post = (url: string, extra: Record<string, unknown> = {}) => fetch(url, { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-codex-turn-state': 'affinity', authorization: 'Bearer fixture' },
+        body: JSON.stringify({ input: ['original'], model: 'gpt-6.2-sol', prompt_cache_key: 'stable', ...extra }) })
+      expect((await post(route.url + '/responses')).headers.get('x-codex-turn-state')).toBe('affinity')
+      const [target, req] = upstream.mock.calls[0]
+      expect(target).toBe(CODEX_ACCOUNT_BACKEND + '/responses')
+      expect(req?.redirect).toBe('error')
+      expect(req?.headers).toMatchObject({ 'x-codex-turn-state': 'affinity', authorization: 'Bearer fixture' })
+      expect(JSON.parse(String(req?.body))).toMatchObject({ input: ['selected lines'], prompt_cache_key: 'stable' })
+      const compacted = await post(route.url + '/responses/compact')
+      expect(await compacted.text()).toBe('fixture')
+      expect(upstream.mock.calls[1][0]).toBe(CODEX_ACCOUNT_BACKEND + '/responses/compact')
+      expect(JSON.parse(String(upstream.mock.calls[1][1]?.body))).toEqual({ model: 'gpt-6.2-sol', prompt_cache_key: 'stable', input: ['committed lines'] })
+      await post(route.url + '/responses/compact', { previous_response_id: 'continued' })
+      await post(route.url + '/responses/input_tokens')
+      await post(route.url + '/responses', { model: 'codex-auto-review' })
+      await post(route.url + '/responses', { previous_response_id: 'continued' })
+      expect(upstream.mock.calls.slice(2).map(([, options]) => JSON.parse(String(options?.body)).input)).toEqual(Array(4).fill(['original']))
+      const trigger = { type: 'compaction_trigger' }
+      await post(route.url + '/responses', { input: ['original', trigger] })
+      expect(project).toHaveBeenLastCalledWith(['original', trigger], 'compaction')
+      expect(JSON.parse(String(upstream.mock.calls.at(-1)?.[1]?.body)).input).toEqual(['committed lines', trigger])
+      const resumed = [{ type: 'compaction', encrypted_content: 'opaque' }, { type: 'message', role: 'user', content: 'compaction_trigger' }]
+      await post(route.url + '/responses', { input: resumed })
+      expect(project).toHaveBeenLastCalledWith(resumed, 'inference')
+      await fetch(route.url + '/models?client_version=fixture')
+      expect(upstream.mock.calls.at(-1)?.[0]).toBe(CODEX_ACCOUNT_BACKEND + '/models?client_version=fixture')
+      expect((await post(route.url.replace('/backend-api/codex', '/v1') + '/responses')).status).toBe(404)
+      control.abort()
+      expect((await post(route.url + '/responses')).status).toBe(404)
+      expect(upstream).toHaveBeenCalledTimes(9)
+      expect(project).toHaveBeenCalledTimes(4)
+    } finally { adapter.close(); upstream.mockRestore() }
+  })
   it('relays per-turn affinity and preserves history without sharing state across callers or logging private payloads', async () => {
     const received: { affinity: string | undefined; session: string | undefined; body: Record<string, any> }[] = []
     const stream = 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[]}}\n\n'

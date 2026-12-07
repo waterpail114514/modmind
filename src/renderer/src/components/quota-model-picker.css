@@ -1,8 +1,6 @@
 .settings-page .settings-section.settings-ai-models { grid-template-columns: minmax(0, 1fr) auto; }
-.settings-ai-models > .segmented-control { justify-self: end; display: flex; gap: 2px; width: max-content; max-width: 100%; flex-wrap: wrap; }
-.settings-ai-models > .segmented-control button { min-width: 72px; padding: 0 10px; }
-.settings-ai-models > .quota-model-picker, .settings-ai-models > .codex-settings-gate { grid-column: 1 / -1; min-width: 0; }
-.settings-ai-models > :not(.settings-heading):not(.segmented-control) { grid-column: 1 / -1; }
+.settings-ai-models > .ai-model-tabs { justify-self: end; }
+.settings-page .settings-ai-models > [role="tabpanel"] { grid-column: 1 / -1; display: grid; gap: 14px; min-width: 0; }
 .quota-model-picker { container-type: inline-size; }
 .quota-model-current { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; padding: 12px 0 22px; color: var(--theme-muted); font-size: 12px; }
 .quota-model-current strong { color: var(--theme-text); font-weight: 500; margin-left: 6px; font-size: 13px; overflow-wrap: anywhere; }
@@ -62,7 +60,6 @@
 .quota-model-copy { flex: 1; min-width: 0; }
 .quota-model-copy strong { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .quota-model-copy > span { display: block; margin-top: 4px; font-size: 12px; line-height: 1.65; color: var(--theme-muted); }
-.quota-free-mark { display: inline-block; vertical-align: super; margin-left: 4px; color: var(--theme-accent); font-size: 10px; font-weight: 600; line-height: 1; }
 .quota-no-cache-mark { display: inline-block; vertical-align: middle; margin-left: 7px; padding: 2px 5px; border: 1px solid var(--theme-line); border-radius: 4px; color: var(--theme-muted); font-size: 10px; font-weight: 400; line-height: 1.2; white-space: nowrap; }
 .quota-model-row .quota-model-switch { flex: 0 0 66px; min-height: 30px; justify-content: center; padding: 4px 7px; font-size: 12px; }
 .quota-model-switch[aria-current="true"] { border-color: transparent; background: transparent; color: var(--theme-accent); opacity: 1; }

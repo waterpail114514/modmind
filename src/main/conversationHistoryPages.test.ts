@@ -18,6 +18,76 @@ async function fixture() {
 }
 
 describe('bounded conversation history pages', () => {
+  it('indexes unloaded questions and reads bounded previews at verified offsets', async () => {
+    const { project, store, rows } = await fixture()
+    rows[0].content = '早期提问'.repeat(80)
+    rows[1].content = '长回复'.repeat(50_000)
+    rows[2].content = 'SYSTEM WORKFLOW INSTRUCTIONS: hidden'
+    rows[3].kind = 'thinking'
+    await store.saveProjection(project, 'ws-test', 0, { timeline: rows })
+    const page = (await store.historyPage(project, 'ws-test', { includeTurnOutline: true }))!
+    expect(page.start).toBe(250)
+    expect(page.turnOutline).toEqual(rows.slice(0, 250).flatMap((row, offset) =>
+      offset % 2 || offset === 2 ? [] : [{ id: row.id, offset }]))
+    const anchors = [page.turnOutline![0], { id: 'row-2', offset: 2 }, { id: 'row-0', offset: 4 }, { id: 'row-248', offset: 248 }]
+    expect(await store.turnPreviews(project, 'ws-test', 0, anchors)).toEqual([
+      { id: 'row-0', title: rows[0].content.slice(0, 160), excerpt: rows[1].content.slice(0, 240) },
+      { id: 'row-248', title: rows[248].content, excerpt: rows[249].content }
+    ])
+    expect(await store.turnPreviews(project, 'ws-test', 1, anchors)).toEqual([])
+    await expect(store.turnPreviews(project, 'ws-test', 0, Array(65).fill(anchors[0]))).rejects.toThrow('定位参数')
+    const located = (await store.historyPage(project, 'ws-test', { after: 248, token: page.token, generation: 0 }))!
+    expect(located.items[0]).toEqual(rows[248])
+    expect(located.turnOutline).toBeUndefined()
+  })
+
+  it('recovers a branch with an unrelated parent page appended after its own history', async () => {
+    const { project, store, rows } = await fixture()
+    const branch = await store.fork(project, { sourceConversationId: 'ws-test', historyItemId: 'row-0', view: {}, backend: 'codex' })
+    const event = await store.appendUser(project, branch.id, branch.generation, 'branch-turn', { prompt: 'Branch message' })
+    const ownRow = { id: 'branch-user', kind: 'user', turnId: event.turnId, sequence: event.sequence, content: 'Branch message' }
+    const foreignPage = rows.slice(-100)
+
+    // A previous renderer could append a cached parent window to this snapshot.
+    await store.saveProjection(project, branch.id, branch.generation, { timeline: [ownRow, ...foreignPage] })
+    const page = (await store.historyPage(project, branch.id))!
+    expect(page.items).toEqual([ownRow])
+    expect(page.total).toBe(1)
+    expect(page.dialoguePrefix).toBe('')
+    expect((await store.readProjection(project, branch.id))?.view.timeline).toEqual([ownRow])
+    expect((await store.historyPage(project, 'ws-test'))?.items).toEqual(foreignPage)
+    await expect(store.saveHistoryWindow(project, branch.id, branch.generation, page.token, page.start, [ownRow, ...foreignPage]))
+      .rejects.toThrow('消息序号超出当前对话范围')
+    expect((await store.historyPage(project, branch.id))?.items).toEqual([ownRow])
+  })
+
+  it('keeps inherited branch rows at their original offsets when an older renderer appended stale duplicates', async () => {
+    const { project, store } = await fixture()
+    const branch = await store.fork(project, { sourceConversationId: 'ws-test', historyItemId: 'row-250', view: {}, backend: 'codex' })
+    const original = (await store.readProjection(project, branch.id))!.view.timeline!
+    const stale = original.slice(0, 120).map((item, index) => ({ ...(item as Record<string, unknown>), content: 'stale', sequence: index + 1000 }))
+    await store.saveProjection(project, branch.id, branch.generation, { timeline: [...original, ...stale] })
+    const page = (await store.historyPage(project, branch.id))!
+    expect(page.total).toBe(250)
+    expect(page.items).toEqual(original.slice(-100))
+    const first = (await store.historyPage(project, branch.id, { after: 0 }))!
+    expect(first.items).toEqual(original.slice(0, first.end))
+    expect((await store.historyPage(project, 'ws-test'))?.total).toBe(350)
+  })
+
+  it('keeps inherited text when an old parent sequence overlaps the branch journal', async () => {
+    const { project, store } = await fixture()
+    const branch = await store.fork(project, { sourceConversationId: 'ws-test', historyItemId: 'row-2', view: {}, backend: 'codex' })
+    const inherited = (await store.readProjection(project, branch.id))!.view.timeline! as Array<Record<string, unknown>>
+    await store.appendUser(project, branch.id, branch.generation, 'branch-turn', { prompt: 'Follow-up' })
+    const duplicate = { ...inherited[0], content: 'stale parent copy', sequence: 1 }
+    await store.saveProjection(project, branch.id, branch.generation, { timeline: [...inherited, duplicate] })
+    const page = (await store.historyPage(project, branch.id, { after: 0 }))!
+    expect(page.document.lastSequence).toBe(1)
+    expect(page.items).toEqual(inherited)
+    expect((await store.historyPage(project, 'ws-test'))?.total).toBe(350)
+  })
+
   it('reads forward from an exact boundary without skipping byte-limited rows', async () => {
     const { project, store } = await fixture()
     const rows = Array.from({ length: 30 }, (_, i) => ({ id: `big-${i}`, kind: 'answer', content: 'x'.repeat(190_000) }))

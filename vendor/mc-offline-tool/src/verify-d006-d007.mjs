@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = process.argv[2] || 'e:/AI工作台/mc-offline-tool/.work/probe-01';
+const ROOT = process.argv[2] || path.resolve(import.meta.dirname, '../.work/probe-01');
 const REG = path.join(ROOT, '.modmind/voxel-capture/registry.json');
 const TEX = path.join(ROOT, '.modmind/voxel-capture/textures');
 

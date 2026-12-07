@@ -1,0 +1,17 @@
+.feature-status-badge {
+  display: inline-block;
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+  color: var(--theme-warning);
+  background: var(--theme-warning-bg);
+}
+
+.feature-status-badge[data-kind='update'] {
+  color: var(--theme-accent);
+  background: var(--theme-selected);
+}

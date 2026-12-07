@@ -2,7 +2,9 @@ import { BrowserWindow } from 'electron'
 import type { ProjectInfo } from '../../../../src/shared/types'
 import type { ItemEditorSaveInput, ItemEditorState } from '../../../../src/shared/itemEditor'
 import { sourceItemDefinition } from '../../../../src/shared/itemEditor'
-import { listManagedItems, removeManagedItem, saveManagedItem } from './itemEditorService'
+import { listManagedItems, removeManagedItem, saveManagedItem, saveItemPlacement } from './itemEditorService'
+import type { PlacementEdit } from '../../placement'
+import { projectItemId, readPlacement } from './itemPlacement'
 
 export async function manageProjectItem(project: ProjectInfo, input: Record<string, unknown>): Promise<ItemEditorState & { editedId: string; page: 'item-editor' }> {
   let state: ItemEditorState
@@ -11,6 +13,9 @@ export async function manageProjectItem(project: ProjectInfo, input: Record<stri
     const definition = input.definition as ItemEditorSaveInput
     state = await saveManagedItem(project, definition)
     id = definition.item.id
+  } else if (input.operation === 'set-placement') {
+    id = projectItemId(project, input.id)
+    state = await saveItemPlacement(project, id, input.revision, input.placement as PlacementEdit)
   } else if (input.operation === 'edit-source') {
     const { source, changes } = input
     if (typeof input.id !== 'string' || !Number.isSafeInteger(input.revision) ||
@@ -28,7 +33,7 @@ export async function manageProjectItem(project: ProjectInfo, input: Record<stri
     id = input.id
     state = await removeManagedItem(project, id, Number(input.revision))
   } else throw new Error('请提供保存定义，或删除物品的 ID 和当前修订号')
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of BrowserWindow?.getAllWindows() ?? []) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('itemEditor:changed', { projectPath: project.path, revision: state.revision, id })
   }
   return { ...state, editedId: id, page: 'item-editor' }
@@ -36,6 +41,7 @@ export async function manageProjectItem(project: ProjectInfo, input: Record<stri
 
 export async function queryProjectItems(project: ProjectInfo, input: Record<string, unknown>, catalog: () => Promise<unknown>) {
   if (input.operation === 'catalog') return catalog()
+  if (input.operation === 'placement') return (await readPlacement(project, input.id)).state
   if (input.operation !== 'list') throw new Error('请选择项目物品或原版参照目录')
   const state = await listManagedItems(project)
   if (input.id === undefined) return state

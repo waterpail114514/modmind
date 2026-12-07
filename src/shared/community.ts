@@ -1,20 +1,23 @@
 import type { AccountAppearance } from './accountProfile'
+import { PACKAGE_ARCHIVE_MAX_BYTES } from './packageLimits'
 export type CommunityCategory = 'PLUGIN' | 'MOD' | 'MODPACK'
 export type CommunityDownloadUnavailableReason = 'FROZEN' | 'NOT_ACTIVE' | 'NOT_VERIFIED' | 'NO_VERSION' | 'CHECKSUM_UNAVAILABLE'
-export const COMMUNITY_PLUGIN_MAX_MIB = 64
-const COMMUNITY_ARTIFACT_MAX_MIB = 500
+export const COMMUNITY_LARGE_DOWNLOAD_BYTES = 64 * 1024 ** 2
 export interface CommunityVersion {
   id: string; version: string; fileName: string; sizeBytes: string; sha256: string | null
   manifestVersion?: number | null; entryFile?: string | null; minClientVersion?: string | null; maxClientVersion?: string | null; releaseNotes?: string
 }
+export interface CommunityInstallation { version: string; versionId: string; kind: CommunityPackageKind; packageId: string }
+export type CommunityInstallResult = { status: 'installed'; kind: CommunityPackageKind; installation: CommunityInstallation }
+  | { status: 'cancelled'; kind: CommunityPackageKind }
 export interface CommunityWork {
-  id: string; name: string; category: CommunityCategory; summary: string; description?: string
+  id: string; name: string; category: CommunityCategory; summary: string; description?: string; imageUrl?: string | null
   reviewStatus: 'COMMUNITY' | 'VERIFIED'; marketStatus: 'ACTIVE' | 'HIDDEN' | 'REMOVED'; frozenUntil: string | null
   author: { id: string; username: string } & AccountAppearance; latestVersion: CommunityVersion | null
   canDownload: boolean; ownedByMe: boolean; downloadCount?: number; versions?: CommunityVersion[]
   downloadUnavailableReason?: CommunityDownloadUnavailableReason | null
   clientCompatible?: boolean
-  installation?: { version: string; versionId: string; kind: CommunityPackageKind; packageId: string }
+  installation?: CommunityInstallation
 }
 export interface CommunityOverview {
   protocolVersion: number; termsVersion: string; termsAccepted: boolean; canUpload: boolean; maxFileBytes: number
@@ -29,9 +32,10 @@ export interface CommunitySource {
   sourceId: string; kind: CommunityPackageKind; category: CommunityCategory; fileName: string; bytes: number; sha256: string
   packageId?: string; workId?: string; draft: CommunityDraft
 }
-export interface CommunityDownload { downloadId: string; workId: string; versionId: string; kind: CommunityPackageKind; name: string; version: string; bytes: number; packageId?: string }
+export interface CommunityDownload { downloadId: string; workId: string; versionId: string; kind: CommunityPackageKind; name: string; version: string; bytes: number; unpackedBytes?: number; packageId?: string }
 export interface CommunityJob { phase: 'uploading' | 'publishing' | 'downloading' | 'done' | 'error' | 'cancelled'; completed: number; total: number; message?: string }
 export interface CommunityApi {
+  installedExtensions(): Promise<CommunityInstallation[]>
   overview(): Promise<CommunityOverview>
   terms(): Promise<CommunityTerms>
   acceptTerms(version: string): Promise<CommunityOverview>
@@ -42,7 +46,7 @@ export interface CommunityApi {
   publish(sourceId: string, draft: CommunityDraft): Promise<CommunityWork>
   download(workId: string): Promise<CommunityDownload>
   save(downloadId: string): Promise<{ path: string } | null>
-  install(downloadId: string): Promise<{ status: 'installed' | 'cancelled'; kind: CommunityPackageKind }>
+  install(downloadId: string): Promise<CommunityInstallResult>
   cancel(): Promise<void>
   onJob(callback: (job: CommunityJob) => void): () => void
 }
@@ -76,8 +80,6 @@ export function communityDownloadBlock(work: CommunityWork): string | undefined 
   if (!version) return '作品暂无可下载版本'
   const bytes = communitySizeBytes(version.sizeBytes)
   if (bytes === undefined) return '下载大小无效，请重新下载作品'
-  const plugin = work.category === 'PLUGIN'
-  const limit = plugin ? COMMUNITY_PLUGIN_MAX_MIB : COMMUNITY_ARTIFACT_MAX_MIB
-  if (bytes > limit * 1024 ** 2) return `${plugin ? '插件包' : '作品包'}超过当前客户端的 ${limit} MiB 上限（${communitySizeLabel(bytes)}）`
+  if (bytes > PACKAGE_ARCHIVE_MAX_BYTES) return `作品包超过当前客户端的 ${PACKAGE_ARCHIVE_MAX_BYTES / 1024 ** 2} MiB 上限（${communitySizeLabel(bytes)}）`
   if (work.clientCompatible === false) return '此作品与当前客户端版本不兼容'
 }

@@ -1,15 +1,18 @@
+import { bundledModelPolicy } from '../shared/modelPolicy'
 import type { AiModelInfo, AppVersionCheckResult, DeviceKeyStatus, DeviceUsage } from '../shared/types'
 import { parseReasoningCapabilities } from '../shared/modelReasoning'
 import { validModelContext } from '../shared/modelContext'
+import { isKnownNonChatModel } from '../shared/modelCapabilities'
 import { randomUUID } from 'node:crypto'
 import { decideAppUpdate } from './appUpdatePolicy'
 import { parseProviderSnapshot, type ProviderSnapshot } from './providerSync'
 import { networkFetch } from './networkRequest'
+import type { DeviceImageLease } from '../shared/imageStudio'
 import { readImageServiceErrorBody, sanitizeImageServiceError } from '../shared/imageServiceErrors'
 import { PROVIDER_SYNC_CAPABILITY_HEADERS } from '../shared/providerAccounts'
 import { accountAppearance, type AccountAppearance } from '../shared/accountProfile'
 
-export const DEFAULT_DEVICE_MODEL = 'gpt-5.6-sol'
+export const DEFAULT_DEVICE_MODEL = bundledModelPolicy.defaultModel
 export const DEFAULT_REASONING_EFFORT = 'high' as const
 
 export interface DeviceCodeResult {
@@ -240,23 +243,23 @@ export async function queryDeviceUsage(siteUrl: string, apiKey: string, signal: 
 }
 
 export interface DeviceImageService {
+  models?: string[]
   sizes?: string[]
   supportsCustomSizes?: boolean
-  selection: 'follow' | 'primary' | 'secondary' | 'ls'
-  provider: 'primary' | 'secondary' | 'ls' | null
+  /** "follow" or an image provider ID supplied by the account service. */
+  selection: string
+  provider: string | null
   available: boolean
   message: string
-  choices: Array<{ account: 'primary' | 'secondary' | 'ls'; label: string; available: boolean }>
+  choices: Array<{ account: string; label: string; available: boolean }>
   model: string | null
   leasePath: string
 }
 
-export interface DeviceImageLease {
-  baseUrl: string
-  apiKey: string
-  model: string
-  provider?: 'primary' | 'secondary' | 'ls'
-  expiresAt?: string
+export type { DeviceImageLease } from '../shared/imageStudio'
+
+function isImageProviderId(value: unknown): value is string {
+  return typeof value === 'string' && value !== 'follow' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
 }
 
 export interface DeviceImageLeaseIdentity { requestId: string; timestamp: string }
@@ -266,11 +269,16 @@ export function createDeviceImageLeaseIdentity(): DeviceImageLeaseIdentity {
 }
 
 /** Metadata never issues an upstream key or reserves image credit. */
-export async function queryDeviceImageProvider(siteUrl: string, bearer: string, signal: AbortSignal, fetcher: FetchLike = networkFetch, additionalSecrets: readonly string[] = []): Promise<DeviceImageService> {
+export async function queryDeviceImageProvider(siteUrl: string, bearer: string, signal: AbortSignal, fetcher: FetchLike = networkFetch, additionalSecrets: readonly string[] = [], canvasRoute?: string): Promise<DeviceImageService> {
   const secrets = [bearer, ...additionalSecrets]
+  const url = new URL(`${normalizeSiteUrl(siteUrl)}/api/device/image-provider`)
+  if (canvasRoute !== undefined) {
+    if (!isImageProviderId(canvasRoute)) throw new Error('生图线路标识无效')
+    url.searchParams.set('canvasRoute', canvasRoute)
+  }
   let response: Response
   try {
-    response = await fetcher(`${normalizeSiteUrl(siteUrl)}/api/device/image-provider`, { headers: { Authorization: `Bearer ${bearer}`, ...PROVIDER_SYNC_CAPABILITY_HEADERS }, signal })
+    response = await fetcher(url.toString(), { headers: { Authorization: `Bearer ${bearer}`, ...PROVIDER_SYNC_CAPABILITY_HEADERS }, signal })
   } catch (error) {
     if (signal.aborted) throw error
     throw new DeviceApiError('读取生图配置失败：无法连接账号服务', 0)
@@ -281,17 +289,26 @@ export async function queryDeviceImageProvider(siteUrl: string, bearer: string, 
   const envelope = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
   if (!response.ok || envelope.success !== true || !envelope.data || typeof envelope.data !== 'object') throw new DeviceApiError(sanitizeImageServiceError(apiErrorMessage(payload, `读取生图配置失败（HTTP ${response.status}）`), secrets), response.status)
   const data = envelope.data as Record<string, unknown>
-  const accounts = ['primary', 'secondary', 'ls']
-  if (!['follow', ...accounts].includes(String(data.selection)) || (data.provider !== null && !accounts.includes(String(data.provider))) || typeof data.available !== 'boolean') throw new DeviceApiError('生图配置响应无效', 200)
-  const model = typeof data.model === 'string' && data.model.trim() && data.model.length <= 128 ? data.model.trim() : null
-  if (data.available && (!model || !data.provider)) throw new DeviceApiError('生图配置缺少模型或供应商', 200)
+  const { selection, provider, available } = data
+  if ((selection !== 'follow' && !isImageProviderId(selection)) || (provider !== null && !isImageProviderId(provider)) || typeof available !== 'boolean') {
+    throw new DeviceApiError('生图配置响应无效', 200)
+  }
+  const model = typeof data.model === 'string' && data.model.trim() && data.model.length <= 200 ? data.model.trim() : null
+  if (available && (!model || provider === null)) throw new DeviceApiError('生图配置缺少模型或供应商', 200)
   const choices = (Array.isArray(data.choices) ? data.choices : []).flatMap((value) => {
     const choice = value && typeof value === 'object' ? value as Record<string, unknown> : {}
-    return accounts.includes(String(choice.account)) && typeof choice.available === 'boolean'
-      ? [{ account: choice.account as DeviceImageService['choices'][number]['account'], label: typeof choice.label === 'string' ? sanitizeImageServiceError(choice.label, secrets, 128) : String(choice.account), available: choice.available }] : []
+    if (!isImageProviderId(choice.account) || typeof choice.available !== 'boolean') return []
+    const label = typeof choice.label === 'string' ? choice.label : choice.account
+    return [{ account: choice.account, label: sanitizeImageServiceError(label, secrets, 128), available: choice.available }]
   })
   const sizes = Array.isArray(data.sizes) ? data.sizes.filter((size): size is string => typeof size === 'string' && /^(auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/.test(size)) : []
-  return { ...(sizes.length ? { sizes } : {}), ...(data.supportsCustomSizes === true ? { supportsCustomSizes: true } : {}), selection: data.selection as DeviceImageService['selection'], provider: data.provider as DeviceImageService['provider'], available: data.available, message: typeof data.message === 'string' ? sanitizeImageServiceError(data.message, secrets) : '', choices, model, leasePath: '/api/device/image-lease' }
+  return {
+    ...(Array.isArray(data.models) ? { models: [...new Set(data.models.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 200))] } : {}),
+    selection, provider, available, choices, model, leasePath: '/api/device/image-lease',
+    message: typeof data.message === 'string' ? sanitizeImageServiceError(data.message, secrets) : '',
+    ...(sizes.length ? { sizes } : {}),
+    ...(data.supportsCustomSizes === true ? { supportsCustomSizes: true } : {})
+  }
 }
 
 /** Request fresh image credentials with a routing session or account credential, never an image key. */
@@ -299,7 +316,8 @@ export async function requestDeviceImageLease(
   credentials: { siteUrl: string; apiKey: string; username: string; routingToken?: string },
   signal: AbortSignal,
   fetcher: FetchLike = networkFetch,
-  identity: DeviceImageLeaseIdentity = createDeviceImageLeaseIdentity()
+  identity: DeviceImageLeaseIdentity = createDeviceImageLeaseIdentity(),
+  canvas?: { provider: string; model: string }
 ): Promise<DeviceImageLease> {
   const site = normalizeSiteUrl(credentials.siteUrl)
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identity.requestId) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(identity.timestamp) || !Number.isFinite(Date.parse(identity.timestamp))) throw new Error('图片授权请求标识或时间无效')
@@ -307,7 +325,7 @@ export async function requestDeviceImageLease(
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}`, 'Idempotency-Key': identity.requestId, ...PROVIDER_SYNC_CAPABILITY_HEADERS },
-    body: JSON.stringify({ username: credentials.username, timestamp: identity.timestamp }), signal
+    body: JSON.stringify({ username: credentials.username, timestamp: identity.timestamp, ...(canvas ? { canvas } : {}) }), signal
   }
   const delay = (milliseconds: number) => new Promise<void>((resolve, reject) => {
     signal.throwIfAborted()
@@ -343,10 +361,14 @@ export async function requestDeviceImageLease(
     const baseUrl = typeof data.baseUrl === 'string' && data.baseUrl.trim() ? normalizeRelayBaseUrl(data.baseUrl) : ''
     const apiKey = typeof data.apiKey === 'string' ? data.apiKey.trim() : ''
     const model = typeof data.model === 'string' ? data.model.trim() : ''
-    if (!baseUrl || !apiKey || !model || model.length > 128) throw new DeviceApiError('图片授权失败：响应缺少临时 Key、Base URL 或模型，尚未调用生图接口', response.status)
-    if (data.provider !== undefined && !['primary', 'secondary', 'ls'].includes(String(data.provider))) throw new DeviceApiError('图片授权失败：响应供应商无效，尚未调用生图接口', response.status)
+    if (!baseUrl || !apiKey || !model || model.length > 200) throw new DeviceApiError('图片授权失败：响应缺少临时 Key、Base URL 或模型，尚未调用生图接口', response.status)
+    const provider = data.provider
+    if (provider !== undefined && !isImageProviderId(provider)) throw new DeviceApiError('图片授权失败：响应供应商无效，尚未调用生图接口', response.status)
+    if (canvas && (provider !== canvas.provider || model !== canvas.model)) throw new DeviceApiError('授权线路或模型与画布选择不一致，请刷新模型', response.status)
     if (data.expiresAt !== undefined && (typeof data.expiresAt !== 'string' || !Number.isFinite(Date.parse(data.expiresAt)) || Date.parse(data.expiresAt) <= Date.now())) throw new DeviceApiError('图片授权已失效，尚未调用生图接口', response.status)
-    return { baseUrl, apiKey, model, ...(data.provider ? { provider: data.provider as DeviceImageLease['provider'] } : {}), ...(typeof data.expiresAt === 'string' ? { expiresAt: data.expiresAt } : {}) }
+    const transport = data.transport
+    if (transport !== undefined && transport !== 'sse' && transport !== 'json') throw new DeviceApiError('图片授权返回了不支持的传输协议', response.status)
+    return { baseUrl, apiKey, model, ...(transport !== undefined ? { transport } : {}), ...(provider !== undefined ? { provider } : {}), ...(typeof data.expiresAt === 'string' ? { expiresAt: data.expiresAt } : {}) }
   }
 }
 
@@ -412,9 +434,6 @@ export async function checkAppVersion(siteUrl: string, currentVersion: string, s
   return { ...decision, ...(downloadUrl ? { downloadUrl } : {}) }
 }
 
-/** Endpoint families that a catalog publishes next to chat models but that an agent backend cannot drive. */
-const NON_CHAT_MODEL = /(?:^|[/_.:-])(?:embed(?:ding)?s?|rerank|tts|text-to-speech|whisper|transcri(?:be|ption)|moderation|bge)(?:$|[/_.:-])/i
-
 /** Read only explicit capability statements; an absent field stays unknown instead of guessing. */
 function parseModelCapabilities(id: string, record: Record<string, unknown>): { toolCalling?: boolean; nonChat?: boolean } {
   const parameters = Array.isArray(record.supported_parameters)
@@ -425,7 +444,7 @@ function parseModelCapabilities(id: string, record: Record<string, unknown>): { 
   const toolCalling = parameters ? parameters.includes('tools') : typeof capabilities?.tools === 'boolean' ? capabilities.tools : undefined
   return {
     ...(toolCalling === undefined ? {} : { toolCalling }),
-    ...(NON_CHAT_MODEL.test(id) ? { nonChat: true } : {})
+    ...(isKnownNonChatModel(id) ? { nonChat: true } : {})
   }
 }
 

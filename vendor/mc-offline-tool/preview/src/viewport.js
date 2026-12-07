@@ -11,9 +11,10 @@
 //   会退化成"只有一个 y 层 chunk"，分层**完全不起作用**（这是我这轮先试 4、再用一个 4 层高的世界
 //   验算发现的）。代价是 chunk 槽位变多（y 方向 ×16），但槽位是稀疏数组、而且我们只遍历不重建
 //   （见 drawStructureVisible），那点开销可以忽略；反过来，编辑时重建的 chunk 更小、更便宜。
+import { renderingStructure } from './placed-meshes.js';
 export const CHUNK_SIZE = [16, 1, 16];
-export function createViewport(D, { canvas, structure, resources, chunkSize = CHUNK_SIZE, feel = null }) {
-  const gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: true });
+export function createViewport(D, { canvas, structure, resources, chunkSize = CHUNK_SIZE, feel = null, pixelRatio }) {
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: true, preserveDrawingBuffer: true });
   if (!gl) throw new Error('WebGL 不可用（浏览器/显卡不支持）');
   const mat4 = (window.glMatrix && window.glMatrix.mat4) || D.mat4;
   if (!mat4) throw new Error('gl-matrix (mat4) 不可用');
@@ -23,7 +24,8 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   // ★ useInvisibleBlockBuffer:false —— 见 setResources 处的注释：
   //   开着它时 Deepslate 会给**每个空格子**建一个线框（O(体积) 时间与内存），而我们从不画它；
   //   "无限建造"下这是致命的（实测 1.6M 格 ⇒ 1960 万条线 ≈ 470 MB ⇒ 渲染进程 OOM、页面卡死）。
-  let renderer = new D.StructureRenderer(gl, current, activeResources, { chunkSize, useInvisibleBlockBuffer: false });
+  let rendered = renderingStructure(D,current,activeResources);
+  let renderer = new D.StructureRenderer(gl, rendered, activeResources, { chunkSize, useInvisibleBlockBuffer: false });
 
   const cam = { xr: 0.9, yr: 0.6, dist: 20, target: [0, 0, 0], zoom: 1 };
   // ── 手感实验室（2026-10-11；详见评审文档《3D 建筑面板手感优化方案》）────────────
@@ -89,7 +91,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   }
   function resize() {
     const [w, h] = cssSize();
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio ?? (window.devicePixelRatio || 1);
     const W = Math.round(w * dpr), H = Math.round(h * dpr);
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     return [W, H];
@@ -242,128 +244,40 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   // 修法：**只给切口那一层补画顶面**，用该方块真实模型的顶面贴图 ⇒
   //   · 成本 O(切口层方块数)（不是 O(世界)），且**不动**任何 chunk 网格（零重建的架构保住）；
   //   · 只补"顶面"是因为分层只会切**上面**（"只看 ≤N 层"）⇒ 缺的只有朝上的那一面。
-  let capVbo = null;
+  // Reuse Deepslate's ordinary geometry and material passes for the exposed slice.
+  // Only chunks with a newly exposed face need a temporary replacement.
+  let capChunks = null, capTimer = 0;
   let capStats = { limit: null, cells: 0, quads: 0, bytes: 0, ms: 0 };
-  let capScratch = null;
-  let capTimer = 0;
+  const blockAttributes = { pos: true, color: true, texture: true, normal: true };
   function dropCap() {
-    if (capVbo) { try { gl.deleteBuffer(capVbo); } catch { /* 尽力而为 */ } capVbo = null; }
+    clearTimeout(capTimer);
+    if (capChunks) {
+      for (const mesh of capChunks.getMeshes()) mesh.clear().rebuild(gl, { ...blockAttributes, blockPos: true });
+      resetVertexAttrs();
+    }
+    capChunks = null;
     capStats = { limit: null, cells: 0, quads: 0, bytes: 0, ms: 0 };
   }
-  /**
-   * 重建切口补面。`n` = 可见的最高层（索引 y ≤ n）；`n == null` ⇒ 不补（看全部时没有切口）。
-   * 只处理 `y === n` 且 `y+1` 有方块的方块 —— 正是"顶面被剔除掉"的那些。
-   */
-  function rebuildCap(n) {
-    dropCap();
-    if (n == null || !current || !box || !activeResources) return false;
-    const t0 = ghostNow();
-    const res = activeResources;
-    const st = current;
-    const [sx, sy, sz] = st.getSize();
-    if (n + 1 >= sy) return false;                       // 顶层之上没有东西 ⇒ 没有切口
-    const list = [];
-    for (const b of st.getBlocks()) {
-      const p = b.pos;
-      if (p[1] !== n) continue;                          // 只看切口那一层
-      if (!st.getBlock([p[0], p[1] + 1, p[2]])) continue; // 上方没方块 ⇒ 它本来就有顶面
-      list.push(b);
-    }
-    if (!list.length) return false;
-    const idCache = new Map();
-    const idOf = (s) => { let v = idCache.get(s); if (!v) { v = D.Identifier.parse(s); idCache.set(s, v); } return v; };
-    // 只留"朝上"那一面：其余五个方向一律剔（不管邻居）⇒ 取出来的 mesh 就只有一个面
-    const CULL_UP_ONLY = { up: false, down: true, west: true, east: true, north: true, south: true };
-    const meshes = [];
-    let totalQuads = 0, cells = 0;
-    for (const b of list) {
-      const id = b.state.getName().toString();
-      const def = res.getBlockDefinition(id);
-      if (!def) continue;
-      let mesh;
-      try { mesh = def.getMesh(idOf(id), b.state.getProperties() || {}, res, res, CULL_UP_ONLY); } catch { continue; }
-      if (!mesh || !mesh.quads.length) continue;
-      cells++;
-      meshes.push({ mesh, x: b.pos[0], y: b.pos[1], z: b.pos[2] });
-      totalQuads += mesh.quads.length;
-    }
-    if (!totalQuads) return false;
-    const F = 15, need = totalQuads * 6 * F;
-    if (!capScratch || capScratch.length < need) capScratch = new Float32Array(need + 900);
-    const arr = capScratch;
-    let o = 0;
-    for (const it of meshes) {
-      for (const q of it.mesh.quads) {
-        const nrm = q.normal();
-        if (!nrm || nrm.y < 0.5) continue;               // 保险：只要朝上的面
-        const vs = q.vertices();
-        for (let k = 0; k < 6; k++) {
-          const v = vs[k === 3 ? 0 : k === 4 ? 2 : k === 5 ? 3 : k];
-          const pp = v.pos.components();
-          arr[o++] = pp[0] + it.x; arr[o++] = pp[1] + it.y; arr[o++] = pp[2] + it.z;
-          const col = v.color || [1, 1, 1];
-          arr[o++] = col[0]; arr[o++] = col[1]; arr[o++] = col[2];
-          const uv = v.texture || [0, 0];
-          arr[o++] = uv[0]; arr[o++] = uv[1];
-          const lim = v.textureLimit || [0, 0, 0, 0];
-          arr[o++] = lim[0]; arr[o++] = lim[1]; arr[o++] = lim[2]; arr[o++] = lim[3];
-          const nr = v.normal ? v.normal.components() : [0, 1, 0];
-          arr[o++] = nr[0]; arr[o++] = nr[1]; arr[o++] = nr[2];
-        }
-      }
-    }
-    if (!o) return false;
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, arr.subarray(0, o), gl.STATIC_DRAW);
-    capVbo = buf;
-    capStats = { limit: n, cells, quads: o / (F * 6), bytes: o * 4, ms: Math.round(ghostNow() - t0) };
-    return true;
-  }
-  /**
-   * 补面的重建**延迟合并**：滑块一拖会走过几十个档位，每档都遍历一遍方块表（O(世界方块数)）
-   * 在大世界里会顿。合并到最后一次之后 140 ms —— 拖动中先沿用上一版补面（顶多短暂不完美）。
-   */
   function scheduleCap(n) {
-    if (capTimer) clearTimeout(capTimer);
-    capTimer = setTimeout(() => { capTimer = 0; rebuildCap(n); draw(); }, 140);
-  }
-  /** 画切口补面：它是"世界的表面"，所以**不透明 + 写深度**（和虚影那套半透明设置相反）。 */
-  function drawCap(view) {
-    if (!capVbo) return;
-    let prog;
-    try { prog = ensureGhostProg(); } catch { return; }
-    try {
-      gl.useProgram(prog);
-      gl.disable(gl.BLEND);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LEQUAL);
-      gl.depthMask(true);
-      gl.disable(gl.CULL_FACE);
-      const aPos = gl.getAttribLocation(prog, 'vertPos');
-      const aCol = gl.getAttribLocation(prog, 'vertColor');
-      const aUV = gl.getAttribLocation(prog, 'texCoord');
-      const aLim = gl.getAttribLocation(prog, 'texLimit');
-      const aNrm = gl.getAttribLocation(prog, 'normal');
-      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'mView'), false, view);
-      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'mProj'), false, renderer.projMatrix);
-      gl.uniform1f(gl.getUniformLocation(prog, 'pixelSize'), renderer.pixelSize || 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, renderer.atlasTexture);
-      gl.uniform1i(gl.getUniformLocation(prog, 'sampler'), 0);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uAlpha'), 1);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uBright'), 1);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uMinLight'), 1);   // 补面就是"原样"的表面，不打光晕
-      gl.bindBuffer(gl.ARRAY_BUFFER, capVbo);
-      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, GHOST_STRIDE, 0); gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, GHOST_STRIDE, 12); gl.enableVertexAttribArray(aCol);
-      gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, GHOST_STRIDE, 24); gl.enableVertexAttribArray(aUV);
-      gl.vertexAttribPointer(aLim, 4, gl.FLOAT, false, GHOST_STRIDE, 32); gl.enableVertexAttribArray(aLim);
-      gl.vertexAttribPointer(aNrm, 3, gl.FLOAT, false, GHOST_STRIDE, 48); gl.enableVertexAttribArray(aNrm);
-      gl.drawArrays(gl.TRIANGLES, 0, capStats.quads * 6);
-    } catch { /* 尽力而为 */ } finally {
-      try { gl.enable(gl.CULL_FACE); resetVertexAttrs(); } catch { /* 同上 */ }
-    }
+    dropCap();
+    if (n == null || n + 1 >= current.getSize()[1]) return;
+    capTimer = setTimeout(() => {
+      const start = performance.now();
+      const base = renderer.chunkBuilder, [sx, sy, sz] = base.chunkSize;
+      const chunkKey = pos => Math.floor(pos[0] / sx) + ',' + Math.floor(pos[2] / sz);
+      const blocks = renderingStructure(D,current,activeResources,n).getBlocks().filter(b => Math.floor(b.pos[1] / sy) === Math.floor(n / sy));
+      const exposed = blocks.filter(b => b.pos[1] === n && (base.needsCull(b, D.Direction.UP) || b.state.getName().namespace==='modmind_preview' && b.state.getProperty('corners')));
+      if (!exposed.length) return;
+      const changed = new Set(exposed.map(b => chunkKey(b.pos)));
+      const cut = {
+        getBlocks: () => blocks.filter(b => changed.has(chunkKey(b.pos))),
+        getBlock: pos => pos[1] <= n ? current.getBlock(pos) : null,
+      };
+      capChunks = new D.ChunkBuilder(gl, cut, activeResources, base.chunkSize);
+      const quads = capChunks.getMeshes().reduce((sum, mesh) => sum + mesh.quads.length, 0);
+      capStats = { limit: n, cells: exposed.length, quads, bytes: quads * (4 * 18 * 4 + 6 * 2), ms: Math.round(performance.now() - start) };
+      draw();
+    }, 140);
   }
 
   // ══════════════════════════════════════════════════════════════════════════════
@@ -547,53 +461,41 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     const kOf = (x, y, z) => x + ',' + y + ',' + z;
     // ① 占用表（cull 的邻居来源：只看同一组内）
     const occ = new Map();
+    const states = new Map();
     let dropped = 0;
     for (const c of list) {
-      const p = c && c.pos;
-      if (!p) { dropped++; continue; }
-      const x = p[0] - ox, y = p[1] - oy, z = p[2] - oz;
-      if (x < 0 || y < 0 || z < 0 || x >= size[0] || y >= size[1] || z >= size[2]) { dropped++; continue; }
-      occ.set(kOf(x, y, z), c);
+      const p = c?.pos;
+      if (!p || typeof c.id !== 'string') { dropped++; continue; }
+      const pos = [p[0]-ox,p[1]-oy,p[2]-oz];
+      if (pos.some((n,i)=>n<0 || n>=size[i])) { dropped++; continue; }
+      const key = c.id + JSON.stringify(c.props || {});
+      if (!states.has(key)) states.set(key,new D.BlockState(c.id,c.props || {}));
+      occ.set(kOf(...pos),{pos,state:states.get(key)});
     }
     if (!occ.size) return Object.assign({}, empty, { dropped });
-    // ② 标识符缓存（`Identifier.parse` 每次新建对象，而方块种类通常只有几十种）
-    const idCache = new Map();
-    const idOf = (s) => { let v = idCache.get(s); if (!v) { v = D.Identifier.parse(s); idCache.set(s, v); } return v; };
-    const N6 = [['up', 0, 1, 0], ['down', 0, -1, 0], ['west', -1, 0, 0], ['east', 1, 0, 0], ['north', 0, 0, -1], ['south', 0, 0, 1]];
-    // ③ 第一遍：算 cull、取 mesh、收集（**getMesh 只调一次**）
+    const source = {getSize:()=>size,getBlock:p=>occ.get(kOf(...p)),getBlocks:()=>Array.from(occ.values())};
+    const group = renderingStructure(D,source,res);
+    const directions = [['up',0,1,0],['down',0,-1,0],['west',-1,0,0],['east',1,0,0],['north',0,0,-1],['south',0,0,1]];
     const collected = [];
-    let totalQuads = 0, added = 0, noModel = 0, culledSolid = 0;
-    for (const c of list) {
-      const p = c && c.pos;
-      if (!p) continue;
-      const x = p[0] - ox, y = p[1] - oy, z = p[2] - oz;
-      if (x < 0 || y < 0 || z < 0 || x >= size[0] || y >= size[1] || z >= size[2]) continue;
-      if (typeof c.id !== 'string') { noModel++; continue; }
-      const def = res.getBlockDefinition(c.id);
-      if (!def) { noModel++; continue; }
-      const props = c.props || {};
-      const wl = props.waterlogged === 'true';
-      const cull = { up: false, down: false, west: false, east: false, north: false, south: false };
-      let allCulled = true;
-      for (const d of N6) {
-        const nb = occ.get(kOf(x + d[1], y + d[2], z + d[3]));
-        let cut = false;
-        if (nb) {
-          const nf = res.getBlockFlags(nb.id);
-          if (nb.id === c.id && nf && nf.self_culling) cut = true;
-          else if (nf && nf.opaque) cut = !(d[0] === 'up' && wl);
-          else cut = wl && !!(nb.props && nb.props.waterlogged === 'true');
-        }
-        cull[d[0]] = cut;
-        if (!cut) allCulled = false;
+    let totalQuads = 0, added = occ.size, noModel = 0, culledSolid = 0;
+    for (const {pos:[x,y,z],state} of group.getBlocks()) {
+      const id = state.getName();
+      const cull = {};
+      for (const [side,dx,dy,dz] of directions) {
+        const other=source.getBlock([x+dx,y+dy,z+dz])?.state;
+        const flags=other && res.getBlockFlags(other.getName());
+        cull[side]=!!other && (id.equals(other.getName()) && flags.self_culling || flags.opaque && !(side==='up' && state.isWaterlogged()));
       }
-      added++;
-      if (allCulled) { culledSolid++; continue; }   // 六面全被挡（实心体的内部块）⇒ 一个顶点都不用写
+      if (Object.values(cull).every(Boolean) && res.getBlockFlags(id).fullCube) { culledSolid++; continue; }
       let mesh;
-      try { mesh = def.getMesh(idOf(c.id), props, res, res, cull); } catch { noModel++; continue; }
-      if (!mesh || !mesh.quads.length) continue;
-      collected.push({ mesh, x, y, z });
-      totalQuads += mesh.quads.length;
+      try {
+        const def = res.getBlockDefinition(id);
+        mesh = def?.getMesh(id,state.getProperties(),res,res,cull) || new D.Mesh();
+        mesh.merge(D.SpecialRenderers.getBlockMesh(state,undefined,res,cull));
+      } catch { noModel++; continue; }
+      if (!mesh.quads.length) continue;
+      collected.push({mesh,x,y,z});
+      totalQuads+=mesh.quads.length;
     }
     if (!totalQuads) return Object.assign({}, empty, { added, dropped, noModel });
     // ④ 第二遍：精确分配 + 写入（纯内存拷贝，没有递归扩容那条路）
@@ -894,6 +796,33 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   let drawStats = { chunks: 0, drawn: 0, culled: 0, meshes: 0 };
   const unzip = (i) => (i % 2 === 0 ? i / 2 : -((i + 1) / 2));   // 槽位下标 → 真实 chunk 坐标
 
+  // Deepslate replaces mesh.quads whenever it rebuilds geometry. Reuse the
+  // vertex buffers and only reorder the index buffer when the view rotates.
+  const glassOrders = new WeakMap();
+  function sortGlassFaces(mesh, view) {
+    let order = glassOrders.get(mesh.quads);
+    if (!order) {
+      const faces = mesh.quads.map((quad, i) => {
+        const a = quad.v1.pos, b = quad.v3.pos;
+        return { i, x: (a.x+b.x)/2, y: (a.y+b.y)/2, z: (a.z+b.z)/2, depth: 0 };
+      });
+      order = { faces, indices: new Uint16Array(faces.length * 6) };
+      glassOrders.set(mesh.quads, order);
+    }
+    if (order.x === view[2] && order.y === view[6] && order.z === view[10]) return;
+    order.x = view[2]; order.y = view[6]; order.z = view[10];
+    for (const face of order.faces) face.depth = order.x*face.x + order.y*face.y + order.z*face.z;
+    order.faces.sort((a, b) => a.depth - b.depth || a.i - b.i);
+    let offset = 0;
+    for (const face of order.faces) {
+      const v = 4 * face.i;
+      order.indices[offset++] = v; order.indices[offset++] = v+1; order.indices[offset++] = v+2;
+      order.indices[offset++] = v; order.indices[offset++] = v+2; order.indices[offset++] = v+3;
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
+    gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, order.indices);
+  }
+
   function drawStructureVisible(view) {
     const cb = renderer.chunkBuilder;
     const chunks = cb && cb.chunks;
@@ -904,6 +833,9 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     renderer.prepareDraw(view);
     const csy = (cb.chunkSize && cb.chunkSize[1]) || 16;
     const lim = layerLimit;
+    const translucent = [];
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     // ★ 统计分两个（2026-10-12）：`culled` = **真有内容**但被上限排除的列；
     //   `culledSlots` = **逻辑上**被上限排除的层（不管那层有没有方块）。
     //   为什么要后者：判据若只看 `culled`，就会**依赖世界内容** —— 世界只有一层时它恒为 0，
@@ -926,18 +858,31 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
         if (over) { culled++; continue; }
         drawn++;
         for (let iz = 0; iz < row.length; iz++) {
-          const b = row[iz];
+          const b = capChunks?.chunks[cx]?.[iy]?.[iz] ?? row[iz];
           if (!b) continue;
           if (b.mesh && !b.mesh.isEmpty() && b.mesh.quadVertices() > 0) {
-            renderer.drawMesh(b.mesh, { pos: true, color: true, texture: true, normal: true });
+            renderer.drawMesh(b.mesh, blockAttributes);
             meshes++;
           }
           if (b.transparentMesh && !b.transparentMesh.isEmpty() && b.transparentMesh.quadVertices() > 0) {
-            renderer.drawMesh(b.transparentMesh, { pos: true, color: true, texture: true, normal: true });
+            translucent.push({ mesh: b.transparentMesh, x: unzip(cx), y: cy, z: unzip(iz) });
             meshes++;
           }
         }
       }
+    }
+    if (translucent.length) {
+      // Along a viewing ray each chunk boundary moves one cell farther from the eye.
+      const [x, y, z] = camPos().map((value, i) => Math.floor(value / cb.chunkSize[i]));
+      for (const part of translucent) part.distance = Math.abs(part.x-x) + Math.abs(part.y-y) + Math.abs(part.z-z);
+      translucent.sort((a, b) => b.distance - a.distance);
+      gl.depthMask(false);
+      try {
+        for (const { mesh } of translucent) {
+          sortGlassFaces(mesh, view);
+          renderer.drawMesh(mesh, blockAttributes);
+        }
+      } finally { gl.depthMask(true); }
     }
     drawStats = { chunks: chunks.length, drawn, culled, culledSlots, meshes };
   }
@@ -954,21 +899,12 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     gl.clearColor(backdrop[0], backdrop[1], backdrop[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
     const view = viewMatrix();
-    drawStructureVisible(view);      // ★ 分层在这里生效（纯筛选，零重建）
-    // ★ 投影虚影（带贴图，2026-10-12 v2）：必须**排在真实结构之后** —— 它要测深度，
-    //   缺的方块才会被真实方块挡住；错的方块位置靠 polygonOffset 压过原方块显示出来。
-    drawCap(view);                   // ★ 分层切口的补顶面（不透明，属于"世界表面"）
-    drawSolidGhost(view);            // 一致组：淡影（纯色盒，便宜）
-    drawTexturedGhost(view);         // 差异组：带贴图的模型虚影（用户要看清的"还差哪几块"）
-    if (wantGrid) {
-      // ★ 网格面与建筑底面**共面**（都在 y=0）⇒ 会 z-fighting 出现闪烁条纹。
-      //   用多边形偏移把网格的深度往下压一点点，让建筑稳定胜出（不依赖 Deepslate 内部实现）。
-      gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(1, 1);
-      renderer.drawGrid(view);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-    }
+    if (wantGrid) renderer.drawGrid(view);
+    drawStructureVisible(view);
+    drawSolidGhost(view);
+    drawTexturedGhost(view);
     if (outline) renderer.drawOutline(view, outline);
     // 悬停格**顶面**高亮（半透明面）+ 幽灵预览（半透明方块 / 删除红调），用极简 GL 程序叠加。
     drawOverlay(view);
@@ -1022,6 +958,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   function dispose() {
     stopLoop();
     interruptNavigation();
+    dropCap();
     try { if (resizeObs) resizeObs.disconnect(); } catch { /* 尽力而为 */ }
     resizeObs = null;
     try {
@@ -1046,7 +983,9 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   }
   function setStructure(next) {
     current = next;
-    renderer.setStructure(next);
+    rendered = renderingStructure(D,current,activeResources);
+    renderer.setStructure(rendered);
+    scheduleCap(layerLimit);
     resetVertexAttrs();     // ★ 见上面的注释：不关会留下「已启用但 buffer 已删」的属性槽
     rebuildGridMesh();      // renderer.setStructure 会把 gridMesh 换成 Deepslate 默认的（角落轴）⇒ 覆盖回来
     render();
@@ -1054,6 +993,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   function updateBuffers(chunks) {
     if (!chunks || !chunks.length) { renderer.updateStructureBuffers(); }
     else renderer.updateStructureBuffers(chunks);
+    if (layerLimit != null) scheduleCap(layerLimit);
     render();
   }
   function fit() {
@@ -1068,7 +1008,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
   }
   /** 非空方块的包围盒（忽略空气；全空返回 null）。fitContent 用。 */
   function contentBounds() {
-    const bs = current.getBlocks();
+    const bs = current.getBlocks().concat((current.previewFrames || []).map(f=>({pos:f.pos,state:new D.BlockState(f.id)})));
     if (!bs || !bs.length) return null;
     let mn = null, mx = null;
     for (const b of bs) {
@@ -1184,6 +1124,20 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     const L = Math.hypot(c[0], c[1], c[2]) || 1;
     const x = c[0] / L, y = c[1] / L, z = c[2] / L;
     return { yr: Math.atan2(-x, z), xr: Math.asin(Math.max(-1, Math.min(1, y))) };
+  }
+  function lookFrom(position, lookAt) {
+    const offset = position.map((value, axis) => value - lookAt[axis]);
+    const distance = Math.hypot(...offset);
+    if (distance < 0.001) throw new Error('相机站位与注视点太近，请选择另一个注视点');
+    interruptNavigation();
+    const { yr, xr } = anglesFor(offset);
+    cam.target = lookAt.slice();
+    cam.yr = yr;
+    cam.xr = xr;
+    cam.dist = baseDist = distance;
+    cam.zoom = 1;
+    syncWant();
+    render();
   }
   /** 轨道旋转（中键 / 浏览工具左键 / Alt+左键）。 */
   function orbit(dxPx, dyPx) {
@@ -1449,9 +1403,30 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     render();
   }
 
+  function turnAtEye(dx, dy) {
+    const previousBack = cameraBasis().back;
+    const sensitivity = 0.002;
+    cam.yr += dx * sensitivity;
+    cam.xr = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, cam.xr + dy * sensitivity));
+    const nextBack = cameraBasis().back;
+    // The orbit camera's eye is target + back * dist. Move the pivot so the eye stays put.
+    for (let i = 0; i < 3; i++) cam.target[i] += (previousBack[i] - nextBack[i]) * cam.dist;
+    syncWant();
+    render();
+  }
+
+  function fly(forward, right, up) {
+    const sin = Math.sin(cam.yr), cos = Math.cos(cam.yr);
+    cam.target[0] += forward * sin + right * cos;
+    cam.target[1] += up;
+    cam.target[2] += -forward * cos + right * sin;
+    syncWant();
+    render();
+  }
+
   return {
     gl, cam,
-    panBy, beginPan, panTo, moveLocal, interruptNavigation,
+    panBy, beginPan, panTo, moveLocal, interruptNavigation, turnAtEye, fly,
     get renderer() { return renderer; },      // getter：setResources 后外部拿到的是新渲染器
     get structure() { return current; },
     resize, render, draw, fit, setStructure, updateBuffers, pick, pickPlane, project, viewMatrix,
@@ -1465,7 +1440,9 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
       //   （每个空格子 12 条线），而本工具从不画它（只画 structure/grid/outline）——
       //   32×16×32 白建 19.6 万条线；长到 208×16×480 就是 1960 万条线 ≈ 470 MB ⇒ 渲染进程 OOM、页面卡死。
       //   实测：把它关掉后，同样的长大过程不再卡（见 D098 的排查记录）。
-      renderer = new D.StructureRenderer(gl, current, activeResources, { chunkSize, useInvisibleBlockBuffer: false });
+      rendered = renderingStructure(D,current,activeResources);
+      renderer = new D.StructureRenderer(gl, rendered, activeResources, { chunkSize, useInvisibleBlockBuffer: false });
+      scheduleCap(layerLimit);
       const [W,H] = resize();
       renderer.setViewport(0,0,W,H);
       resetVertexAttrs();   // 换渲染器等于全套重建 ⇒ 同样要防「启用但无 buffer」的属性槽
@@ -1489,9 +1466,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
       //   · 撤旧的必须立刻 —— 不然拖动中会留下"比可见范围更低"的补面（凭空多出一层假顶面，
       //     比缺面更糟）；拖动中短暂缺面是可以接受的（本来就在变）；
       //   · 补新的延迟合并（滑块一拖过几十档，每档都遍历方块表会在**大世界**里顿）。
-      if (capTimer) { clearTimeout(capTimer); capTimer = 0; }
-      dropCap();
-      if (v != null) scheduleCap(v);
+      scheduleCap(v);
       // ★ 无条件重绘（哪怕值没变）：调用方期望"调完就能读到新的 drawStats"。
       //   实测踩到：闸门连续两次设同一个层数 ⇒ 第二次不重绘 ⇒ drawStats 停在更早那帧
       //   （表现为"分层看不出效果"，其实是统计过期）。多画一帧的代价可以忽略。
@@ -1531,7 +1506,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     setProjGhost,
     clearProjGhost() { dropGhost(); render(); },
     /** 分层切口补面（2026-10-12）：闸门据此判补了没、补的是哪一层、几块 */
-    get capInfo() { return { limit: capStats.limit, cells: capStats.cells, quads: capStats.quads, bytes: capStats.bytes, ms: capStats.ms, has: !!capVbo }; },
+    get capInfo() { return { limit: capStats.limit, cells: capStats.cells, quads: capStats.quads, bytes: capStats.bytes, ms: capStats.ms, has: !!capChunks }; },
     /** 最后一次虚影构建的实况（含"没建出来"的那次）—— 闸门据此判"走了哪条路" */
     get ghostDebug() { return ghostDebug; },
     get projGhostInfo() {
@@ -1567,7 +1542,7 @@ export function createViewport(D, { canvas, structure, resources, chunkSize = CH
     /** 镜像轴状态（只读）：{ x, y, extent } —— 闸门据此判"轴画在网格中间 / 关掉后撤掉" */
     get axes() { return axes; },
     fitContent, snapAxis, nudgeYaw,       // ★ 手感实验室（?feel=1）
-    setAngles, angleTween, anglesFor,     // ViewCube：定向切换（带过渡动画）
+    setAngles, angleTween, anglesFor, lookFrom,
     get pitchRange() { return [PITCH_MIN, PITCH_MAX]; },
     syncFeel: syncWant,                   // 面板切开关时把 want 拉齐（防旧值回拉）
     tickDamping: applyDamping,            // 每帧阻尼推进（loop 里调用；测试可直接驱动）

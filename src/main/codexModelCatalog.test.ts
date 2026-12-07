@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import builtinCatalog from './codexBuiltinModels.json'
+import legacyCatalog from './codexLegacyModels.json'
 import { CODEX_RUNTIME_VERSION } from './runtimeTarget'
 import { buildCodexModelCatalog, CODEX_MODEL_CATALOG_VERSION, prepareCodexModelCatalog, resolveCodexAutoCompactTokenLimit, THIRD_PARTY_CONTEXT_BUDGET } from './codexModelCatalog'
 import { resolveModelContextBudget, STANDARD_AUTO_COMPACT_LIMIT } from './modelContextRegistry'
@@ -34,8 +35,21 @@ describe('managed Codex model metadata', () => {
     }
   })
 
+  it.each(['gpt-6.2-sol', 'gpt-6.2-astra'])('exposes scoped MCP tools eagerly for a managed workflow using %s', model => {
+    const options = { contextWindow: 512000 }
+    const original = buildCodexModelCatalog(model, options)!.models.at(-1)!
+    const catalog = buildCodexModelCatalog(model, { ...options, directWorkflowTools: true })!
+    expect(catalog.models.at(-1)).toEqual({
+      ...original, tool_mode: 'direct', supports_search_tool: false, multi_agent_version: null,
+      experimental_supported_tools: original.experimental_supported_tools.filter(tool => tool !== 'multi_agent_v2_in_code_mode')
+    })
+    expect(catalog.models.find(entry => entry.slug === 'codex-auto-review')).toEqual(builtinCatalog.models.find(entry => entry.slug === 'codex-auto-review'))
+    expect(buildCodexModelCatalog(model, options)!.models.at(-1)).toMatchObject({ tool_mode: 'code_mode_only', multi_agent_version: 'v2' })
+  })
+
   it.each(['grok-4', 'google/gemini-2.5-pro', 'deepseek-chat', 'qwen/qwen3-coder', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'custom-model'])('registers the exact upstream name %s while retaining native metadata', model => {
     const catalog = buildCodexModelCatalog(model)!
+    expect(buildCodexModelCatalog(model, { directWorkflowTools: true })).toEqual(catalog)
     expect(catalog.models.slice(0, -1)).toEqual(builtinCatalog.models)
     const budget = resolveModelContextBudget(model)
     expect(catalog.models.at(-1)).toMatchObject({
@@ -74,7 +88,7 @@ describe('managed Codex model metadata', () => {
   })
 
   it('preserves the capabilities and instructions of native dated variants', () => {
-    const base = builtinCatalog.models.find(model => model.slug === 'gpt-5.4-mini')!
+    const base = legacyCatalog.models.find(model => model.slug === 'gpt-5.4-mini')!
     const budget = resolveModelContextBudget('gpt-5.4-mini-2026-03-17')
     expect(buildCodexModelCatalog('gpt-5.4-mini-2026-03-17')!.models.at(-1)).toEqual({
       ...base, slug: 'gpt-5.4-mini-2026-03-17', display_name: 'gpt-5.4-mini-2026-03-17',
@@ -86,7 +100,7 @@ describe('managed Codex model metadata', () => {
     for (const model of ['gpt-6-sol', 'gpt-7-sol']) {
       const entry = buildCodexModelCatalog(model)!.models.at(-1)!
       expect(entry).toMatchObject({ slug: model, context_window: 1050000, auto_compact_token_limit: STANDARD_AUTO_COMPACT_LIMIT })
-      expect(entry.supports_reasoning_summaries).toBe(false)
+      expect(entry.supports_reasoning_summaries).toBe(builtinCatalog.models.find(native => native.slug === model)?.supports_reasoning_summaries ?? false)
     }
     expect(buildCodexModelCatalog('gpt-7-sol')!.models.at(-1)!.description).toContain('Estimated')
     expect(buildCodexModelCatalog('gpt-6-astra', { baseUrl: 'https://api.openai.com/v1' })!.models.at(-1)).toMatchObject({ context_window: 1050000, max_context_window: 1050000 })

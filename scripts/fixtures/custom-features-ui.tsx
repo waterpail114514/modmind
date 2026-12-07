@@ -8,4 +8,4 @@ import '../../src/renderer/src/workspace-chrome.css'
 const host = window as any
 host.qaTheme = (mode: 'light' | 'dark') => { for (const [key, value] of Object.entries(themeCssVariables('modmind', mode))) document.documentElement.style.setProperty(key, value); document.documentElement.dataset.theme = mode; document.body.classList.toggle('dark-mode', mode === 'dark') }
 document.body.classList.add('app-shell'); host.qaTheme('light')
-void host.qa.project().then((project: any) => createRoot(document.getElementById('workspace')!).render(<FeaturesPage project={project} uiMode="advanced" onOpen={() => {}} onSettings={() => {}} />))
+void host.qa.project().then((project: any) => createRoot(document.getElementById('workspace')!).render(<FeaturesPage plugins={[]} project={project} uiMode="advanced" onOpen={() => {}} onSettings={() => {}} />))

@@ -336,6 +336,7 @@
               "list",
               "event",
               "draft",
+              "validate",
               "preview"
             ]
           },
@@ -439,7 +440,7 @@
     {
       "name": "modmind_sound_library",
       "action": "read",
-      "description": "Read the current Java mod project sound library, one event, the editable studio draft, or preview one locally available audio item. List is paged; preview never downloads Minecraft assets and is limited to 4 MiB."
+      "description": "Read the current Java mod project sound library, one event, the editable studio draft, validate project resources, or preview one locally available audio item. List is paged; preview never downloads Minecraft assets and is limited to 4 MiB."
     },
     {
       "name": "modmind_sound_create",

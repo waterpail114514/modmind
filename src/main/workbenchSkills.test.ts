@@ -3,11 +3,50 @@ import path from 'node:path'
 import os from 'node:os'
 import { expect, it } from 'vitest'
 import type { ProjectInfo } from '../shared/types'
-import { WORKBENCH_REQUIRED_SKILL_RULES, workbenchSkillNames, workbenchSkillPrompt } from './workbenchSkillPolicy'
-import { syncWorkbenchSkills } from './workbenchSkills'
-import { planWorkbenchTurn } from './smartWorkflow'
+import { WORKBENCH_REQUIRED_SKILL_RULES, workbenchSkillNames } from './workbenchSkillPolicy'
+import { readBundledSkill, syncWorkbenchSkills } from './workbenchSkills'
+import { specialistFile } from './workbenchSpecialists'
 
-it('syncs combat skills and selects them for Java mod animation and effects', async () => {
+it('exposes the complete modeling guides to both workbench and specialist readers', async () => {
+  const source = path.resolve('resources/codex-skills')
+  const skill = 'modmind-blockbench-modeling'
+  const localGuide = path.join(source, skill, 'references/ysm-cuboid-craft/guide.md')
+  if (!await fs.access(localGuide).then(() => true, () => false)) return
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workbench-modeling-'))
+  const target = path.join(root, 'skills')
+  const order = { key: 'model', skill, request: '按照截图建模', acceptance: '', inputs: [], outputs: ['model.bbmodel'] }
+  const signal = new AbortController().signal
+  try {
+    const names = workbenchSkillNames({ kind: 'mod', loader: 'fabric' } as ProjectInfo)!
+    await syncWorkbenchSkills(source, target, names)
+    const read = (file: string) => readBundledSkill(`skill:${skill}/${file}`, names, [target])
+    const entry = await read('SKILL.md')
+    const guides = ['references/ysm-cuboid-craft/guide.md', 'references/reference-model-rebuild.md']
+    const files = new Set([...guides, 'references/uv-scale-and-distortion.md'])
+    for (const file of files) expect(entry.content).toContain(`(${file})`)
+    for (const file of guides) {
+      const guide = await read(file)
+      const links = guide.content.matchAll(/\]\(([\w./-]+\.(?:md|json))\)/g)
+      for (const [, link] of links) files.add(path.posix.join(path.posix.dirname(file), link))
+    }
+    expect([...files]).toEqual(expect.arrayContaining([
+      'references/ysm-cuboid-craft/references/ysm-cuboid-craft-v1.md',
+      'references/ysm-cuboid-craft/references/hair-self-check-v1.md',
+      'references/ysm-cuboid-craft/references/pixel-relief-face-20261004.md',
+      'references/observation-and-audit.md', 'references/calibration-and-review.md',
+      'references/cube-placement-and-curves.md', 'references/continuous-parts-and-layers.md',
+      'references/blockbench-editing-and-validation.md', 'references/uv-and-surface-patterns.md'
+    ]))
+    for (const relative of files) {
+      const original = await fs.readFile(path.join(source, skill, relative), 'utf8')
+      expect(await read(relative)).toMatchObject({ content: original.replaceAll('\r\n', '\n'), truncated: false })
+      const input = { operation: 'read', path: 'skill:' + relative }
+      expect(await specialistFile(order, root, input, signal, path.join(target, skill))).toMatchObject({ text: original, nextOffset: null })
+    }
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
+it('makes combat animation and effect skills available for Java mods', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workbench-combat-'))
   const source = path.resolve('resources/codex-skills')
   const target = path.join(root, 'skills')
@@ -21,10 +60,9 @@ it('syncs combat skills and selects them for Java mod animation and effects', as
       expect(await fs.readFile(path.join(target, skill, 'references', guide), 'utf8')).toEqual(
         await fs.readFile(path.join(source, skill, 'references', guide), 'utf8'))
     }
-    expect(planWorkbenchTurn('给双人处决加受击动作', project, names).skill).toBe(animation)
-    expect(planWorkbenchTurn('把击杀黑白闪改短，只留刀光', project, names).skill).toBe(vfx)
-    expect(planWorkbenchTurn('给 Boss 做横斩的预备动作', project, names).skill).toBe(animation)
-    expect(planWorkbenchTurn('给场景落雷加落点预警', project, names).skill).toBe(vfx)
+    const prompt = await fs.readFile(path.join(root, 'AGENTS.md'), 'utf8')
+    expect(prompt).toContain(animation)
+    expect(prompt).toContain(vfx)
     expect(workbenchSkillNames(project, true, 'inspiration')).not.toContain(animation)
     for (const loader of ['bedrock', 'netease-mobile'] as const) {
       const filtered = workbenchSkillNames({ ...project, loader })!
@@ -48,20 +86,21 @@ it('isolates pack and module skill catalogs and removes stale bundled skills wit
     await syncWorkbenchSkills(source, target)
     await syncWorkbenchSkills(source, target, workbenchSkillNames(pack))
     expect((await fs.readdir(target)).sort()).toEqual(['custom-workflow', 'minecraft-modpack-authoring'])
-    const packPrompt = workbenchSkillPrompt(target, pack)
-    expect(packPrompt).toContain('modmind_modpack_delegate_module')
+    const guide = () => fs.readFile(path.join(root, 'AGENTS.md'), 'utf8')
+    const packPrompt = await guide()
+    expect(packPrompt).toContain('- minecraft-modpack-authoring：')
     expect(packPrompt).not.toContain('- minecraft-mod-development：')
     expect(packPrompt).not.toContain('- minecraft-build-repair：')
     await syncWorkbenchSkills(source, target, workbenchSkillNames(module))
     expect((await fs.readdir(target)).sort()).toEqual(['custom-workflow', 'minecraft-build-repair', 'minecraft-mod-development'])
-    expect(workbenchSkillPrompt(target, module)).toContain('- minecraft-mod-development：')
-    expect(workbenchSkillPrompt(target, module)).not.toContain('- minecraft-modpack-authoring：')
+    expect(await guide()).toContain('- minecraft-mod-development：')
+    expect(await guide()).not.toContain('- minecraft-modpack-authoring：')
     await syncWorkbenchSkills(source, target, workbenchSkillNames(module, true, 'inspiration'))
     expect((await fs.readdir(target)).sort()).toEqual(['custom-workflow', 'modmind-inspiration'])
     const draft = { ...module, draft: { target: {} } } as ProjectInfo
     await syncWorkbenchSkills(source, target, workbenchSkillNames(draft))
     expect(await fs.readdir(target)).not.toContain('modmind-inspiration')
-    expect(workbenchSkillPrompt(target, draft)).not.toContain('- modmind-inspiration：')
+    expect(await guide()).not.toContain('- modmind-inspiration：')
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
@@ -74,9 +113,9 @@ it('removes the image skill and its routing for unavailable plugins, including d
     await syncWorkbenchSkills(source, target)
     const project = { loader: 'fabric', kind: 'mod' } as ProjectInfo
     expect(workbenchSkillNames(project, false)).not.toContain('modmind-image-assets')
-    expect(workbenchSkillPrompt(target, project, false)).not.toContain('modmind-image-assets')
     expect(workbenchSkillNames({ ...project, draft: {} } as ProjectInfo, false)).not.toContain('modmind-image-assets')
     await syncWorkbenchSkills(source, target, workbenchSkillNames(project, false))
+    expect(await fs.readFile(path.join(root, 'AGENTS.md'), 'utf8')).not.toContain('modmind-image-assets')
     expect(await fs.readdir(target)).toEqual([])
     await syncWorkbenchSkills(source, target, workbenchSkillNames(project, true))
     expect(await fs.readdir(target)).toEqual(['modmind-image-assets'])
@@ -102,8 +141,7 @@ it('refreshes managed AGENTS routing from synchronized skills while preserving s
     expect(first).toContain('- modmind-blockbench-modeling：')
     expect(first).toContain('- modmind-image-assets：')
     expect(first).toContain(JSON.stringify(target.replaceAll('\\', '/')))
-    expect(first).toContain('modmind-image:?path=')
-    expect(first).toContain('modmind-model:?path=')
+    expect(first).toContain('skill:<名称>/SKILL.md')
     expect(first).not.toContain('SKILL_BODY_STAYS_ON_DISK')
 
     await syncWorkbenchSkills(source, target, ['modmind-blockbench-modeling'])
@@ -130,5 +168,29 @@ it('leaves a damaged AGENTS managed block intact and reports the repair needed',
     await fs.writeFile(agents, content)
     await expect(syncWorkbenchSkills(source, target)).rejects.toThrow('托管区块标记不完整')
     expect(await fs.readFile(agents, 'utf8')).toBe(content)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
+it('reuses verified skill files and restores a missing or changed nested file', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-skill-refresh-'))
+  try {
+    const source = path.join(root, 'bundled'), target = path.join(root, 'skills')
+    const nested = path.join('minecraft-build-repair', 'references', 'guide.md')
+    await fs.mkdir(path.dirname(path.join(source, nested)), { recursive: true })
+    await fs.writeFile(path.join(source, nested), 'version one')
+    const destination = path.join(target, nested)
+    await syncWorkbenchSkills(source, target)
+    const first = await fs.stat(destination)
+    await syncWorkbenchSkills(source, target)
+    expect((await fs.stat(destination)).mtimeMs).toBe(first.mtimeMs)
+    await fs.writeFile(path.join(source, nested), 'version two updated')
+    await syncWorkbenchSkills(source, target)
+    expect(await fs.readFile(destination, 'utf8')).toBe('version two updated')
+    await fs.writeFile(destination, 'local change')
+    await syncWorkbenchSkills(source, target)
+    expect(await fs.readFile(destination, 'utf8')).toBe('version two updated')
+    await fs.unlink(destination)
+    await syncWorkbenchSkills(source, target)
+    expect(await fs.readFile(destination, 'utf8')).toBe('version two updated')
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })

@@ -6,7 +6,7 @@
 
 AI 辅助开发 · 模组与整合包 · 资源创作 · 游戏测试
 
-**[官网与客户端下载](https://ether-studio.top/)** · **[GitHub 2.0 预览版](https://github.com/waterpail114514/modmind/releases/tag/2.0.0-preview.1)** · **[更新日志](https://github.com/waterpail114514/modmind/releases)**
+**[官网与客户端下载](https://ether-studio.top/)** · **[GitHub 2.0 正式版](https://github.com/waterpail114514/modmind/releases/tag/2.0.10)** · **[更新日志](https://github.com/waterpail114514/modmind/releases)**
 
 [功能一览](#功能一览) · [开始使用](#开始使用) · [本地开发](#本地开发) · [文档与社区](#文档与社区)
 
@@ -16,19 +16,23 @@ AI 辅助开发 · 模组与整合包 · 资源创作 · 游戏测试
 
 ModMind 是面向 Minecraft 创作者的桌面工作台。你可以先在灵感台整理想法，再让 AI 协助编写代码、制作资源、处理依赖，并在项目中构建和测试。编辑器、对话、图片、模型、整合包和服务端工具都集中在同一个工作区。
 
-## 2.0.0-preview.1
+## 2.0 正式系列（当前 2.0.10）
 
-主线进入 2.0 预览系列：功能包、可扩展工作台和内置开发者工作台统一交付；基础模组、整合包和服务端插件工作台随客户端提供，其他能力按需安装。新增数据包编辑、后台游戏测试、图像无限画布，并改进长会话读取、诊断与构建恢复。
+ModMind 主线已进入 2.0 正式系列：
 
-本次提供 Windows x64 安装包。macOS 当前请使用 1.4 维护版；预览版不替代稳定维护版。
+- **全新界面与导航**：极窄主侧栏与跨项目对话面板，顶部切换「工作」与「灵感」，账号、云空间、设置与深浅主题统一收拢至左下角头像入口。
+- **智能工作流与长上下文管理**：支持专员并行修改与回放、灵感台多角色评审、长任务日志整理与按行回读，并提供托管三档选模、多组自定义 API 及本机 Codex 订阅额度支持。
+- **模块化功能与协作**：创作工具拆分为独立功能包按需安装与更新，内置开发者工作台、桌面云空间加密备份、项目协作、手机设备联动，以及图像无限画布、数据包编辑、建筑与离线预览、后台游戏测试等能力。
+
+当前官方发布提供 **Windows x64** 安装包。**macOS 端暂未维护 2.0 预构建版本**（如需在 Mac 上使用，可通过源码自行构建，或参考已停更的 1.4 历史归档）。
 
 ## 版本与仓库
 
-| 版本线 | 仓库 | 下载 |
+| 版本线 | 仓库 | 状态与下载 |
 | --- | --- | --- |
-| 桌面 2.0 预览版 | [modmind](https://github.com/waterpail114514/modmind) | [2.0.0-preview.1](https://github.com/waterpail114514/modmind/releases/tag/2.0.0-preview.1) |
-| 桌面 1.4 维护版 | [modmind-1.4](https://github.com/waterpail114514/modmind-1.4) | [最新维护版](https://github.com/waterpail114514/modmind-1.4/releases/latest) |
-| Android 独立版 | [modmind-mobile](https://github.com/waterpail114514/modmind-mobile) | [1.0.0-preview.1](https://github.com/waterpail114514/modmind-mobile/releases/tag/1.0.0-preview.1) |
+| 桌面 2.0 正式版 | [modmind](https://github.com/waterpail114514/modmind) | 持续维护 · [2.0.10](https://github.com/waterpail114514/modmind/releases/tag/2.0.10) |
+| 桌面 1.4 系列 | [modmind-1.4](https://github.com/waterpail114514/modmind-1.4) | **已停止维护** · [历史归档](https://github.com/waterpail114514/modmind-1.4/releases) |
+| Android 独立版 | [modmind-mobile](https://github.com/waterpail114514/modmind-mobile) | 预览维护中 · [发布页](https://github.com/waterpail114514/modmind-mobile/releases) |
 
 三个仓库保留各自开发历史。Android 独立版源码位于 `android-mobile/`，与桌面仓库中的 `android-twa/` 网页壳不同。
 
@@ -36,17 +40,15 @@ ModMind 是面向 Minecraft 创作者的桌面工作台。你可以先在灵感�
 
 **[访问官网 ether-studio.top](https://ether-studio.top/)** 即可下载客户端，查看使用流程，并使用账号管理、桌面授权、模型服务接入、额度与用量查询、兑换充值等功能。官网不只是下载页，更多功能可在登录后查看。
 
-也可以从 **[GitHub Releases](https://github.com/waterpail114514/modmind/releases/tag/2.0.0-preview.1)** 下载。具体版本与更新内容以发布页为准，仓库中的开发版本可能领先于正式版。
+也可以从 **[GitHub Releases](https://github.com/waterpail114514/modmind/releases/tag/2.0.10)** 下载。具体版本与更新内容以发布页为准，仓库中的开发代码可能领先于已发布版本。
 
-| 你的设备 | 选择的安装包 |
+| 你的设备 | 获取方式 |
 | --- | --- |
-| Windows 10 及以上（x64） | `ModMind-Setup-<版本>.exe` |
-| Mac · Apple Silicon（M 系列） | [1.4 维护版](https://github.com/waterpail114514/modmind-1.4/releases/latest)的 `arm64` 包 |
-| Mac · Intel | [1.4 维护版](https://github.com/waterpail114514/modmind-1.4/releases/latest)的 `x64` 包 |
+| Windows 10 及以上（x64） | 下载 `ModMind-Setup-<版本>.exe` |
+| macOS（Apple Silicon / Intel） | 2.0 暂未维护预构建包；可按下方步骤从源码构建，或参考已停更的 [1.4.26 历史归档](https://github.com/waterpail114514/modmind-1.4/releases/tag/1.4.26) |
+| Linux | 按下方步骤运行 `npm run dist:linux` 从源码构建 |
 
-macOS 最低版本按当前构建配置为 **macOS 13**。Linux 提供源码构建命令，是否有预构建下载请以对应 Release 的附件为准。
-
-> 当前发布包未进行代码签名，macOS 也未进行 Apple 公证，首次安装或打开时可能出现系统安全提示。请从官网或本仓库发布页获取文件；Mac 安装遇到拦截时，可按系统“隐私与安全性”中的提示处理。
+> 当前发布包未进行代码签名，首次安装或打开时可能出现系统安全提示。请务必从官网或本仓库发布页获取文件。
 
 下载后，按官网流程连接账号，或在应用设置中配置所需的 AI 服务，然后创建或导入项目。官网模型服务按实际使用计费，开源软件许可证不包含模型服务额度。
 
@@ -56,8 +58,8 @@ macOS 最低版本按当前构建配置为 **macOS 13**。Linux 提供源码构�
 | --- | --- |
 | **灵感台** | 讨论玩法与实现方案，引用项目知识，按需联网检索、分析日志、检查 JAR，并查看来源与证据。 |
 | **AI 开发工作台** | 接入 Codex，结合文件与文档附件处理任务，管理对话、历史恢复与任务状态。 |
-| **项目与代码** | 创建或导入项目，编辑文件，处理依赖、Git、快照、版本迁移与构建问题。 |
-| **图像与模型** | 使用图片生成预设和节点工作流，编辑贴图，通过 MiniPaint 与 Blockbench 处理图片和模型资源。 |
+| **项目与协作** | 创建或导入项目，编辑文件，支持云空间加密备份、项目协作、手机设备联动、依赖、Git、快照与版本迁移。 |
+| **图像与模型** | 使用图片生成预设与无限画布节点工作流，通过 MiniPaint、Blockbench 与建筑离线预览处理贴图、模型和结构资源。 |
 | **整合包与内容** | 导入 Modrinth / CurseForge 整合包，管理模组、配置、资源包、自制模块、FTB Quests 与 Patchouli 内容。 |
 | **测试与服务端** | 执行构建、客户端/服务端检查、GameTest 和玩家测试，查看运行日志与诊断结果。 |
 | **插件与外观** | 安装扩展面板和工具，使用主题配色、自定义颜色及图片/视频背景。 |
@@ -85,7 +87,7 @@ macOS 最低版本按当前构建配置为 **macOS 13**。Linux 提供源码构�
 
 Java 模组的真实界面测试实验性接入 [Minecraft Mod MCP](https://github.com/langyo/minecraft-mod-mcp)。支持的版本与加载器组合可以启动隔离客户端，获取原生截图和状态，并执行点击、输入、按键等玩家操作。
 
-该能力不是全版本通用；目录中有适配包不代表已经实测兼容，启动成功也不等于玩法验收通过。完整能力、实测范围和限制见 [接入与验证说明](docs/minecraft-mcp-integration.zh-CN.md)。
+该能力不是全版本通用；目录中有适配包不代表已经实测兼容，启动成功也不等于玩法验收通过，具体支持范围以应用内提示为准。
 
 ## 本地开发
 
@@ -137,8 +139,6 @@ npm run build
 | macOS 签名与公证 | `npm run dist:mac` | 对应架构的 Mac，以及 Apple 签名和公证凭据 |
 | Linux | `npm run dist:linux` | 输出 AppImage 和 ZIP |
 
-**没有 Mac 也可以构建。** 在 GitHub Actions 中运行 [Validate macOS](https://github.com/waterpail114514/modmind/actions/workflows/build-macos.yml)，云端会分别构建 arm64 和 x64，执行测试、打包应用启动检查和归档校验。通过后可从运行页面下载附件。
-
 <details>
 <summary><strong>维护者配置与更新分发</strong></summary>
 
@@ -163,13 +163,10 @@ Windows 更新文件位于 `release/update`。稳定版使用 `latest.yml`，预
 | [ModMind 官网](https://ether-studio.top/) | 客户端下载、使用流程、账号与模型服务 |
 | [发布记录](https://github.com/waterpail114514/modmind/releases) | 安装包、更新日志与校验文件 |
 | [问题反馈](https://github.com/waterpail114514/modmind/issues) | 报告问题与提出建议 |
-| [项目位置、复制与备份](docs/project-library.zh-CN.md) | 找回搬走的项目、迁移目录，以及导出和恢复本地备份 |
 | [mmfeature 与 mmstudio 开发](docs/extensions-development.zh-CN.md) | 原生功能包、领域工作台、最小示例、MCP 与构建安装 |
 | [ModMind 开发者工作台](docs/developer-workbench.zh-CN.md) | 应用内独立开发工程、AI 创作、UI 预览、动作与 MCP 调试、扩展包导出 |
-| [光影工作台开发](docs/shader-studio-development.zh-CN.md) | 六个模块、源码导航、验证边界与 MCP 调用参考 |
-| [第三方插件开发指南](docs/plugin-development.zh-CN.md) | iframe 面板、plugin.json、工具与权限 |
-| [真实交互测试说明](docs/minecraft-mcp-integration.zh-CN.md) | 支持范围、测试方式与限制 |
-| [Fabric API 测试策略](docs/fabric-api-test-policy.zh-CN.md) | 测试实例的 API 管理配置 |
+| [界面与功能设计规范](docs/design-spec.zh-CN.md) | ModMind 桌面界面设计、功能评审与 MCP 适配规范 |
+| [全局主题系统](docs/theme-system.zh-CN.md) | 共享语义主题变量与浅色/深色/自定义主题规则 |
 | [ModMind-MCP](https://github.com/waterpail114514/ModMind-MCP) | 独立维护的 MCP 服务 |
 
 参与开发前请阅读 [贡献说明](CONTRIBUTING.md)。提交时只包含相关源码与必要资源，避免上传本地缓存、凭据和测试运行数据。

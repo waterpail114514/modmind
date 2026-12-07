@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { discussionPrompt, engineeringHandoffPrompt, isWorkbenchDiscussion, usesInspirationWorkflow, workbenchFlowBackend, workbenchFlowOptions } from './workbenchFlow'
+import { discussionPrompt, engineeringHandoffPrompt, isWorkbenchDiscussion, usesInspirationWorkflow, workbenchFlowOptions } from './workbenchFlow'
 import { splitDiscussionChoices } from './discussionChoices'
 
 describe('minimal workbench phases', () => {
@@ -45,12 +45,6 @@ describe('minimal workbench phases', () => {
     expect(usesInspirationWorkflow(options)).toBe(true)
     expect(usesInspirationWorkflow({ surface: 'inspiration' })).toBe(true)
     expect(usesInspirationWorkflow(workbenchFlowOptions(false))).toBe(false)
-  })
-
-  it('uses quota for an explicit handoff and keeps the configured engine otherwise', () => {
-    expect(workbenchFlowBackend('codex', true)).toBe('quota')
-    expect(workbenchFlowBackend('codex', false)).toBe('codex')
-    expect(workbenchFlowBackend('quota', false)).toBe('quota')
   })
 
   it('hands off the conversation and actual project context without claiming discussion made changes', () => {

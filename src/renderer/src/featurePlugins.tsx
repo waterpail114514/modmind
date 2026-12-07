@@ -6,7 +6,9 @@ import MiniPaintEditor from './components/MiniPaintEditor'
 import * as theme from './theme'
 import type { FeaturePluginRecord, FeaturePluginCatalogEntry, FeaturePluginSurface } from '../../shared/featurePlugins'
 import { featurePageApplies } from '../../shared/featureApplicability'
-import { resolveFeatureModule } from './featurePluginDefinitions'
+import { featureNavigationIcon } from './featureNavigationIcons'
+import { resolveFeatureContributions } from './featureContributions'
+import { Puzzle } from 'lucide-react'
 import type { FeatureFileSnapshot, FeaturePageContext, FeatureRendererModule, FeaturePageDefinition, FeatureSettingsDefinition } from './featurePluginTypes'
 import type { UiMode } from '../../shared/types'
 
@@ -15,14 +17,22 @@ let snapshot: Snapshot = { ready: false, records: [], catalog: [], modules: {} }
 const listeners = new Set<() => void>()
 const registered: Record<string, Record<string, unknown>> = {}
 const assets = new Map<string, { script: HTMLScriptElement; style: HTMLLinkElement; version: string }>()
+const deferred = new Map<string, { version: string; module: FeatureRendererModule }>()
 const hostWindow = window as unknown as { __modmindFeatureHost: unknown; __modmindRegisterFeature: (id: string, module: Record<string, unknown>) => void }
 const MonacoCodeEditor = React.lazy(() => import('./components/MonacoCodeEditor'))
+const ProjectVersionsPage = React.lazy(() => import('./components/CloudPages').then(module => ({ default: module.ProjectVersionsPage })))
 hostWindow.__modmindFeatureHost = { React, ReactDOM, jsxRuntime, dialogs, MiniPaintEditor, MonacoCodeEditor, theme, FeatureFilePreview }
 hostWindow.__modmindRegisterFeature = (id, module) => {
-  if (assets.has(id) && module && typeof module === 'object') registered[id] = module
+  if (assets.get(id)?.script === document.currentScript && module && typeof module === 'object') registered[id] = module
 }
 
-function resolveModule(record: FeaturePluginRecord): FeatureRendererModule { return resolveFeatureModule(record, registered[record.id]) }
+async function resolveModule(record: FeaturePluginRecord): Promise<FeatureRendererModule> {
+  if ((record.manifest?.views ?? []).every(view => featureNavigationIcon(view.icon))) {
+    return resolveFeatureContributions(record, registered[record.id], name => featureNavigationIcon(name) ?? Puzzle)
+  }
+  const { resolveFeatureModule } = await import('./featurePluginDefinitions')
+  return resolveFeatureModule(record, registered[record.id])
+}
 let refreshQueue = Promise.resolve()
 function publish(value: Snapshot): void { snapshot = value; listeners.forEach(listener => listener()) }
 function removeAssets(id: string): void { const entry = assets.get(id); entry?.script.remove(); entry?.style.remove(); assets.delete(id); delete registered[id] }
@@ -33,26 +43,65 @@ async function load(record: FeaturePluginRecord): Promise<FeatureRendererModule>
   const script = document.createElement('script'), style = document.createElement('link')
   assets.set(record.id, { script, style, version: identity })
   script.src = `modmind-feature://${record.id}/renderer.js?v=${encodeURIComponent(identity)}`
-  style.rel = 'stylesheet'; style.href = `modmind-feature://${record.id}/renderer.css?v=${encodeURIComponent(identity)}`
+  style.rel = 'stylesheet'; style.href = `modmind-feature://${record.id}/renderer.css?v=${encodeURIComponent(identity)}`; style.dataset.featurePlugin = record.id
   const append = (element: HTMLScriptElement | HTMLLinkElement): Promise<void> => new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => { element.remove(); reject(new Error('插件加载超时，请重试')) }, 15000)
     element.onload = () => { clearTimeout(timer); resolve() }
     element.onerror = () => { clearTimeout(timer); reject(new Error('插件界面无法加载，请重试或重新安装')) }
-    // Preserve the original import cascade: feature styles precede application theme overrides.
-    if (element === style) document.head.insertBefore(element, document.head.querySelector('link[rel=stylesheet], style')); else document.head.append(element)
+    // Preserve the original import cascade: feature styles precede application theme overrides without reversing plugin order.
+    if (element === style) document.head.insertBefore(element, document.head.querySelector('link[rel=stylesheet]:not([data-feature-plugin]), style')); else document.head.append(element)
   })
   try { await Promise.all([append(style), append(script)]); return resolveModule(record) }
-  catch (error) { removeAssets(record.id); throw error }
+  catch (error) { if (assets.get(record.id)?.script === script) removeAssets(record.id); throw error }
+}
+
+function declaredPages(record: FeaturePluginRecord): FeatureRendererModule {
+  const version = record.contentHash ?? record.version
+  const cached = deferred.get(record.id)
+  if (cached?.version === version) return cached.module
+  const exports: Record<string, unknown> = { pages: record.manifest?.views }
+  let loading: Promise<FeatureRendererModule> | undefined
+  for (const view of record.manifest?.views ?? []) {
+    exports[view.component] = function DeferredPage(props: FeaturePageContext) {
+      const [result, setResult] = React.useState<{ page?: FeaturePageDefinition; error?: Error }>({})
+      React.useEffect(() => {
+        let active = true
+        loading ??= load(record).catch(error => { loading = undefined; throw error })
+        void loading.then(module => {
+          const page = module.pages.find(item => item.id === view.id)
+          if (active) setResult(page ? { page } : { error: new Error('插件缺少已声明的页面') })
+        }, error => { if (active) setResult({ error }) })
+        return () => { active = false }
+      }, [])
+      if (result.error) throw result.error
+      const Page = result.page?.component
+      return Page ? <Page {...props} /> : <div className="editor-empty" role="status">正在载入…</div>
+    }
+  }
+  const module = resolveFeatureContributions(record, exports, name => featureNavigationIcon(name) ?? Puzzle)
+  deferred.set(record.id, { version, module })
+  return module
 }
 export function refreshFeaturePlugins(): Promise<void> {
   refreshQueue = refreshQueue.catch(() => undefined).then(async () => {
     try {
       const [records, catalog] = await Promise.all([window.modmind.featurePlugins.list(), window.modmind.featurePlugins.catalog()])
       const modules: Record<string, FeatureRendererModule> = {}
-      for (const id of assets.keys()) if (!catalog.some(record => record.id === id && record.available)) removeAssets(id)
+      for (const id of new Set([...assets.keys(), ...deferred.keys()])) {
+        const record = records.find(item => item.id === id)
+        const version = record?.contentHash ?? record?.version
+        if (!record || record.error || !catalog.some(entry => entry.id === id && entry.available)
+          || (assets.has(id) && assets.get(id)?.version !== version) || (deferred.has(id) && deferred.get(id)?.version !== version)) {
+          removeAssets(id)
+          deferred.delete(id)
+        }
+      }
       for (const record of records) {
         if (!catalog.some(entry => entry.id === record.id && entry.available) || record.error) continue
-        try { modules[record.id] = await load(record) } catch (error) { record.error = String(error) }
+        try {
+          const declarative = record.manifest?.rendererLoading === 'pages-only' && record.manifest.views?.every(view => featureNavigationIcon(view.icon)) !== false
+          modules[record.id] = declarative ? declaredPages(record) : await load(record)
+        } catch (error) { record.error = String(error) }
       }
       publish({ ready: true, records, catalog, modules })
     } catch (error) { publish({ ...snapshot, ready: true, error: String(error) }) }
@@ -71,7 +120,8 @@ export function useFeaturePlugins(): Snapshot {
 }
 
 export function featurePages(modules: Record<string, FeatureRendererModule>): FeaturePageDefinition[] {
-  const ids = new Set(['workspace', 'inspiration', 'project-knowledge', 'code', 'build', 'settings', 'plugins', 'features'])
+  // Account is a core page, not a feature page; keep it out of the installed-page list.
+  const ids = new Set(['workspace', 'inspiration', 'project-knowledge', 'code', 'build', 'settings', 'plugins', 'features', 'account'])
   return Object.values(modules).flatMap(module => module.pages).filter(page => {
     if (ids.has(page.id)) return false
     ids.add(page.id)
@@ -93,7 +143,10 @@ function FeatureRoute({ page, context }: { page: FeaturePageDefinition; context:
   React.useEffect(() => { if (context.visible) setVisited(true) }, [context.visible])
   if (!context.visible && (!page.keepAlive || !visited)) return null
   const Page = page.component
-  return <div className={page.className ?? 'keep-alive-route'} hidden={!context.visible}><FeaturePluginBoundary><React.Suspense fallback={<div className="editor-empty" role="status">正在载入…</div>}><Page {...context} /></React.Suspense></FeaturePluginBoundary></div>
+  const content = <Page {...context} />
+  return <div className={page.className ?? 'keep-alive-route'} hidden={!context.visible}><FeaturePluginBoundary><React.Suspense fallback={<div className="editor-empty" role="status">正在载入…</div>}>
+    {page.id === 'snapshots' ? <ProjectVersionsPage context={context}>{content}</ProjectVersionsPage> : content}
+  </React.Suspense></FeaturePluginBoundary></div>
 }
 
 export function FeaturePluginRoutes({ pages, view, context, routeData }: { pages: FeaturePageDefinition[]; view: string; context: Omit<FeaturePageContext, 'visible'>; routeData: Record<string, unknown> }): React.JSX.Element {

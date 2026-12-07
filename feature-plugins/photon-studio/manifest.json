@@ -4,7 +4,7 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "photon-studio",
   "name": "Photon 特效",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",
@@ -430,6 +430,15 @@
                 "value"
               ]
             }
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "crescent-trail",
+              "crystal-seal",
+              "sky-pillar"
+            ],
+            "description": "Optional on create. Omit for an empty project."
           }
         },
         "required": [
@@ -458,12 +467,12 @@
     {
       "name": "modmind_photon_project_query",
       "action": "projectQuery",
-      "description": "Inspect native Photon FX projects. list searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
+      "description": "Inspect native Photon FX projects. list returns supported create presets and searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
     },
     {
       "name": "modmind_photon_project_edit",
       "action": "projectEdit",
-      "description": "Create or import (base64) a new .fxproj. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
+      "description": "Create an editable .fxproj with an optional preset (crescent-trail, crystal-seal, sky-pillar), or import a base64 file. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
     }
   ],
   "studioIds": [

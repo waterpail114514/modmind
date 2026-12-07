@@ -3,7 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { agentProtectionConfigArgs, assertAgentProjectAllowed, assertAgentWriteAllowed, configureAgentProtection } from './agentProtection'
+import {
+  agentProtectionConfigArgs,
+  assertAgentProjectAllowed,
+  assertAgentWriteAllowed,
+  assertProjectLocationAllowed,
+  assertProjectStorageParentAllowed,
+  configureAgentProtection
+} from './agentProtection'
 import { codexApprovalPolicy } from '../shared/agentApproval'
 
 const roots: string[] = []
@@ -39,6 +46,12 @@ describe('agent infrastructure protection', () => {
     }
     expect(() => assertAgentProjectAllowed(path.join(root, '.modmind', 'sessions'))).not.toThrow()
     expect(() => assertAgentProjectAllowed(path.join(root, 'application-project'))).not.toThrow()
+    expect(() => assertProjectStorageParentAllowed(install)).toThrow('ModMind 安装目录或应用数据目录')
+    expect(() => assertProjectStorageParentAllowed(path.join(install, 'projects'))).toThrow('ModMind 安装目录或应用数据目录')
+    expect(() => assertProjectStorageParentAllowed(root)).not.toThrow()
+    expect(() => assertProjectLocationAllowed(install)).toThrow('ModMind 安装目录或应用数据目录')
+    expect(() => assertProjectLocationAllowed(root)).toThrow('包含 ModMind 安装目录或应用数据目录')
+    expect(() => assertProjectLocationAllowed(path.join(root, 'application-project'))).not.toThrow()
     expect(() => assertAgentWriteAllowed(root, 'custom-data/settings.json')).toThrow()
     expect(agentProtectionConfigArgs(root).join(' ')).toContain(JSON.stringify(userData))
     expect(agentProtectionConfigArgs(root).join(' ')).not.toContain(':project_roots/.modmind')

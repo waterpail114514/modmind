@@ -375,10 +375,13 @@ async function main() {
   if (!process.argv.includes('--execute')) throw new Error('EXPLICIT_EXECUTE_REQUIRED')
   const root = path.resolve(import.meta.dirname, '..')
   const output = process.env.MODMIND_DISCOVERY_OUTPUT ? path.resolve(process.env.MODMIND_DISCOVERY_OUTPUT) : path.join(root, 'test-results', 'dual-paid-models-20261017', 'live-discovery')
-  const profile = path.resolve(process.env.MODMIND_LIVE_PROFILE || 'E:/waterpail/AppData/Roaming/modmind')
+  if (!process.env.MODMIND_LIVE_PROFILE) throw new Error('Set MODMIND_LIVE_PROFILE to the profile to test')
+  const profile = path.resolve(process.env.MODMIND_LIVE_PROFILE)
+  const localStateFile = path.join(profile, 'Local State')
+  if (!await fs.stat(localStateFile).then(file => file.isFile(), () => false)) throw new Error('MODMIND_LIVE_PROFILE must point to an existing profile containing Local State')
+  const localState = JSON.parse(await fs.readFile(localStateFile, 'utf8'))
   const helperProfile = path.join(output, 'helper-profile')
   await fs.mkdir(helperProfile, { recursive: true })
-  const localState = JSON.parse(await fs.readFile(path.join(profile, 'Local State'), 'utf8'))
   await fs.writeFile(path.join(helperProfile, 'Local State'), JSON.stringify({ os_crypt: Object.fromEntries(Object.entries(localState.os_crypt ?? {}).filter(([key, value]) => key.endsWith('encrypted_key') && typeof value === 'string')) }))
   try {
     await build({ stdin: { contents: "export { ProviderSyncService, parseProviderSnapshot, providerOwnerKey } from './src/main/providerSync'; export { parseModelPayload } from './src/main/deviceIntegration';", resolveDir: root, loader: 'ts' }, outfile: path.join(output, 'service.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
@@ -398,5 +401,11 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main().catch(() => { console.error('Single-provider verifier refused or failed; use --execute only after production discovery tests pass.'); process.exitCode = 1 })
+  main().catch(error => {
+    const message = error instanceof Error ? error.message : ''
+    if (message === 'EXPLICIT_EXECUTE_REQUIRED') console.error('Pass --execute to run live discovery.')
+    else if (message === 'Set MODMIND_LIVE_PROFILE to the profile to test' || message === 'MODMIND_LIVE_PROFILE must point to an existing profile containing Local State') console.error(message)
+    else console.error('Live discovery failed. See the sanitized verification report for details.')
+    process.exitCode = 1
+  })
 }

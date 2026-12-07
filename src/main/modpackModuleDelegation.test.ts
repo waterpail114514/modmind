@@ -27,6 +27,43 @@ async function fixture(linked = false) {
   return { pack, module }
 }
 
+it('delivers mid-run instructions only to the selected module and exposes its receipt', async () => {
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const received = vi.fn(async (_message: string) => {})
+  const tasks = new ModpackModuleTasks(new AbortController().signal, async (_input, _signal, context) => {
+    const release = context.bindInput(received)
+    try { await done; return '已保留透明度' } finally { release() }
+  })
+  try {
+    const { taskId } = tasks.start({ namespace: 'club', request: '改色' })
+    const message = { operation: 'message', taskId, message: '保留透明度' }
+    await expect(tasks.read({ ...message, taskId: 'foreign' })).rejects.toThrow('工单')
+    await tasks.read(message)
+    await vi.waitFor(() => expect(received).toHaveBeenCalledOnce())
+    await expect(tasks.read(message)).resolves.toMatchObject({ message: { status: 'received' } })
+    finish()
+    await expect(tasks.read({ operation: 'get', taskId, waitSeconds: 1 })).resolves.toMatchObject({
+      status: 'completed', result: '已保留透明度', messages: [{ text: '保留透明度', status: 'received' }]
+    })
+    expect(received).toHaveBeenCalledOnce()
+  } finally { finish(); await tasks.close() }
+})
+
+it('reports an undelivered supplement when the child exits before accepting input', async () => {
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const tasks = new ModpackModuleTasks(new AbortController().signal, async () => { await done; return 'partial result' })
+  try {
+    const { taskId } = tasks.start({ namespace: 'club', request: 'inspect model' })
+    await expect(tasks.read({ operation: 'message', taskId, message: 'check texture' })).resolves.toMatchObject({ message: { status: 'pending' } })
+    finish()
+    await expect(tasks.read({ operation: 'get', taskId, waitSeconds: 1 })).resolves.toMatchObject({
+      status: 'failed', result: 'partial result', messages: [{ status: 'undelivered' }]
+    })
+  } finally { finish(); await tasks.close() }
+})
+
 it.each([false, true])('delegates to the actual module and records its changes (linked=%s)', async linked => {
   const { pack, module } = await fixture(linked)
   const feedback = new CreationFeedbackService(pack)
@@ -64,7 +101,7 @@ it('rejects unknown modules, empty tasks, incompatible projects and protected ro
   expect(run).not.toHaveBeenCalled()
 })
 
-it('holds the module lock through cancellation cleanup and releases it after a failed child', async () => {
+it('allows another conversation to work on the same module during cancellation cleanup', async () => {
   const { pack } = await fixture()
   const controller = new AbortController()
   let release!: () => void
@@ -82,11 +119,9 @@ it('holds the module lock through cancellation cleanup and releases it after a f
   await running
   controller.abort()
   const run = vi.fn(async () => 'second result')
-  await expect(delegateModpackModule(pack, input, { signal: new AbortController().signal, run })).rejects.toThrow('正在运行')
-  expect(run).not.toHaveBeenCalled()
+  await expect(delegateModpackModule(pack, input, { signal: new AbortController().signal, run })).resolves.toBe('second result')
   release()
   await failure
-  await expect(delegateModpackModule(pack, input, { signal: new AbortController().signal, run })).resolves.toBe('second result')
   await expect(delegateModpackModule(pack, input, { signal: controller.signal, run })).rejects.toThrow()
   expect(run).toHaveBeenCalledOnce()
 })

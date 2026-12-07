@@ -1,10 +1,10 @@
-import { Code2, FileOutput, FolderOpen, Hammer, LayoutGrid, Lightbulb, MessageSquareText, Puzzle, Settings, type LucideIcon } from 'lucide-react'
+import { CloudUpload, Code2, FolderOpen, Hammer, LayoutGrid, Lightbulb, MessageSquareText, Puzzle, Settings, type LucideIcon } from 'lucide-react'
 import type { ProjectInfo, SidebarViewId, UiMode } from '../../shared/types'
 import type { PluginRecord } from '../../shared/plugins'
 import type { FeaturePageDefinition } from './featurePluginTypes'
 import type { StudioDefinition } from '../../shared/studios'
 
-export interface NavigationEntry { id: SidebarViewId; label: string; icon: LucideIcon }
+export interface NavigationEntry { id: SidebarViewId; label: string; icon: LucideIcon; featureId?: string }
 
 export function buildNavigationDefinitions({ project, uiMode, plugins, featurePages = [], studio }: {
   project: ProjectInfo | null
@@ -29,24 +29,25 @@ export function buildNavigationDefinitions({ project, uiMode, plugins, featurePa
     { label: '应用', items: [{ id: 'features', label: '功能', icon: LayoutGrid }, { id: 'settings', label: '设置', icon: Settings }] }
   ]
   for (const group of groups) group.items = group.items.filter(item => !studio?.navigation?.hideCoreViews.includes(item.id as 'build'))
-  for (const page of [...featurePages].sort((a, b) => (a.order ?? 50) - (b.order ?? 50))) {
+  const projectOrder: Record<string, number> = { production: 44, 'modpack-migration': 46, 'project-migration': 46, snapshots: 50 }
+  for (const page of [...featurePages].sort((a, b) => (projectOrder[a.id] ?? a.order ?? 50) - (projectOrder[b.id] ?? b.order ?? 50))) {
+    if (page.id === 'project-git') continue
     if (!project && page.sidebarWithoutProject === false) continue
     if (page.supports && !page.supports(project, uiMode)) continue
     // Keep creation focused on the two AI surfaces, including with older installed manifests.
-    const groupLabel = page.group === '创作' ? '资源' : page.group
+    const groupLabel = Object.hasOwn(projectOrder, page.id) ? '项目' : page.group === '创作' ? '资源' : page.group
     let group = groups.find(entry => entry.label === groupLabel)
     if (!group) {
       group = { label: groupLabel, items: [] }
       groups.splice(Math.max(1, groups.length - 1), 0, group)
     }
-    const localExport = page.id === 'production' && project?.kind === 'modpack'
-    group.items.push({ id: page.id as SidebarViewId, label: localExport ? '版本与导出' : page.label, icon: localExport ? FileOutput : page.icon })
+    const label = page.id === 'snapshots' ? '备份' : page.id === 'production' ? '发布' : page.label
+    group.items.push({ id: page.id as SidebarViewId, featureId: page.featureId, label, icon: page.id === 'production' ? CloudUpload : page.icon })
   }
-  groups.push({ label: '插件', items: [
-    ...plugins.filter(plugin => plugin.enabled && !plugin.error && plugin.manifest.panel).map(plugin => ({ id: `plugin:${plugin.manifest.id}` as SidebarViewId, label: plugin.manifest.name, icon: Puzzle })),
-    { id: 'plugins', label: '管理插件', icon: Puzzle }
-  ] })
+  groups.push({ label: '插件', items: plugins.filter(plugin => plugin.enabled && !plugin.error && plugin.manifest.panel)
+    .map(plugin => ({ id: `plugin:${plugin.manifest.id}` as SidebarViewId, label: plugin.manifest.name, icon: Puzzle })) })
   const entries = groups.flatMap(group => group.items)
-  const navLabelMap = Object.fromEntries(entries.map(item => [item.id, item.label])) as Partial<Record<SidebarViewId, string>>
+  // The account page opens from the rail avatar and the titlebar balance, so it stays out of the sidebar list while the detached window still needs its name.
+  const navLabelMap = { ...Object.fromEntries(entries.map(item => [item.id, item.label])), account: '个人主页' } as Partial<Record<SidebarViewId, string>>
   return { entries, navLabelMap }
 }

@@ -71,6 +71,12 @@
     "features",
     "requestedSelection"
   ],
+  "ai:steer": [
+    "projectPath",
+    "id",
+    "generation",
+    "input"
+  ],
   "ai:switchBackend": [
     "requestedBackend",
     "projectPath",
@@ -122,7 +128,8 @@
   ],
   "beginner-codex:prepare": [
     "projectPath",
-    "selection"
+    "selection",
+    "conversationId"
   ],
   "blockbench:captureViews": [
     "request"
@@ -231,6 +238,10 @@
     "projectPath",
     "conversationId"
   ],
+  "conversations:recentReplyRate": [
+    "projectPath",
+    "conversationId"
+  ],
   "conversations:rename": [
     "projectPath",
     "conversationId",
@@ -309,6 +320,7 @@
   "dependencies:versions": [
     "projectId"
   ],
+  "device:getModelPolicy": [],
   "device:getModelCatalog": [
     "force",
     "cached"
@@ -767,6 +779,12 @@
   "project:adoptExisting": [
     "input"
   ],
+  "project:buildArtifacts": [
+    "projectPath"
+  ],
+  "project:cancelAdoption": [
+    "id"
+  ],
   "project:captureIdea": [
     "prompt",
     "projectPath"
@@ -816,6 +834,11 @@
   "project:exportBackup": [
     "projectPath"
   ],
+  "project:fileLinkAction": [
+    "projectPath",
+    "target",
+    "action"
+  ],
   "project:hasExportArtifact": [
     "projectPath"
   ],
@@ -826,6 +849,10 @@
   ],
   "project:inspectExisting": [
     "sourceType"
+  ],
+  "project:listChildren": [
+    "projectPath",
+    "relative"
   ],
   "project:listFiles": [
     "projectPath"
@@ -855,7 +882,8 @@
   ],
   "project:readImageAsset": [
     "relativePath",
-    "projectPath"
+    "projectPath",
+    "rendition"
   ],
   "project:readModelAsset": [
     "relativePath",
@@ -1069,5 +1097,8 @@
   ],
   "window:setDetachedAlwaysOnTop": [
     "alwaysOnTop"
+  ],
+  "window:setFullScreen": [
+    "value"
   ]
 }

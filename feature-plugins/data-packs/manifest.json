@@ -5,8 +5,9 @@
   "id": "data-packs",
   "name": "数据包",
   "version": "1.0.3",
-  "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用本地游戏资源。",
+  "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用游戏资源库。",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "dependencies": [],
@@ -29,6 +30,7 @@
       "label": "数据包",
       "icon": "FileJson",
       "group": "内容",
+      "keepAlive": true,
       "component": "modpack-datapacks",
       "id": "modpack-datapacks",
       "order": 40

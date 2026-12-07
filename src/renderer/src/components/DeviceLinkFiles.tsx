@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
-import type { LinkDeviceOverview, LinkExchangeView, LinkPackagePreview, LinkReceivedPreview } from '../../../shared/deviceLink'
-import ProjectPicker from './ProjectPicker'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CloudDownload, RefreshCw } from 'lucide-react'
+import type { LinkExchangeView, LinkPackagePreview, LinkReceivedPreview, LinkSpaceView, LinkStorageVersionView } from '../../../shared/deviceLink'
+import type { ProjectInfo } from '../../../shared/types'
+import CloudVersionMenu, { useCloudVersionDelete } from './CloudVersionMenu'
+import { useConfirmDialog } from './InteractionDialogs'
 import './device-link.css'
 
 function bytes(count: number): string {
@@ -16,61 +18,70 @@ function makeKey(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
-export default function DeviceLinkFilesDialog({ onClose }: { onClose(): void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [overview, setOverview] = useState<LinkDeviceOverview>()
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    dialog.current?.showModal()
-    let current = true
-    void window.modmind.remote.overview(true).then(value => { if (current) setOverview(value) })
-      .catch(reason => { if (current) setError(reason instanceof Error ? reason.message : '暂时无法连接联动服务') })
-    return () => { current = false }
-  }, [])
-
-  return <dialog ref={dialog} className="dialog device-link-files-dialog" aria-labelledby="device-link-files-title" onClose={onClose}>
-    <div className="dialog-header">
-      <h2 id="device-link-files-title">云端备份</h2>
-      <button className="icon-button" type="button" aria-label="关闭" onClick={onClose}><X size={16}/></button>
-    </div>
-    {error ? <p role="alert">{error}</p> : overview?.deviceId ? <DeviceLinkFiles overview={overview}/> :
-      <p>{overview ? '在账号中连接设备后即可使用。' : '正在获取云端工程…'}</p>}
-  </dialog>
+function writeStatus(space: LinkSpaceView | undefined): string {
+  if (!space) return '该空间尚未开通'
+  const expiry = Date.parse(space.expiresAt ?? '')
+  if (expiry <= Date.now()) return '写入已截止' + (space.retrieveUntil ? ' · 取回截止 ' + date(space.retrieveUntil) : '')
+  return space.expiresAt ? '写入截止 ' + date(space.expiresAt) : ''
 }
 
-export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integrated = false }: { overview: LinkDeviceOverview; refreshToken?: number; onChanged?(): void; integrated?: boolean }) {
+export function DeviceLinkFiles({ projectPath, projectBusy = false, onManage, onInstalled, saveBeforeRestore, onRestored, managedRecovery }: {
+  projectPath?: string
+  projectBusy?: boolean
+  onManage?: () => void
+  onInstalled?: () => void
+  saveBeforeRestore?: () => Promise<void>
+  onRestored?: (project: ProjectInfo) => void
+  managedRecovery?: boolean
+}) {
   const api = window.modmind.remote.exchange
   const [view, setView] = useState<LinkExchangeView>()
   const [local, setLocal] = useState<Pick<LinkExchangeView, 'packages' | 'received'>>({ packages: [], received: [] })
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
   const [chats, setChats] = useState<{ id: string; title: string }[]>([])
-  const [project, setProject] = useState('')
+  const [projectId, setProjectId] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [pending, setPending] = useState<LinkPackagePreview>()
   const [received, setReceived] = useState<LinkReceivedPreview>()
   const [confirmApply, setConfirmApply] = useState(false)
   const [destination, setDestination] = useState<'private' | 'backup'>('backup')
   const [key, setKey] = useState('')
+  const [restoreKey, setRestoreKey] = useState('')
   const [days, setDays] = useState(14)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [loading, setLoading] = useState(true)
   const [progress, setProgress] = useState<LinkExchangeView['progress']>()
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
   const [sort, setSort] = useState('newest')
   const operation = useRef(false)
-  const packageSelection = useRef(0)
+  const request = useRef(0)
+  const receivePanel = useRef<HTMLDivElement>(null)
+  const { requestDelete, dialog: deleteDialog } = useCloudVersionDelete()
+  const { confirm: confirmRestore, dialog: restoreDialog } = useConfirmDialog()
 
   const report = (error: unknown) => setStatus(error instanceof Error
     ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : '文件操作未完成')
 
-  const refresh = async () => {
-    const next = await api.overview()
-    setView(next)
-    setLocal(next)
-    setPending(current => current && (next.packages.find(item => item.id === current.id) ?? current))
-  }
+  const refresh = useCallback(async () => {
+    const id = ++request.current
+    setLoading(true)
+    setLoadError('')
+    try {
+      const [next, idForPath] = await Promise.all([api.overview(), projectPath ? api.projectId(projectPath) : ''])
+      if (id !== request.current) return
+      setView(next)
+      setLocal(next)
+      setProjectId(idForPath)
+      setPending(current => current && next.packages.find(item => item.id === current.id))
+    } catch (error) {
+      if (id === request.current) setLoadError(error instanceof Error
+        ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : '云端备份读取失败')
+    } finally {
+      if (id === request.current) setLoading(false)
+    }
+  }, [api, projectPath])
   const run = async (action: () => Promise<void>) => {
     if (operation.current) return
     operation.current = true
@@ -82,20 +93,21 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
   }
 
   useEffect(() => {
-    let active = true
-    const initial = api.overview()
-    void initial.then(next => { if (active) { setView(next); setLocal(next) } }).catch(error => { if (active) report(error) })
-    void api.projects().then(value => { if (active) setProjects(value) }).catch(error => { if (active) report(error) })
-    return () => { active = false }
-  }, [api, overview.deviceId, refreshToken])
+    void refresh()
+    return () => { request.current++ }
+  }, [refresh])
+
+  useEffect(() => {
+    if (received) receivePanel.current?.focus()
+  }, [received])
 
   useEffect(() => {
     let active = true
     setSelected([])
     setChats([])
-    if (project) void api.conversations(project).then(items => { if (active) setChats(items) }).catch(error => { if (active) report(error) })
+    if (projectId) void api.conversations(projectId).then(items => { if (active) setChats(items) }).catch(error => { if (active) report(error) })
     return () => { active = false }
-  }, [api, project])
+  }, [api, projectId])
 
   useEffect(() => {
     if (!busy) return
@@ -108,27 +120,97 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
     if (item.action === 'private' || item.action === 'backup') setDestination(item.action)
   }
 
-  const versions = (view?.versions ?? []).filter(version => (kind === 'all' || version.kind === kind) &&
+  const restoreVersion = (version: LinkStorageVersionView) => run(async () => {
+    const secret = version.managedRecovery ? undefined : restoreKey
+    const preview = await api.restoreStorage(version.id, secret, projectPath)
+    setReceived(preview)
+    setConfirmApply(false)
+    setRestoreKey('')
+    setStatus('版本已下载并校验')
+    if (secret) {
+      try { await window.modmind.remote.cloud.rememberKey(version.projectId, secret, version.id) }
+      catch { setStatus('版本已下载并校验；恢复密钥未能保存到本机，请保留密钥。') }
+    }
+  })
+
+  const removeVersion = async (version: LinkStorageVersionView) => {
+    if (operation.current || !await requestDelete(version)) return
+    await run(async () => {
+      await api.deleteStorageVersion(version.id)
+      setView(current => current && { ...current, versions: current.versions.filter(item => item.id !== version.id) })
+      setStatus('已删除此备份')
+      await refresh()
+    })
+  }
+
+  const restoreHere = async () => {
+    if (!projectPath || !received?.localRevision || !received.canApply || projectBusy || operation.current) return
+    if (!await confirmRestore({ title: '恢复到当前项目？', message: '将以这份备份替换项目文件。本机上独有的项目文件也会移入恢复点。',
+      detail: projectPath, confirmLabel: '恢复到当前项目', actionIcon: 'restore' })) return
+    await run(async () => {
+      await saveBeforeRestore?.()
+      const preview = await api.previewReceived(received.id, projectPath)
+      if (!preview.canApply || preview.localRevision !== received.localRevision) {
+        setReceived(preview)
+        setStatus('本机文件有变化，请核对差异后再次恢复。')
+        return
+      }
+      const result = await api.applyStorage(preview.id, received.localRevision!, projectPath)
+      onRestored?.(result.project)
+      setStatus('已恢复到当前项目。恢复点在 ' + result.recovery)
+      setReceived(undefined)
+      onInstalled?.()
+      setLocal(await api.localPackages())
+    })
+  }
+
+  const space = view?.spaces.find(item => item.kind === destination)
+  const blocked = !space || Date.parse(space.expiresAt ?? '') <= Date.now()
+  const packages = local.packages.filter(item => item.projectId === projectId && item.action !== 'handoff')
+  const staged = local.received.filter(item => !projectPath || item.projectId === projectId)
+  const projectVersions = (view?.versions ?? []).filter(version => !version.recoveryPending && version.status !== 'deleted' && (!projectPath || version.projectId === projectId))
+  const versions = projectVersions.filter(version => (kind === 'all' || version.kind === kind) &&
     (!query.trim() || [version.label, version.projectId, version.id].some(value => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))))
     .sort((a, b) => sort === 'size' ? b.sizeBytes - a.sizeBytes : (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
-  return <div className={`device-link-file-list${integrated ? ' cloud-files' : ''}`}>
-    {integrated ? <div className="cloud-files-heading"><h3>工程备份与恢复</h3></div> : null}
-    <p className="device-link-status" role="status">{status || (busy && progress ? bytes(progress.done) + ' / ' + bytes(progress.total) : busy ? '正在处理文件…' : '选择工程或恢复云端版本')}</p>
-    <div className="device-link-actions">
-      {!integrated ? <><button type="button" className="secondary-button compact" disabled={busy} onClick={() => void run(refresh)}>刷新云端版本</button>
-      <button type="button" className="text-button" onClick={() => void api.openStorage().catch(report)}>官网管理空间</button></> : null}
+  return <div className="device-link-file-list cloud-files">
+    <div className="cloud-backup-actions">
+      <p className="device-link-status" role="status">{busy ? progress ? bytes(progress.done) + ' / ' + bytes(progress.total) : '正在处理备份…' : status}</p>
       {busy ? <button type="button" className="text-button" onClick={() => void api.pause().catch(report)}>暂停文件操作</button> : null}
+      <button type="button" className="icon-button" disabled={busy || loading} title="刷新云端备份" aria-label="刷新云端备份" onClick={() => void refresh()}><RefreshCw size={16} /></button>
     </div>
+    {loadError ? <p className="device-link-feedback" role="alert">{loadError} <button type="button" className="text-button" onClick={() => void refresh()}>重试</button></p> : null}
+    {loading && !view ? <p role="status">正在读取云端备份…</p> : null}
     <div className="device-link-list device-link-files-scroll">
-      <div className="device-link-row">
-        <div className="device-link-project-field"><span>工程</span><ProjectPicker projects={projects} value={project} onChange={value => { packageSelection.current++; setProject(value); setPending(undefined); setKey('') }}/></div>
-        <button type="button" className={`${pending ? 'secondary-button' : 'primary-button'} compact`} disabled={busy || !project} onClick={() => void run(async () => {
-          const selection = packageSelection.current
-          const item = await api.prepare(project, selected)
-          setLocal(current => ({ ...current, packages: [item, ...current.packages.filter(entry => entry.id !== item.id)] }))
-          if (packageSelection.current === selection) setPending(item)
-          else setStatus(`工程包“${item.name}”已准备，可在列表中选择`)
-        })}>准备工程包</button>
+      {projectPath && view?.storage && managedRecovery ? <div className="device-link-row cloud-backup-create">
+        <span className="device-link-feedback">{writeStatus(view.spaces.find(item => item.kind === 'backup'))}</span>
+        <div className="device-link-actions">
+          {blocked && onManage ? <button type="button" className="text-button" onClick={onManage}>管理空间</button> : null}
+          <button type="button" className="primary-button compact" disabled={busy || projectBusy || loading || Boolean(loadError) || blocked} onClick={() => void run(async () => {
+            const result = await window.modmind.remote.cloud.uploadProject(projectPath)
+            setStatus(result.state === 'current' ? '云端已是最新版本' : '已上传到云端项目')
+            await refresh()
+          })}>备份到云端</button>
+        </div>
+      </div> : null}
+      {projectId && view?.storage && !managedRecovery ? <>
+      <div className="device-link-row cloud-backup-create">
+        <label>保存到 <select value={destination} disabled={busy || !!pending?.action} onChange={event => setDestination(event.target.value as typeof destination)}>
+          <option value="backup">托管备份</option>
+          <option value="private">私有空间</option>
+        </select></label>
+        <div className="device-link-actions">
+          <span className="device-link-feedback">{writeStatus(space)}</span>
+          {blocked && onManage ? <button className="text-button" type="button" onClick={onManage}>管理空间</button> : null}
+          <button type="button" className="primary-button compact" disabled={busy || loading || Boolean(loadError) || projectBusy || blocked || !!pending} onClick={() => void run(async () => {
+            if (!space || Date.parse(space.expiresAt ?? '') <= Date.now()) {
+              setStatus('该空间已停止写入，请在账号中续期或选择其他空间。')
+              return
+            }
+            const item = await api.prepare(projectId, selected)
+            setLocal(current => ({ ...current, packages: [item, ...current.packages.filter(entry => entry.id !== item.id)] }))
+            setPending(item)
+          })}>备份到云端</button>
+        </div>
       </div>
       {chats.length ? <details className="device-link-details">
         <summary>随工程保存对话{selected.length ? '（' + selected.length + '）' : ''}</summary>
@@ -138,26 +220,20 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
           }}/>{chat.title}
         </label>)}</div>
       </details> : null}
-      {local.packages.length ? <label className="device-link-row">已准备的工程包 <select value={pending?.id ?? ''} onChange={event => {
-        packageSelection.current++
+      {packages.length ? <label className="device-link-row">已准备的工程包 <select value={pending?.id ?? ''} disabled={busy} onChange={event => {
         setKey('')
-        const item = local.packages.find(candidate => candidate.id === event.target.value)
+        const item = packages.find(candidate => candidate.id === event.target.value)
         if (item) usePending(item)
         else setPending(undefined)
       }}>
         <option value="">选择已准备的包</option>
-        {pending && !local.packages.some(item => item.id === pending.id) ? <option value={pending.id}>{pending.name}</option> : null}
-        {local.packages.map(item => <option value={item.id} key={item.id}>{item.name} · {bytes(item.sizeBytes)}</option>)}
+        {packages.map(item => <option value={item.id} key={item.id}>{item.name} · {bytes(item.sizeBytes)}</option>)}
       </select></label> : null}
       {pending ? <div className="device-link-group">
         <strong>{pending.name}</strong>
         <span>{pending.fileCount} 个文件 · {pending.conversationCount} 段对话 · {bytes(pending.sizeBytes)}</span>
-        <label>保存到 <select value={destination} disabled={busy || !!pending.action} onChange={event => setDestination(event.target.value as typeof destination)}>
-          <option value="private">账号私有空间</option>
-          <option value="backup">平台托管备份</option>
-        </select></label>
           {destination === 'backup' ? <label>保留天数 <input type="number" value={days} min={1} max={30} disabled={busy} onChange={event => setDays(Number(event.target.value))}/></label> : null}
-          <label>恢复密钥 <input type="password" value={key} onChange={event => setKey(event.target.value.trim())} autoComplete="off"/></label>
+          <label>备份密钥 <input type="password" value={key} onChange={event => setKey(event.target.value.trim())} autoComplete="off"/></label>
           <div className="device-link-actions">
             <button type="button" className="text-button" disabled={busy} onClick={() => void run(async () => {
               const value = makeKey()
@@ -165,12 +241,23 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
               await navigator.clipboard.writeText(value)
               setStatus('密钥已复制，请保存以便恢复')
             })}>生成并复制密钥</button>
-            <button type="button" className="primary-button compact" disabled={busy || !key || !view?.storage} onClick={() => void run(async () => {
-              const version = await api.saveStorage(pending.id, destination, key, destination === 'backup' ? days : undefined)
+            <button type="button" className="primary-button compact" disabled={busy || loading || Boolean(loadError) || !key || blocked || (destination === 'backup' && (!Number.isInteger(days) || days < 1 || days > 30))} onClick={() => void run(async () => {
+              if (!space || Date.parse(space.expiresAt ?? '') <= Date.now()) {
+                setStatus('该空间已停止写入，请在账号中续期或选择其他空间。')
+                return
+              }
+              const version = await api.saveStorage(pending.id, destination, key, destination === 'backup' ? days : undefined).catch(async error => {
+                const next = await api.localPackages().catch(() => undefined)
+                if (next) {
+                  setLocal(next)
+                  setPending(current => current?.id === pending.id ? next.packages.find(item => item.id === pending.id) : current)
+                }
+                throw error
+              })
               setPending(current => current?.id === pending.id ? undefined : current)
+              setKey('')
               setStatus(version.warning ?? '已上传加密版本，恢复密钥已在本机安全保存')
               await refresh()
-              onChanged?.()
             })}>上传加密版本</button>
           </div>
         <button type="button" className="text-button" disabled={busy} onClick={() => void run(async () => {
@@ -179,17 +266,18 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
           setLocal(await api.localPackages())
         })}>移除暂存备份包</button>
       </div> : null}
-      {local.received.length ? <label className="device-link-row">已校验的工程 <select value={received?.id ?? ''} disabled={busy} onChange={event => {
+      </> : null}
+      {staged.length ? <label className="device-link-row">已校验的工程 <select value={received?.id ?? ''} disabled={busy} onChange={event => {
         const id = event.target.value
         setConfirmApply(false)
         if (!id) setReceived(undefined)
-        else void run(async () => setReceived(await api.previewReceived(id)))
+        else void run(async () => setReceived(await api.previewReceived(id, projectPath)))
       }}>
         <option value="">选择待安装的工程</option>
-        {received && !local.received.some(item => item.id === received.id) ? <option value={received.id}>{received.name}</option> : null}
-        {local.received.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        {received && !staged.some(item => item.id === received.id) ? <option value={received.id}>{received.name}</option> : null}
+        {staged.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
       </select></label> : null}
-      {received ? <div className="device-link-group">
+      {received ? <div className="device-link-group" ref={receivePanel} tabIndex={-1}>
         <strong>{received.name} · 已校验</strong>
         <span>{received.fileCount} 个文件 · 解包大小 {bytes(received.sizeBytes)}</span>
         {received.localRevision ? <details>
@@ -200,20 +288,22 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
         </details> : null}
         {confirmApply && received.canApply ? <span>将按收到的版本更新原工程，并在原工程旁保留恢复点。</span> : null}
         <div className="device-link-actions">
-          <button type="button" className="primary-button compact" disabled={busy || confirmApply} onClick={() => void run(async () => {
+          {projectPath && received.canApply ? <button type="button" className="primary-button compact" disabled={busy || projectBusy} onClick={() => void restoreHere()}>恢复到当前项目</button> : null}
+          <button type="button" className={`${projectPath && received.canApply ? 'secondary-button' : 'primary-button'} compact`} disabled={busy || confirmApply} onClick={() => void run(async () => {
             const result = await api.installCopy(received.id)
-            setStatus('已安装 ' + result.name + '，可从最近工程打开')
+            setStatus('已安装 ' + result.name + '，可从最近项目打开')
             setReceived(undefined)
+            onInstalled?.()
             setLocal(await api.localPackages())
-            setProjects(await api.projects())
           })}>安装为{received.localRevision ? '副本' : '工程'}</button>
-          {received.canApply ? <button type="button" className="secondary-button compact" disabled={busy} onClick={() => {
+          {!projectPath && received.canApply ? <button type="button" className="secondary-button compact" disabled={busy} onClick={() => {
             if (!confirmApply) setConfirmApply(true)
             else void run(async () => {
               const result = await api.apply(received.id, received.localRevision!)
               setStatus('已应用，恢复点在 ' + result.recovery)
               setConfirmApply(false)
               setReceived(undefined)
+              onInstalled?.()
               setLocal(await api.localPackages())
             })
           }}>{confirmApply ? '确认应用并保留恢复点' : '应用到原工程'}</button> : null}
@@ -225,33 +315,28 @@ export function DeviceLinkFiles({ overview, refreshToken = 0, onChanged, integra
           })}>移除暂存恢复包</button> : null}
         </div>
       </div> : null}
-      {!integrated && view?.spaces.map(space => <div className="device-link-group" key={space.kind}>
-        <strong>{space.kind === 'backup' ? '托管备份' : '账号私有空间'}</strong>
-        {space.usedBytes !== undefined ? <span>已用 {bytes(space.usedBytes)}{space.reservedBytes ? ' · 预留 ' + bytes(space.reservedBytes) : ''}</span> : null}
-        {space.remainingDownloadBytes !== undefined ? <span>剩余下载授权额度 {bytes(space.remainingDownloadBytes)}</span> : null}
-        {space.expiresAt ? <span>写入截止 {date(space.expiresAt)}</span> : null}
-        {space.retrieveUntil ? <span>取回截止 {date(space.retrieveUntil)}</span> : null}
-      </div>)}
-      {view?.versions.length ? <div className="device-link-group">
-        <strong>云端版本</strong>
-        {integrated ? <div className="cloud-version-filters"><input type="search" aria-label="搜索云端版本" placeholder="搜索工程或版本" value={query} onChange={event => setQuery(event.target.value)}/><select aria-label="筛选空间" value={kind} onChange={event => setKind(event.target.value)}><option value="all">全部空间</option><option value="private">私有空间</option><option value="backup">托管备份</option></select><select aria-label="版本排序" value={sort} onChange={event => setSort(event.target.value)}><option value="newest">最近备份</option><option value="size">文件大小</option></select></div> : null}
-        <label>恢复密钥 <input type="password" value={key} onChange={event => setKey(event.target.value.trim())} autoComplete="off"/></label>
-        <div className={integrated ? 'cloud-version-list' : undefined}>{versions.map(version => <div className={integrated ? 'cloud-version-row' : 'device-link-row'} key={version.id}>
+      {projectVersions.length ? <div className="device-link-group">
+        {projectPath ? <strong>备份历史</strong> : null}
+        <div className="cloud-version-filters"><input type="search" aria-label="搜索云端版本" placeholder="搜索项目或版本" value={query} onChange={event => setQuery(event.target.value)}/><select aria-label="筛选空间" value={kind} onChange={event => setKind(event.target.value)}><option value="all">全部空间</option><option value="private">私有空间</option><option value="backup">托管备份</option></select><select aria-label="版本排序" value={sort} onChange={event => setSort(event.target.value)}><option value="newest">最近备份</option><option value="size">文件大小</option></select></div>
+        {versions.some(version => !version.managedRecovery) ? <details>
+          <summary>输入旧备份密钥</summary>
+          <label>恢复密钥 <input type="password" value={restoreKey} onChange={event => setRestoreKey(event.target.value.trim())} autoComplete="off"/></label>
+        </details> : null}
+        <div className="cloud-version-list">{versions.map(version => <CloudVersionMenu className="cloud-version-row" key={version.id}
+          label={version.label ?? '工程备份'} disabled={busy || loading} onDelete={() => void removeVersion(version)}
+          actions={[{ label: '取回版本', icon: <CloudDownload size={14} />, run: () => void restoreVersion(version),
+            disabled: storageLabels[version.status] !== '可恢复' || (!version.managedRecovery && !restoreKey) }]}>
           <div className="device-link-object">
             <strong>{version.label ?? '工程备份'}</strong>
             <small>{bytes(version.sizeBytes)} · {version.kind === 'backup' ? '托管备份' : '私有空间'} · {storageLabels[version.status] ?? version.status}{version.createdAt ? ' · ' + date(version.createdAt) : ''}{version.expiresAt ? ' · ' + date(version.expiresAt) : ''}</small>
           </div>
-          <button type="button" className="secondary-button compact" disabled={busy || !key || storageLabels[version.status] !== '可恢复'} onClick={() => void run(async () => {
-            setReceived(await api.restoreStorage(version.id, key))
-            setStatus('版本已下载并校验，等待安装')
-            try { await window.modmind.remote.cloud.rememberKey(version.projectId, key, version.id) }
-            catch { setStatus('版本已下载并校验；恢复密钥未能保存到本机，请保留密钥。') }
-            onChanged?.()
-          })}>取回版本</button>
-        </div>)}</div>
+        </CloudVersionMenu>)}</div>
         {versions.length === 0 ? <p>没有匹配的云端版本</p> : null}
       </div> : null}
-      {view && view.versions.length === 0 ? <p>暂无云端版本。选择工程后可创建备份。</p> : null}
+      {view && !loadError && !view.storage ? <p role="status">云端备份暂不可用，已校验的项目可继续安装。</p> : null}
+      {view?.storage && !loadError && !projectVersions.length ? <p>{projectPath ? '当前项目还没有云端备份' : '账号中还没有项目备份'}</p> : null}
     </div>
+    {deleteDialog}
+    {restoreDialog}
   </div>
 }

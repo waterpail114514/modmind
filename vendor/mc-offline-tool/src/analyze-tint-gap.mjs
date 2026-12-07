@@ -3,9 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = 'e:/AI工作台/mc-offline-tool/.work/probe-01';
+const ROOT = path.resolve(import.meta.dirname, '../.work/probe-01');
 const reg = JSON.parse(fs.readFileSync(path.join(ROOT, '.modmind/voxel-capture/registry.json'), 'utf8'));
-const tints = JSON.parse(fs.readFileSync('e:/AI工作台/mc-offline-tool/.work/viewer/tints.json'), 'utf8');
+const tints = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../.work/viewer/tints.json')), 'utf8');
 
 const blocks = reg.blocks || [];
 const nsStat = new Map();

@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { ftbIconDescriptor, ftbIconKey, type FtbIconDescriptor } from '../../../../src/shared/ftbIcon'
 import type { FtbQuestIconInspection, FtbQuestIconResult, FtbQuestShapeSet, ProjectInfo } from '../../../../src/shared/types'
 import { archiveEntries, archiveRead } from '../../../../src/main/archiveInspection'
+import { assertContentTarget } from '../../../../src/main/contentInstallTransaction'
 import { findVanillaClient } from '../../../../src/main/vanillaClientAssets'
 import { constantSpawnEggColors } from './ftbSpawnEggColors'
 import { disposeResponseBody, proxiedUndiciRequest } from '../../../../src/main/networkRequest'
@@ -30,6 +31,7 @@ interface ResourceIndex {
   eggColors?: Promise<Map<string, number[]>>
   models?: Map<string, RecordValue>
   languages?: Map<string, Promise<Record<string, unknown>>>
+  authoring?: { project: string; owners: Map<string, string>; base: ResourceIndex }
 }
 const indexes = new Map<string, Promise<ResourceIndex>>()
 let nextGeneration = 0
@@ -120,6 +122,21 @@ export async function ftbQuestResourceReport(project: ProjectInfo): Promise<{ ge
 async function read(index: ResourceIndex, entry: string): Promise<Buffer | null> {
   const cached = index.reads.get(entry)
   if (cached) return cached
+  if (index.authoring) {
+    const { project, owners, base } = index.authoring
+    const task = (async () => {
+      for (const directory of ['src/main/resources', 'src/generated/resources']) {
+        const root = path.join(project, directory)
+        const file = path.join(root, entry)
+        await assertContentTarget(project, file)
+        if (!(await stat(file))?.isFile()) continue
+        owners.set(entry, root)
+        return archiveRead(root, entry)
+      }
+      return read(base, entry)
+    })()
+    return boundedSet(index.reads, entry, task, 512)
+  }
   const source = index.entries.get(entry)?.[0]
   const task = (source ? archiveRead(source, entry).catch(() => null) : index.remote && entry.startsWith('assets/minecraft/') && /^[a-z0-9_.-]+$/i.test(index.version) ? remoteRead(index.version, entry) : Promise.resolve(null)).then(buffer => {
     if (buffer && buffer.length > 256 * 1024 && index.reads.get(entry) === task) index.reads.delete(entry)
@@ -157,7 +174,7 @@ async function readRemoteResource(url: string): Promise<Buffer | null> {
 }
 function location(value: string, kind: 'models' | 'textures'): string {
   const parts = value.includes(':') ? value.split(':') : ['minecraft', value]
-  if (parts.length !== 2 || !/^[a-z0-9_.-]+$/.test(parts[0]) || !/^[a-z0-9_./-]+$/.test(parts[1]) || parts[1].split('/').some(p => !p || p === '.' || p === '..')) throw new Error(`Invalid resource location: ${value}`)
+  if (parts.length !== 2 || !/^[a-z0-9_.-]+$/.test(parts[0]) || parts[0] === '.' || parts[0] === '..' || !/^[a-z0-9_./-]+$/.test(parts[1]) || parts[1].split('/').some(p => !p || p === '.' || p === '..')) throw new Error(`Invalid resource location: ${value}`)
   return `assets/${parts[0]}/${kind}/${parts[1]}.${kind === 'models' ? 'json' : 'png'}`
 }
 function predicateValue(descriptor: FtbIconDescriptor, key: string): number | undefined {
@@ -253,9 +270,18 @@ async function decodeTextureUncached(index: ResourceIndex, entry: string): Promi
 
 async function render(index: ResourceIndex, descriptor: FtbIconDescriptor, modelId?: string): Promise<FtbQuestIconInspection> {
   const trace: string[] = []
-  const result = (icon: FtbQuestIconResult | null, reason: string): FtbQuestIconInspection => ({ icon, reason, generation: index.generation, sources: trace.map(entry => `${index.entries.get(entry)?.[0] ?? (index.remote && entry.startsWith('assets/minecraft/') ? `https://cdn.jsdelivr.net/gh/misode/mcmeta@${index.version}-assets` : 'builtin')} :: ${entry}`) })
+  const result = (icon: FtbQuestIconResult | null, reason: string): FtbQuestIconInspection => ({ icon, reason, generation: index.generation, sources: trace.map(entry => `${index.authoring?.owners.get(entry) ?? index.entries.get(entry)?.[0] ?? (index.remote && entry.startsWith('assets/minecraft/') ? `https://cdn.jsdelivr.net/gh/misode/mcmeta@${index.version}-assets` : 'builtin')} :: ${entry}`) })
   try {
     const [namespace, name] = descriptor.id.split(':')
+    if (index.authoring && !modelId && usesItemDefinitions(index.version)) {
+      const entry = `assets/${namespace}/items/${name}.json`
+      const bytes = await read(index, entry)
+      if (!bytes) return result(null, `Model unavailable: ${entry}`)
+      trace.push(entry)
+      const definition = record(record(JSON.parse(bytes.toString('utf8'))).model)
+      if (definition.type !== 'minecraft:model' || typeof definition.model !== 'string') return result(null, '此物品的外观由游戏运行状态决定')
+      modelId = qualify(definition.model)
+    }
     const model = await modelFor(index, modelId ?? `${namespace}:item/${name}`, descriptor)
     trace.push(...model.trace)
     if (model.entity || model.loader) return result(null, model.loader ? `Custom model loader requires renderer: ${model.loader}` : 'builtin/entity requires the item/block entity renderer')
@@ -317,7 +343,7 @@ async function render(index: ResourceIndex, descriptor: FtbIconDescriptor, model
     const multipleAnimations = textures.slice(1).some(t => t.frames.length > 1)
     if (multipleAnimations || textures.some(t => t.interpolation)) { approximate = true; reason = 'Animation interpolation or independent layer timelines require runtime rendering' }
     const frames: Buffer[] = []
-    for (let i = 0; i < first.frames.length; i++) {
+    for (let i = 0; i < (index.authoring ? 1 : first.frames.length); i++) {
       const inputs: Buffer[] = []
       for (let layer = 0; layer < textures.length; layer++) {
         const texture = textures[layer]
@@ -335,6 +361,11 @@ async function render(index: ResourceIndex, descriptor: FtbIconDescriptor, model
         inputs.push(await sharp(input).resize(first.width, first.height, { kernel: 'nearest' }).png().toBuffer())
       }
       frames.push(await sharp(inputs[0]).composite(inputs.slice(1).map(input => ({ input }))).png().toBuffer())
+    }
+    if (index.authoring) {
+      const inspection = result(null, reason)
+      inspection.icon = { url: `data:image/png;base64,${frames[0].toString('base64')}`, frameWidth: first.width, frameHeight: first.height, frameCount: 1, frametimeMs: 50, animated: false, quality: approximate ? 'approximate' : 'resolved', reason, sources: inspection.sources }
+      return inspection
     }
     // Expand durations in ticks into a uniform strip consumed by the existing steps() animation.
     const total = first.times.reduce((sum, time) => sum + time, 0)
@@ -388,10 +419,26 @@ export async function authoredModelDocument(project: ProjectInfo, root: string, 
     model: { ...(model.generated ? { parent: 'minecraft:item/generated' } : {}), ...(model.elements ? { elements: model.elements } : {}), textures: textureLocations, display: model.display ?? {} }, textures, animations: [] }
 }
 
-export async function inspectFtbQuestIcon(project: ProjectInfo, input: unknown, remote = false): Promise<FtbQuestIconInspection> {
+function usesItemDefinitions(version: string): boolean {
+  const [major, minor, patch = 0] = version.split('.').map(Number)
+  return major > 1 || major === 1 && (minor > 21 || minor === 21 && patch >= 4)
+}
+
+async function resourceIndex(project: ProjectInfo, remote: boolean): Promise<ResourceIndex> {
   const local = await indexFor(project)
   if (remote && !local.remoteIndex) local.remoteIndex = { ...local, remote: true, reads: new Map(), icons: new Map(), decoded: new Map() }
-  const index = remote ? local.remoteIndex! : local
+  return remote ? local.remoteIndex! : local
+}
+
+/** Project sources can change between two selections. Share immutable game assets only. */
+export async function inspectProjectItemAppearance(project: ProjectInfo, id: unknown, remote = false): Promise<FtbQuestIconInspection> {
+  if (typeof id !== 'string' || !/^[a-z0-9_]+:[a-z0-9_]+$/.test(id) || !['minecraft', project.namespace].includes(id.split(':')[0])) throw new Error('请选择当前项目或原版物品的 ID')
+  const base = await resourceIndex(project, remote)
+  return render({ ...base, reads: new Map(), decoded: new Map(), models: new Map(), authoring: { project: project.path, owners: new Map(), base } }, { id })
+}
+
+export async function inspectFtbQuestIcon(project: ProjectInfo, input: unknown, remote = false): Promise<FtbQuestIconInspection> {
+  const index = await resourceIndex(project, remote)
   const descriptor = ftbIconDescriptor(input)
   if (!descriptor) return { icon: null, reason: 'Invalid item descriptor', sources: [], generation: index.generation }
   const key = ftbIconKey(descriptor)

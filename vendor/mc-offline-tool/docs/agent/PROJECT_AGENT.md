@@ -5,7 +5,7 @@
 - `docs/agent/STATUS.md` —— 当前进度与下一步（**每轮必更新**）
 - `docs/agent/DECISIONS.md` —— 有取舍的决策及理由
 - `docs/compatibility/test-fixtures.md` —— 可用的真实样本（版本 / 加载器 / 哈希）
-- `E:/mc/评审文档/00-规则与索引.md` —— 评审文档索引（有 `check-index.py` 守卫）
+- `<mc-workspace>/评审文档/00-规则与索引.md` —— 评审文档索引（有 `check-index.py` 守卫）
 
 ---
 
@@ -46,7 +46,7 @@ node preview-feature/build/build-feature.mjs      # → preview-feature/dist/mc-
 ```
 - **安装**：解包覆盖 `%APPDATA%\modmind\feature-plugins\<id>`（脚本在 `*/.work/install-*.py`）。
   安装脚本**先整目录备份**已装版本到 `*/.work/installed-backup-<旧版本>/`，再逐条目 sha256 比对。
-- **回滚**：把 `installed-backup-<旧版本>/` 覆盖回去即可；旧包另归档在 `E:\AI工作台\功能包\历史版本\我方构建\`（不删）。
+- **回滚**：把 `installed-backup-<旧版本>/` 覆盖回去即可；旧包另归档在 `<workspace>\功能包\历史版本\我方构建\`（不删）。
 - **台账 / 原件备份**：`python tests/baseline/make-ledger.py`
   → `tests/fixtures/ledger/packages.json` + `tests/fixtures/backup/`（备份名带 sha8）。
 
@@ -106,6 +106,6 @@ node preview-feature/build/build-feature.mjs      # → preview-feature/dist/mc-
 - Node：`C:\Users\z1520\.workbuddy\binaries\node\versions\22.22.2-6\node.exe`
 - esbuild：`tools/node_modules/esbuild`（本工具没有独立 npm 工程，从既有依赖里借）
 - 无头浏览器：`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`
-- **所有工程文件放 E 盘**，不落 C 盘（临时脚本也放 `E:\AI工作台\.workbuddy\tmp`）。
+- **所有工程文件放 E 盘**，不落 C 盘（临时脚本也放 `<workspace>\.workbuddy\tmp`）。
 - **本机没有可用的 ffmpeg**（PATH 里没有；自带的那个是精简构建，写不出 png、没有 `rawvideo`）。
   需要时可 `python -m pip install --target <E盘目录> imageio-ffmpeg`（注意：`-i 清华源` 会报 "No matching distribution"）。

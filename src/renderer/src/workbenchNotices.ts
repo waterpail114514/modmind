@@ -55,7 +55,10 @@ export function terminalNoticeKey(item: Pick<WorkbenchTimelineItem, 'kind' | 'te
   return `${item.turnId ?? item.runId ?? ''}\u0000${item.content}`
 }
 
-/** Rows to leave out of the conversation: keep one copy per turn, preferring the one with a notice. */
+// The composer already offers resume. A pause with a specific next action stays visible.
+const automaticPause = /^任务已暂停：(自动续跑后没有新的进展|已自动续跑两次)，任务停在「[\s\S]*」。可从当前进度继续。$/
+
+/** Omit internal automatic pauses and duplicate failures from the displayed conversation. */
 export function droppedTerminalNoticeIds(items: readonly WorkbenchTimelineItem[]): Set<string> {
   const chosen = new Map<string, WorkbenchTimelineItem>()
   for (const item of items) {
@@ -66,6 +69,10 @@ export function droppedTerminalNoticeIds(items: readonly WorkbenchTimelineItem[]
   }
   const dropped = new Set<string>()
   for (const item of items) {
+    if ((item.kind === 'warning' || item.kind === 'error') && automaticPause.test(item.content)) {
+      dropped.add(item.id)
+      continue
+    }
     const key = terminalNoticeKey(item)
     if (key && chosen.get(key) !== item) dropped.add(item.id)
   }

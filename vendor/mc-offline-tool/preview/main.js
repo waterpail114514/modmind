@@ -3,7 +3,7 @@
 // 资源三件套：data/assets.js（blockstates+models+UV）、data/atlas.png、data/opaque.js
 // 建筑：data/build.json —— 由 build-to-json.mjs 从 .nbt/.litematic/.schem 统一转来（只吃 JSON，浏览器侧不解析建筑格式）
 //
-// 与 `E:\mc\.work\dl-demo\out\main.js` 的差异只有三处，渲染与交互逻辑原样保留：
+// 与 `<workspace>\.work\dl-demo\out\main.js` 的差异只有三处，渲染与交互逻辑原样保留：
 //   ① 路径改成相对路径（vendor/ 与 data/），不再依赖 /node_modules 与 /out
 //   ② 建筑从 build.json 读，支持 `?build=<相对路径>` 换建筑
 //   ③ HUD 多报 format / name / 缺失定义数，便于验收时一眼看出渲染的是哪个文件

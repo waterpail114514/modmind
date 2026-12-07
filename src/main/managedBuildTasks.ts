@@ -82,6 +82,22 @@ export class ManagedBuildTasks<T extends object> {
     }
   }
 
+  async waitForLatest(): Promise<void> {
+    await [...this.tasks.values()].at(-1)?.finished
+  }
+
+  async collectForDelivery(): Promise<void> {
+    await this.waitForLatest()
+    const latest = [...this.tasks.values()].at(-1)
+    if (!latest) return
+    if (latest.status === 'completed' && (latest.result as { success?: boolean })?.success === true) {
+      // A successful retry supersedes earlier attempts, including a missed polling reply.
+      for (const task of this.tasks.values()) task.collected = true
+      return
+    }
+    if (!latest.collected) throw new Error(latest.error || (latest.status === 'cancelled' ? '构建已取消' : '构建未成功，请查看构建日志'))
+  }
+
   assertCollected(): void {
     if ([...this.tasks.values()].some(task => !task.collected)) throw new Error(`构建尚未完成或结果未读取；请用 ${this.tool} operation=state 查询，再结束任务`)
   }

@@ -31,7 +31,7 @@ export function useWorkbenchFollowups(project: string, id: string, generation: n
       await read()
     }
     void load().catch(error => { if (!disposed) report.current?.(String(error)) })
-    const off = window.modmind.ai.onTaskStateChanged?.(path => { if (path === project) void read().catch(() => undefined) })
+    const off = window.modmind.ai.onTaskStateChanged?.((path, _revision, owner) => { if (path === project && (!owner || owner === id)) void read().catch(() => undefined) })
     return () => { disposed = true; off?.() }
   }, [enabled, scope])
   const change = async (action: 'add' | 'remove' | 'send', value: QueuedTurn | string): Promise<void> => {

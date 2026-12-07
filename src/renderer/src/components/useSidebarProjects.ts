@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { describeClientFailure } from '../../../shared/clientFailure'
 import type { AiProjectRun, ConversationSummary } from '../../../shared/types'
 
 interface ProjectRows {
@@ -33,7 +34,7 @@ export function useSidebarProjects(paths: string[], visible: boolean, revision: 
         if (!disposed && known.current.get(p) === ticket)
           setGroups((old) => ({
             ...old,
-            [p]: { rows: old[p]?.rows ?? [], runs: old[p]?.runs ?? [], error: String(error) },
+            [p]: { rows: old[p]?.rows ?? [], runs: old[p]?.runs ?? [], error: describeClientFailure(error) },
           }))
       }
     }
@@ -51,10 +52,27 @@ export function useSidebarProjects(paths: string[], visible: boolean, revision: 
     const off = window.modmind.ai.onTaskStateChanged?.((changed) => {
       if (active.has(changed)) void read(changed)
     })
+    const offTitle = window.modmind.conversations.onTitleUpdated?.(({ projectPath, conversationId, title, titleSource }) => {
+      if (disposed) return
+      const target = projects.find(p => p.toLowerCase() === projectPath.toLowerCase())
+      if (!target) return
+      setGroups((old) => {
+        const entry = old[target]
+        if (!entry) return old
+        return {
+          ...old,
+          [target]: {
+            ...entry,
+            rows: entry.rows.map(row => row.id === conversationId && row.titleSource !== 'manual' ? { ...row, title, titleSource } : row)
+          }
+        }
+      })
+    })
     window.addEventListener('focus', load)
     return () => {
       disposed = true
       off?.()
+      offTitle?.()
       window.removeEventListener('focus', load)
     }
   }, [key, visible, revision, retry])

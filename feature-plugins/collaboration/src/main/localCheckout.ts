@@ -7,7 +7,39 @@ import type { ProjectInfo } from '../../../../src/shared/types'
 import type { CollaborationProject } from '../../../../src/shared/collaboration'
 
 const markerFile = path.join('.modmind', 'collaboration-checkout')
-export interface LocalCheckout { root: string; marker: string; seedRevision: string }
+export interface LocalCheckout { root: string; marker: string; seedRevision?: string; localId?: string; pendingRestore?: boolean }
+
+export async function localIdentity(root: string) {
+  const file = path.join(root, PROJECT_MANIFEST)
+  const info = await fs.lstat(file)
+  if (!info.isFile() || info.size > 128 * 1024) throw new Error('项目清单无效')
+  const { projectId } = JSON.parse(await fs.readFile(file, 'utf8'))
+  let marker = ''
+  try {
+    const target = path.join(root, markerFile)
+    if ((await fs.lstat(path.dirname(target))).isDirectory() && (await fs.lstat(target)).isFile() && (await fs.stat(target)).size < 128) {
+      marker = await fs.readFile(target, 'utf8')
+    }
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  return { localId: typeof projectId === 'string' ? projectId : undefined, marker }
+}
+
+export async function markExistingCheckout(root: string) {
+  const identity = await localIdentity(root)
+  if (!identity.marker) {
+    const folder = path.join(root, '.modmind')
+    await fs.mkdir(folder, { recursive: true })
+    if (!(await fs.lstat(folder)).isDirectory()) throw new Error('项目工具目录无效')
+    identity.marker = randomUUID()
+    try { await fs.writeFile(path.join(root, markerFile), identity.marker, { flag: 'wx' }) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      identity.marker = (await localIdentity(root)).marker
+      if (!identity.marker) throw new Error('本地协作标记无效')
+    }
+  }
+  return { root, ...identity }
+}
 
 export async function checkoutExists(checkout: LocalCheckout): Promise<boolean> {
   try {

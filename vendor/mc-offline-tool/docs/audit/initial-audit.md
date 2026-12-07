@@ -81,7 +81,7 @@
 | 构建自检 | 有：`lint-source` R1 违规计数、包内条目数、manifest 声明式校验、handler 与 manifest 对账、逐条目哈希 | 构建输出末尾 |
 | 安装 | 解包覆盖 `%APPDATA%\modmind\feature-plugins\<id>` | `pull-feature/.work/install-1.12.0.py`、`preview/.work/install-11411.py` |
 | 安装校验 | **逐条目 sha256 比对**（`4/4 SAME` / `5/5 SAME`）+ 已装 `manifest.version` 必须等于包版本 | 同上 |
-| 归档 | `E:\AI工作台\功能包\当前版本\`（只放最新）+ `历史版本\我方构建\`（旧包） | 同上 |
+| 归档 | `<workspace>\功能包\当前版本\`（只放最新）+ `历史版本\我方构建\`（旧包） | 同上 |
 | 回滚 | 安装脚本**先把已装目录整目录备份**到 `*/\.work/installed-backup-<旧版本>/` | 同上 |
 | 调试 | 假宿主 + 无头 Edge 闸门；独立页 `preview/index.html` 可直接开 | `preview-feature/.work/serve-feature.mjs` |
 | 真机验收 | 由用户操作（我这边只能到假宿主/无头） | — |
@@ -116,10 +116,10 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `E:/mc/.minecraft` | `MC_DIR` 默认值（实例根） |
-| `E:/AI工作台/mc-offline-tool/app/data` | `DATA_DIR` 默认值（旧数据落点） |
-| `E:/AI工作台/mc-offline-tool/.work/dist` | `PROBE_DIRS` 默认值（探针 jar 目录） |
-| `E:/AI工作台/mc-offline-tool/.work/gencmp/m2-registry.json` | `REGISTRY` 默认值（完整注册表） |
+| `<mc-workspace>/.minecraft` | `MC_DIR` 默认值（实例根） |
+| `<workspace>/mc-offline-tool/app/data` | `DATA_DIR` 默认值（旧数据落点） |
+| `<workspace>/mc-offline-tool/.work/dist` | `PROBE_DIRS` 默认值（探针 jar 目录） |
+| `<workspace>/mc-offline-tool/.work/gencmp/m2-registry.json` | `REGISTRY` 默认值（完整注册表） |
 
 **对应环境变量（实测 11 个）**：`PREVIEW_MC`、`PREVIEW_DATA`、`PREVIEW_INSTANCE`、`PREVIEW_PROBE_JAR`、`PREVIEW_PROBE_DIR`、
 `PREVIEW_PULL_REGISTRY`、`PREVIEW_REGISTRY`、`PREVIEW_CAPTURE_ROOT`、`PREVIEW_LAUNCH_DRYRUN`、`MODMIND_MC_JAVA`、`APPDATA`。
@@ -161,7 +161,7 @@
 | mc-pull 单元断言 | `.work/test-range.mjs` | **34 条** | 全绿（含 `1.21.10 > 1.21.9` 反字符串比较） |
 | mc-pull 其它 | `test-export-pack.mjs` / `test-import-safety.mjs` / `test-probe-config.mjs` / `test-two-packages.mjs` / `test-feature-backend.mjs` | — | 未在本次重跑 |
 | 探针矩阵差分 | `probe/matrix-diff.mjs`（7 合成实例） / `probe/verify-matrix.mjs` | — | 全绿 |
-| 评审索引守卫 | `E:/mc/评审文档/.work/check-index.py` | 49 份文档 | PASS（差集 0） |
+| 评审索引守卫 | `<mc-workspace>/评审文档/.work/check-index.py` | 49 份文档 | PASS（差集 0） |
 
 ★ **差距（相对规范 §11.1/§11.2）**：现有测试是**本项目自建的差分/变异体系**，强在"能证伪、能变异"，但**没有**：
 ① 测试金字塔分层（unit/component/integration/regression/runtime/perf）；
@@ -220,7 +220,7 @@
 
 **已有**：
 - 安装脚本**先整目录备份**已装版本到 `*/\.work/installed-backup-<旧版本>/`；
-- 旧包归档到 `E:\AI工作台\功能包\历史版本\我方构建\`（不删）；
+- 旧包归档到 `<workspace>\功能包\历史版本\我方构建\`（不删）；
 - 变异套件自带 restore + 还原后源码指纹比对；
 - 评审文档有 `check-index.py` 守卫（防"文件在、索引没有"）。
 

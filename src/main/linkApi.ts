@@ -21,7 +21,7 @@ export async function writeLinkFile(file: string, data: string | Buffer): Promis
 }
 
 export class LinkError extends Error {
-  constructor(readonly code: string, message: string, readonly retryable = false, readonly retryAfterMs = 0, readonly actualRevision?: string, readonly details?: Record<string, unknown>, readonly status?: number) {
+  constructor(readonly code: string, message: string, readonly retryable = false, readonly retryAfterMs = 0, readonly actualRevision?: string, readonly details?: Record<string, unknown>, readonly status?: number, readonly requestId?: string) {
     super(message)
   }
 }
@@ -38,7 +38,7 @@ export interface LinkPolicy {
     siteDownloadBytesPerDay?: number
     downloadsPerObjectBudget?: number
   } }
-  storage?: { enabled: boolean; ordersEnabled?: boolean }
+  storage?: { enabled: boolean; ordersEnabled?: boolean; managedRecovery?: boolean }
   signal?: { enabled: boolean }
   relay?: { enabled: boolean }
 }
@@ -97,6 +97,7 @@ interface RequestOptions {
   body?: object
   key?: string
   signal?: AbortSignal
+  onUploadFrame?: (frame: unknown) => Promise<void>
 }
 
 export interface LinkPage<T> {
@@ -143,8 +144,36 @@ async function readResponse(response: Response): Promise<unknown> {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return undefined }
 }
 
+async function readUploadFrames(response: Response, consume: (frame: unknown) => Promise<void>): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) throw new LinkError('INVALID_RESPONSE', '上传会话缺少响应')
+  let pending = Buffer.alloc(0), received = 0, final: unknown
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      received += value.length
+      if (received > 512 * 1024) throw new LinkError('INVALID_RESPONSE', '上传会话响应过大')
+      pending = Buffer.concat([pending, value])
+      let newline: number
+      while ((newline = pending.indexOf(10)) >= 0) {
+        if (newline > 64 * 1024 || final) throw new LinkError('INVALID_RESPONSE', '上传会话帧无效')
+        const line = pending.subarray(0, newline).toString('utf8').trim()
+        pending = pending.subarray(newline + 1)
+        if (!line) continue
+        const frame = JSON.parse(line)
+        if (frame?.type === 'end' && typeof frame.envelope?.success === 'boolean') final = frame.envelope
+        else await consume(frame)
+      }
+    }
+    if (pending.length || !final) throw new LinkError('NETWORK', '上传会话中断，请重试', true)
+    return final
+  } finally { await reader.cancel().catch(() => undefined) }
+}
+
 /** Only the main process sees credentials or complete server responses. */
 export class LinkApi {
+  readonly supportsCollaborationUploadStream = true
   readonly origin: string
   private secrets?: DeviceSecrets
   private lane: Promise<unknown> = Promise.resolve()
@@ -184,6 +213,21 @@ export class LinkApi {
   get profile(): AccountProfile | null {
     const tokens = this.secrets?.tokens
     return tokens?.username ? { accountId: tokens.accountId, username: tokens.username, ...accountAppearance(tokens, this.origin) } : null
+  }
+
+  async accountBalanceCents(username: string): Promise<string | null> {
+    await this.initialize()
+    const identity = this.identity
+    if (!identity || this.profile && this.profile.username !== username) return null
+    type Account = { accountId?: string; id?: string; username?: string; balanceCents?: unknown }
+    const data = await this.request<Account & { account?: Account }>('/account')
+    const account = data.account ?? data
+    const id = account.accountId ?? account.id
+    if (account.username !== username || (id !== undefined && id !== identity.accountId)) return null
+    const cents = account.balanceCents
+    if (typeof cents === 'string' && /^\d+$/.test(cents)) return cents
+    if (typeof cents === 'number' && Number.isSafeInteger(cents) && cents >= 0) return String(cents)
+    throw new LinkError('INVALID_RESPONSE', '官网返回的余额格式无效，请重试')
   }
 
   async accountProfile(force = false): Promise<AccountProfile | null> {
@@ -341,35 +385,44 @@ export class LinkApi {
     if (!route.startsWith('/') || route.includes('\\') || route.includes('#')) throw new Error('联动请求地址无效')
     const method = options.method ?? 'GET'
     const body = options.body === undefined ? undefined : JSON.stringify(options.body)
-    if (body !== undefined && Buffer.byteLength(body) > (community ? 128 * 1024 : LINK_REQUEST_BYTES)) throw new LinkError('PAYLOAD_TOO_LARGE', '请求超出大小限制')
+    const shortInvite = method === 'POST' && /^\/collaboration\/projects\/[a-f0-9]{32}\/short-invitations$/.test(route)
+    const maxBytes = community ? 128 * 1024 : shortInvite ? 36 * 1024 : LINK_REQUEST_BYTES
+    if (body !== undefined && Buffer.byteLength(body) > maxBytes) throw new LinkError('PAYLOAD_TOO_LARGE', '请求超出大小限制')
     const headers: Record<string, string> = { accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (method !== 'GET') headers['Idempotency-Key'] = options.key ?? linkKey()
     if (credential) headers.Authorization = 'Bearer ' + credential
-    const timeout = AbortSignal.timeout(12_000)
+    const frames = options.onUploadFrame
+    if (frames && (community || method !== 'POST' || !/^\/collaboration\/projects\/[a-f0-9]{32}\/upload-session$/.test(route))) throw new LinkError('INVALID_INPUT', '上传会话地址无效')
+    if (frames) headers.accept = 'application/x-ndjson'
+    const timeout = AbortSignal.timeout(frames ? 15 * 60_000 : 12_000)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     let response: Response
     let result: unknown
     try {
       response = await this.fetcher(this.origin + (community ? '/api/community/v1' : '/api/link/v1') + (community && route === '/' ? '' : route), { method, headers, body, signal, redirect: 'error', cache: 'no-store' })
-      result = await readResponse(response)
+      result = frames && response.ok && response.headers.get('content-type')?.split(';')[0] === 'application/x-ndjson'
+        ? await readUploadFrames(response, frames) : await readResponse(response)
     } catch (error) {
       options.signal?.throwIfAborted()
-      if (error instanceof LinkError) throw error
+      if (isLinkError(error)) throw error
       throw new LinkError('NETWORK', '联动服务暂时无法连接', true)
     }
-    const envelope = result as { success?: boolean; data?: T; code?: string; message?: string; error?: { code?: string; message?: string; retryable?: boolean; details?: Record<string, unknown> } } | undefined
+    const envelope = result as { success?: boolean; data?: T; code?: string; message?: string; requestId?: unknown; error?: { code?: string; message?: string; retryable?: boolean; details?: Record<string, unknown> } } | undefined
     if (response.status === 202 && route.startsWith('/enrollments/')) return { status: 202, data: envelope?.data as T }
     if (response.ok && envelope?.success === true) return { status: response.status, data: envelope.data as T }
     const delay = response.headers.get('retry-after')
     const retryAfter = delay ? (/^\d+$/.test(delay) ? Number(delay) * 1000 : Date.parse(delay) - Date.now()) : 0
     const failure = community ? { code: envelope?.code ?? envelope?.error?.code, message: envelope?.message ?? envelope?.error?.message } : envelope?.error
+    const requestId = [response.headers.get('x-request-id'), envelope?.requestId].find((value): value is string =>
+      typeof value === 'string' && /^[a-z0-9_-]{1,128}$/i.test(value))
+    const retryable = envelope?.error?.retryable
     throw new LinkError(failure?.code ?? 'HTTP_' + response.status,
       typeof failure?.message === 'string' ? failure.message.slice(0, 300) : '请求失败（' + response.status + '）',
-      envelope?.error?.retryable === true || response.status === 429 || response.status >= 500,
+      typeof retryable === 'boolean' ? retryable : response.status === 429 || response.status >= 500,
       Number.isFinite(retryAfter) ? Math.max(0, retryAfter) : 0, undefined,
       envelope?.error?.details && typeof envelope.error.details === 'object' && !Array.isArray(envelope.error.details) ? envelope.error.details : undefined,
-      response.status)
+      response.status, requestId)
   }
 
   async policy(signal?: AbortSignal): Promise<LinkPolicy> {

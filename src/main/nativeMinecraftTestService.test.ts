@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { NativeMinecraftTestService, copyNativeTestInstance, nativeAction } from '../../feature-plugins/testing/src/main/nativeMinecraftTestService'
+import { copyNativeTestInstance } from '../../feature-plugins/testing/src/main/testInstanceCopy'
+import { NativeMinecraftTestService, nativeAction } from '../../feature-plugins/testing/src/main/nativeMinecraftTestService'
 import type { ProjectInfo } from '../shared/types'
 import type { MinecraftRuntimeState } from '../shared/minecraft'
 
@@ -38,7 +39,7 @@ it('validates native actions and translates coordinates, keys, view and build co
 })
 it.each(['fabric', 'forge', 'neoforge'])('reports the selected 26.3 release for %s without claiming runtime verification', async loader => {
   const project = { path: '/capability-only', loader, minecraftVersion: '26.3' } as ProjectInfo
-  const service = new NativeMinecraftTestService({ currentProject: () => project, build: vi.fn(), createRuntime: vi.fn() })
+  const service = new NativeMinecraftTestService({ currentProject: () => project, build: vi.fn(), instanceRoot: vi.fn(), createRuntime: vi.fn() })
   expect(await service.execute(project, 'session', { operation: 'capabilities' })).toMatchObject({
     supported: true, release: 'v0.4.8', supportTier: 'experimental', runtimeVerified: false, modes: ['rendered']
   })
@@ -46,13 +47,9 @@ it.each(['fabric', 'forge', 'neoforge'])('reports the selected 26.3 release for 
 async function fixture(kind: 'mod' | 'modpack' = 'mod') {
   const directory = await root()
   const project = { path: directory, kind, loader: 'fabric', minecraftVersion: '1.20.1' } as ProjectInfo
-  const mods = path.join(directory, '.modmind', 'minecraft', 'mods'); await fs.mkdir(mods, { recursive: true })
-  const artifact = { name: 'target.jar', path: path.join(mods, 'target.jar'), size: 3, modifiedAt: '', projectArtifact: true }
-  await fs.writeFile(artifact.path, 'jar')
-  if (kind === 'modpack') {
-    artifact.path = path.join(path.dirname(mods), 'modmind-pack-sync.json')
-    await fs.writeFile(artifact.path, JSON.stringify({ files: ['target.jar'] }))
-  }
+  const instance = path.join(directory, 'managed-instance')
+  const installedName = kind === 'modpack' ? 'target.jar' : 'modmind-current-project.jar'
+  const output = kind === 'modpack' ? '.modmind/builds/pack.mrpack' : 'build/libs/target-1.0.jar'
   let state = { running: false, stage: 'idle', message: '' } as MinecraftRuntimeState
   let screen = 'title'; let port = 0
   const commands: string[] = []
@@ -71,11 +68,20 @@ async function fixture(kind: 'mod' | 'modpack' = 'mod') {
     if (server.listening) await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
     return state
   })
-  const build = vi.fn(async () => artifact)
+  const build = vi.fn(async () => {
+    const artifact = path.join(directory, output)
+    await fs.mkdir(path.dirname(artifact), { recursive: true })
+    await fs.writeFile(artifact, 'jar')
+    await fs.mkdir(path.join(instance, 'mods'), { recursive: true })
+    await fs.writeFile(path.join(instance, 'mods', installedName), 'jar')
+    if (kind === 'modpack') await fs.writeFile(path.join(instance, 'modmind-pack-sync.json'), JSON.stringify({ files: [installedName], overrides: [] }))
+    return { name: path.basename(artifact), path: artifact, size: 3, modifiedAt: '', projectArtifact: true }
+  })
   const install = vi.fn(async () => {})
-  const service = new NativeMinecraftTestService({ currentProject: () => project, build, install, createRuntime: (_project, _directory, endpoint) => {
+  const service = new NativeMinecraftTestService({ currentProject: () => project, build, install, instanceRoot: () => instance, createRuntime: (_project, directory, endpoint) => {
     port = endpoint
     return { getState: () => state, stop, launch: async () => {
+      expect(await fs.readFile(path.join(directory, 'mods', installedName), 'utf8')).toBe('jar')
       await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
       state = { ...state, running: true, stage: 'running', pid: 1234 }; return state
     } }
@@ -99,10 +105,11 @@ it('starts an isolated mod client, guards stale UI actions, observes results and
   expect(f.stop).toHaveBeenCalledOnce()
   await expect(f.service.execute(f.project, 'capture', { sessionId: started.sessionId })).rejects.toThrow('过期')
 })
-it('copies the pack instance mods when the managed build returns its synchronization receipt', async () => {
+it('copies the pack mods and sync receipt when the build returns an exported modpack', async () => {
   const f = await fixture('modpack')
   const started = await f.service.execute(f.project, 'session', { operation: 'start', mode: 'rendered', waitSeconds: 1 }) as { directory: string }
   expect(await fs.readFile(path.join(started.directory, 'mods/target.jar'), 'utf8')).toBe('jar')
+  expect(JSON.parse(await fs.readFile(path.join(started.directory, 'modmind-pack-sync.json'), 'utf8'))).toMatchObject({ files: ['target.jar'] })
 })
 it('rejects unsupported versions and hidden/headless mode before building', async () => {
   const f = await fixture()

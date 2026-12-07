@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
-import sharp from 'sharp'
 import { nativeFeatureFunction } from './nativeFeatureServices'
 import { path7za } from '7zip-bin'
 import { managedCodexExecutablePath } from './codexSetup'
@@ -33,5 +32,6 @@ export async function nativeToolDiagnostics(userData: string, packaged: boolean,
       ? signatureSummary(executable)
       : 'not-applicable'
   ])
+  const { default: sharp } = await import('sharp')
   return { platform: process.platform, arch: process.arch, signature, sharp: sharp.versions, ffmpeg: ffmpegVersion, sevenZip, codex }
 }

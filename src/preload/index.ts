@@ -100,6 +100,7 @@ const api: ModMindApi = {
     acceptTerms: version => invoke('community:acceptTerms', version),
     list: query => invoke('community:list', query),
     detail: id => invoke('community:detail', id),
+    installedExtensions: () => invoke('community:installedExtensions'),
     prepareProject: projectPath => invoke('community:prepareProject', projectPath),
     prepareFile: () => invoke('community:prepareFile'),
     publish: (id, draft) => invoke('community:publish', id, draft),
@@ -246,6 +247,13 @@ const api: ModMindApi = {
     resolveClose: (choice, remember) => invoke('window:resolveClose', choice, remember),
     minimize: () => invoke('window:minimize'),
     maximize: () => invoke('window:maximize'),
+    getFullScreen: () => invoke('window:getFullScreen'),
+    setFullScreen: value => invoke('window:setFullScreen', value),
+    onFullScreenChanged: listener => {
+      const handle = (_event: Electron.IpcRendererEvent, value: boolean) => listener(value)
+      ipcRenderer.on('window:fullScreenChanged', handle)
+      return () => { ipcRenderer.removeListener('window:fullScreenChanged', handle) }
+    },
     close: () => invoke('window:close'),
     openDetachedWindow: (target: DetachedWindowTarget, title: string) => invoke('window:openDetached', target, title),
     getDetachedWindowState: () => invoke('window:getDetachedState'),
@@ -269,6 +277,7 @@ const api: ModMindApi = {
     create: (input: ProjectCreateInput) => invoke('project:create', input),
     getDirectory: () => invoke('project:getDirectory'),
     chooseDirectory: () => invoke('project:chooseDirectory'),
+    resetDirectory: () => invoke('project:resetDirectory'),
     relocate: (projectPath: string) => invoke('project:relocate', projectPath),
     relocateTo: (projectPath: string) => invoke('project:relocateTo', projectPath),
     relink: (projectPath: string) => invoke('project:relink', projectPath),
@@ -294,11 +303,18 @@ const api: ModMindApi = {
       ipcRenderer.on('project:inspectionProgress', handler)
       return () => ipcRenderer.removeListener('project:inspectionProgress', handler)
     },
+    onAdoptionProgress: listener => {
+      const handle = (_event: Electron.IpcRendererEvent, progress: import('../shared/types').AdoptionProgress) => listener(progress)
+      ipcRenderer.on('project:adoptionProgress', handle)
+      return () => { ipcRenderer.removeListener('project:adoptionProgress', handle) }
+    },
+    cancelAdoption: id => invoke('project:cancelAdoption', id),
     adoptExisting: (input: ExistingProjectAdoptInput) => invoke('project:adoptExisting', input),
     current: () => invoke('project:current'),
+    listChildren: (projectPath: string, relative: string) => invoke('project:listChildren', projectPath, relative),
     listFiles: (projectPath?: string) => invoke('project:listFiles', projectPath),
     listImageAssets: () => invoke('project:listImageAssets'),
-    readImageAsset: (relativePath: string, projectPath?: string) => invoke('project:readImageAsset', relativePath, projectPath),
+    readImageAsset: (relativePath, projectPath, rendition) => invoke('project:readImageAsset', relativePath, projectPath, rendition),
     readModelAsset: (relativePath: string, projectPath: string) => invoke('project:readModelAsset', relativePath, projectPath),
     readFile: (relativePath: string, projectPath?: string) => invoke('project:readFile', relativePath, projectPath),
     writeFile: (relativePath: string, content: string, projectPath?: string) => invoke('project:writeFile', relativePath, content, projectPath),
@@ -311,6 +327,8 @@ const api: ModMindApi = {
     deletePathPermanent: (relativePath: string, projectPath?: string) => invoke('project:deletePathPermanent', relativePath, projectPath),
     deleteWorkbenchData: (relativePath: string, projectPath?: string) => invoke('project:deleteWorkbenchData', relativePath, projectPath),
     reveal: (relativePath?: string, projectPath?: string) => invoke('project:reveal', relativePath, projectPath),
+    buildArtifacts: projectPath => invoke('project:buildArtifacts', projectPath),
+    fileLinkAction: (projectPath, target, action) => invoke('project:fileLinkAction', projectPath, target, action),
     hasExportArtifact: (projectPath?: string) => invoke('project:hasExportArtifact', projectPath),
     exportArtifact: (input?: { existing: true; projectPath: string }) => invoke('project:exportArtifact', input),
     prepareIde: () => invoke('project:prepareIde'),
@@ -480,10 +498,16 @@ const api: ModMindApi = {
     authorize: () => invoke('device:authorize'),
     cancelAuthorization: () => invoke('device:cancelAuthorization'),
     disconnectLocal: () => invoke('device:disconnectLocal'),
-    refreshUsage: (options?: { force?: boolean; account?: string }) => invoke('device:refreshUsage', options),
+    refreshUsage: (options?: { force?: boolean; account?: string; balanceOnly?: boolean }) => invoke('device:refreshUsage', options),
     getAiPreferences: () => invoke('device:getAiPreferences'),
     saveAiPreferences: (preferences: BeginnerAiPreferences) => invoke('device:saveAiPreferences', preferences),
     listModels: (force?: boolean) => invoke('device:listModels', force),
+    getModelPolicy: () => invoke('device:getModelPolicy'),
+    onModelPolicy: listener => {
+      const handler = (_event: Electron.IpcRendererEvent, value: import('../shared/modelPolicy').ModelPolicy) => listener(value)
+      ipcRenderer.on('device:modelPolicy', handler)
+      return () => ipcRenderer.removeListener('device:modelPolicy', handler)
+    },
     getModelCatalog: (force?: boolean, cached?: boolean) => invoke('device:getModelCatalog', force, cached),
     discoverModels: () => invoke('device:discoverModels'),
     refreshConnections: () => invoke('device:refreshConnections'),
@@ -508,6 +532,16 @@ const api: ModMindApi = {
     }
   },
   remote: {
+    collaborationInvite: {
+      current: () => ipcRenderer.invoke('collaboration-invite:current'),
+      advance: (id, login) => ipcRenderer.invoke('collaboration-invite:advance', id, login),
+      finish: id => ipcRenderer.invoke('collaboration-invite:finish', id),
+      onChanged: listener => {
+        const changed = () => listener()
+        ipcRenderer.on('collaboration-invite:changed', changed)
+        return () => ipcRenderer.removeListener('collaboration-invite:changed', changed)
+      }
+    },
     getState: () => invoke('remote:getState'),
     start: () => invoke('remote:start'),
     stop: () => invoke('remote:stop'),
@@ -524,6 +558,9 @@ const api: ModMindApi = {
       openOrder: id => invoke('remote:cloud:openOrder', id),
       openSite: destination => invoke('remote:cloud:openSite', destination),
       rememberKey: (projectId, recoveryKey, versionId) => invoke('remote:cloud:rememberKey', projectId, recoveryKey, versionId),
+      migrateLegacyKeys: approve => invoke('remote:cloud:migrateLegacyKeys', approve),
+      uploadProject: path => invoke('remote:cloud:uploadProject', path),
+      openProject: (id, key) => invoke('remote:cloud:openProject', id, key),
     },
     exchange: {
       activePhoneTransfer: () => invoke('remote:exchange:activePhoneTransfer'),
@@ -536,16 +573,19 @@ const api: ModMindApi = {
       overview: () => invoke('remote:exchange:overview'),
       progress: () => invoke('remote:exchange:progress'),
       projects: () => invoke('remote:exchange:projects'),
+      projectId: path => invoke('remote:exchange:projectId', path),
       conversations: projectId => invoke('remote:exchange:conversations', projectId),
       prepare: (projectId, conversations, baseRevision) => invoke('remote:exchange:prepare', projectId, conversations, baseRevision),
       localPackages: () => invoke('remote:exchange:localPackages'),
-      previewReceived: id => invoke('remote:exchange:previewReceived', id),
+      previewReceived: (id, projectPath) => invoke('remote:exchange:previewReceived', id, projectPath),
       removeLocal: id => invoke('remote:exchange:removeLocal', id),
       pause: () => invoke('remote:exchange:pause'),
       saveStorage: (packageId, kind, recoveryKey, retentionDays) => invoke('remote:exchange:saveStorage', packageId, kind, recoveryKey, retentionDays),
-      restoreStorage: (id, recoveryKey) => invoke('remote:exchange:restoreStorage', id, recoveryKey),
+      restoreStorage: (id, recoveryKey, projectPath) => invoke('remote:exchange:restoreStorage', id, recoveryKey, projectPath),
       installCopy: id => invoke('remote:exchange:installCopy', id),
       apply: (id, localRevision) => invoke('remote:exchange:apply', id, localRevision),
+      applyStorage: (id, localRevision, projectPath) => invoke('remote:exchange:applyStorage', id, localRevision, projectPath),
+      deleteStorageVersion: id => invoke('remote:exchange:deleteStorageVersion', id),
       openStorage: () => invoke('remote:exchange:openStorage'),
     },
     onState: (listener: (state: RemoteConnectionState) => void) => {
@@ -594,16 +634,22 @@ const api: ModMindApi = {
     validateAttachments: (attachments, projectPath) => invoke('ai:validateAttachments', attachments, projectPath),
     cancelCode: (sessionId?: string, projectPath?: string, conversationId?: string, expectedRunId?: string) => invoke('ai:cancelCode', sessionId, projectPath, conversationId, expectedRunId),
     clearQuotaCredentials: () => invoke('ai:clearQuotaCredentials'),
+    onRunElapsed: listener => {
+      const handler = (_event: Electron.IpcRendererEvent, values: import('../shared/aiRunTiming').LiveRunElapsed[]): void => listener(values)
+      ipcRenderer.on('ai:runElapsed', handler)
+      return () => ipcRenderer.removeListener('ai:runElapsed', handler)
+    },
     onTaskStateChanged: listener => {
-      const handler = (_event: Electron.IpcRendererEvent, projectPath: string, revision: number): void => listener(projectPath, revision)
+      const handler = (_event: Electron.IpcRendererEvent, projectPath: string, revision: number, conversationId?: string): void => listener(projectPath, revision, conversationId)
       ipcRenderer.on('ai:taskStateChanged', handler)
       return () => ipcRenderer.removeListener('ai:taskStateChanged', handler)
     },
     getRecovery: (projectPath?: string, conversationId?: string) => invoke('ai:getRecovery', projectPath, conversationId),
+    steer: (project, id, generation, input) => invoke('ai:steer', project, id, generation, input),
     followups: (project, id, generation, action, value) => invoke('ai:followups', project, id, generation, action, value),
     getProjectTaskState: (projectPath?: string, conversationId?: string) => invoke('ai:getProjectTaskState', projectPath, conversationId),
     updateModelSelection: (selection: import('../shared/aiSelection').SurfaceAiSelection, target: { projectPath: string; surface: 'workspace' | 'inspiration'; conversationId: string }) => invoke('ai:updateModelSelection', selection, target),
-    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('../shared/workbenchFeatures').WorkbenchFeatures, modelSelection?: import('../shared/aiSelection').SurfaceAiSelection) => invoke('ai:resumeRecovery', projectPath, conversationId, features, modelSelection),
+    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('../shared/workbenchFeatures').WorkbenchFeatures, modelSelection?: import('../shared/aiSelection').SurfaceAiSelection, request?: import('../shared/types').AiRecoveryRequest) => invoke('ai:resumeRecovery', projectPath, conversationId, features, modelSelection, request),
     switchBackend: (backend: AgentSettings['codingBackend'], projectPath?: string, sessionScope?: string, switchId?: number, modelSelection?: import('../shared/aiSelection').SurfaceAiSelection) => invoke('ai:switchBackend', backend, projectPath, sessionScope, switchId, modelSelection),
     onBackendReady: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]): void => listener(presentResult(value, 'ai:backendReady'))
@@ -629,9 +675,15 @@ const api: ModMindApi = {
       ipcRenderer.on('conversations:remoteUser', handler)
       return () => ipcRenderer.removeListener('conversations:remoteUser', handler)
     },
+    onTitleUpdated: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]): void => listener(value)
+      ipcRenderer.on('conversations:titleUpdated', handler)
+      return () => ipcRenderer.removeListener('conversations:titleUpdated', handler)
+    },
     list: (projectPath: string, surface?: AiSurface, includeArchived?: boolean) => invoke('conversations:list', projectPath, surface, includeArchived),
     read: (projectPath: string, conversationId: string) => invoke('conversations:read', projectPath, conversationId),
     readProjection: (projectPath: string, conversationId: string) => invoke('conversations:readProjection', projectPath, conversationId),
+    turnPreviews: (projectPath: string, conversationId: string, generation: number, anchors: import('../shared/types').ConversationTurnAnchor[]) => invoke('conversations:turnPreviews', projectPath, conversationId, generation, anchors),
     historyPage: (projectPath: string, conversationId: string, input?: import('../shared/types').ConversationHistoryPageInput) => invoke('conversations:historyPage', projectPath, conversationId, input),
     saveHistoryWindow: (projectPath: string, conversationId: string, generation: number, token: string, start: number, items: unknown[]) => invoke('conversations:saveHistoryWindow', projectPath, conversationId, generation, token, start, items),
     deleteHistoryItem: (projectPath: string, conversationId: string, generation: number, itemId: string) => invoke('conversations:deleteHistoryItem', projectPath, conversationId, generation, itemId),
@@ -640,8 +692,10 @@ const api: ModMindApi = {
     saveView: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view'], title?: string) => invoke('conversations:saveView', projectPath, conversationId, generation, view, title),
     saveProjection: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view'], title?: string) => invoke('conversations:saveProjection', projectPath, conversationId, generation, view, title),
     replaceView: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view']) => invoke('conversations:replaceView', projectPath, conversationId, generation, view),
+    recentReplyRate: (projectPath: string, conversationId: string) => invoke('conversations:recentReplyRate', projectPath, conversationId),
     eventsSince: (projectPath: string, conversationId: string, generation: number, afterSequence?: number, limit?: number) => invoke('conversations:eventsSince', projectPath, conversationId, generation, afterSequence, limit),
     fork: (projectPath: string, input: ConversationForkInput) => invoke('conversations:fork', projectPath, input),
+    move: (source, target, id) => invoke('conversations:move', source, target, id),
     archive: (projectPath: string, conversationId: string, archived: boolean) => invoke('conversations:archive', projectPath, conversationId, archived),
     rename: (projectPath: string, conversationId: string, title: string) => invoke('conversations:rename', projectPath, conversationId, title),
     pin: (projectPath: string, conversationId: string, pinned: boolean) => invoke('conversations:pin', projectPath, conversationId, pinned),
@@ -650,7 +704,7 @@ const api: ModMindApi = {
     flush: () => invoke('conversations:flush')
   },
   beginnerCodex: {
-    prepare: (projectPath?: string, selection?: AiModelSelection) => invoke('beginner-codex:prepare', projectPath, selection),
+    prepare: (projectPath, selection, conversationId) => invoke('beginner-codex:prepare', projectPath, selection, conversationId),
     onProgress: (listener: (progress: BeginnerCodexProgress) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, value: BeginnerCodexProgress): void => listener(presentResult(value, 'beginner-codex:progress'))
       ipcRenderer.on('beginner-codex:progress', handler)
@@ -659,7 +713,7 @@ const api: ModMindApi = {
   },
   externalAgents: {
     detect: () => invoke('external-agents:detect'),
-    scanLocal: () => invoke('external-agents:scanLocal'),
+    scanLocal: (readOnly) => invoke('external-agents:scanLocal', readOnly),
     configure: (kind: ExternalAgentKind, settings: ExternalAgentConfiguration) => invoke('external-agents:configure', kind, settings),
     history: (kind: ExternalAgentKind) => invoke('external-agents:history', kind),
     install: (kind: ExternalAgentKind) => invoke('external-agents:install', kind),
@@ -899,7 +953,7 @@ const api: ModMindApi = {
   imageStudio: {
     getSettings: () => invoke('image-studio:getSettings'),
     saveSettings: (settings: ImageStudioSettingsInput) => invoke('image-studio:saveSettings', settings),
-    capabilities: () => invoke('image-studio:capabilities'),
+    capabilities: (route) => route === undefined ? invoke('image-studio:capabilities') : invoke('image-studio:capabilities', route),
     cancelGeneration: (cancelRequestId: string) => invoke('image-studio:generate', { cancelRequestId }),
     generate: (request: ImageGenerationRequest) => invoke('image-studio:generate', request),
     process: (operation: 'perfect-pixel' | 'remove-background', dataUrl: string, options?: ImageProcessingOptions) => invoke('image-studio:process', operation, dataUrl, options),
@@ -911,7 +965,7 @@ const api: ModMindApi = {
   inspiration: {
     readWorkflow: (projectPath, identity) => invoke('inspiration:readWorkflow', projectPath, identity),
     commitWorkflow: (projectPath, identity, edits, undo) => invoke('inspiration:commitWorkflow', projectPath, identity, edits, undo),
-    listModels: (backend: import('../shared/types').CodingBackend) => invoke('inspiration:listModels', backend),
+    listModels: (backend: import('../shared/types').CodingBackend, codexProfileId?: string) => invoke('inspiration:listModels', backend, codexProfileId),
     onKnowledgeChanged: listener => {
       const handler = (_event: Electron.IpcRendererEvent, change: Parameters<typeof listener>[0]): void => listener(presentResult(change, 'inspiration:knowledgeChanged'))
       ipcRenderer.on('inspiration:knowledgeChanged', handler)

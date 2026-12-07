@@ -1,8 +1,6 @@
 import { isLinkError, LinkError, linkId, linkKey } from '../../../../src/main/linkApi'
 import type { CollaborationRecord } from '../../../../src/shared/collaboration'
-
-export const groupLinkPrefix = 'modmind-collab://join/#'
-export const groupCapacity = 20
+import { groupCapacity } from './accessBundle'
 const groupType = 'application/vnd.modmind.collaboration.invite-group.v1+json'
 type Request = <T>(route: string, body?: object, method?: 'GET' | 'POST' | 'PUT', signal?: AbortSignal) => Promise<T>
 export type ProjectInvitation = { invitationId: string; token?: string; expiresAt: string; state: string; role: string }

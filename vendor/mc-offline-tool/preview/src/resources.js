@@ -3,6 +3,8 @@
 // 与预演 `dl-demo/out/main.js` 的这段逻辑逐行一致（含两条踩过坑的规则）：
 //   · 动画贴图：`du≠dv 且路径以 block/ 开头` 时用宽度当高度（否则水/岩浆/火撕裂）
 //   · getDefaultBlockProperties 返回 null：与预演一致，不要擅自改成 {}（会改变 tint/状态的合并行为）
+import { placedDefinition } from './placed-meshes.js'
+
 export async function buildResources(D, { assets, opaque, atlasUrl = 'data/atlas.png' }) {
   const A = assets;
   // ★ 静默失败是这一轮最难查的一类 bug：某条 fromJson 抛错 → 该方块被悄悄丢掉 → 渲染成空白。
@@ -47,14 +49,17 @@ export async function buildResources(D, { assets, opaque, atlasUrl = 'data/atlas
   const TRANSP = new Set(O.transparent || []);
 
   const resources = {
-    getBlockDefinition(id) { return blockDefinitions[id.toString()]; },
+    previewDefaults: O.defaults || {},
+    frameItems: O.frameItems || {},
+    chestTextures: O.chestTextures || {},
+    getBlockDefinition(id) { return blockDefinitions[id.toString()] ?? placedDefinition(D,id.toString(),resources); },
     getBlockModel(id) { return blockModels[id.toString()]; },
     getTextureUV(id) { return atlas.getTextureUV(id); },
     getTextureAtlas() { return atlas.getTextureAtlas(); },
     getPixelSize() { return atlas.getPixelSize(); },
     getBlockFlags(id) {
       const s = id.toString();
-      return { opaque: OPAQUE.has(s), self_culling: !NONSELF.has(s), semi_transparent: TRANSP.has(s) };
+      return { fullCube: !!blockDefinitions[s] && !NONSELF.has(s), opaque: OPAQUE.has(s), self_culling: !NONSELF.has(s), semi_transparent: s==='modmind_preview:water' || TRANSP.has(s) };
     },
     getBlockProperties() { return null; },
     getDefaultBlockProperties() { return null; },

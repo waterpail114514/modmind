@@ -19,7 +19,7 @@ export function inspirationResponseId(event: Pick<AiOutputEvent, 'turnId' | 'ses
 
 export function inspirationProgressMessage(pending: InspirationChatMessage | undefined, event: AiOutputEvent): InspirationChatMessage {
   return { role: 'assistant', id: inspirationResponseId(event), phase: 'commentary', content: event.content, status: 'completed', isFinal: false,
-    turnId: event.turnId ?? pending?.turnId, sessionId: event.sessionId ?? pending?.sessionId, time: event.time,
+    turnId: event.turnId ?? pending?.turnId, sessionId: event.sessionId ?? pending?.sessionId, timing: event.timing, time: event.time,
     generation: event.generation ?? pending?.generation, inspirationFeatures: event.inspirationFeatures ?? pending?.inspirationFeatures,
     itemId: event.itemId, streamId: event.streamId, sequence: event.sequence }
 }
@@ -34,7 +34,7 @@ export function inspirationPendingMessage(pending: InspirationChatMessage | unde
 export function inspirationFinalMessage(pending: InspirationChatMessage | undefined, progress: InspirationChatMessage | undefined, event: AiOutputEvent): InspirationChatMessage {
   return { ...pending, ...progress, role: 'assistant', id: progress?.id ?? pending?.id ?? inspirationResponseId(event), phase: 'final_answer',
     content: event.content, status: 'completed', isFinal: true, turnId: event.turnId ?? pending?.turnId, sessionId: event.sessionId ?? pending?.sessionId,
-    time: event.time, generation: event.generation ?? pending?.generation,
+    timing: event.timing, time: event.time, generation: event.generation ?? pending?.generation,
     inspirationFeatures: event.inspirationFeatures ?? pending?.inspirationFeatures ?? progress?.inspirationFeatures,
     inspirationArtifact: pending?.inspirationArtifact ?? progress?.inspirationArtifact, promptEdit: pending?.promptEdit ?? progress?.promptEdit,
     usage: event.usage ?? pending?.usage ?? progress?.usage, itemId: event.itemId, streamId: event.streamId,
@@ -60,7 +60,7 @@ export function reduceInspirationText(messages: InspirationChatMessage[], event:
     const base = messages[pendingIndex] ?? {
       ...inspirationPendingMessage(undefined, event), ...(stream ? { id: responseId } : {})
     }
-    const next = { ...base, content: mergeStreamingText(base.content, event.content), itemId: event.itemId, streamId: event.streamId, sequence: event.sequence }
+    const next = { ...base, timing: event.timing ?? base.timing, content: mergeStreamingText(base.content, event.content), itemId: event.itemId, streamId: event.streamId, sequence: event.sequence }
     return pendingIndex < 0 ? [...messages, next] : messages.map((message, index) => index === pendingIndex ? next : message)
   }
   if (event.kind === 'response') {

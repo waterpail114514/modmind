@@ -1,3 +1,4 @@
+import { syncPreparedText } from './preparationFiles'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -9,14 +10,14 @@ import { retryTransientFileLock } from './fileLockRetry'
 import { extractSevenZipArchive } from './sevenZipArchive'
 import { diagnosticJournal } from './diagnosticLog'
 
-import { CODEX_RUNTIME_VERSION, requireCodexRuntimeTarget } from './runtimeTarget'
+import { CODEX_RUNTIME_VERSION, requireCodexRuntimeTarget, resolveCodexRuntimeTarget } from './runtimeTarget'
 import { probeCodexExecutable, validateCodexFile } from './codexExecutable'
 import { buildCodexModelCatalog, prepareCodexModelCatalog, resolveCodexAutoCompactTokenLimit, validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
 import builtinCatalog from './codexBuiltinModels.json'
 import { syncWorkbenchSkills } from './workbenchSkills'
 import { validModelContext } from '../shared/modelContext'
-import { isReasoningEffort } from '../shared/modelReasoning'
-import type { ModelReasoningCapabilities, ReasoningEffort } from '../shared/types'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort } from '../shared/modelReasoning'
+import type { ExternalAgentStatus, ModelReasoningCapabilities, ReasoningEffort } from '../shared/types'
 export { CODEX_RUNTIME_VERSION } from './runtimeTarget'
 const CODEX_ENV_KEY = 'MODMIND_THIRD_PARTY_API_KEY'
 const DOWNLOAD_ATTEMPTS_PER_SOURCE = 2
@@ -95,16 +96,6 @@ interface ManagedRuntimePreparation {
 }
 const managedRuntimePreparations = new Map<string, ManagedRuntimePreparation>()
 
-/**
- * The quota workflow must not silently run an arbitrary global Codex CLI.
- * `codex --version` prefixes vary between releases, so compare the first
- * standalone semantic version rather than the whole display string.
- */
-export function isManagedCodexVersion(version: string | undefined): boolean {
-  const match = version?.trim().match(/(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$)/)
-  return match?.[1] === CODEX_RUNTIME_VERSION
-}
-
 function progress(options: Pick<PrepareCodexOptions, 'onProgress'>, value: CodexSetupProgress): void {
   options.onProgress?.(value)
 }
@@ -122,6 +113,18 @@ async function usableManagedCodex(root: string, executable: string, signal?: Abo
   catch { signal?.throwIfAborted(); return false }
 }
 
+export async function getManagedCodexStatus(rootDir: string): Promise<ExternalAgentStatus> {
+  const target = resolveCodexRuntimeTarget()
+  if (!target.supported) return { kind: 'codex', label: 'Codex', installed: false, compatible: false, executable: '', detail: target.reason }
+  const executable = managedCodexExecutablePath(rootDir)
+  const installed = await usableManagedCodex(managedCodexRuntimePath(rootDir), executable)
+  return {
+    kind: 'codex', label: 'Codex', installed, executable: installed ? executable : '',
+    version: installed ? CODEX_RUNTIME_VERSION : undefined,
+    detail: installed ? '托管运行时已就绪' : '首次使用时准备托管运行时'
+  }
+}
+
 /** Only retire completed installations after the pinned runtime has passed validation. */
 async function pruneObsoleteCodexRuntimes(rootDir: string): Promise<void> {
   const cache = path.resolve(rootDir, 'codex-runtime')
@@ -133,7 +136,7 @@ async function pruneObsoleteCodexRuntimes(rootDir: string): Promise<void> {
     const realCache = await fs.realpath(cache)
     for (const entry of await fs.readdir(cache, { withFileTypes: true })) {
       const match = /^(\d+\.\d+\.\d+)-([a-z0-9]+-[a-z0-9]+)$/.exec(entry.name)
-      if (!entry.isDirectory() || entry.name === currentName || match?.[2] !== target) continue
+      if (!entry.isDirectory() || entry.name === currentName || entry.name === '0.154.0-' + target || match?.[2] !== target) continue
       const obsolete = path.join(realCache, entry.name)
       try {
         if (!(await fs.lstat(obsolete)).isDirectory() || path.relative(realCache, await fs.realpath(obsolete)) !== entry.name) continue
@@ -161,7 +164,7 @@ function validateConfig(value: unknown): CodexServerConfig {
   const apiKey = typeof record.apiKey === 'string' ? record.apiKey.trim() : ''
   const baseUrl = typeof record.baseUrl === 'string' ? normalizeBaseUrl(record.baseUrl) : ''
   const model = typeof record.model === 'string' ? record.model.trim() : ''
-  const reasoningEffort = isReasoningEffort(record.reasoningEffort) ? record.reasoningEffort : undefined
+  const reasoningEffort = isReasoningEffort(record.reasoningEffort) ? record.reasoningEffort : DEFAULT_REASONING_EFFORT
   if (!apiKey || !baseUrl || !model) throw new Error('服务端配置缺少 API Key、Base URL 或模型名')
   if (record.contextWindow !== undefined && !validModelContext(record.contextWindow)) throw new Error('上下文窗口必须是 1,024–100,000,000 之间的整数')
   const upstreamBaseUrl = typeof record.upstreamBaseUrl === 'string' ? normalizeBaseUrl(record.upstreamBaseUrl) : undefined
@@ -199,16 +202,16 @@ function codexConfigText(config: CodexServerConfig, modelCatalogPath: string | u
   ].join('\n')
 }
 
+function codexModelOptions(config: CodexServerConfig) {
+  return { baseUrl: config.upstreamBaseUrl ?? config.baseUrl, contextWindow: config.contextWindow, declaredContextWindow: config.declaredContextWindow, declaredMaxOutputTokens: config.declaredMaxOutputTokens, declaredMaxInputTokens: config.declaredMaxInputTokens, reasoning: config.reasoningCapabilities, allowLongerContext: config.allowLongerContext }
+}
+
 async function writeCodexConfig(configPath: string, config: CodexServerConfig): Promise<boolean> {
-  const options = { baseUrl: config.upstreamBaseUrl ?? config.baseUrl, contextWindow: config.contextWindow, declaredContextWindow: config.declaredContextWindow, declaredMaxOutputTokens: config.declaredMaxOutputTokens, declaredMaxInputTokens: config.declaredMaxInputTokens, reasoning: config.reasoningCapabilities, allowLongerContext: config.allowLongerContext }
+  const options = codexModelOptions(config)
   const catalog = await prepareCodexModelCatalog(path.dirname(configPath), config.model, options)
   const autoCompactTokenLimit = resolveCodexAutoCompactTokenLimit(config.model, options, config.autoCompactTokenLimit)
   const desired = codexConfigText(config, catalog.path, autoCompactTokenLimit)
-  const current = await fs.readFile(configPath, 'utf8').catch(() => '')
-  if (current === desired) return catalog.changed
-  await fs.mkdir(path.dirname(configPath), {recursive: true})
-  await fs.writeFile(configPath, desired, 'utf8')
-  return true
+  return await syncPreparedText(configPath, desired) || catalog.changed
 }
 
 async function syncBundledSkills(sourceDirectory: string | undefined, home: string, names?: readonly string[], directories?: readonly string[]): Promise<boolean> {
@@ -361,7 +364,7 @@ export async function ensureManagedCodexRuntime(options: EnsureManagedCodexOptio
 
 export async function prepareCodex(options: PrepareCodexOptions): Promise<CodexSetupResult> {
   options.signal?.throwIfAborted()
-  progress(options, {stage: 'checking', title: '正在检查开发工具', detail: '正在检测本机 Codex', status: 'running'})
+  progress(options, {stage: 'checking', title: '正在检查开发工具', detail: '正在准备 ModMind 托管的 Codex', status: 'running'})
   const executable = options.existingExecutable || await ensureManagedCodexRuntime(options)
   options.signal?.throwIfAborted()
   const version = await probeCodexExecutable(executable, options.signal)
@@ -393,7 +396,7 @@ export async function prepareCodex(options: PrepareCodexOptions): Promise<CodexS
     executable,
     model: config.model,
     adapterRouteId: config.baseUrl.match(/\/adapter\/([a-f0-9]{32})\/v1\/?$/)?.[1],
-    contextWindow: (buildCodexModelCatalog(config.model, { baseUrl: config.upstreamBaseUrl ?? config.baseUrl, contextWindow: config.contextWindow, reasoning: config.reasoningCapabilities })?.models.find(entry => entry.slug === config.model)
+    contextWindow: (buildCodexModelCatalog(config.model, codexModelOptions(config))?.models.find(entry => entry.slug === config.model)
       ?? builtinCatalog.models.find(entry => entry.slug === config.model))?.context_window,
     version,
     configPath,

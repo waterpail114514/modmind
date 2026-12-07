@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, CircleAlert, Download, FolderOpen, LoaderCircle, LogIn, PackageOpen, RefreshCw, X } from 'lucide-react'
-import type { DeviceConnectionState, ExistingProjectAnalysis, ExistingProjectInspectionProgress, ProjectInfo } from '../../../shared/types'
+import { ArrowRight, Check, CheckCircle2, CircleAlert, Download, FolderOpen, KeyRound, LoaderCircle, LogIn, PackageOpen, Plug, RefreshCw, X } from 'lucide-react'
+import type { CodexConnectionTestResult, DeviceConnectionState, ExistingProjectAnalysis, ExistingProjectInspectionProgress, ProjectInfo } from '../../../shared/types'
 import { studioCreationRecords, studioFieldVisible, studioFormInput, studioFormValues, studioAdoptionFormValues } from '../../../shared/studios'
 import { refreshFeaturePlugins, useFeaturePlugins } from '../featurePlugins'
 import { featureInstallPlan } from '../featureInstallPlan'
@@ -10,8 +10,28 @@ import { StudioFields } from './StudioProjectForm'
 
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const bytes = (value: number): string => value >= 1024 * 1024 ? `${(value / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(value / 1024)} KB`
+const FIELDS_PER_PAGE = 3
 
-export function MokoAccountPanel({ account, onAccountChange, onSkip }: { account: DeviceConnectionState; onAccountChange: (state: DeviceConnectionState) => void; onSkip: () => void }): React.JSX.Element {
+function describeCustomTestFailure(result: CodexConnectionTestResult): string {
+  const status = result.httpStatus
+  if (result.failureKind === 'credential-required') return '请填写 API Key 后再测试'
+  if (result.failureKind === 'invalid-payload') return '返回的不是有效模型目录，请确认 Base URL'
+  if (status === 401) return 'HTTP 401 · API Key 无效或已失效'
+  if (status === 403) return 'HTTP 403 · 密钥没有访问权限'
+  if (status === 404) return 'HTTP 404 · 未找到模型列表接口，请确认地址（通常以 /v1 结尾）'
+  if (status === 429) return 'HTTP 429 · 请求过于频繁或额度不足'
+  if (typeof status === 'number' && status >= 500) return `HTTP ${status} · 服务端暂时出错`
+  if (result.failureKind === 'timeout') return '连接超时，请检查地址或网络代理'
+  if (result.failureKind === 'network') return '无法连接，请检查 Base URL 与网络'
+  return result.error || '连接测试未通过'
+}
+
+export function MokoAccountPanel({ account, onAccountChange, onCustomApi, onSkip }: {
+  account: DeviceConnectionState
+  onAccountChange: (state: DeviceConnectionState) => void
+  onCustomApi: () => void
+  onSkip: () => void
+}): React.JSX.Element {
   const [busy, setBusy] = useState<'login' | 'cancel' | null>(null)
   const [error, setError] = useState('')
   const request = useRef(0), pending = useRef<'login' | 'cancel' | null>(null)
@@ -25,15 +45,182 @@ export function MokoAccountPanel({ account, onAccountChange, onSkip }: { account
   }
   const authorizing = account.status === 'authorizing'
   return <section className="moko-choice-panel moko-account-panel" aria-label="连接账号">
-    <h2>{authorizing ? '等你回来' : '连接你的账号'}</h2>
-    {authorizing ? <p className="moko-panel-status"><LoaderCircle size={18} className="spin" />请在浏览器完成授权，登录结果会自动显示在这里。</p> : <p className="moko-panel-status">连接后就可以让 AI 帮你一起创作，也可以稍后再连。</p>}
-    {!account.configured ? <p className="moko-panel-error" role="alert">账号服务暂未配置，可以先继续教程。</p> : null}
+    <h2>{authorizing ? '等你回来' : '连接你的 AI 服务'}</h2>
+    {authorizing ? <p className="moko-panel-status"><LoaderCircle size={18} className="spin" />请在浏览器完成授权，登录结果会自动显示在这里。</p> : <p className="moko-panel-status">登录 ModMind 账号即可直接使用，也可以接入你自己的自定义 API。</p>}
+    {!account.configured ? <p className="moko-panel-error" role="alert">账号服务暂未配置，可使用自定义 API 或先继续教程。</p> : null}
     {error || account.status === 'error' ? <p className="moko-panel-error" role="alert"><CircleAlert size={16} />{error || account.message || '连接失败，请重试。'}</p> : null}
     <div className="moko-panel-actions">
-      {authorizing ? <button className="secondary-button" disabled={busy === 'cancel'} onClick={() => void run(() => window.modmind.device.cancelAuthorization(), 'cancel')}><X size={16} />取消授权</button> : <button className="primary-button" disabled={Boolean(busy) || !account.configured} onClick={() => void run(() => window.modmind.device.authorize(), 'login')}>{busy ? <LoaderCircle size={17} className="spin" /> : <LogIn size={17} />}{account.status === 'error' ? '重新登录' : '登录账号'}</button>}
-      <button className="moko-text-button" disabled={Boolean(busy)} onClick={onSkip}>稍后登录</button>
+      {authorizing
+        ? <button className="secondary-button" disabled={busy === 'cancel'} onClick={() => void run(() => window.modmind.device.cancelAuthorization(), 'cancel')}><X size={16} />取消授权</button>
+        : <button className="primary-button" disabled={Boolean(busy) || !account.configured} onClick={() => void run(() => window.modmind.device.authorize(), 'login')}>{busy ? <LoaderCircle size={17} className="spin" /> : <LogIn size={17} />}{account.status === 'error' ? '重新登录' : '登录账号'}</button>}
+      {!authorizing ? <button className="secondary-button" disabled={Boolean(busy)} onClick={onCustomApi}><KeyRound size={16} />使用自定义 API</button> : null}
+      <button className="moko-text-button" disabled={Boolean(busy)} onClick={onSkip}>稍后配置</button>
     </div>
   </section>
+}
+
+export function MokoCustomApiPanel({ onConfigured, onSkip, onBusyChange }: {
+  onConfigured: () => Promise<void> | void
+  onSkip: () => void
+  onBusyChange: (busy: boolean) => void
+}): React.JSX.Element {
+  const [codexState, setCodexState] = useState<'checking' | 'missing' | 'ready'>('checking')
+  const [installing, setInstalling] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [baseUrl, setBaseUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [model, setModel] = useState('')
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([])
+  const [testNote, setTestNote] = useState('')
+  const [error, setError] = useState('')
+  const mounted = useRef(true)
+
+  const busy = installing || testing || saving
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { onBusyChange(busy); return () => onBusyChange(false) }, [busy, onBusyChange])
+
+  useEffect(() => {
+    let active = true
+    const detect = async (): Promise<void> => {
+      try {
+        const list = await window.modmind.externalAgents.detect()
+        if (!active) return
+        const codex = list.find(item => item.kind === 'codex')
+        setCodexState(codex?.installed ? 'ready' : 'missing')
+      } catch (reason) {
+        if (!active) return
+        setCodexState('missing')
+        setError(message(reason))
+      }
+    }
+    void detect()
+    return () => { active = false }
+  }, [])
+
+  const installCodex = async (): Promise<void> => {
+    if (installing) return
+    setInstalling(true); setError('')
+    try {
+      const status = await window.modmind.externalAgents.install('codex')
+      if (!mounted.current) return
+      if (status.installed) setCodexState('ready')
+      else setError('运行环境未检测到，请重试或稍后在设置中安装。')
+    } catch (reason) {
+      if (mounted.current) setError(message(reason))
+    } finally {
+      if (mounted.current) setInstalling(false)
+    }
+  }
+
+  const testConnection = async (): Promise<void> => {
+    const trimmedUrl = baseUrl.trim()
+    if (!trimmedUrl) { setError('请先填写 Base URL。'); return }
+    setTesting(true); setError(''); setTestNote('')
+    try {
+      const result = await window.modmind.externalAgents.testConnection({
+        baseUrl: trimmedUrl,
+        apiKey: apiKey.trim() || undefined
+      })
+      if (!mounted.current) return
+      if (result.ok) {
+        setDiscoveredModels(result.models)
+        if (!model.trim() && result.models.length) setModel(result.models[0])
+        setTestNote(result.models.length ? `连接成功 · 发现 ${result.models.length} 个模型` : '接口可达，请手动填写模型 ID')
+      } else {
+        setError(describeCustomTestFailure(result))
+      }
+    } catch (reason) {
+      if (mounted.current) setError(message(reason))
+    } finally {
+      if (mounted.current) setTesting(false)
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    const trimmedUrl = baseUrl.trim()
+    const trimmedKey = apiKey.trim()
+    const trimmedModel = model.trim()
+    if (!trimmedUrl) { setError('请填写 Base URL。'); return }
+    if (!trimmedKey) { setError('请填写 API Key。'); return }
+    if (!trimmedModel) { setError('请填写模型 ID，或先测试连接后选择模型。'); return }
+    setSaving(true); setError('')
+    try {
+      const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      await window.modmind.externalAgents.saveProfile({
+        id,
+        name: '自定义 API',
+        mode: 'hosted',
+        baseUrl: trimmedUrl,
+        model: trimmedModel,
+        apiKey: trimmedKey
+      })
+      await window.modmind.externalAgents.setActiveProfile(id)
+      if (!mounted.current) return
+      await onConfigured()
+    } catch (reason) {
+      if (mounted.current) setError(message(reason))
+    } finally {
+      if (mounted.current) setSaving(false)
+    }
+  }
+
+  if (codexState === 'checking') {
+    return <section className="moko-workflow-panel moko-custom-api-panel" aria-label="配置自定义 API">
+      <h2>配置自定义 API</h2>
+      <div className="moko-panel-content">
+        <p className="moko-panel-status"><LoaderCircle size={17} className="spin" />正在检查本地运行时…</p>
+      </div>
+    </section>
+  }
+
+  if (codexState === 'missing') {
+    return <section className="moko-workflow-panel moko-custom-api-panel" aria-label="准备自定义 API 运行时">
+      <h2>先安装自定义 API 运行时</h2>
+      <div className="moko-panel-content">
+        <p className="moko-panel-status">自定义 API 需要本地 Codex 运行时。下载完成后就可以填写接口地址与密钥。</p>
+        {error ? <p className="moko-panel-error" role="alert"><CircleAlert size={16} />{error}</p> : null}
+      </div>
+      <div className="moko-panel-actions">
+        <button className="primary-button" type="button" disabled={installing} onClick={() => void installCodex()}>{installing ? <LoaderCircle size={17} className="spin" /> : <Download size={17} />}{installing ? '正在下载安装…' : '一键下载并准备'}</button>
+        <button className="moko-text-button" type="button" disabled={installing} onClick={onSkip}>稍后配置</button>
+      </div>
+    </section>
+  }
+
+  return <form className="moko-workflow-panel moko-custom-api-panel" aria-label="配置自定义 API" onSubmit={event => { event.preventDefault(); void save() }}>
+    <h2>配置自定义 API</h2>
+    <div className="moko-panel-content">
+      <div className="moko-custom-api-fields">
+        <label className="studio-declared-field">
+          <span>Base URL</span>
+          <input type="url" value={baseUrl} disabled={busy} placeholder="https://api.example.com/v1" onChange={event => { setBaseUrl(event.target.value); setTestNote('') }} />
+        </label>
+        <label className="studio-declared-field">
+          <span>API Key</span>
+          <input type="password" value={apiKey} disabled={busy} placeholder="输入你的 API Key" onChange={event => { setApiKey(event.target.value); setTestNote('') }} />
+        </label>
+        <label className="studio-declared-field">
+          <span>模型 ID</span>
+          {discoveredModels.length > 0 ? (
+            <select value={discoveredModels.includes(model) ? model : ''} disabled={busy} onChange={event => setModel(event.target.value)}>
+              <option value="" disabled>选择模型</option>
+              {discoveredModels.map(item => <option key={item} value={item}>{item}</option>)}
+            </select>
+          ) : (
+            <input value={model} disabled={busy} placeholder="例如 gpt-5.4 或测试连接后选择" onChange={event => setModel(event.target.value)} />
+          )}
+        </label>
+      </div>
+      {testNote ? <p className="moko-panel-status moko-custom-api-ok" role="status"><CheckCircle2 size={16} />{testNote}</p> : null}
+      {error ? <p className="moko-panel-error" role="alert"><CircleAlert size={16} />{error}</p> : null}
+    </div>
+    <div className="moko-panel-actions">
+      <button className="primary-button" type="submit" disabled={busy}>{saving ? <LoaderCircle size={16} className="spin" /> : null}{saving ? '正在保存…' : '保存并继续'}</button>
+      <button className="secondary-button" type="button" disabled={busy} onClick={() => void testConnection()}>{testing ? <LoaderCircle size={16} className="spin" /> : <Plug size={16} />}{testing ? '正在测试…' : '测试连接'}</button>
+      <button className="moko-text-button" type="button" disabled={busy} onClick={onSkip}>稍后配置</button>
+    </div>
+  </form>
 }
 
 export function MokoToolsPanel({ session, onContinue, onBusyChange, continueLabel }: { session: OnboardingSession; onContinue: () => void; onBusyChange: (busy: boolean) => void; continueLabel?: string }): React.JSX.Element {
@@ -68,7 +255,6 @@ export function MokoToolsPanel({ session, onContinue, onBusyChange, continueLabe
         else if (!entry.available || entry.updateAvailable) {
           if (entry.builtin) throw new Error(`${entry.name}没有正常加载，请修复软件安装后重试。`)
           await window.modmind.featurePlugins.installOfficial(id)
-          // An updated component may intentionally retain its disabled state.
           const updated = (await window.modmind.featurePlugins.store()).entries.find(value => value.id === id)
           if (updated?.installed && !updated.enabled && !updated.error) await window.modmind.featurePlugins.setEnabled(id, true)
         }
@@ -169,18 +355,23 @@ export function MokoProjectPanel({ session, update, analysis, onCreated, onBusyC
   }, [record?.definition, analysis])
   const values = useMemo<Record<string, string>>(() => definition ? { ...(analysis ? studioAdoptionFormValues(definition, analysis) : studioFormValues(definition)), ...session.projectDraft, ...(!analysis ? { edition: 'java' } : {}) } : {}, [definition, session.projectDraft, analysis])
   const fields = definition?.creation?.fields.filter(field => !field.readOnly && studioFieldVisible(field.when, values)) ?? []
-  const index = Math.min(session.fieldIndex, Math.max(0, fields.length - 1)), field = fields[index]
+  const pageCount = Math.max(1, Math.ceil(fields.length / FIELDS_PER_PAGE))
+  const pageIndex = Math.min(session.fieldIndex, pageCount - 1)
+  const pageFields = fields.slice(pageIndex * FIELDS_PER_PAGE, (pageIndex + 1) * FIELDS_PER_PAGE)
+  const pageFieldIds = useMemo(() => pageFields.map(item => item.id), [pageFields])
+  const isLastPage = pageIndex >= pageCount - 1
   const form = useRef<HTMLFormElement>(null), creating = useRef(false)
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   useEffect(() => { onBusyChange(busy); return () => onBusyChange(false) }, [busy, onBusyChange])
   const submit = async (): Promise<void> => {
     if (analysis?.modpack?.blockedReason) { setError(analysis.modpack.blockedReason); return }
-    if (!definition || !record?.available || !field || creating.current || session.projectMode === 'existing' && !analysis || !form.current?.reportValidity()) return
-    if (field.required && !values[field.id]?.trim()) { setError('这一项还没有填好。'); return }
+    if (!definition || !record?.available || !pageFields.length || creating.current || session.projectMode === 'existing' && !analysis || !form.current?.reportValidity()) return
+    const missingOnPage = pageFields.find(item => item.required && !values[item.id]?.trim())
+    if (missingOnPage) { setError(`请先填写「${missingOnPage.title}」。`); return }
     setError('')
-    if (index < fields.length - 1) { update({ fieldIndex: index + 1 }); return }
+    if (!isLastPage) { update({ fieldIndex: pageIndex + 1 }); return }
     const missing = fields.findIndex(value => value.required && !values[value.id]?.trim())
-    if (missing >= 0) { update({ fieldIndex: missing }); setError('先把这一项填好，再创建项目。'); return }
+    if (missing >= 0) { update({ fieldIndex: Math.floor(missing / FIELDS_PER_PAGE) }); setError(`先把「${fields[missing].title}」填好，再创建项目。`); return }
     creating.current = true; setBusy(true)
     try {
       const input = studioFormInput(definition, values)
@@ -196,12 +387,15 @@ export function MokoProjectPanel({ session, update, analysis, onCreated, onBusyC
     <h2>{analysis ? '确认项目配置' : '配置你的作品'}</h2>
     <div className="moko-panel-content">
       {analysis && (analysis.kind === 'partial' || analysis.kind === 'api-docs') ? <p className="moko-panel-status">{analysis.kind === 'partial' ? '识别到部分源码' : '识别到 API 文档'}，会创建项目并导入这些内容。</p> : null}
-      {definition && field ? <><p className="moko-panel-status">{analysis ? `${analysis.sourceName} · ` : ''}{index + 1} / {fields.length}</p><StudioFields definition={definition} fieldId={field.id} values={values} onChange={projectDraft => update({ projectDraft })} disabled={busy} versionCandidates={analysis?.minecraftVersions} preserveEmptyLoader={Boolean(analysis)} /></> : <p className="moko-panel-status">{features.ready ? '工作台还没有准备好，请返回上一步重新检查工具。' : '正在读取项目配置…'}</p>}
+      {definition && pageFields.length ? <>
+        {(analysis || pageCount > 1) ? <p className="moko-panel-status">{analysis ? `${analysis.sourceName}${pageCount > 1 ? ' · ' : ''}` : ''}{pageCount > 1 ? `第 ${pageIndex + 1} / ${pageCount} 步` : ''}</p> : null}
+        <StudioFields definition={definition} fieldIds={pageFieldIds} values={values} onChange={projectDraft => update({ projectDraft })} disabled={busy} versionCandidates={analysis?.minecraftVersions} preserveEmptyLoader={Boolean(analysis)} />
+      </> : <p className="moko-panel-status">{features.ready ? '工作台还没有准备好，请返回上一步重新检查工具。' : '正在读取项目配置…'}</p>}
       {error ? <p className="moko-panel-error" role="alert"><CircleAlert size={16} />{error}</p> : null}
     </div>
     <div className="moko-panel-actions">
-      <button className="primary-button" type="submit" disabled={busy || !record?.available || !field || session.projectMode === 'existing' && !analysis}>{busy ? <LoaderCircle size={17} className="spin" /> : index === fields.length - 1 ? <FolderOpen size={17} /> : null}{busy ? analysis ? '正在导入…' : '正在创建…' : index === fields.length - 1 ? analysis ? '导入项目并继续' : '创建项目并继续' : '下一项'}{!busy && index < fields.length - 1 ? <ArrowRight size={17} /> : null}</button>
-      {index > 0 ? <button className="moko-text-button" type="button" disabled={busy} onClick={() => { setError(''); update({ fieldIndex: index - 1 }) }}>上一项</button> : null}
+      <button className="primary-button" type="submit" disabled={busy || !record?.available || !pageFields.length || session.projectMode === 'existing' && !analysis}>{busy ? <LoaderCircle size={17} className="spin" /> : isLastPage ? <FolderOpen size={17} /> : null}{busy ? analysis ? '正在导入…' : '正在创建…' : isLastPage ? analysis ? '导入项目并继续' : '创建项目并继续' : '下一步'}{!busy && !isLastPage ? <ArrowRight size={17} /> : null}</button>
+      {pageIndex > 0 ? <button className="moko-text-button" type="button" disabled={busy} onClick={() => { setError(''); update({ fieldIndex: pageIndex - 1 }) }}>上一步</button> : null}
     </div>
   </form>
 }

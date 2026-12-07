@@ -78,6 +78,15 @@ actions.manage = input => {
   host.assertProjectMutationAllowed(project.path, '管理项目版本')
   const git = requireGitService()
   switch (input.operation) {
+    case 'createSnapshot': {
+      const label = typeof input.label === 'string' && input.label.trim() ? input.label.trim().slice(0, 120) : '工作台快照'
+      return host.createProjectSnapshot(label, {}, project)
+    }
+    case 'restoreSnapshot': {
+      if (input.confirmed !== true) throw new Error('恢复项目快照需要用户明确要求并传 confirmed=true')
+      if (typeof input.id !== 'string' || !input.id.trim()) throw new Error('请提供要恢复的快照 id')
+      return host.restoreProjectSnapshot(input.id.trim(), project.path)
+    }
     case 'deleteSnapshots': {
       if (input.confirmed !== true) throw new Error('请确认删除所选快照')
       return host.deleteProjectSnapshots(input.ids, project.path).then(result => ({ projectPath: project.path, deletedIds: result.deletedIds, failed: result.failed, remainingCount: result.snapshots.length }))

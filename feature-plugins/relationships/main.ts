@@ -1,3 +1,5 @@
+import { copyManagedMods, removeManagedMod } from '../../src/main/managedModFiles'
+import { assertContentTarget } from '../../src/main/contentInstallTransaction'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { promises as fs, readFileSync, createReadStream } from "node:fs"
@@ -107,9 +109,28 @@ const actions: Record<string, (input: Record<string, unknown>, context: FeatureP
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "relationships" }, () => handler(host.event(), ...(input.args as any[]))) }
 let dependencyService: DependencyService | null = null;
 let addonRelationshipService: AddonRelationshipService | null = null;
+async function runtimeModsDirectory(project: ProjectInfo): Promise<string> {
+    const directory = path.join(project.path, host.projectDataDirectory(project), 'minecraft', 'mods')
+    await assertContentTarget(project.path, directory)
+    return directory
+}
+// Use the same local staging directory when the project's testing runtime is inactive.
+const projectRuntimeMods = {
+    importRuntime: async (filePath: string, project: ProjectInfo) => {
+        const runtime = host.featurePluginService.activeService<ReturnType<typeof import('../testing/main').activate>>('testing')?.minecraftRuntime
+        if (runtime && host.currentProject?.path === project.path) return host.aiProjectContext.run(project, () => runtime.importMods([filePath]))
+        await copyManagedMods(project, await runtimeModsDirectory(project), [filePath])
+    },
+    removeRuntime: async (fileName: string, project: ProjectInfo) => {
+        const runtime = host.featurePluginService.activeService<ReturnType<typeof import('../testing/main').activate>>('testing')?.minecraftRuntime
+        if (runtime && host.currentProject?.path === project.path) return host.aiProjectContext.run(project, () => runtime.removeMod(fileName))
+        await removeManagedMod(project, await runtimeModsDirectory(project), fileName)
+    }
+}
 function requireDependencyService(): DependencyService {
     if (!dependencyService) {
-        dependencyService = new DependencyService(host.requireProject, (filePath) => host.requireMinecraftRuntime().importMods([filePath]), (fileName) => host.requireMinecraftRuntime().removeMod(fileName), app.getVersion());
+        const { importRuntime, removeRuntime } = projectRuntimeMods
+        dependencyService = new DependencyService(host.requireProject, importRuntime, removeRuntime, app.getVersion());
     }
     return dependencyService;
 }
@@ -118,8 +139,7 @@ function createAddonRelationshipService(getProject: () => ProjectInfo, runtimeIn
         getProject,
         registry: host.requireModProviderRegistry,
         cacheRoot: path.join(app.getPath('userData'), 'addon-references'),
-        importRuntime: runtimeIntegration ? (filePath) => host.requireMinecraftRuntime().importMods([filePath]) : async () => undefined,
-        removeRuntime: runtimeIntegration ? (fileName) => host.requireMinecraftRuntime().removeMod(fileName) : async () => undefined,
+        ...(runtimeIntegration ? projectRuntimeMods : { importRuntime: async () => undefined, removeRuntime: async () => undefined }),
         readProject: (projectPath) => host.readProjectInfo(projectPath),
         mcmod: host.mcmodService
     });
@@ -255,5 +275,37 @@ actions["addon_relationships"] = (input, context) => createMcpHandlers(host.requ
 actions["addon_prepare"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).addonPrepare!(input)
 actions["addon_import"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).addonImport!(Array.isArray(input.paths) ? input.paths.map(String) : [], typeof input.role === 'string' ? input.role : undefined)
 actions["addon_link_project"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).addonLinkProject!(String(input.projectPath ?? ''))
+actions["relationships_audit"] = async (input) => {
+    const op = typeof input.operation === 'string' ? input.operation : 'all';
+    if (op === 'dependencies') return { dependencies: await requireDependencyService().list(), audit: await requireDependencyService().audit() };
+    if (op === 'relationships') return { relationships: await requireAddonRelationshipService().list(), audit: await requireAddonRelationshipService().audit() };
+    if (op === 'all') return {
+        dependencies: await requireDependencyService().list(),
+        dependencyAudit: await requireDependencyService().audit(),
+        relationships: await requireAddonRelationshipService().list(),
+        relationshipAudit: await requireAddonRelationshipService().audit()
+    };
+    throw new Error('未知依赖与联动审计操作');
+}
+actions["relationships_manage"] = async (input) => {
+    switch (input.operation) {
+        case 'set-role': {
+            if (typeof input.relationshipId !== 'string' || !input.relationshipId.trim() || !['required', 'optional', 'test'].includes(String(input.role)))
+                throw new Error('联动关系参数无效');
+            return requireAddonRelationshipService().setRole(input.relationshipId.trim(), input.role as AddonRelationshipRole);
+        }
+        case 'remove-relationship': {
+            if (input.confirmed !== true) throw new Error('移除联动关系需要用户明确要求并传 confirmed=true');
+            if (typeof input.relationshipId !== 'string' || !input.relationshipId.trim()) throw new Error('联动关系 ID 无效');
+            return requireAddonRelationshipService().remove(input.relationshipId.trim());
+        }
+        case 'remove-dependency': {
+            if (input.confirmed !== true) throw new Error('移除依赖需要用户明确要求并传 confirmed=true');
+            if (typeof input.projectId !== 'string' || !input.projectId.trim()) throw new Error('依赖 projectId 无效');
+            return requireDependencyService().remove(input.projectId.trim());
+        }
+        default: throw new Error('未知依赖与联动管理操作');
+    }
+}
 return { actions, buildLinkedProjectTree, resolveAddonImportPaths, linkAddonProject, createMcpHandlers, requireDependencyService, createAddonRelationshipService, requireAddonRelationshipService, normalizeAddonPrepareInput, DependencyService, AddonRelationshipService, readAddonRelationships,  }
 }

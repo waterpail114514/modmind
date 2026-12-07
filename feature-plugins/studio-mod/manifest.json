@@ -2,8 +2,9 @@
   "format": "modmind-feature",
   "apiVersion": 2,
   "hostVersion": "1.5.0-plugintest",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "assets": {

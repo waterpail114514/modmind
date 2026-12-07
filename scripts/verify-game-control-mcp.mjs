@@ -32,6 +32,7 @@ await build({ stdin: { contents: `import { configureStudios, StudioRegistry } fr
 const { gameControlMcpFixture, BackgroundMinecraftTestService, MinecraftRuntimeManager, archiveRead } = createRequire(import.meta.url)(path.join(directory, 'harness.cjs'))
 const project = { name: 'Background MCP acceptance', path: path.join(directory, 'project'), loader: arg('loader') || 'fabric', minecraftVersion, kind: 'mod' }
 await fs.mkdir(project.path, { recursive: true })
+const projectRuntime = new MinecraftRuntimeManager({ getProject: () => project, onState: () => {}, onEvent: () => {} })
 // Loader-matrix Fabric runs also prove that the shared service copies and loads
 // an owned project artifact. Vanilla runs keep the clean-client path.
 const fixtureMod = process.argv.includes('--fixture-mod') || arg('loader') === 'fabric'
@@ -70,9 +71,9 @@ async function buildFixtureMod() {
     fixtureSource = `package dev.modmind.acceptance; @${annotation}("${fixtureId}") public final class ModMindFixture { public ModMindFixture() { System.out.println("MODMIND_PROJECT_MOD_LOADED"); } }`
     metadata = `modLoader="javafml"\nloaderVersion="[1,)"\nlicense="AGPL-3.0-only"\n[[mods]]\nmodId="${fixtureId}"\nversion="1.0.0"\ndisplayName="Owned acceptance fixture"\n`
   }
-  const source = path.join(project.path, '.modmind/minecraft/fixture'), classes = path.join(source, project.loader === 'fabric' ? 'classes' : 'fml-classes'), mods = path.join(source, 'mods')
-  await fs.mkdir(classes, { recursive: true }); await fs.mkdir(mods, { recursive: true })
-  const file = path.join(source, 'ModMindFixture.java'), jar = path.join(mods, 'modmind-current-project.jar')
+  const source = path.join(project.path, 'build/fixture'), classes = path.join(source, project.loader === 'fabric' ? 'classes' : 'fml-classes')
+  const file = path.join(source, 'ModMindFixture.java'), jar = path.join(project.path, 'build/libs/acceptance-fixture.jar')
+  await fs.mkdir(classes, { recursive: true }); await fs.mkdir(path.dirname(jar), { recursive: true })
   await fs.writeFile(file, fixtureSource)
   const adjacentJavac = path.join(path.dirname(java), 'javac.exe')
   const javac = await fs.access(adjacentJavac).then(() => adjacentJavac, () => 'javac')
@@ -85,6 +86,7 @@ async function buildFixtureMod() {
     await fs.writeFile(path.join(classes, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: client.pack_version.resource, description: 'Owned acceptance project fixture' } }))
   }
   await promisify(execFile)('jar', ['--create', '--file', jar, '-C', classes, '.'], { windowsHide: true, timeout: 30000 })
+  await projectRuntime.syncProjectMod()
   builtFixture = { path: jar, name: path.basename(jar), size: (await fs.stat(jar)).size, modifiedAt: new Date().toISOString(), projectArtifact: true }
   return builtFixture
 }
@@ -94,6 +96,7 @@ if (process.argv.includes('--compile-fixture-only')) {
 }
 let runtime, mcp, observer, observerDone
 const service = new BackgroundMinecraftTestService({ currentProject: () => project, build: buildFixtureMod,
+  instanceRoot: project => projectRuntime.instanceRoot(project),
   createRuntime: (_project, instanceDirectory) => {
     runtime = new MinecraftRuntimeManager({ getProject: () => project, instanceDirectory, getJavaPreference: async () => ({ game: java, build: java, tools: java }), onState: () => {}, onEvent: () => {} })
     Object.assign(runtime, { prepare: async () => {}, readMetadata: async () => ({ loaderVersionId: version, javaPath: java }), resolveLaunchJava: async () => java, resourceRoot: () => resources })
@@ -269,7 +272,7 @@ try {
   if (desktop.gameEverForeground) throw new Error('Game became foreground')
   let projectModArtifact
   if (builtFixture) {
-    const copiedJar = path.join(game, 'mods', builtFixture.name)
+    const copiedJar = path.join(game, 'mods', 'modmind-current-project.jar')
     const sourceHash = createHash('sha256').update(await fs.readFile(builtFixture.path)).digest('hex')
     if (createHash('sha256').update(await fs.readFile(copiedJar)).digest('hex') !== sourceHash) throw new Error('Loaded fixture differs from current project artifact')
     projectModArtifact = { loader: project.loader, bytes: builtFixture.size, sha256: sourceHash, copiedJar: path.relative(directory, copiedJar), markerLog: path.relative(directory, projectModMarkerLog) }

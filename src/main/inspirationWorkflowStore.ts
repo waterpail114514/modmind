@@ -10,7 +10,7 @@ import { InspirationKnowledgeStore } from './inspirationKnowledgeStore'
 import { copyProjectData, projectDataPath, type ProjectDataEndpoint } from './projectStorage'
 
 export interface InspirationWorkflowIdentity { conversationId: string; turnId: string; generation: number }
-interface StoredRecord extends InspirationWorkflowRecord { response: string; features: InspirationFeatures; workflow?: InspirationWorkflow }
+interface StoredRecord extends InspirationWorkflowRecord { response: string; features: InspirationFeatures }
 
 /** Host-owned artifact registration; replay reads records but never reapplies them. */
 export class InspirationWorkflowStore {

@@ -1,12 +1,14 @@
 .authoring-workspace.production-pane {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 960px;
+  width: 100%;
+  max-width: none;
   padding: 22px 24px 32px;
   color: var(--theme-text);
 }
-.authoring-workspace.sound-import-pane { max-width: 720px; }
+.authoring-workspace.sound-import-pane { max-width: none; }
 .authoring-workspace .authoring-toolbar,
 .authoring-workspace .authoring-actions,
 .authoring-workspace .authoring-section-heading {

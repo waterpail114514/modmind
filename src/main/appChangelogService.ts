@@ -66,11 +66,13 @@ export class AppChangelogService {
       const comparison = compareSemanticAppVersions(release.version, this.options.currentVersion)
       return comparison !== null && comparison <= 0
     })
+    const hasUpgradeRange = Boolean(previousVersion && (compareSemanticAppVersions(previousVersion, this.options.currentVersion) ?? 0) < 0)
     return {
       currentVersion: this.options.currentVersion,
       automatic: this.automatic,
       releases,
-      updatedVersions: previousVersion && (compareSemanticAppVersions(previousVersion, this.options.currentVersion) ?? 0) < 0 ? releases.filter(release => (compareSemanticAppVersions(release.version, previousVersion) ?? 0) > 0).map(release => release.version) : undefined
+      previousVersion: hasUpgradeRange ? previousVersion : undefined,
+      updatedVersions: hasUpgradeRange ? releases.filter(release => (compareSemanticAppVersions(release.version, previousVersion!) ?? 0) > 0).map(release => release.version) : undefined
     }
   }
 

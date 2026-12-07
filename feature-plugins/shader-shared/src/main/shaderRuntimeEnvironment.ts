@@ -1,3 +1,4 @@
+import { resolveLocalLaunchVersion } from '../../../../src/main/localClientProfile'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { LaunchPrecheck, MinecraftFolder, Version, type ResolvedVersion } from '@xmcl/core'
@@ -8,8 +9,8 @@ import { assertShaderProject, hash, safeFile, serial } from './shaderFiles'
 
 export interface ShaderRuntimeBinding { instancePath: string; runtimeRoot?: string }
 export interface RuntimeMod { id: string; version: string; file: string; sha256: string; dependencies: string[]; provides: string[]; metadataError?: string }
-const versionId = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,150}$/
-export function validVersionId(value: string): boolean { return versionId.test(value) && !value.endsWith('.') }
+const versionId = /^[\p{L}\p{N}][\p{L}\p{N} _.+-]{0,150}$/u
+export function validVersionId(value: string): boolean { return versionId.test(value) && !/[. ]$/.test(value) }
 
 export async function readRuntimeBinding(directory: string, project: ProjectInfo): Promise<ShaderRuntimeBinding | null> {
   const key = hash((await fs.realpath(project.path)).toLowerCase())
@@ -99,7 +100,8 @@ export async function shaderInstalledVersion(root: string, id: string): Promise<
   if (resolved.mainClass !== 'net.fabricmc.loader.impl.launch.knot.KnotClient') throw new Error('隔离光影测试需要已有 Fabric 运行库')
   if (resolved.libraries.length > 512 || !validVersionId(resolved.minecraftVersion) || !validVersionId(resolved.assets)) throw new Error('游戏运行库规模或资源标识无效')
   for (const library of resolved.libraries) await safeFile(root, `libraries/${library.path}`)
-  await safeFile(root, `versions/${resolved.minecraftVersion}/${resolved.minecraftVersion}.jar`)
+  const launchVersion = await resolveLocalLaunchVersion(root, id, resolved.minecraftVersion)
+  await safeFile(root, `versions/${launchVersion.minecraftVersion}/${launchVersion.minecraftVersion}.jar`)
   const argumentsToCheck = [...resolved.arguments.jvm, ...resolved.arguments.game].flatMap(value => typeof value === 'string' ? [value] : Array.isArray(value.value) ? value.value : [value.value])
   if (argumentsToCheck.some(value => /(?:-javaagent:|-agent(?:lib|path):|-XX:On|^-Djava\.system\.class\.loader|^-Dfabric\.(?:addMods|gameJarPath)|[\r\n\0])/.test(value))) throw new Error('运行库包含额外执行参数；请使用标准 Fabric 配置')
   for (const flag of ['--gameDir', '--assetsDir']) {
@@ -107,7 +109,6 @@ export async function shaderInstalledVersion(root: string, id: string): Promise<
     if (index >= 0 && argumentsToCheck[index + 1] !== (flag === '--gameDir' ? '${game_directory}' : '${assets_root}')) throw new Error('运行库强制了外部游戏目录，无法隔离')
   }
   const folder = MinecraftFolder.from(root), options = { gamePath: root, javaPath: '', version: resolved }
-  await LaunchPrecheck.checkVersion(folder, resolved, options)
   await LaunchPrecheck.checkLibraries(folder, resolved, options)
   const assetFile = await safeFile(root, `assets/indexes/${resolved.assets}.json`)
   if ((await fs.stat(assetFile)).size > 8 * 1024 * 1024) throw new Error('游戏资源索引超过 8 MiB')
@@ -118,7 +119,7 @@ export async function shaderInstalledVersion(root: string, id: string): Promise<
     const file = await safeFile(root, `assets/objects/${asset.hash.slice(0, 2)}/${asset.hash}`), stat = await fs.stat(file)
     if (!stat.isFile() || stat.size !== asset.size) throw new Error(`游戏资源不完整：${asset.hash}`)
   }
-  return resolved
+  return launchVersion
 }
 const irisRuntimeTargets: Record<string, { iris: string; java: number }> = {
   '1.21.1': { iris: '1.8.8', java: 21 },
@@ -152,7 +153,8 @@ export async function shaderRuntimeCapabilities(project: ProjectInfo, binding: S
         if (!entry.isDirectory() || !validVersionId(entry.name)) continue
         try {
           const version = await shaderInstalledVersion(binding.runtimeRoot, entry.name)
-          if (version.minecraftVersion === project.minecraftVersion) result.versions.push({ id: entry.name, minecraft: version.minecraftVersion })
+          const game = version.minecraftVersion === entry.name && version.inheritances.length === 1 ? (await Version.parse(binding.runtimeRoot, entry.name)).minecraftVersion : version.minecraftVersion
+          if (game === project.minecraftVersion) result.versions.push({ id: entry.name, minecraft: game })
         } catch (error) { if (failures.length < 3) failures.push(`${entry.name}：${String((error as Error).message).slice(0, 180)}`) }
       }
       if (!result.versions.length) result.issues.push(`没有完整的 Minecraft ${project.minecraftVersion} / Fabric 运行库${failures.length ? `；${failures.join('；')}` : ''}`)

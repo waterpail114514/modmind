@@ -34,6 +34,7 @@ export async function collectDiagnosticEvidence(collector: DiagnosticArchiveColl
     for (const directory of ['creation', 'server/scenarios', 'server/instances', 'workbench-journal', 'workbench-store', 'migrations', 'snapshots', 'diagnostic-artifacts', 'import']) {
       await scoped(projectPath, `${options.dataDirectory ?? '.modmind'}/${directory}`, `project/evidence/${directory}`, file => (text.test(file) || directory.startsWith('workbench') && /(?:\.json\.previous|\.gz)$/i.test(file)) && (directory !== 'snapshots' || /(?:^|\/)(?:snapshot|manifest|index|catalog).*\.json$/i.test(file)))
     }
+    await scoped(projectPath, '.modmind/specialists/sessions', 'project/evidence/specialists/sessions', file => /^[a-f\d]{64}\.jsonl$/i.test(file))
     for (const directory of ['inspiration-workflows', 'workbench-journal', 'workbench-mirror']) {
       const key = directory.startsWith('workbench') ? journalIdentity : identity
       await scoped(userData, `${directory}/${key}`, `app-runtime/project-evidence/${directory}`, file => text.test(file) || /(?:\.json\.previous|\.gz)$/i.test(file))

@@ -3,12 +3,13 @@ import { createServer } from 'node:http'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
-import { workflowPreferences } from '../shared/smartWorkflow'
+import { LOCAL_CODEX_ACCOUNT } from '../shared/aiSelection'
+import { isWorkbenchTier, workflowPreferences } from '../shared/smartWorkflow'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { mergeAgentSettingsPatch } from '../shared/agentSettingsPatch'
 import { normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits } from '../shared/modelContext'
-import { isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort } from '../shared/modelReasoning'
-import { codexProfileConfiguration, normalizeCodexProfile, synchronizeCodexProfiles } from './codexProfiles'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort } from '../shared/modelReasoning'
+import { codexProfileConfiguration, normalizeCodexProfile, resolveCodexProfile, synchronizeCodexProfiles } from './codexProfiles'
 import { validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
 import { orderModelsForAgent, parseModelPayload } from './deviceIntegration'
 import { ExternalAgentContextWindowError } from './agentContextWindow'
@@ -26,12 +27,12 @@ function fixture(initial: any = {}) {
   const writes: any[] = []
   const state: any = vm.createContext({
     Buffer, URL, AbortSignal, console, LEGACY_CODEX_PROFILE_ID: 'legacy-codex',
-    workflowPreferences, readDeviceCredentials: async () => null, beginnerAiPreferencesFile: () => 'preferences',
+    LOCAL_CODEX_ACCOUNT, resolveCodexProfile, isWorkbenchTier, workflowPreferences, readDeviceCredentials: async () => null, beginnerAiPreferencesFile: () => 'preferences',
     fs: { readFile: async () => JSON.stringify(disk), stat: async () => { throw Object.assign(new Error(), { code: 'ENOENT' }) } }, settingsFile: () => 'synthetic.json',
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (key: string) => Buffer.from(key), decryptString: (key: Buffer) => key.toString() },
     normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits,
     sameApiBaseUrl, mergeAgentSettingsPatch, normalizeCodexProfile, synchronizeCodexProfiles, codexProfileConfiguration,
-    isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort, validateCodexAutoCompactTokenLimit,
+    isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort, DEFAULT_REASONING_EFFORT, validateCodexAutoCompactTokenLimit,
     normalizeAppearance: () => ({}), normalizeAgentApprovalMode: (value: unknown) => value,
     normalizeJavaPreferences: (value: unknown) => value, normalizeNetworkProxyUrl: (value: unknown) => value,
     app: { getPath: () => '/synthetic' }, BrowserWindow: { getAllWindows: () => [] }, pruneSavedBackgroundMedia: async () => {},
@@ -40,7 +41,7 @@ function fixture(initial: any = {}) {
     ExternalAgentContextWindowError, randomUUID: () => 'synthetic-id', orderModelsForAgent, parseModelPayload,
     networkFetch: fetch, requestModelCatalog, modelReasoningCatalog: { refresh: async () => {}, enrich: (models: unknown) => models },
     quotaConfiguration: { current: () => 1 }, scannedModelCapabilities: new Map(), quotaPreferenceKey: (base: string) => base,
-    APP_SETTING_KEYS: [], detectInstalledCodex: async () => ({ installed: true })
+    APP_SETTING_KEYS: [], getManagedCodexStatus: async () => ({ installed: true })
   })
   const names = ['readSettings', 'saveAgentSettings', 'normalizeApiBaseUrl', 'publicAgentSettings', 'configureExternalAgentConnection', 'manageCodexProfiles', 'testCodexProfileConnection', 'probeCodexConnection', 'discoverAvailableModels', 'adoptDeclaredContextWindow', 'scanConfiguredCodex', 'adaptContextWindowAfterOverflow', 'applyAppSettingWrite']
   const code = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? '')).map(node => node.getText(ast)).join('\n')
@@ -74,6 +75,21 @@ describe('custom API profile transactions and discovery', () => {
     await state.manageCodexProfiles({ action: 'activate', id: 'a' })
     expect((await state.readSettings()).externalAgents.codex.reasoningEffort).toBe('high')
   })
+  it('selects the built-in account without displacing saved keys and resolves simultaneous run profiles after restart', async () => {
+    const { state, save, disk } = fixture()
+    await save('a'); await save('b')
+    await state.applyAppSettingWrite({ key: 'codexConnection', value: { action: 'activate', id: LOCAL_CODEX_ACCOUNT } })
+    const reopened = fixture(disk())
+    const [local, a, b] = await Promise.all([LOCAL_CODEX_ACCOUNT, 'a', 'b'].map(id => reopened.state.readSettings(true, id)))
+    expect(local.externalAgents.codex).toMatchObject({ mode: 'local' })
+    expect(local.externalAgents.codex.apiKey).toBeUndefined()
+    expect(a.externalAgents.codex).toMatchObject({ baseUrl: 'https://a.example/v1', apiKey: 'a-synthetic-key' })
+    expect(b.externalAgents.codex).toMatchObject({ baseUrl: 'https://b.example/v1', apiKey: 'b-synthetic-key' })
+    expect((await reopened.state.readSettings()).activeCodexProfileId).toBe(LOCAL_CODEX_ACCOUNT)
+    await reopened.state.manageCodexProfiles({ action: 'delete', id: 'a' })
+    await expect(reopened.state.readSettings(true, 'a')).rejects.toThrow('已删除')
+    expect((await reopened.state.readSettings(true, 'b')).externalAgents.codex.apiKey).toBe('b-synthetic-key')
+  })
   it('keeps the former connection after disk failure and permits retry', async () => {
     const { state, save, disk } = fixture()
     await save('a'); await save('b'); const before = disk()
@@ -101,10 +117,26 @@ describe('custom API profile transactions and discovery', () => {
     expect(disk().codexProfiles[0].reasoningEffort).toBe('high')
     expect(disk().encryptedAgentKeys['codex:legacy-codex']).toBe(disk().encryptedAgentKeys.codex)
   })
+  it('keeps valid preferences when moving an endpoint and rejects newly entered invalid limits', async () => {
+    const { state } = fixture()
+    const profile = { id: 'a', name: 'A', mode: 'hosted', model: 'm', baseUrl: 'https://a.example/v1', apiKey: 'test-key', modelContextWindows: { m: 65536 }, modelAutoCompactTokenLimits: { m: 32768 } }
+    await state.manageCodexProfiles({ action: 'save', profile })
+    const moved = { ...profile, baseUrl: 'https://b.example/v1' }
+    await state.manageCodexProfiles({ action: 'save', profile: moved })
+    expect((await state.readSettings()).externalAgents.codex.modelAutoCompactTokenLimits.m).toBe(32768)
+    await expect(state.manageCodexProfiles({ action: 'save', profile: { ...moved, baseUrl: 'https://c.example/v1', modelAutoCompactTokenLimits: { m: 100000 } } })).rejects.toThrow('自动压缩阈值')
+  })
   it('rejects saved-key reuse at a different origin or tenant path before sending a request', async () => {
     const { state, save } = fixture(); await save('a'); state.probeCodexConnection = vi.fn()
     for (const baseUrl of ['https://b.example/v1', 'https://a.example/other']) expect(await state.testCodexProfileConnection({ id: 'a', baseUrl })).toMatchObject({ ok: false, failureKind: 'credential-required' })
     expect(state.probeCodexConnection).not.toHaveBeenCalled()
+  })
+  it('clears both legacy key entries when its endpoint changes without a replacement key', async () => {
+    const { state, disk } = fixture({ externalAgents: { codex: { mode: 'hosted', baseUrl: 'https://old.example/v1', model: 'm' } }, encryptedAgentKeys: { codex: Buffer.from('old-key').toString('base64') } })
+    await state.manageCodexProfiles({ action: 'save', profile: { id: 'legacy-codex', name: '默认连接', mode: 'hosted', baseUrl: 'https://new.example/v1', model: 'm' } })
+    expect(disk().encryptedAgentKeys?.codex).toBeUndefined()
+    expect(disk().encryptedAgentKeys?.['codex:legacy-codex']).toBeUndefined()
+    expect((await state.readSettings()).externalAgents.codex.hasStoredKey).toBe(false)
   })
   it('migrates shared-key storage before creating the profile list', async () => {
     const { state, disk } = fixture({ externalAgentProvider: 'codex', baseUrl: 'https://legacy.example/v1', model: 'm', encryptedKey: Buffer.from('old-shared-key').toString('base64') })
@@ -209,15 +241,15 @@ describe('custom API profile transactions and discovery', () => {
           const listed = await rpc(child, 1, 'tools/list')
           const tool = listed.result.tools.find((entry: any) => entry.name === 'modmind_set_app_setting')
           expect(tool.inputSchema.properties.key.enum).toContain('codexConnection')
-          const result = await rpc(child, 2, 'tools/call', { name: 'modmind_set_app_setting', arguments: { key: 'codexConnection', value: { action: 'activate', id: readOnly ? 'a' : 'b' } } })
+          const result = await rpc(child, 2, 'tools/call', { name: 'modmind_set_app_setting', arguments: { key: 'codexConnection', value: { action: 'activate', id: readOnly ? 'a' : LOCAL_CODEX_ACCOUNT } } })
           if (readOnly) expect(JSON.stringify(result)).toContain('只读')
           else {
             expect(result.result.isError).not.toBe(true)
             const back = await rpc(child, 3, 'tools/call', { name: 'modmind_get_app_settings', arguments: {} })
-            expect(JSON.parse(back.result.content[0].text).activeCodexProfileId).toBe('b')
+            expect(JSON.parse(back.result.content[0].text).activeCodexProfileId).toBe(LOCAL_CODEX_ACCOUNT)
             expect(JSON.stringify(back)).not.toContain('synthetic-key')
           }
-          expect((await state.readSettings()).activeCodexProfileId).toBe('b')
+          expect((await state.readSettings()).activeCodexProfileId).toBe(LOCAL_CODEX_ACCOUNT)
         } finally { child?.kill(); await bridge.stop() }
       }
     } finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) }

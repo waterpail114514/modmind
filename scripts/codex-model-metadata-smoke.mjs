@@ -32,10 +32,10 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 
 async function check(model, prepareCatalog, reasoningCase) {
   const home = await fs.mkdtemp(path.join(temporary, 'home-'))
-  const effort = reasoningCase ? reasoningCase.level === 'auto' ? undefined : reasoningCase.level : 'high'
+  const effort = reasoningCase?.level ?? 'high'
   const adapter = reasoningCase ? new Adapter() : undefined
   const upstreamBase = `http://127.0.0.1:${server.address().port}/v1`
-  const baseUrl = adapter ? await adapter.baseUrl(upstreamBase, model, undefined, model, model, effort ?? null) : upstreamBase
+  const baseUrl = adapter ? await adapter.baseUrl(upstreamBase, model, undefined, model, model, effort) : upstreamBase
   const catalog = await prepareCatalog(home, model, reasoningCase ? { reasoning: reasoningCase.capabilities } : {})
   const entry = JSON.parse(await fs.readFile(catalog.path, 'utf8')).models.find(entry => entry.slug === model)
   await fs.writeFile(path.join(home, 'config.toml'), [
@@ -122,7 +122,7 @@ try {
     const { modelReasoningCatalog } = createRequire(import.meta.url)(reasoningBundle)
     for (const model of ['gpt-6-sol', 'gpt-5.6-sol', 'gpt-6-astra', 'unknown-model']) {
       const capabilities = modelReasoningCatalog.resolve(model)
-      for (const level of ['auto', ...capabilities.efforts]) await check(model, prepareCodexModelCatalog, { level, capabilities })
+      for (const level of new Set(['medium', ...capabilities.efforts])) await check(model, prepareCodexModelCatalog, { level, capabilities })
     }
   } else for (const model of models.length ? models : ['gpt-6-sol', 'gpt-6-luna', 'claude-opus-5-5', 'gpt-7-sol', 'gpt-6-astra', 'unknown-model', 'deepseek-v4-flash', 'gpt-4-0314', 'grok-4', 'google/gemini-2.5-pro', 'deepseek-chat', 'qwen/qwen3-coder', 'nvidia/nemotron-3-ultra-550b-a55b:free']) await check(model, prepareCodexModelCatalog)
 } finally {

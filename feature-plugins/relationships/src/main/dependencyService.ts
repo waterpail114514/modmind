@@ -342,8 +342,8 @@ export async function applyManagedDependencies(project: ProjectInfo, dependencie
 export class DependencyService {
   constructor(
     private readonly getProject: () => ProjectInfo,
-    private readonly importRuntime: (filePath: string) => Promise<unknown>,
-    private readonly removeRuntime: (fileName: string) => Promise<unknown>,
+    private readonly importRuntime: (filePath: string, project: ProjectInfo) => Promise<unknown>,
+    private readonly removeRuntime: (fileName: string, project: ProjectInfo) => Promise<unknown>,
     private readonly productVersion = 'development'
   ) {}
 
@@ -440,20 +440,20 @@ export class DependencyService {
       await fs.rm(target, { force: true })
       await fs.rename(temporary, target)
       await applyManagedDependencies(project, dependencies)
-      await this.importRuntime(target)
+      await this.importRuntime(target, project)
     } catch (error) {
       await applyManagedDependencies(project, manifest.dependencies).catch(() => undefined)
       if (previousTarget) await atomicWriteFile(target, previousTarget)
       else await fs.rm(target, { force: true })
-      await this.removeRuntime(fileName).catch(() => undefined)
-      if (previous) await this.importRuntime(path.join(project.path, ...previous.relativePath.split('/'))).catch(() => undefined)
+      await this.removeRuntime(fileName, project).catch(() => undefined)
+      if (previous) await this.importRuntime(path.join(project.path, ...previous.relativePath.split('/')), project).catch(() => undefined)
       throw error
     } finally {
       await fs.rm(temporary, { force: true }).catch(() => undefined)
     }
     if (previous && previous.fileName !== fileName) {
       await fs.rm(path.join(project.path, ...previous.relativePath.split('/')), { force: true })
-      await this.removeRuntime(previous.fileName).catch(() => undefined)
+      await this.removeRuntime(previous.fileName, project).catch(() => undefined)
     }
     return dependency
   }
@@ -548,7 +548,7 @@ export class DependencyService {
       if (target && previousTarget) await atomicWriteFile(target, previousTarget)
       throw error
     }
-    if (removed.fileName) await this.removeRuntime(removed.fileName).catch(() => undefined)
+    if (removed.fileName) await this.removeRuntime(removed.fileName, project).catch(() => undefined)
     return dependencies
   }
 }

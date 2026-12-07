@@ -28,7 +28,7 @@ try {
     "})"
   ].join('\n'))
   desktop = await electron.launch({ args: [bootstrap], cwd: root })
-  page = await desktop.firstWindow()
+  page = await desktop.firstWindow({ timeout: 90_000 })
   page.setDefaultTimeout(12_000)
   page.on('pageerror', error => errors.push(error.message))
   const rows = page.locator('.catalog-row')
@@ -36,9 +36,21 @@ try {
   await rows.filter({ hasText: 'Modrinth' }).first().waitFor()
   assert.equal(await rows.filter({ hasText: 'CurseForge' }).count(), 0)
   await page.getByText('正在读取其他来源', { exact: false }).waitFor()
+  const searchCount = () => page.evaluate(() => window.catalogFixture.calls.filter(call => call[0] === 'search').length)
+  const revisit = async () => {
+    for (const visible of [false, true]) await page.evaluate(async visible => {
+      window.dispatchEvent(new CustomEvent('catalog-visibility', { detail: visible }))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }, visible)
+  }
+  const firstCount = await searchCount()
+  await revisit()
+  assert.equal(await searchCount(), firstCount)
   await page.evaluate(() => window.catalogFixture.releaseSlow())
   await rows.filter({ hasText: 'CurseForge' }).waitFor()
   await page.waitForFunction(() => !document.querySelector('.catalog-list-header')?.textContent?.includes('正在读取其他来源'))
+  await revisit()
+  assert.equal(await searchCount(), firstCount)
   await page.screenshot({ path: path.join(work, '1280-light-catalog.png') })
   await page.getByRole('button', { name: '检查整包前置' }).click()
   await page.getByText('示例模组 的前置', { exact: false }).waitFor()
@@ -82,6 +94,7 @@ try {
   await page.getByRole('button', { name: /Fabric API/ }).click()
   await page.getByRole('button', { name: '返回上一级' }).click()
   assert.equal(await page.getByRole('button', { name: /1.1.0-beta/ }).getAttribute('aria-pressed'), 'true')
+  const searchesBeforeInstall = await searchCount()
   await page.evaluate(() => window.catalogFixture.holdInstall())
   await install.click()
   assert.equal(await otherSource.isEnabled(), false)
@@ -93,7 +106,15 @@ try {
   await page.waitForFunction(() => document.activeElement?.matches('.catalog-row'))
   assert.equal(await search.inputValue(), '钠')
   await sodium.getByText('已安装').waitFor()
+  assert.equal(await searchCount(), searchesBeforeInstall)
 
+  const expireCatalog = () => page.evaluate(() => {
+    const key = 'modmind.modpack.catalog.pages.v1'
+    const entries = JSON.parse(localStorage.getItem(key) ?? '[]')
+    for (const entry of entries) entry.time -= 6 * 60_000
+    localStorage.setItem(key, JSON.stringify(entries))
+  })
+  await expireCatalog()
   await page.evaluate(() => window.catalogFixture.offline())
   await page.reload({ waitUntil: 'commit' })
   await page.getByText('Modrinth 显示上次结果', { exact: false }).waitFor()
@@ -110,10 +131,13 @@ try {
   await page.goto(url + '?curseforge=hidden', { waitUntil: 'commit' })
   await rows.filter({ hasText: 'Modrinth' }).first().waitFor()
   assert.deepEqual(await page.getByLabel('平台').locator('option').evaluateAll(options => options.map(option => option.value)), ['all', 'modrinth', 'mcmod'])
+  await expireCatalog()
   await page.goto(url + '?curseforge=unavailable', { waitUntil: 'commit' })
   const unavailableSource = page.getByRole('alert').filter({ hasText: '来源暂不可用' })
   await unavailableSource.waitFor()
-  assert.equal(await unavailableSource.getByRole('button', { name: '重试' }).isVisible(), true)
+  const beforeRetry = await searchCount()
+  await unavailableSource.getByRole('button', { name: '重试' }).click()
+  await page.waitForFunction(previous => window.catalogFixture.calls.filter(call => call[0] === 'search').length === previous + 1, beforeRetry)
 
   await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1080, 680))
   await page.goto(url + '?dark&curseforge=hidden', { waitUntil: 'commit' })

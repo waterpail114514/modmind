@@ -15,7 +15,7 @@ function concurrentLegacyFixture() {
   let credentials: RoutingCredentials = { siteUrl: 'https://site.example', username: 'alice', apiKey: 'account-key', baseUrl: 'https://relay.example/v1', balanceCents: '1000', account: 'ls', group: '25' }
   let saved: RoutingSession | null = null
   let group = '25'
-  let preferences: BeginnerAiPreferences = { model: 'future-a', reasoningLevel: 'auto', fastMode: false }
+  let preferences: BeginnerAiPreferences = { model: 'future-a', reasoningLevel: 'medium', fastMode: false }
   const requests: Array<{ url: string; init: RequestInit }> = []
   const writes: RoutingSession[] = []
   const controls = { canSwitch: true, canSwitchProvider: true, ambiguousPost: false, failRecovery: false, onRequest: undefined as ((url: string, init: RequestInit) => Promise<Response | undefined>) | undefined }

@@ -1,3 +1,4 @@
+import { listArchive } from './sevenZipArchive'
 import path from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, net } from 'electron'
 import { PluginService } from './pluginService'
@@ -217,28 +218,49 @@ export function createPluginBridgeTarget(projectRoot: string): ExternalAgentPlug
 }
 
 /** 导入 .zip 的完整流程：选择文件 → 解压校验 → 确认对话框 → 落盘。 */
-export async function importPluginZipInteractive(scope: 'global' | 'project', window: BrowserWindow, requestId: string, projectRoot: () => string | null): Promise<{ imported: string } | { cancelled: true }> {
+export async function importPluginZipInteractive(scope: 'global' | 'project' | 'auto', window: BrowserWindow, requestId: string, projectRoot: () => string | null, importNative?: (file: string) => Promise<string | null>, onGlobalImport?: (id: string) => Promise<void>): Promise<{ imported: string } | { cancelled: true }> {
   const service = getPluginService()
   if (!service || !app) throw new Error('插件系统未初始化')
   const originalProject = projectRoot()
   const result = await dialog.showOpenDialog(window, {
-    title: '导入 ModMind 插件',
-    filters: [{ name: 'ModMind 插件', extensions: ['zip'] }],
+    title: '从文件导入扩展',
+    filters: [{ name: 'ModMind 扩展', extensions: scope === 'auto' ? ['mmfeature', 'mmstudio', 'zip'] : ['zip'] }],
     properties: ['openFile']
   })
   if (result.canceled || !result.filePaths[0]) return { cancelled: true }
 
-  const preview = await service.previewZipImport(result.filePaths[0], scope)
+  const file = result.filePaths[0]
+  if (scope === 'auto') {
+    const entries = path.extname(file).toLowerCase() === '.zip' ? await listArchive(file) : null
+    // A legacy ZIP may carry another tool's manifest.json beside its own plugin.json.
+    const hasLegacyManifest = entries?.some(entry => /^(?:[^/]+\/)?plugin\.json$/i.test(entry.path) && !entry.path.startsWith('assets/'))
+    const native = !entries || !hasLegacyManifest && entries.some(entry => entry.path === 'manifest.json')
+    if (native) {
+      if (!importNative) throw new Error('功能安装服务未就绪')
+      const id = await importNative(file)
+      return id ? { imported: id } : { cancelled: true }
+    }
+    scope = 'global'
+    if (originalProject) {
+      const choice = await dialog.showMessageBox(window, { type: 'question', message: '将扩展安装到哪里？',
+        detail: path.basename(file), buttons: ['全局', '当前项目', '取消'], cancelId: 2, defaultId: 0 })
+      if (choice.response === 2) return { cancelled: true }
+      if (choice.response === 1) scope = 'project'
+    }
+  }
+  if (scope === 'project' && projectRoot() !== originalProject) throw new Error('当前项目已切换，请重新导入插件')
+  const preview = await service.previewZipImport(file, scope)
   try {
     const accepted = await requestPluginImportConfirmation(window.webContents, requestId, {
       manifest: preview.manifest,
-      fileName: path.basename(result.filePaths[0]),
+      fileName: path.basename(file),
       scope,
       conflictsWith: preview.conflictsWith
     })
     if (!accepted) return { cancelled: true }
     if (scope === 'project' && projectRoot() !== originalProject) throw new Error('当前项目已切换，请重新导入插件')
     const manifest = await service.confirmImport(preview.stagedDirectory, scope)
+    if (scope === 'global') await onGlobalImport?.(manifest.id)
     await refreshPluginRegistry()
     return { imported: manifest.id }
   } finally {

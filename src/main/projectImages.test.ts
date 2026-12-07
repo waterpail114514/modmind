@@ -16,6 +16,19 @@ describe('project reply images', () => {
       expect(await readProjectImage(root, reference)).toBe('data:image/png;base64,aW1hZ2U=')
     }
   })
+  it('loads bounded thumbnails for pasted screenshots and rasterizes SVG attachments', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'attachment-images-')); roots.push(root)
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="450"><rect width="900" height="450" fill="red"/></svg>'
+    await fs.writeFile(path.join(root, 'example.svg'), svg)
+    const sharp = (await import('sharp')).default
+    await sharp(Buffer.from(svg)).png().toFile(path.join(root, 'example.png'))
+    for (const filename of ['example.svg', 'example.png']) {
+      const data = await readProjectImage(root, filename, 'thumbnail')
+      const size = await sharp(Buffer.from(data.split(',')[1], 'base64')).metadata()
+      expect([size.format, size.width, size.height]).toEqual(['png', 240, 120])
+      expect(await readProjectImage(root, filename, 'preview')).not.toBe(data)
+    }
+  })
   it('rejects remote images, traversal, oversized files and junctions outside the project', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reply-images-')); roots.push(root)
     const project = path.join(root, 'project'); const outside = path.join(root, 'outside')

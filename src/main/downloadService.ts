@@ -437,7 +437,8 @@ export class DownloadManager {
         data: { downloadId, attempts, failures },
         error
       })
-      downloadActivities.fail(activityId, error)
+      if (request.signal?.aborted) downloadActivities.markCancelled(activityId)
+      else downloadActivities.fail(activityId, error)
       throw error
     } finally {
       if (!resumable) await fs.rm(partial, { force: true }).catch(() => undefined)

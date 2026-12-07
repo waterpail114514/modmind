@@ -15,6 +15,7 @@ vi.mock('electron', () => ({
 }))
 
 import { ImageStudioService } from '../../feature-plugins/image-studio/src/main/imageStudioService'
+import { queryDeviceImageProvider, requestDeviceImageLease } from './deviceIntegration'
 import { diagnosticJournal } from './diagnosticLog'
 import { EventEmitter } from 'node:events'
 import { manualImageRequest } from './manualImageRequest'
@@ -393,15 +394,29 @@ describe('ImageStudioService independent official image context', () => {
   })
 
   it.each([
-    { provider: 'ls' as const, references: 0 }, { provider: 'ls' as const, references: 1 },
-    { provider: 'ls' as const, references: 2 }, { provider: 'secondary' as const, references: 0 },
-    { provider: 'primary' as const, references: 0 }
-  ])('uses lease model, URL and key through a real HTTP request ($provider, refs=$references)', async ({ provider, references }) => {
+    { provider: 'ls', references: 0 }, { provider: 'ls', references: 1 },
+    { provider: 'ls', references: 2 }, { provider: 'secondary', references: 0 },
+    { provider: 'primary', references: 0 }, { provider: 'htu', references: 0 },
+    { provider: 'htu', references: 1 }, { provider: 'future-route.v2', references: 0 },
+    { provider: 'future-stream', references: 1 }, { provider: 'secondary', references: 2, json: true }
+  ])('uses lease model, URL and key through a real HTTP request ($provider, refs=$references)', async ({ provider, references, json }) => {
     const sharp = (await import('sharp')).default
     const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#ff0000' } }).png().toBuffer()
     const received: Array<{ url?: string; headers: import('node:http').IncomingHttpHeaders; body: Buffer }> = []
-    const streamed = provider !== 'primary'
+    const transport = json ? 'json' : provider === 'future-stream' ? 'sse' : undefined
+    const streamed = transport ? transport === 'sse' : provider === 'ls' || provider === 'secondary'
+    const model = provider === 'htu' ? 'htu-1.5' : 'lease-image-model'
+    const deviceRequests: string[] = []
     const server = createServer(async (req, res) => {
+      if (req.url === '/api/device/image-provider' || req.url === '/api/device/image-lease') {
+        deviceRequests.push(req.url)
+        const data = req.url === '/api/device/image-provider'
+          ? { selection: 'follow', provider, available: true, model }
+          : { baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/`, apiKey: 'lease-image-key', model, provider, transport }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ success: true, data }))
+        return
+      }
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
       received.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks) })
@@ -417,31 +432,67 @@ describe('ImageStudioService independent official image context', () => {
     server.listen(0, '127.0.0.1'); await once(server, 'listening')
     try {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-independent-image-')); roots.push(root)
-      const context = { baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/`, apiKey: 'lease-image-key', model: 'lease-image-model', provider, jobId: 'lease-job', reservedCredits: 1 }
-      const getHostedLease = vi.fn(async () => context)
-      const service = new ImageStudioService({ userDataDir: root, projectRoot: () => null, getHostedLease })
+      const siteUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+      const signal = AbortSignal.timeout(10_000)
+      const service = new ImageStudioService({
+        userDataDir: root, projectRoot: () => null,
+        getHostedImageProvider: () => queryDeviceImageProvider(siteUrl, 'account-key', signal),
+        getHostedLease: async () => ({
+          ...await requestDeviceImageLease({ siteUrl, apiKey: 'account-key', username: 'alice' }, signal),
+          jobId: 'lease-job', reservedCredits: 1
+        })
+      })
       await service.saveSettings({ ...settings(''), model: '' })
+      expect((await service.capabilities()).models).toEqual([model])
+      expect(deviceRequests).toEqual(['/api/device/image-provider'])
       const result = await service.generate({ prompt: 'one output', model: 'stale-chat-model', referenceImages: Array.from({ length: references }, () => `data:image/png;base64,${png.toString('base64')}`) }, 'agent')
-      expect(getHostedLease).toHaveBeenCalledTimes(1)
+      expect(deviceRequests).toEqual(['/api/device/image-provider', '/api/device/image-lease'])
       expect(received).toHaveLength(1)
       expect(received[0].url).toBe(`/v1/images/${references ? 'edits' : 'generations'}`)
       expect(received[0].headers.authorization).toBe('Bearer lease-image-key')
       if (references) {
         expect(received[0].headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
         const form = await new Response(new Uint8Array(received[0].body), { headers: { 'Content-Type': received[0].headers['content-type']! } }).formData()
-        expect(form.get('model')).toBe('lease-image-model')
-        expect(form.get('stream')).toBe('true'); expect(form.get('partial_images')).toBe('3')
+        if (provider === 'htu') expect([...form.keys()].sort()).toEqual(['image', 'model', 'n', 'prompt', 'size'])
+        expect(form.get('model')).toBe(model)
+        expect(form.get('stream')).toBe(streamed ? 'true' : null)
+        expect(form.get('partial_images')).toBe(streamed ? '3' : null)
         const files = form.getAll(references === 1 ? 'image' : 'image[]') as File[]
         expect(await Promise.all(files.map(async file => Buffer.from(await file.arrayBuffer())))).toEqual(Array.from({ length: references }, () => png))
       } else {
-        expect(JSON.parse(received[0].body.toString())).toMatchObject({ model: 'lease-image-model', n: 1, ...(streamed ? { stream: true, partial_images: 3 } : {}) })
+        if (provider === 'htu') expect(JSON.parse(received[0].body.toString())).toEqual({ model, n: 1, prompt: 'one output', size: '1024x1024' })
+        expect(JSON.parse(received[0].body.toString())).toMatchObject({ model, n: 1, ...(streamed ? { stream: true, partial_images: 3 } : {}) })
         if (!streamed) expect(JSON.parse(received[0].body.toString())).not.toHaveProperty('stream')
       }
       expect(result.assets).toHaveLength(1)
-      expect(result.assets[0]).toMatchObject({ model: 'lease-image-model', dataUrl: `data:image/png;base64,${png.toString('base64')}` })
+      if (provider === 'htu') expect(result.assets[0].quality).toBe('auto')
+      expect(result.assets[0]).toMatchObject({ model, dataUrl: `data:image/png;base64,${png.toString('base64')}` })
       expect((await service.getSettings()).model).toBe('')
       expect((await fs.readFile(path.join(root, 'image-studio-settings.json'), 'utf8'))).not.toContain('lease-image-key')
     } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
+  })
+
+  it('checks HTU limits locally and accepts a full-length description without a reference', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-htu-')); roots.push(root)
+    const model = 'htu-1.5'
+    const service = new ImageStudioService({
+      userDataDir: root, projectRoot: () => null,
+      getHostedLease: async () => ({ baseUrl: 'https://images.example.test/v1', apiKey: 'fixture', provider: 'htu', model, jobId: 'job', reservedCredits: 0 }),
+      getHostedImageProvider: async () => ({ provider: 'htu', model, models: [model], available: true })
+    })
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ data: [{ b64_json: fixturePng }] }))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await service.capabilities('auto')).sizes).toEqual(['auto', '1024x1024'])
+    const prompt = '石'.repeat(2000)
+    const reference = 'data:image/png;base64,' + fixturePng
+    await expect(service.generate({ prompt: prompt + '块' })).rejects.toThrow('2000')
+    await expect(service.generate({ prompt, size: '1536x1024' })).rejects.toThrow('1024×1024')
+    await expect(service.generate({ prompt, referenceImages: [reference, reference] })).rejects.toThrow('最多支持一张')
+    await expect(service.generate({ prompt, referenceImage: 'data:image/gif;base64,R0lGODlh' })).rejects.toThrow('PNG、JPEG 或 WebP')
+    expect(fetcher).not.toHaveBeenCalled()
+    await service.generate({ prompt, style: 'minecraft', background: 'auto' })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ model, prompt, n: 1, size: '1024x1024' })
   })
 
   it.each(['partial', 'error', 'upstream-503', 'invalid'])('keeps failed streamed edits from creating a new lease or a text-only fallback (%s)', async failure => {
@@ -479,6 +530,45 @@ describe('ImageStudioService independent official image context', () => {
 })
 
 describe('ImageStudioService settings', () => {
+  it('scans before saving a custom API and keeps shared choices isolated by account and project', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-connections-'))
+    roots.push(root)
+    let account = 'one', project = 'p1'
+    const options = {
+      userDataDir: root, projectRoot: () => project,
+      getSyncedImageApi: async () => ({ accountIdentity: account, customMode: false, imageApi: null }),
+      getHostedImageProvider: async () => ({ available: true, provider: 'future', model: 'server-a', models: ['server-a', 'server-b'] }),
+      getHostedLease: vi.fn(async () => { throw new Error('unexpected lease') })
+    }
+    const service = new ImageStudioService(options)
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer fixture-local' })
+      return url.endsWith('/models') ? Response.json({data:[{id:'custom-a'},{id:'custom-b'}]}) : Response.json({data:[{b64_json:fixturePng}]})
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const initial = (await service.describe()).selection.revision
+    const input = { baseUrl:'https://images.example.test/v1', apiKey:'fixture-local', expectedRevision:initial }
+    fetcher.mockResolvedValueOnce(Response.json({data:[]}))
+    await expect(service.configureCustomApi(input)).rejects.toThrow('未返回可用模型')
+    expect((await service.getSettings()).hasStoredKey).toBe(false)
+    const configured = await service.configureCustomApi(input)
+    await service.selectConnection({connection:'custom', model:'custom-b', expectedRevision:configured.revision})
+    const resumed = new ImageStudioService(options)
+    const custom = await resumed.describe(true)
+    expect(custom.selection).toMatchObject({ saved:true, connection:'custom', model:'custom-b' })
+    expect(JSON.stringify(custom)).not.toContain('fixture-local')
+    expect((await resumed.generate({prompt:'preview'}, 'agent')).assets[0].model).toBe('custom-b')
+    const hosted = {connection:'hosted' as const, imageProvider:'future', model:'server-b', expectedRevision:custom.selection.revision}
+    const competing = await Promise.allSettled([service.selectConnection(hosted), service.selectConnection(hosted)])
+    expect(competing.map(value=>value.status).sort()).toEqual(['fulfilled','rejected'])
+    expect((await resumed.describe(true)).selection).toMatchObject({connection:'hosted', model:'server-b'})
+    expect((await resumed.getSettings()).hasStoredKey).toBe(true)
+    project = 'p2'
+    expect((await resumed.describe()).selection).toMatchObject({saved:false,connection:'hosted'})
+    project = 'p1'; account = 'two'
+    expect((await resumed.describe()).selection.saved).toBe(false)
+    expect(options.getHostedLease).not.toHaveBeenCalled()
+  })
   it.each([{ edit: false, hosted: false }, { edit: true, hosted: false }, { edit: false, hosted: true }, { edit: true, hosted: true }])('uses the saved model and falls back from empty base64 to URL ($edit, $hosted)', async ({ edit, hosted }) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-image-request-'))
     roots.push(root)

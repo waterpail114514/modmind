@@ -6,6 +6,7 @@
   "name": "游戏验证",
   "version": "1.1.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "dependencies": [

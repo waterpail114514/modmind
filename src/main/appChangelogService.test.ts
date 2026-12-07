@@ -48,6 +48,7 @@ describe('app changelog startup persistence', () => {
   it('retains the upgrade range after presentation and restart without exposing future drafts', async () => {
     await launch('2.0.0-preview.1')
     const upgraded = await launch('2.0.0-preview.2')
+    expect(upgraded.snapshot().previousVersion).toBe('2.0.0-preview.1')
     expect(upgraded.snapshot().updatedVersions).toEqual(['2.0.0-preview.2'])
     await upgraded.markPresented()
     expect((await launch('2.0.0-preview.2')).snapshot()).toMatchObject({ automatic: false, updatedVersions: ['2.0.0-preview.2'] })

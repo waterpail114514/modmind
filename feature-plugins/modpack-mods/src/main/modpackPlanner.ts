@@ -1,3 +1,4 @@
+import { saveManualModRequirements } from '../../../../src/main/mcmodService'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -104,7 +105,7 @@ function placeholderCandidate(provider: AutomaticModPlatform, projectId: string,
   return { provider, projectId, slug: projectId, name: request || projectId, summary: 'Resolved as a transitive dependency', projectUrl: '', clientSide: 'unknown', serverSide: 'unknown', downloads: 0 }
 }
 
-async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOptions, project: ProjectInfo, excluded: Set<string>, providers?: AutomaticModPlatform[], preferred?: ReadonlyMap<string, string>): Promise<PlannedMod> {
+async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOptions, project: ProjectInfo, excluded: Set<string>, providers?: AutomaticModPlatform[], preferred?: ReadonlyMap<string, string>, signal?: AbortSignal): Promise<PlannedMod> {
   const { request, projectId, provider, versionId, parent, dependencyKind, blocking, strictMatch } = options
   try {
     let candidate: ModCandidate | undefined
@@ -120,7 +121,7 @@ async function planEntry(registry: ModProviderRegistry, options: ResolveEntryOpt
         return { request, ...(parent ? { parent } : {}), ...(dependencyKind ? { dependencyKind } : {}), ...(blocking !== undefined ? { blocking } : {}), reason: `没有找到名称或短名称与“${request}”完全一致的平台模组` }
       }
     }
-    const versions = await registry.versions(candidate.provider, candidate.projectId, { minecraftVersion: project.minecraftVersion, loader: project.loader as 'fabric' | 'quilt' | 'forge' | 'neoforge' }, Boolean(preferred))
+    const versions = await registry.versions(candidate.provider, candidate.projectId, { minecraftVersion: project.minecraftVersion, loader: project.loader as 'fabric' | 'quilt' | 'forge' | 'neoforge' }, Boolean(preferred), signal)
     const preferredId = preferred?.get(candidate.provider + ':' + candidate.projectId)
     const selected = versionId ? versions.find(version => version.versionId === versionId)
       : versions.find(version => version.versionId === preferredId)
@@ -149,6 +150,26 @@ function allPlanEntries(plan: Pick<ModpackPlan, 'required' | 'optional' | 'depen
   return [...plan.required, ...plan.optional, ...(plan.dependencies ?? [])]
 }
 
+// Drain active workers before callers remove the staging directory.
+async function mapModFiles<T, R>(items: T[], signal: AbortSignal | undefined, run: (item: T, signal: AbortSignal) => Promise<R>): Promise<R[]> {
+  const failure = new AbortController()
+  const lifetime = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal
+  const results: R[] = []
+  let next = 0
+  async function worker() {
+    try {
+      while (next < items.length) {
+        lifetime.throwIfAborted()
+        const index = next++
+        results[index] = await run(items[index], lifetime)
+      }
+    } catch (error) { failure.abort(error) }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker))
+  lifetime.throwIfAborted()
+  return results
+}
+
 export async function planMods(registry: ModProviderRegistry, project: ProjectInfo, concept: ModpackConcept, mcmod?: McmodQueryProvider, signal?: AbortSignal, installed: PlannedMod[] = [], preferred?: ReadonlyMap<string, string>): Promise<ModpackPlan> {
   const maxMods = Math.max(1, Math.min(concept.maxMods ?? 200, 500))
   const required = [...new Set((concept.required ?? []).map((value) => value.trim()).filter(Boolean))].slice(0, maxMods)
@@ -161,9 +182,8 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
   const optionalDependencyWarnings: string[] = []
   for (const request of required) requiredPlan.push(await planEntry(registry, { request, blocking: true, strictMatch: concept.strictMatch }, project, excluded, concept.providers))
   for (const request of optional) optionalPlan.push(await planEntry(registry, { request, blocking: false, strictMatch: concept.strictMatch }, project, excluded, concept.providers))
-  for (const selected of concept.requiredProjects ?? []) {
-    requiredPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: true }, project, excluded, concept.providers, preferred))
-  }
+  requiredPlan.push(...await mapModFiles(concept.requiredProjects ?? [], signal, (selected, lifetime) =>
+    planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: true }, project, excluded, concept.providers, preferred, lifetime)))
   for (const selected of concept.optionalProjects ?? []) {
     optionalPlan.push(await planEntry(registry, { request: selected.name || selected.projectId, projectId: selected.projectId, provider: selected.provider, versionId: selected.versionId, blocking: false }, project, excluded, concept.providers, preferred))
   }
@@ -209,7 +229,7 @@ export async function planMods(registry: ModProviderRegistry, project: ProjectIn
       dependencyEdges.filter((edge) => edge.from === next.parent.request && edge.to === key).forEach((edge) => { edge.resolved = true })
       continue
     }
-    const entry = await planEntry(registry, { request: next.dependency.fileName || next.dependency.projectId, projectId: next.dependency.projectId, provider: next.dependency.provider, versionId: next.dependency.versionId, parent: next.parent.request, dependencyKind: next.dependency.kind, blocking: next.blocking }, project, excluded, concept.providers, preferred)
+    const entry = await planEntry(registry, { request: next.dependency.fileName || next.dependency.projectId, projectId: next.dependency.projectId, provider: next.dependency.provider, versionId: next.dependency.versionId, parent: next.parent.request, dependencyKind: next.dependency.kind, blocking: next.blocking }, project, excluded, concept.providers, preferred, signal)
     dependencyPlan.push(entry)
     const edge = dependencyEdges.find((candidate) => candidate.from === next.parent.request && candidate.to === key && candidate.kind === next.dependency.kind)
     if (entry.selected) {
@@ -276,6 +296,16 @@ export async function planModpack(registry: ModProviderRegistry, project: Projec
   return planMods(registry, project, concept, mcmod, signal)
 }
 
+export async function planModpackWithManualRequirements(registry: ModProviderRegistry, project: ProjectInfo, concept: ModpackConcept, mcmod: McmodQueryProvider, signal?: AbortSignal): Promise<ModpackPlan> {
+  const plan = await planModpack(registry, project, concept, mcmod, signal)
+  await saveManualModRequirements(project, plan.manualRequired ?? [])
+  return plan
+}
+
+export function modpackProviderOptions(registry: ModProviderRegistry) {
+  return registry.list().map(id => ({ id, label: id === 'modrinth' ? 'Modrinth' : 'CurseForge', configured: true, supportsDependencies: true }))
+}
+
 export interface ApplyPlanResult {
   lock: ModpackLock
   installed: string[]
@@ -287,11 +317,13 @@ function safeModFileName(value: string): string {
   try { return safeModJarFileName(value) } catch { throw new Error(`provider returned an unsafe mod filename: ${value}`) }
 }
 
-export async function applyModpackPlan(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>): Promise<ApplyPlanResult> {
-  return withProjectMutation(project.path, () => applyModpackPlanUnlocked(registry, project, plan, signal, beforeCommit))
+type FileProgress = (ready: number, total: number) => void
+
+export async function applyModpackPlan(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>, progress?: FileProgress): Promise<ApplyPlanResult> {
+  return withProjectMutation(project.path, () => applyModpackPlanUnlocked(registry, project, plan, signal, beforeCommit, progress))
 }
 
-async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>): Promise<ApplyPlanResult> {
+async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: ProjectInfo, plan: ModpackPlan, signal?: AbortSignal, beforeCommit?: () => Promise<void>, progress?: FileProgress): Promise<ApplyPlanResult> {
   if (project.kind !== 'modpack') throw new Error('a modpack project is required')
   if (!plan.success) throw new Error(`cannot apply an unresolved modpack plan: ${[...plan.conflicts, ...plan.warnings].join('; ')}`)
   const current = await readModpackLock(project)
@@ -312,9 +344,10 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
   let manifestTouched = false
   let lockTouched = false
   try {
-    for (const entry of allPlanEntries(plan)) {
-      signal?.throwIfAborted()
-      if (!entry.selected || !entry.candidate) { skipped.push(entry.request); continue }
+    const entries = allPlanEntries(plan)
+    let ready = 0
+    const stage = async (entry: PlannedMod, lifetime: AbortSignal) => {
+      if (!entry.selected || !entry.candidate) return { skip: entry.request }
       if ((entry.selected as { provider: string }).provider === 'mcmod') {
         throw new Error('MC百科文件只能由用户在“第三方 Mod”中完成验证码下载')
       }
@@ -324,16 +357,35 @@ async function applyModpackPlanUnlocked(registry: ModProviderRegistry, project: 
       await assertContentTarget(project.path, target)
       const existing = nextMods.find((mod) => matchesLockedMod(mod, entry.selected!) && mod.fileName === targetName)
       const actual = existing && !stagedFiles.has(targetName.toLowerCase()) ? await hashModpackFile(project, target).catch(() => null) : null
-      if (existing && (stagedFiles.has(targetName.toLowerCase()) || actual?.sha256 === existing.sha256 && actual.size === existing.size)) { skipped.push(targetName); continue }
+      if (existing && (stagedFiles.has(targetName.toLowerCase()) || actual?.sha256 === existing.sha256 && actual.size === existing.size)) return { skip: targetName }
       const previous = nextMods.find((mod) => matchesLockedMod(mod, { provider: entry.selected!.provider, projectId: entry.selected!.projectId }))
-      if (previous && previous.fileName !== targetName) replacedTargets.push(previous.fileName)
       const staged = path.join(stagedRoot, randomUUID(), targetName)
       await fs.mkdir(path.dirname(staged), { recursive: true })
-      const result = await registry.install(entry.selected, staged, signal)
-      nextMods = upsertLockedMod(nextMods, lockedModFromFile(entry.selected, result, targetName))
-      if (!stagedFiles.has(targetName.toLowerCase())) installed.push(targetName)
-      else skipped.push(targetName)
-      stagedFiles.set(targetName.toLowerCase(), staged)
+      const result = await registry.install(entry.selected, staged, lifetime).catch(error => {
+        lifetime.throwIfAborted()
+        throw new Error(targetName + '：' + (error instanceof Error ? error.message : String(error)), { cause: error })
+      })
+      return { targetName, staged, previous, locked: lockedModFromFile(entry.selected, result, targetName) }
+    }
+    // Catalog reviews validate unique destination names. Legacy plans can merge
+    // provider aliases at one filename and need to observe each earlier upsert.
+    const groupSize = beforeCommit ? Math.max(1, entries.length) : 1
+    progress?.(0, entries.length)
+    for (let offset = 0; offset < entries.length; offset += groupSize) {
+      const results = await mapModFiles(entries.slice(offset, offset + groupSize), signal, async (entry, lifetime) => {
+        const file = await stage(entry, lifetime)
+        progress?.(++ready, entries.length)
+        return file
+      })
+      for (const file of results) {
+        if (file.skip !== undefined) { skipped.push(file.skip); continue }
+        const { previous, targetName, staged, locked } = file
+        if (previous && previous.fileName !== targetName) replacedTargets.push(previous.fileName)
+        nextMods = upsertLockedMod(nextMods, locked)
+        if (!stagedFiles.has(targetName.toLowerCase())) installed.push(targetName)
+        else skipped.push(targetName)
+        stagedFiles.set(targetName.toLowerCase(), staged)
+      }
     }
     await beforeCommit?.()
     signal?.throwIfAborted()

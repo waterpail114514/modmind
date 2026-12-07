@@ -16,9 +16,11 @@ for (const statement of source.statements) {
 if (!declaration?.initializer) throw new Error('Embedded MCP source was not found')
 const entry = `import { MCP_TOOL_ROUTES } from './mcpToolRegistry';
 import { INSPIRATION_SUBMISSION_SCHEMA } from '../shared/inspirationSubmission';
+import { INSPIRATION_REVIEW_INPUT_SCHEMA } from '../shared/inspirationFeatures';
 import { GAME_TEST_SCHEMAS, GAME_TEST_DESCRIPTIONS } from '../shared/gameControl';
 import { SERVER_SCENARIO_SCHEMA } from '../shared/serverScenario';
 import { PROVIDER_ACCOUNT_PATTERN } from '../shared/providerAccounts';
+import { MAX_SPECIALIST_FILES } from '../shared/smartWorkflow';
 import { imageGenerationInputSchema, perfectPixelInputSchema } from '../shared/imageStudioRequest';
 export default ${declaration.initializer.getText(source)};`
 const compiled = await build({ stdin: { contents: entry, resolveDir: path.dirname(sourcePath), loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })

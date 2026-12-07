@@ -1,5 +1,5 @@
 import type { AICreditScene } from '../ai-credit-rules';
-import { canvasCatalogSettings } from '../../../../../../lib/open-canvas/catalog';
+import { canvasCatalogSettings, canvasImageModel } from '../../../../../../lib/open-canvas/catalog';
 import {
   getDefaultCanvasNodeCopy,
   normalizeCanvasSoundKey,
@@ -34,10 +34,9 @@ export type CanvasVideoReferenceMode =
   | 'first_last_frames'
   | 'omni_reference';
 
-export const DEFAULT_CANVAS_NODE_MODEL: Record<CanvasNodeType, string> = {
+export const DEFAULT_CANVAS_NODE_MODEL = {
   text: 'gemini-3-flash',
   note: '',
-  image: 'gpt-image-2',
   video: 'seedance-2-fast-stable',
   audio: 'suno-sound-v5',
 };
@@ -74,6 +73,7 @@ export interface CanvasNodeBaseData extends Record<string, unknown> {
 
 export interface CanvasTextNodeData extends CanvasNodeBaseData {
   nodeType: 'text';
+  presetId?: string;
   plainText: string;
 }
 
@@ -222,6 +222,7 @@ export interface CanvasNodePatch {
   lastScene?: CanvasExecutionScene | null;
   costCredits?: number | null;
   plainText?: string;
+  presetId?: string;
   noteHtml?: string;
   image?: CanvasNodeMedia | null;
   imageOutputs?: CanvasNodeMedia[];
@@ -464,7 +465,7 @@ export function createDefaultCanvasNodeData(
       subtitle: defaults.subtitle,
       nodeType,
       prompt: '',
-      model: canvasCatalogSettings().models[canvasCatalogSettings().route] || DEFAULT_CANVAS_NODE_MODEL.image,
+      model: canvasImageModel(),
       status: 'idle',
       errorMessage: null,
       lastRunId: null,
@@ -576,6 +577,7 @@ export function normalizeCanvasNodeData(
     return {
       ...base,
       nodeType,
+      presetId: typeof record.presetId === "string" ? record.presetId : "",
       plainText: normalizeCanvasText(record.plainText),
     };
   }
@@ -708,6 +710,7 @@ export function applyCanvasNodePatchToData(
     return {
       ...nextBase,
       nodeType: data.nodeType,
+      presetId: patch.presetId ?? data.presetId,
       plainText:
         patch.plainText === undefined ? data.plainText : patch.plainText,
     };
@@ -837,6 +840,7 @@ function resetCanvasNodeRuntimeState(data: CanvasNodeData): CanvasNodeData {
     return {
       ...nextBase,
       nodeType: data.nodeType,
+      presetId: data.presetId,
       plainText: data.plainText,
     };
   }

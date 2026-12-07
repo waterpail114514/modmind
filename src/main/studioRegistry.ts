@@ -2,6 +2,7 @@ import type { ProjectInfo, ProjectCreateInput, ExistingProjectAnalysis, Existing
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import type { FeaturePluginCatalogEntry, FeaturePluginInvocationContext } from '../shared/featurePlugins'
+import { featureDefinitionApplies } from '../shared/featureApplicability'
 import { studioRecords, resolveStudio, studioContext, studioFormValues, studioFieldVisible, type StudioRuntime, type StudioRecord, type StudioSurface } from '../shared/studios'
 
 export function validateStudioTemplateFiles(files: Record<string, string>): Record<string, string> {
@@ -23,15 +24,30 @@ export class StudioRegistry {
   ) {}
   list(): StudioRecord[] { return studioRecords(this.catalog()) }
   resolve(project: ProjectInfo): StudioRecord | undefined { return resolveStudio(this.list(), project) }
-  context(project: ProjectInfo, surface: StudioSurface) { return studioContext(this.list(), project, surface) }
+  private skillPackages(catalog: FeaturePluginCatalogEntry[], project: ProjectInfo) {
+    return catalog.flatMap(({available,manifest}) =>
+      available && manifest?.workbenchSkills?.length && featureDefinitionApplies(manifest,project) ? [manifest] : [])
+  }
+  context(project: ProjectInfo, surface: StudioSurface) {
+    const catalog = this.catalog()
+    const context = studioContext(studioRecords(catalog), project, surface)
+    if (context.available && surface === 'workbench') {
+      context.skills = [...new Set([...context.skills, ...this.skillPackages(catalog,project).flatMap(plugin => plugin.workbenchSkills ?? [])])]
+    }
+    return context
+  }
   async invokeTask(project: ProjectInfo, task: 'check' | 'build' | 'test' | 'export', input: Record<string, unknown>, context: FeaturePluginInvocationContext): Promise<unknown> {
     const record = this.require(project), binding = record.definition.tasks?.[task]
     if (!binding || !this.invoke) throw new Error('STUDIO_TASK_UNAVAILABLE: 此工作台未提供该任务入口')
     return this.invoke(binding.pluginId ?? record.pluginId, binding.action, { ...binding.input, ...input }, { ...context, projectPath: project.path })
   }
   skillDirectories(project: ProjectInfo): string[] {
-    const record = this.resolve(project)
-    return record?.available && record.definition.skillAssetGroup && this.assetDirectory ? [this.assetDirectory(record.pluginId, record.definition.skillAssetGroup)] : []
+    const catalog = this.catalog()
+    const record = resolveStudio(studioRecords(catalog),project)
+    const directory = this.assetDirectory
+    if (!record?.available || !directory) return []
+    const sources = record.definition.skillAssetGroup ? [directory(record.pluginId, record.definition.skillAssetGroup)] : []
+    return [...sources,...this.skillPackages(catalog,project).map(plugin => directory(plugin.id,'skills'))]
   }
   require(project: ProjectInfo): StudioRecord {
     const record = this.resolve(project)

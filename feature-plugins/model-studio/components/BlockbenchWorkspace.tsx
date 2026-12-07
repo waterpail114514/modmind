@@ -146,6 +146,7 @@ const defaultAdvanced: AdvancedAssetProgram = {
     format: 'free', textureWidth: 64, textureHeight: 64,
     primitives: [
       {id: 'body', type: 'cylinder', radius: 3, height: 12, segments: 12, center: [0, 6, 0]},
+      {id: 'collar', type: 'forma', code: 'ring = cyl(4,2,segs=8) | cut(cyl(3,4,segs=12))', center: [0, 4, 0]},
       {id: 'core', type: 'sphere', radius: 4, segments: 12, rings: 7, center: [0, 14, 0]},
       {id: 'arc', type: 'tube', path: [[0, 14, 0], [6, 18, 0], [4, 24, 3]], radius: 0.65, radialSegments: 7, curveSegments: 4}
     ]

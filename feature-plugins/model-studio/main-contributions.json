@@ -647,7 +647,23 @@
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {}
+        "properties": {
+          "intersectionReport": {
+            "type": "string",
+            "enum": [
+              "index",
+              "locations"
+            ]
+          },
+          "reportId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     },
     {
@@ -3624,8 +3640,20 @@
                             "cylinder",
                             "sphere",
                             "extrude",
-                            "tube"
+                            "tube",
+                            "forma"
                           ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192,
+                          "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                        },
+                        "unitScale": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                         },
                         "center": {
                           "type": "array",
@@ -3979,8 +4007,20 @@
                             "cylinder",
                             "sphere",
                             "extrude",
-                            "tube"
+                            "tube",
+                            "forma"
                           ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192,
+                          "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                        },
+                        "unitScale": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                         },
                         "center": {
                           "type": "array",
@@ -4317,8 +4357,20 @@
                             "cylinder",
                             "sphere",
                             "extrude",
-                            "tube"
+                            "tube",
+                            "forma"
                           ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192,
+                          "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                        },
+                        "unitScale": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                         },
                         "center": {
                           "type": "array",
@@ -4947,7 +4999,7 @@
     {
       "name": "modmind_blockbench_validate",
       "action": "blockbench_validate",
-      "description": "Validate the live Blockbench project for missing parents, group cycles, invalid cube bounds, texture problems, duplicate names, and missing animation targets."
+      "description": "Validate the live Blockbench project. Set intersectionReport to index to scan static mesh intersections locally, then use the reportId and offset with index or locations to read intersecting parts, segments and interior coordinates."
     },
     {
       "name": "modmind_blockbench_capture_views",
@@ -5007,17 +5059,17 @@
     {
       "name": "modmind_asset_compile_advanced",
       "action": "asset_compile_advanced",
-      "description": "Compile editable cubes, wedges, cylinders, spheres, profile extrusions, Catmull-Rom tubes, UVs, armatures, weights, IK, locators, animations, and up to three variants."
+      "description": "Compile editable cubes, wedges, cylinders, spheres, profile extrusions, tubes, UVs, rigs, IK, animations and variants. For parametric solids and boolean cuts use format free with type forma and Forma Pipe code. Forma runs offline and returns a compact mesh summary."
     },
     {
       "name": "modmind_asset_preview_advanced",
       "action": "asset_preview_advanced",
-      "description": "Render and visually score A/B/C advanced asset candidates, run up to three bounded score-driven correction rounds, and return the best candidate without keeping temporary projects."
+      "description": "Preview editable Advanced Asset candidates including offline Forma meshes. Render and visually score variants, run up to three bounded correction rounds and discard temporary projects."
     },
     {
       "name": "modmind_asset_apply_advanced",
       "action": "asset_apply_advanced",
-      "description": "Apply one selected advanced editable asset candidate as a validated Blockbench transaction."
+      "description": "Apply one selected advanced editable asset candidate including offline Forma meshes as a validated Blockbench transaction. Pass expectedRevision from the preview."
     },
     {
       "name": "modmind_asset_compile_reference",

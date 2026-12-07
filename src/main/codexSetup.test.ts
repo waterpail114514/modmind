@@ -3,9 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_RUNTIME_VERSION, clearPreparedCodexCredentials, getPreparedCodexEnvironment, getPreparedCodexExecutable, isManagedCodexVersion, managedCodexExecutablePath, managedCodexRuntimePath, prepareCodex, type CodexServerConfig } from './codexSetup'
+import { CODEX_RUNTIME_VERSION, clearPreparedCodexCredentials, getManagedCodexStatus, getPreparedCodexEnvironment, getPreparedCodexExecutable, managedCodexExecutablePath, managedCodexRuntimePath, prepareCodex, type CodexServerConfig } from './codexSetup'
+import { probeCodexExecutable } from './codexExecutable'
 
-vi.mock('./codexExecutable', async (importOriginal) => ({ ...await importOriginal<typeof import('./codexExecutable')>(), probeCodexExecutable: vi.fn(async () => '0.154.0') }))
+vi.mock('./codexExecutable', async (importOriginal) => ({ ...await importOriginal<typeof import('./codexExecutable')>(), probeCodexExecutable: vi.fn(async () => '0.172.0') }))
 
 const settings = {
   apiKey: 'test-key',
@@ -20,8 +21,9 @@ describe('Codex beginner preparation', () => {
     try {
       const routeId = 'a'.repeat(32)
       const result = await prepareCodex({ rootDir: root, existingExecutable: 'C:\\codex.exe',
-        serverConfig: { ...settings, baseUrl: `http://127.0.0.1:12345/adapter/${routeId}/v1` } })
+        serverConfig: { ...settings, reasoningEffort: undefined, baseUrl: `http://127.0.0.1:12345/adapter/${routeId}/v1` } })
       expect(result.adapterRouteId).toBe(routeId)
+      expect(parseToml(await fs.readFile(result.configPath, 'utf8')).model_reasoning_effort).toBe('medium')
     } finally { await fs.rm(root, { recursive: true, force: true }) }
   })
   it('passes manual and computed compaction thresholds through the same TOML setting', async () => {
@@ -33,6 +35,8 @@ describe('Codex beginner preparation', () => {
       const config = await read()
       expect(config.model_auto_compact_token_limit).toBe(200000)
       expect(first.contextWindow).toBe(512000)
+      expect((await setup({ contextWindow: undefined, declaredContextWindow: 320000 })).contextWindow).toBe(320000)
+      await setup({ autoCompactTokenLimit: 200000 })
       const catalogPath = config.model_catalog_json
       expect((await setup({ autoCompactTokenLimit: 200000 })).configChanged).toBe(false)
       expect((await setup({ autoCompactTokenLimit: 450000 })).configChanged).toBe(true)
@@ -68,7 +72,7 @@ describe('Codex beginner preparation', () => {
       const result = await setup('deepseek-v4-flash')
       const config = parseToml(await fs.readFile(result.configPath, 'utf8'))
       const catalog = JSON.parse(await fs.readFile(String(config.model_catalog_json), 'utf8'))
-      expect(catalog.models.at(-1).context_window).toBe(1000000)
+      expect(catalog.models.at(-1).context_window).toBe(1_048_576)
       expect(catalog.models.at(-1).auto_compact_token_limit).toBe(256000)
       expect(config.model_auto_compact_token_limit).toBe(catalog.models.at(-1).auto_compact_token_limit)
       await setup('private', 524288)
@@ -83,12 +87,25 @@ describe('Codex beginner preparation', () => {
     clearPreparedCodexCredentials()
   })
 
-  it('accepts only the exact managed Codex runtime version', () => {
-    expect(isManagedCodexVersion('codex-cli 0.154.0')).toBe(true)
-    expect(isManagedCodexVersion('v0.154.0')).toBe(true)
-    expect(isManagedCodexVersion('codex-cli 0.144.3')).toBe(false)
-    expect(isManagedCodexVersion('codex-cli 0.154.0-alpha')).toBe(false)
-    expect(isManagedCodexVersion(undefined)).toBe(false)
+  it('only reports the pinned binary inside this runtime even with another Codex on PATH', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-runtime-status-'))
+    const exe = managedCodexExecutablePath(root)
+    try {
+      vi.stubEnv('CODEX_APP_RUNTIME_CLI_PATH', process.execPath)
+      vi.stubEnv('PATH', root)
+      await fs.writeFile(path.join(root, path.basename(exe)), 'outside the managed directory')
+      vi.mocked(probeCodexExecutable).mockClear()
+      await expect(getManagedCodexStatus(root)).resolves.toMatchObject({ installed: false, executable: '' })
+      expect(probeCodexExecutable).not.toHaveBeenCalled()
+      await fs.mkdir(path.dirname(exe), { recursive: true })
+      await fs.writeFile(exe, 'version probe fixture')
+      vi.mocked(probeCodexExecutable).mockResolvedValueOnce('0.162.1')
+      await expect(getManagedCodexStatus(root)).resolves.toMatchObject({ installed: false })
+      await expect(getManagedCodexStatus(root)).resolves.toMatchObject({ installed: true, executable: exe, version: CODEX_RUNTIME_VERSION })
+    } finally {
+      vi.unstubAllEnvs()
+      await fs.rm(root, { recursive: true, force: true })
+    }
   })
 
   it('uses one deterministic runtime location for settings and quota workflows', () => {

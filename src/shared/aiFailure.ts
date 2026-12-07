@@ -4,6 +4,11 @@ import { rawErrorText } from './rawError'
 // One step at a time. Restarting and reinstalling belong to a second failure, not
 // to the line that reports the first one.
 export const AGENT_TOOL_RECOVERY_GUIDANCE = '重试一次即可；仍然失败时，退出 ModMind 后重新打开再试。'
+export const CODEX_USAGE_LIMIT_MESSAGE = '你的codex账户已达到限额，请等待限额重置'
+
+export function isCodexUsageLimit(message: string): boolean {
+  return message.includes(CODEX_USAGE_LIMIT_MESSAGE) || /you(?:'|’)ve hit your usage limit\b/i.test(message) && /chatgpt\.com\/settings\/usage|try again at\b/i.test(message)
+}
 
 /**
  * Stable machine-routing codes for AI/provider failures.
@@ -25,6 +30,7 @@ export type AiFailureCode =
   | 'SERVICE_UNAVAILABLE'
   | 'AUTH'
   | 'KEY_QUOTA'
+  | 'CODEX_USAGE_LIMIT'
   | 'QUOTA'
   | 'PERMISSION'
   | 'NOT_FOUND'
@@ -114,6 +120,7 @@ export function classifyAiFailure(error: unknown): AiFailure {
   if (EMPTY_RESPONSE.test(message)) return decide('EMPTY_RESPONSE', true)
   if (SESSION_INVALID.test(message)) return decide('SESSION_INVALID')
   if (status === 500 || status === 502 || status === 503 || status === 504) return decide('SERVER_ERROR', true)
+  if (isCodexUsageLimit(message)) return decide('CODEX_USAGE_LIMIT')
   if (status === 429 || RATE_LIMIT.test(message)) return decide('RATE_LIMIT', true)
   if (SERVICE_UNAVAILABLE.test(message)) return decide('SERVICE_UNAVAILABLE', true)
   if (status === 401 || AUTH.test(message)) return decide('AUTH')
@@ -144,8 +151,8 @@ function aiFailureReply(code: AiFailureCode, message: string): string | undefine
     case 'UNSUPPORTED_REASONING_EFFORT': {
       const effort = UNSUPPORTED_EFFORT.exec(message)?.[1]
       return effort
-        ? `模型线路不支持 ${effort} 思考强度。请选择自动或线路支持的档位后重试。`
-        : '模型线路不支持当前思考强度。请选择自动或线路支持的档位后重试。'
+        ? `模型线路不支持 ${effort} 思考强度。请选择线路支持的档位后重试。`
+        : '模型线路不支持当前思考强度。请选择线路支持的档位后重试。'
     }
     case 'PAYLOAD_TOO_LARGE':
       return 'AI 请求内容过大（413），超过了服务或网关的大小限制。请新建会话并精简历史、附件或日志；如仍失败，请联系线路管理员调整请求大小限制。'
@@ -167,6 +174,8 @@ function aiFailureReply(code: AiFailureCode, message: string): string | undefine
       return 'AI 凭证无效或已过期（401），请重新连接账号。'
     case 'KEY_QUOTA':
       return '当前 API Key 的额度已用完，请到供应商的 API 密钥页调整额度或更换 Key。'
+    case 'CODEX_USAGE_LIMIT':
+      return CODEX_USAGE_LIMIT_MESSAGE
     case 'QUOTA':
       return 'AI 余额或额度不足，请检查账号用量。'
     case 'PERMISSION':

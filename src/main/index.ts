@@ -1,8 +1,15 @@
+import { conversationMemoryTight } from './conversationMemory'
+import { createModelPolicyClient } from './remoteModelPolicy'
+import { modelPolicy } from '../shared/modelPolicy'
+import { SpecialistImages, imageSpecialistTool } from './specialistImages'
+import { builtTexturePreviews, finalTextureReply } from './textureEvidence'
+import { buildAdoptionInventory, inventoryIsCurrent, copyAdoptionInventory, type AdoptionInventory } from './adoptionInventory'
+import type { AdoptionProgress } from '../shared/types'
 import { WorkbenchInbox } from './workbenchInbox'
 import { formatAiAttachmentContext } from '../shared/attachmentPrompt'
 import type { WorkbenchQueuedTurn } from '../shared/types'
 import { discussionPrompt } from '../shared/workbenchFlow'
-import { ProjectWriterQueue } from './projectWriterQueue'
+import { ConversationTurnQueue } from './conversationTurnQueue'
 import { resolveRecoveryAiSelection } from '../shared/aiRecoverySelection'
 import { accountAppearance, type AccountAppearance, type AccountProfile } from '../shared/accountProfile'
 import { fetchDeviceModelCatalog } from './deviceModelCatalogApi'
@@ -19,7 +26,8 @@ import { verifiedDiagnosticWrite } from './diagnosticFiles'
 import { osCrashEvidence } from './osCrashEvidence'
 import { DiagnosticAttachments, diagnosticExportOptions, exportRecoveryDiagnostics, collectDiagnosticArchive } from './diagnosticDelivery'
 import type { DiagnosticExportOptions } from '../shared/diagnostics'
-import { crashReporter } from 'electron'
+import { AiRunClock, publishRunClocks, suspendRunClocks } from './aiRunClock'
+import { crashReporter, powerMonitor } from 'electron'
 import { pluginDiagnosticSnapshot } from './pluginBridgeIntegration'
 import { deleteSnapshotSelection, snapshotListPage } from './snapshotBatchDelete'
 import type { SnapshotBatchDeleteResult } from '../shared/types'
@@ -29,7 +37,7 @@ import { configureDeveloperHost } from './developer/hostRuntime'
 import { featureDevelopment, packagedFeatureDirectory } from './featureDevelopmentEnvironment'
 import { FeatureDevelopmentLoader } from './featureDevelopment'
 import { is,optimizer } from '@electron-toolkit/utils'
-import { app,BrowserWindow,dialog,ipcMain,Menu,nativeImage,Notification,protocol,safeStorage,screen,shell,Tray } from 'electron'
+import { app,BrowserWindow,clipboard,dialog,ipcMain,Menu,nativeImage,Notification,protocol,safeStorage,screen,shell,Tray } from 'electron'
 import extractZip from './safeExtractZip'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
@@ -51,35 +59,44 @@ import { mokoInspirationSystemPrompt } from '../shared/mokoInspiration'
 import type { AiAttachmentSource } from '../shared/aiAttachments'
 import { normalizeAppearance } from '../shared/appTheme'
 import { mergeAgentSettingsPatch, type AgentSettingsPatch } from '../shared/agentSettingsPatch'
-import { workflowPreferences, WORKBENCH_TIERS, type WorkbenchTier } from '../shared/smartWorkflow'
-import { allowedWorkflowSkills, managedWorkbenchSelection, planWorkbenchTurn, workbenchDelegation, repeatedSemanticFailure, requestsEditableDraft, continuesModpackInstall, isModpackInstallRequest, MODPACK_INSTALL_GUIDANCE, SMART_WORKFLOW_GUIDANCE, WORKBENCH_COORDINATOR_GUIDANCE, workflowRequestText } from './smartWorkflow'
-import { WorkbenchSpecialists, specialistFile, inspectModelDraft, type ModelDraftInspection, findSpecialistSession, MODPACK_PREPARATION_KEY, modpackResearchActions } from './workbenchSpecialists'
+import { isWorkbenchTier, workflowPreferences, WORKBENCH_TIERS, type WorkbenchTier } from '../shared/smartWorkflow'
+import { allowedWorkflowSkills, managedSpecialistLevels, managedWorkbenchSelection, planWorkbenchTurn, repeatedSemanticFailure, requestsEditableDraft, continuesModpackInstall, isModpackInstallRequest, MODPACK_INSTALL_GUIDANCE, SMART_WORKFLOW_GUIDANCE, workflowRequestText } from './smartWorkflow'
+import { captureModelEvidence } from './specialistModelReview'
+import { WorkbenchSpecialists, specialistFile, inspectModelDraft, type ModelDraftInspection, findSpecialistSession, modpackResearchActions } from './workbenchSpecialists'
 import { writeSettingsFile } from './settingsFile'
-import { copyProjectDirectory, defaultProjectDirectory, readProjectDirectory, reserveProjectDirectory, saveProjectDirectory, type ProjectDataEndpoint } from './projectStorage'
+import { copyProjectDirectory, defaultProjectDirectory, readProjectDirectory, reserveProjectDirectory, resetProjectDirectory, saveProjectDirectory, type ProjectDataEndpoint } from './projectStorage'
 import { projectIdentityMatch, projectLibraryRows, readRecentProjectRecords, relocateProjectRecord, rememberProjectRecord, trimRecentProjectRecords, type RecentProjectRecord } from './recentProjectRecords'
 import { exportProjectBackup, extractProjectBackup, findProjectPathReferences } from './projectBackup'
 import { retryTransientFileLock } from './fileLockRetry'
 import { summarizeLog } from '../shared/creationFeedback'
 import type { InspirationEvidenceRequest } from '../shared/inspirationEvidence'
 import { runtimePlatformInfo } from '../shared/platform'
-import { assertAgentProjectAllowed,assertAgentWriteAllowed,configureAgentProtection } from './agentProtection'
+import { assertAgentProjectAllowed, assertAgentWriteAllowed, assertProjectLocationAllowed, assertProjectStorageParentAllowed, configureAgentProtection, isProtectedApplicationDirectory } from './agentProtection'
 import { QuotaChargeAnomalyError, QuotaChargeHistory, QuotaChargeMonitor, quotaChargeTarget } from './quotaChargeGuard'
 import { importAiAttachmentSources } from './aiAttachmentImport'
 import { requestAiName } from './aiNaming'
 import { importBackgroundMedia,pruneSavedBackgroundMedia,serveBackgroundMedia } from './appearanceMedia'
 import { installApplicationMenu } from './applicationMenu'
 import { BuildRuntimeManager,detectInstalledJavaHomes,probeJavaHomeInfo } from './buildRuntime'
+import { validProjectFile, type ProjectFileTarget } from '../shared/projectFileLinks'
+import { buildArtifactList, resolveBuildArtifact } from './buildArtifactLinks'
 import { currentVerification } from './creationBuildEvidence'
 import { captureCreationRequest } from './creationEvidence'
 import { CreationFeedbackService } from './creationFeedbackService'
-import { WorkbenchCompletionGate, WorkbenchTaskPausedError, workbenchCompletionGuidance, type VerificationAttempt } from './workbenchCompletion'
+import { WorkbenchContextHistory } from './workbenchContextHistory'
+import { WorkbenchRequirementRecall, type RequirementRecallCheckpoint } from './workbenchRequirementRecall'
+import { WorkbenchCompletionGate, WorkbenchTaskPausedError, type VerificationAttempt } from './workbenchCompletion'
 import { desktopProcessEnvironment } from './desktopEnvironment'
 import { DeviceDeepLinkQueue, isDeviceDeepLink } from './deviceDeepLinkQueue'
+import { collaborationLink, PendingCollaborationInvites } from './pendingCollaborationInvites'
+import { compareSemanticAppVersions } from './appUpdatePolicy'
 import { verifiedDownload } from './downloadService'
 import { featureHostRuntime } from './featureHostRuntime'
 import { InspirationKnowledgeStore } from './inspirationKnowledgeStore'
 import { knowledgeInConversation } from '../shared/inspirationKnowledge'
 import { inspirationRecallContext, legacyCollaborationKnowledge } from './inspirationKnowledgeRecall'
+import { rebuildJournalIndex } from './journalIndexProcess'
+import { ConversationTitleCoordinator, initialConversationTitle, needsConversationTitle } from './conversationTitle'
 import { delegateModpackModule, ModpackModuleTasks, type ModpackModuleTaskSnapshot, type ModuleChildReference } from './modpackModuleDelegation'
 import { ManagedBuildTasks } from './managedBuildTasks'
 import { AbortableResourceQueue } from './abortableResourceQueue'
@@ -173,22 +190,22 @@ const listResourcePacks: typeof import("../../feature-plugins/resource-packs/src
 const resourcePackArchive: typeof import("../../feature-plugins/resource-packs/src/main/resourcePackService").resourcePackArchive = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/resource-packs/main').activate>>('resource-packs').resourcePackArchive(...args)
 const validateResourcePack: typeof import("../../feature-plugins/resource-packs/src/main/resourcePackService").validateResourcePack = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/resource-packs/main').activate>>('resource-packs').validateResourcePack(...args)
 
-import { normalizeAiModelSelection,settingsForAiSelection,type AiModelSelection } from '../shared/aiSelection'
+import { LOCAL_CODEX_ACCOUNT,normalizeAiModelSelection,settingsForAiSelection,type AiModelSelection } from '../shared/aiSelection'
 import { ManagedWorkbenchRouteChangedError, ProviderSyncService, TaskRouteChangedError, parseProviderSnapshot, providerOwnerKey, reconcileProviderSync, type ProviderSnapshot, type ProviderModelDiscovery } from './providerSync'
 import type { PaidTaskRoute } from '../shared/aiSelection'
 import { normalizeModelAutoCompactTokenLimits,normalizeModelContextWindows,normalizeDeclaredModelContextWindows,validModelContext } from '../shared/modelContext'
-import { codexReasoningCapabilities,isReasoningEffort,normalizeReasoningEffortOptions,reasoningSelectionEffort,selectedReasoningEfforts } from '../shared/modelReasoning'
+import { DEFAULT_REASONING_EFFORT, REASONING_EFFORTS, codexReasoningCapabilities,isReasoningEffort,normalizeReasoningEffortOptions,reasoningSelectionEffort,selectedReasoningEfforts } from '../shared/modelReasoning'
 import type { PluginDiagnostics,PluginOverlayWindowState,PluginSnapshot } from '../shared/plugins'
 import { normalizeProjectName,validateProjectNameInput } from '../shared/projectName'
 import { awaitWithAbort,throwIfAborted,waitForCondition } from './asyncControl'
 import { BackendSwitchCoordinator } from './backendSwitchCoordinator'
 import { createStoredZip } from './bedrockAddon'
 import { ChatCompletionsAdapter } from './chatCompletionsAdapter'
-import { resolveCodexAutoCompactTokenLimit, validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
-import { clearPreparedCodexCredentials,ensureManagedCodexRuntime,isManagedCodexVersion,managedCodexExecutablePath,prepareCodex,type CodexServerConfig,type CodexSetupProgress } from './codexSetup'
+import { prepareCodexModelCatalog, resolveCodexAutoCompactTokenLimit, validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
+import { clearPreparedCodexCredentials,ensureManagedCodexRuntime,getManagedCodexStatus,managedCodexExecutablePath,prepareCodex,type CodexServerConfig,type CodexSetupProgress } from './codexSetup'
 import { PublicMcpGateway, writeMcpFile } from './publicMcpGateway'
 import { publicMcpSkills, type McpSkillSource } from './publicMcpSkills'
-import { MCP_SERVER_SOURCE, mcpRuntime, deleteExternalAgentSession,detectExternalAgent,externalAgentDocsUrl,externalAgentLabel,externalAgentSupportsHostedConfiguration,launchExternalAgent,listLocalCodexModels,ModMindBridge,readExternalAgentHistory,refreshExternalAgentContext,runExternalAgent,type ExternalAgentAttemptAudit,type ExternalAgentBridgeHandlers,type ExternalAgentKind,type ExternalAgentRetryState,type ExternalAgentRunOptions } from './externalAgents'
+import { MCP_SERVER_SOURCE, mcpRuntime, deleteExternalAgentSession,externalAgentDocsUrl,externalAgentLabel,externalAgentSupportsHostedConfiguration,generateCodexAccountTitle,launchExternalAgent,listCodexAccountModels,listLocalCodexModels,ModMindBridge,readExternalAgentHistory,refreshExternalAgentContext,runExternalAgent,type ExternalAgentAttemptAudit,type ExternalAgentBridgeHandlers,type ExternalAgentKind,type ExternalAgentRetryState,type ExternalAgentRunOptions } from './externalAgents'
 import { GiteeBuildService } from './giteeBuildService'
 import { LiveConfiguration,SerialState,type ConfigurationRevision } from './liveConfiguration'
 import { LiveAiSelection } from './liveAiSelection'
@@ -196,11 +213,12 @@ import { deferOwnModelSwitch } from './deferOwnModelSwitch'
 import { QuotaModelRouting, type RoutingCredentials } from './quotaModelRouting'
 import { QuotaRoutingSessionStore } from './quotaRoutingSessionStore'
 import { validateQuotaModelSelection } from '../shared/quotaModels'
+import { ACCOUNT_BALANCE_REFRESH_MS, accountQuotaBalance } from '../shared/quotaCredits'
 import type { QuotaModelCatalog, QuotaModelSwitchResult } from '../shared/quotaModels'
 import { readLocalCodexApiKey,readLocalCodexConfig } from './localCodexConfig'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { resolveModelContextBudget } from './modelContextRegistry'
-import { codexProfileConfiguration, normalizeCodexProfile, synchronizeCodexProfiles } from './codexProfiles'
+import { codexProfileConfiguration, normalizeCodexProfile, resolveCodexProfile, synchronizeCodexProfiles } from './codexProfiles'
 import { ExternalAgentContextWindowError } from './agentContextWindow'
 import { modelReasoningCatalog } from './modelReasoningCatalog'
 import { requestModelCatalog } from './modelCatalogRequest'
@@ -210,6 +228,7 @@ import {
 activeQuotaModelPreferences,
 normalizeQuotaModelPreferences,
 parseStoredQuotaModelPreferences,
+chooseAvailableQuotaModel,
 quotaPreferenceKey,
 quotaProfileKey,
 resolveQuotaModelPreferences,
@@ -218,13 +237,15 @@ type StoredQuotaModelPreferences
 } from './quotaModelPreferences'
 
 import { describeAiFailureForUser } from '../shared/aiFailure'
-import { aiNoticeDetails } from '../shared/aiNotice'
+import { aiNoticeDetails, PAID_ROUTE_CONFLICT_MESSAGE } from '../shared/aiNotice'
 import { selectFinalAiAnswer } from '../shared/aiOutput'
 import { isAiAbandonmentRequest,isAiContinuationRequest } from '../shared/aiPrompt'
 import { aiConversationIdForSession,aiRecoveryMatchesSessionScope,aiRecoverySessionScope,normalizeAiSessionScope } from '../shared/aiSession'
 import type { BlockbenchCaptureRequest } from '../shared/blockbench'
 import { draftProjectContext } from '../shared/draftProject'
-import { inspirationFeaturePrompt,normalizeInspirationFeatures } from '../shared/inspirationFeatures'
+import { INSPIRATION_REVIEW_ACTIVITY, normalizeInspirationFeatures } from '../shared/inspirationFeatures'
+import { explicitlyRequestsInspirationReview, inspirationReviewOrders, runInspirationReview } from './inspirationReview'
+import type { AiActivity } from '../shared/aiActivity'
 import { normalizeWorkbenchFeatures,type WorkbenchFeatures } from '../shared/workbenchFeatures'
 import { usesInspirationWorkflow,WORKBENCH_REQUEST_GUIDANCE } from '../shared/workbenchFlow'
 import {
@@ -236,9 +257,10 @@ validateSnapshotId
 } from './agentCore'
 import { BEGINNER_AGENT_WORKFLOW_GUIDANCE } from './beginnerAgentPolicy'
 import { ConversationStore } from './conversationStore'
+import { assignCodexThreadProject } from './externalAgents'
+import { copyConversationAttachments, copyConversationRollout } from './conversationMoveFiles'
 import {
 checkAppVersion,
-DEFAULT_DEVICE_MODEL,
 DeviceApiError,
 normalizeRelayBaseUrl,
 normalizeSiteUrl,
@@ -296,6 +318,7 @@ AiModelInfo,
 AiOutputEvent,
 AiProjectTaskState,
 AiRecoveryInfo,
+AiRecoveryRequest,
 AiSurface,
 AppVersionCheckResult,
 BeginnerAiPreferences,
@@ -337,10 +360,12 @@ SnapshotStorageInfo
 } from '../shared/types'
 import { FeaturePluginService,prepareFeaturePlugin,importLocalFeaturePlugin } from './featurePluginService'
 import { autoApproveFeatureSubmission } from './featureSubmissionApproval'
-import { parseFeatureKnowledgeSnapshot } from '../shared/featurePlugins'
+import { parseFeatureKnowledgeSnapshot, type FeaturePluginInvocationContext } from '../shared/featurePlugins'
 import { FeatureStoreService } from './featureStoreService'
 import { inspectExternalModpack,materializeExternalModpack } from './modpackImportService'
 import { addModpackModule,adoptExternalModpack,auditImportedPackArtifacts,writeModrinthPackArchive,isModpackProject,onModpackManifestChanged,readModpackManifest,readModpackImportStatus } from './modpackService'
+import { requestOptionalComponent, type OptionalComponent } from './optionalFeatureInstall'
+import { selectServerPackEngine } from '../shared/serverPackEngine'
 import { configureNativeFeatureServices } from './nativeFeatureServices'
 const curseForgePackResolver: typeof import("../../feature-plugins/modpack-mods/src/main/curseForgePackService").curseForgePackResolver = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/modpack-mods/main').activate>>('modpack-mods').curseForgePackResolver(...args)
 const installCurseForgePack: typeof import("../../feature-plugins/modpack-mods/src/main/curseForgePackService").installCurseForgePack = (...args) => featurePluginService.service<ReturnType<typeof import('../../feature-plugins/modpack-mods/main').activate>>('modpack-mods').installCurseForgePack(...args)
@@ -399,7 +424,7 @@ import { DesktopLink } from './desktopLink'
 import { LinkError, linkKey, sha256 } from './linkApi'
 import { LinkProjectJobs, linkText, visibleLinkHistory } from './linkProjectJobs'
 import { LinkArtifacts } from './linkArtifacts'
-import { LinkExchange } from './linkExchange'
+import { LinkExchange, linkActivityProgress } from './linkExchange'
 import { LinkCloudStorage } from './linkCloudStorage'
 import { CloudProjectService } from './cloudProjectService'
 import type { LinkJob, LinkJobEvent, LinkRun } from './linkWorkbench'
@@ -440,7 +465,8 @@ configureAgentProtection([
   ...(app.isPackaged ? [path.dirname(process.execPath), process.resourcesPath] : []),
   ...(app.isPackaged && process.platform === 'darwin' ? [path.resolve(process.execPath, '../../..')] : []),
   ...[process.env.APPDATA, process.env.LOCALAPPDATA].filter((root): root is string => Boolean(root))
-    .flatMap(root => [path.join(root, 'ModMind'), path.join(root, 'modmind-updater')])
+    .flatMap(root => [path.join(root, 'ModMind'), path.join(root, 'modmind-updater')]),
+  ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'Programs', 'ModMind')] : [])
 ])
 
 function sendDecompileEvent(signal: AbortSignal | undefined, event: { jarSha256: string; phase: string; message: string; ratio?: number }): void {
@@ -452,12 +478,14 @@ async function readDecompileProvenanceForExport(decompileCacheRoot: string, sour
 
 const aiRuntimeActivityContext = new AsyncLocalStorage<(event: MinecraftRuntimeEvent) => void>()
 const workbenchApprovals = new WorkbenchApprovals(owner => {
+  syncRunClocks()
   const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed() && candidate.webContents.id === owner)
   if (window && !window.webContents.isDestroyed()) window.webContents.send('ai:approvalsChanged')
   for (const project of new Set([...activeAiRuns.values()].filter(run => run.senderId === owner).map(run => run.projectPath))) publishRunState(project)
 })
 
 const workbenchQuestions = new WorkbenchQuestions(owner => {
+  syncRunClocks()
   const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed() && candidate.webContents.id === owner)
   if (window && !window.webContents.isDestroyed()) window.webContents.send('ai:questionsChanged')
 })
@@ -545,8 +573,40 @@ const workbenchDataStore = new WorkbenchDataStore(app.getPath('userData'), (entr
     data: entry.data,
     error: entry.error
   })
-})
+}, rebuildJournalIndex)
 const conversationStore = new ConversationStore(workbenchDataStore)
+const conversationTitles = new ConversationTitleCoordinator({
+  keyFor: (projectPath, conversationId) => `${aiProjectKey(projectPath)}::${conversationId}`,
+  read: (projectPath, conversationId) => conversationStore.readSummary(projectPath, conversationId),
+  firstQuestion: (projectPath, id, generation, triggerTurnId) => conversationStore.firstTitleQuestion(projectPath, id, generation, triggerTurnId),
+  setGeneratedTitle: (projectPath, conversationId, title, generation, source) => conversationStore.setGeneratedTitle(projectPath, conversationId, title, generation, source),
+  resolveBackend: async backend => backend === 'quota' || backend === 'codex' ? backend : (await readSettings()).codingBackend,
+  requestAiName: async (_projectPath, prompt, _conversationId, backend, selection) => {
+    const settings = await readSettings(true, backend === 'codex' ? selection?.codexProfileId : undefined)
+    const external = settings.externalAgents?.codex
+    if (backend === 'codex' && settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT) {
+      const model = selection?.model || external?.model
+      const efforts = model && modelReasoningCatalog.resolve(model, '').efforts
+      return generateCodexAccountTitle(await ensureAppCodex(), prompt, model, efforts ? REASONING_EFFORTS.find(level => efforts.includes(level)) : undefined)
+    }
+    const config = backend === 'quota' ? await readBeginnerAgentServerConfig(selection)
+      : external?.mode === 'hosted' ? await getAiReviewerConfig(false, backend, settings) : null
+    const model = selection?.model || config?.model
+    const efforts = model && config?.baseUrl ? modelReasoningCatalog.resolve(model, config.baseUrl).efforts : []
+    const configured = model && backend === 'codex' ? external?.reasoningEffortOptions?.[model] : undefined
+    const allowed = configured?.length ? configured : efforts
+    return requestAiName({ prompt, config, model, reasoningEffort: REASONING_EFFORTS.find(level => allowed.includes(level)) })
+  },
+  onTitleUpdated: (projectPath, document) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send('conversations:titleUpdated', {
+          projectPath, conversationId: document.id, surface: document.surface, title: document.title, titleSource: document.titleSource
+        })
+      }
+    }
+  }
+})
 let inspirationKnowledgeStore: InspirationKnowledgeStore | undefined
 function projectKnowledgeStore(): InspirationKnowledgeStore {
   return inspirationKnowledgeStore ??= new InspirationKnowledgeStore(path.join(app.getPath('userData'), 'inspiration-knowledge'), (projectPath, notes) => {
@@ -821,7 +881,7 @@ function mcpBridgeRequest(argv: string[] = process.argv): { enabled: boolean; st
 }
 
 app.on('second-instance', (_event, argv) => {
-  if (appUpdateService?.hasDownloadedUpdate()) {
+  if (appUpdateService?.hasDownloadedUpdate() && !argv.some(arg => collaborationLink.test(arg))) {
     void appUpdateService.installDownloadedUpdate().catch((error) => console.error('[update] failed to install downloaded update', error))
     return
   }
@@ -1055,6 +1115,7 @@ interface StoredDeviceCredentials extends AccountAppearance {
   encryptedApiKey: string
   username: string
   balanceCents: string
+  balanceCheckedAt?: string
   connectedAt: string
   usage?: DeviceUsage
   provider?: 'custom'
@@ -1093,6 +1154,14 @@ let quotaModelRouter: QuotaModelRouting | undefined
 let quotaModelSwitchInProgress = false
 let providerSyncService: ProviderSyncService | undefined
 let providerCatalogRevision = 0
+const publicModels = createModelPolicyClient(policy => {
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('device:modelPolicy', policy)
+})
+function refreshPublicModels(force = false) {
+  let site = ''
+  try { site = configuredDeviceSiteUrl() ?? '' } catch { /* Invalid configuration uses the bundled tables. */ }
+  return publicModels.refresh(site, force)
+}
 let legacyProviderUpgrade: { owner: string; at: number; task: Promise<void> } | undefined
 function providerSync(): ProviderSyncService {
   return providerSyncService ??= new ProviderSyncService({
@@ -1145,7 +1214,8 @@ function providerSync(): ProviderSyncService {
         return preferences
       })
     },
-    paidBusy: account => [...activeAiRuns.values()].some(run => run.backend === 'quota' && run.liveSelection?.configuration.busy && (!run.quotaAccount || run.quotaAccount === account))
+    paidBusy: account => [...activeAiRuns.values()].some(run => run.backend === 'quota' && run.liveSelection?.configuration.busy && (!run.quotaAccount || run.quotaAccount === account)),
+    switchCooldownMs: 5_000
   })
 }
 function quotaSessionStore(): QuotaRoutingSessionStore {
@@ -1224,13 +1294,14 @@ function quotaRouter(): QuotaModelRouting {
       if (!credentials) throw new Error('请先连接账号')
       const store = await readStoredBeginnerAiPreferences()
       const preferences = normalizeQuotaModelPreferences({ ...store.current, model, ...(route ? { account: route.account, group: route.group ?? undefined, billing: route.account.startsWith('trial:') ? 'free' : 'quota' } : {}),
-        reasoningLevel: store.current.model === model ? store.current.reasoningLevel : 'auto' }, DEFAULT_BEGINNER_AI_PREFERENCES)
+        reasoningLevel: store.current.model === model ? store.current.reasoningLevel : DEFAULT_REASONING_EFFORT }, DEFAULT_BEGINNER_AI_PREFERENCES)
       await writeStoredBeginnerAiPreferences(updateQuotaModelPreferences(store, preferences, deviceProfileKey(credentials)))
       return preferences
     }
   })
 }
 async function getQuotaModelCatalog(force = false, cached = false): Promise<QuotaModelCatalog> {
+  if (!cached) void refreshPublicModels(force)
   // Existing desktop sessions can read the full provider snapshot without a new login.
   // Migrate local storage once, while keeping running requests on their captured tuple.
   const previous = await readDeviceCredentials()
@@ -1284,13 +1355,19 @@ async function selectConversationQuotaModel(model: unknown, version: unknown, ta
   const document = await conversationStore.readContext(project.path, target.conversationId)
   const option = validateQuotaModelSelection(version)
   if (!document || document.archived || document.archiving || option.scope !== document.surface) throw new Error('模型选择所属的对话已变更')
-  const selection: AiModelSelection = { model: model.trim(), reasoningLevel: 'auto', billing: option.billing, account: option.account, group: option.group }
+  const selection: AiModelSelection = { model: model.trim(), reasoningLevel: DEFAULT_REASONING_EFFORT, billing: option.billing, account: option.account, group: option.group }
+  let message = '已选择模型'
   const credentials = await readDeviceCredentials()
   if (credentials?.sync) {
-    const resolved = await providerSync().resolve(selection, undefined, true)
-    selection.account = resolved.connection.account
-    selection.billing = resolved.connection.kind === 'paid' ? 'quota' : 'free'
-    selection.group = resolved.connection.group ?? undefined
+    const staged = await providerSync().stageSelection(selection.model, option, false)
+    const activeConversationRun = runsForProject(project.path).some(run => run.backend === 'quota' && run.conversationId === target.conversationId && run.surface === document.surface)
+    if (staged.deferredSwitch && activeConversationRun) {
+      throw new Error('付费任务正在运行，完成后才能切换付费线路；可以选择已连接的免费模型')
+    }
+    selection.account = staged.selection.account
+    selection.billing = staged.selection.billing
+    selection.group = staged.selection.group
+    message = staged.message
   } else {
     const catalog = await getQuotaModelCatalog()
     const entry = catalog.models.find(item => item.id === selection.model && item.available && (!option.account || item.account === option.account) && (!option.billing || item.billing === option.billing) && (!option.group || item.group === option.group))
@@ -1299,7 +1376,7 @@ async function selectConversationQuotaModel(model: unknown, version: unknown, ta
   for (const run of runsForProject(project.path)) {
     if (run.backend === 'quota' && run.conversationId === target.conversationId && run.surface === document.surface) { run.explicitSelection = true; run.liveSelection?.update(selection) }
   }
-  return { status: 'ok', message: '已选择模型', selection, catalog: await getQuotaModelCatalog(false, true) }
+  return { status: 'ok', message, selection, catalog: await getQuotaModelCatalog(false, true) }
 }
 
 async function selectQuotaModel(model: unknown, selection?: unknown): Promise<QuotaModelSwitchResult> {
@@ -1325,7 +1402,7 @@ async function selectQuotaModelReady(model: unknown, selection?: unknown): Promi
   if ((await readDeviceCredentials())?.sync) {
     if (deviceAuthorizationController) throw new Error('账号正在授权，请完成后再选择模型')
     let result: QuotaModelSwitchResult
-    try { result = await providerSync().select(model.trim(), version) }
+    try { result = await providerSync().select(model.trim(), version, { deferRouteSwitch: true }) }
     catch (error) {
       await updateDeviceState(null).catch(() => undefined)
       throw error
@@ -1360,9 +1437,12 @@ async function ensureQuotaRoutingReady(): Promise<void> {
   try { await deviceStateWrites.run(() => quotaRouter().resume()) }
   finally { quotaConfiguration.finish(revision) }
 }
-function modelReasoningFor(baseUrl: string, apiKey: string, model: string) {
-  return scannedModelCapabilities.get(quotaPreferenceKey(baseUrl, apiKey))?.models.find(entry => entry.id === model)?.reasoning
-    ?? modelReasoningCatalog.resolve(model, baseUrl)
+function scannedModelFor(baseUrl: string, apiKey: string, model: string) {
+  return scannedModelCapabilities.get(quotaPreferenceKey(baseUrl, apiKey))?.models.find(entry => entry.id === model)
+}
+
+function declaredModelLimits(model?: AiModelInfo) {
+  return { declaredContextWindow: model?.declaredContextWindow, declaredMaxInputTokens: model?.declaredMaxInputTokens, declaredMaxOutputTokens: model?.declaredMaxOutputTokens }
 }
 
 async function refreshConfiguredReasoning(kind: ExternalAgentKind, configuration: ExternalAgentConfiguration): Promise<void> {
@@ -1548,12 +1628,65 @@ async function removeCurrentDeviceCredentials(credentials: DeviceCredentials): P
   })
 }
 
+const pendingWalletReads = new Set<string>()
+let walletRefresh: { credentials: DeviceCredentials; task: Promise<DeviceConnectionState> } | undefined
+
+async function saveAccountWallet(credentials: DeviceCredentials, cents: string, checkedAt: string, paidKey?: string): Promise<DeviceConnectionState> {
+  return deviceStateWrites.run(async () => {
+    const current = await readDeviceCredentials()
+    if (!current || !sameDeviceCredentials(current, credentials) || (paidKey && !quotaChargeTarget(current, paidKey))) throw new Error('账号连接已变化，请重新刷新余额')
+    const time = Date.parse(checkedAt)
+    if (!Number.isFinite(time)) throw new Error('余额核对时间无效，请重试')
+    if (Date.parse(current.balanceCheckedAt ?? '') > time) return publicDeviceState(current)
+    const saved = await writeDeviceCredentialsUnlocked({ ...current, balanceCents: cents, balanceCheckedAt: checkedAt })
+    return updateDeviceState(publicDeviceState(saved))
+  })
+}
+
+async function refreshAccountWallet(credentials: DeviceCredentials): Promise<DeviceConnectionState> {
+  if (walletRefresh && sameDeviceCredentials(walletRefresh.credentials, credentials)) return walletRefresh.task
+  const task = (async () => {
+    const paidKey = credentials.provider === 'custom' ? undefined : credentials.sync
+      ? credentials.sync.connections.find(connection => connection.kind === 'paid')?.apiKey
+      : isFreeDeviceAccount(credentials) ? undefined : credentials.apiKey
+    const api = desktopLink().api
+    if (api.origin === credentials.siteUrl) {
+      const checkedAt = new Date().toISOString()
+      let cents: string | null = null
+      try { cents = await api.accountBalanceCents(credentials.username) }
+      catch (error) { if (!paidKey) throw error }
+      if (cents !== null) return saveAccountWallet(credentials, cents, checkedAt)
+    }
+    if (!paidKey) throw new Error('请先在云空间连接同一个官网账号，再刷新余额')
+    const usage = await queryDeviceUsage(credentials.siteUrl, paidKey, AbortSignal.timeout(20_000))
+    return saveAccountWallet(credentials, usage.balanceCents, usage.checkedAt, paidKey)
+  })()
+  walletRefresh = { credentials, task }
+  try { return await task }
+  finally { if (walletRefresh?.task === task) walletRefresh = undefined }
+}
+
+async function refreshWalletAfterTurn(runtimeKey?: string) {
+  const credentials = await readDeviceCredentials()
+  const target = quotaChargeTarget(credentials, runtimeKey)
+  if (!credentials || !target || pendingWalletReads.has(target.scope)) return
+  pendingWalletReads.add(target.scope)
+  try {
+    const usage = await queryDeviceUsage(target.siteUrl, target.apiKey, AbortSignal.timeout(10_000))
+    await saveAccountWallet(credentials, usage.balanceCents, usage.checkedAt, target.apiKey)
+  }
+  finally { pendingWalletReads.delete(target.scope) }
+}
+
 function publicDeviceState(credentials: DeviceCredentials): DeviceConnectionState {
   if (credentials.provider === 'custom') return {
     status: 'connected', configured: true, siteUrl: credentials.siteUrl,
     username: credentials.username, provider: 'custom', providerId: credentials.providerId, model: credentials.model, billing: 'custom', modelCatalogRevision: providerCatalogRevision,
+    walletBalanceCents: credentials.balanceCheckedAt ? credentials.balanceCents : undefined,
+    balanceCheckedAt: credentials.balanceCheckedAt,
     ...accountAppearance(credentials, credentials.siteUrl)
   }
+  const walletIsLatest = credentials.balanceCheckedAt && (!credentials.usage || Date.parse(credentials.balanceCheckedAt) >= Date.parse(credentials.usage.checkedAt))
   return {
     status: 'connected',
     configured: true,
@@ -1564,6 +1697,8 @@ function publicDeviceState(credentials: DeviceCredentials): DeviceConnectionStat
     account: credentials.sync?.defaults?.account ?? credentials.sync?.defaultAccount ?? credentials.account,
     billing: isFreeDeviceAccount(credentials) ? 'free' : 'quota',
     balanceCents: credentials.usage?.balanceCents ?? credentials.balanceCents,
+    walletBalanceCents: walletIsLatest ? credentials.balanceCents : undefined,
+    balanceCheckedAt: walletIsLatest ? credentials.balanceCheckedAt : credentials.usage?.checkedAt ?? credentials.connectedAt,
     keyStatus: credentials.usage?.keyStatus ?? 'ACTIVE',
     frozenReason: credentials.usage?.frozenReason ?? null,
     checkedAt: credentials.usage?.checkedAt
@@ -1574,6 +1709,12 @@ async function readDeviceState(): Promise<DeviceConnectionState> {
   if (transientDeviceState) return transientDeviceState
   const credentials = await readDeviceCredentials()
   return credentials ? publicDeviceState(credentials) : disconnectedDeviceState()
+}
+
+async function readProjectQuotaBalance(projectPath: string) {
+  const state = await readDeviceState()
+  if (!currentProject || !sameProjectPath(currentProject.path, projectPath)) throw new Error('项目已切换，请从当前项目重新查询额度')
+  return accountQuotaBalance(state)
 }
 
 async function readAccountProfile(force = false): Promise<AccountProfile | null> {
@@ -1680,7 +1821,7 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
           if (!previous?.sync || previous.username !== result.username || previous.siteUrl !== siteUrl) {
             const c = v2.connections.find(c => c.account === v2.defaultAccount)!
             const models = c.modelsReady === false ? [] : c.models ?? (await fetchDeviceModelCatalog(siteUrl, c.apiKey, c.account).catch(() => ({ models: [] as AiModelInfo[] }))).models.map(m => m.id)
-            initialV2Model = c.model ?? models[0]
+            initialV2Model = c.model ?? chooseAvailableQuotaModel(models)
           }
         }
         configuration ??= quotaConfiguration.begin()
@@ -1688,6 +1829,7 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
           throwIfAborted(controller.signal)
           const previous = await readDeviceCredentials()
           const sameOwner = previous?.siteUrl === siteUrl && previous.username === result.username
+          const previousWallet = customApi && !v2 && sameOwner && previous ? publicDeviceState(previous) : undefined
           if (previous && !sameOwner) await desktopLink().disconnect()
           preserveClientCatalog = Boolean(v2 && sameOwner && previous?.sync)
           if (!sameOwner) for (const run of activeAiRuns.values()) if (run.backend === 'quota') aiAbortControllers.get(run.id)?.abort()
@@ -1701,7 +1843,8 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
             apiKey: v2 ? result.apiKey : customApi?.apiKey ?? ('apiKey' in result ? result.apiKey : ''),
             username: result.username,
             ...accountAppearance(result, siteUrl),
-            balanceCents: 'balanceCents' in result ? result.balanceCents : '0',
+            balanceCents: 'balanceCents' in result ? result.balanceCents : previousWallet?.walletBalanceCents ?? previousWallet?.balanceCents ?? '0',
+            ...(previousWallet?.balanceCheckedAt ? { balanceCheckedAt: previousWallet.balanceCheckedAt } : {}),
             ...('account' in result ? { account: result.account, group: result.group, node: result.node } : {}),
             connectedAt: new Date().toISOString(),
             ...(preserveClientCatalog ? { refreshBeforeSelection: true } : {}),
@@ -1709,14 +1852,14 @@ function startDevicePolling(siteUrl: string, code: string, expiresIn: number, co
           })
           if (synced && (!sameOwner || !previous?.sync)) {
             const c = synced.connections.find(c => c.account === synced.defaultAccount)!
-            const preferences = normalizeQuotaModelPreferences({ ...DEFAULT_BEGINNER_AI_PREFERENCES, account: c.account, ...(c.kind === 'paid' && c.group ? { group: c.group } : {}), billing: c.kind === 'free' ? 'free' : 'quota', model: initialV2Model ?? c.model ?? c.models?.[0] ?? DEFAULT_DEVICE_MODEL }, DEFAULT_BEGINNER_AI_PREFERENCES)
+            const preferences = normalizeQuotaModelPreferences({ ...DEFAULT_BEGINNER_AI_PREFERENCES, account: c.account, ...(c.kind === 'paid' && c.group ? { group: c.group } : {}), billing: c.kind === 'free' ? 'free' : 'quota', model: initialV2Model ?? c.model ?? chooseAvailableQuotaModel(c.models ?? []) ?? modelPolicy().defaultModel }, DEFAULT_BEGINNER_AI_PREFERENCES)
             await writeStoredBeginnerAiPreferences(updateQuotaModelPreferences(await readStoredBeginnerAiPreferences(), preferences, deviceProfileKey(saved)))
             emitAiPreferences(preferences)
           }
           if (customApi && !v2) {
             const store = await readStoredBeginnerAiPreferences()
             await writeStoredBeginnerAiPreferences(updateQuotaModelPreferences(store, {
-              ...activeQuotaModelPreferences(store, deviceProfileKey(saved)), model: customApi.model, reasoningLevel: 'auto', fastMode: false
+              ...activeQuotaModelPreferences(store, deviceProfileKey(saved)), model: customApi.model, reasoningLevel: DEFAULT_REASONING_EFFORT, fastMode: false
             }, deviceProfileKey(saved)))
           }
           return saved
@@ -1811,6 +1954,16 @@ async function handleDeviceDeepLink(rawUrl: string): Promise<void> {
   if (quitRequested) return
   showMainWindow()
   if (!mainWindow) return
+  const shortInvite = collaborationLink.exec(rawUrl)
+  if (shortInvite) {
+    try {
+      const origin = desktopLink().api.origin
+      if (origin !== 'https://ether-studio.top') throw new Error('请切换到 Ether Studio 官网账号后重新打开邀请')
+      await invitationQueue().enqueue(shortInvite[1], origin)
+      mainWindow.webContents.send('collaboration-invite:changed')
+    } catch (error) { dialog.showErrorBox('加入项目协作', (error as Error).message) }
+    return
+  }
   if (!rawUrl.startsWith('mcdev://')) {
     try { await desktopLink().handleNativeCallback(rawUrl) }
     catch (error) { console.error('[link-login] callback could not be completed', error instanceof Error ? error.message : error) }
@@ -1858,14 +2011,16 @@ async function disconnectDeviceLocally(): Promise<DeviceConnectionState> {
   return updateDeviceState(disconnectedDeviceState('已从本机移除接入凭证'))
 }
 
-async function refreshDeviceUsage(options?: { force?: boolean; account?: string }): Promise<DeviceConnectionState> {
+async function refreshDeviceUsage(options?: { force?: boolean; account?: string; balanceOnly?: boolean }): Promise<DeviceConnectionState> {
   if (quotaModelSwitchInProgress || await quotaRouter().recoveryRequired()) {
-    if (options?.force === true) throw new Error('模型连接正在更新，请稍后刷新余额。')
+    if (options?.force === true || options?.balanceOnly === true) throw new Error('模型连接正在更新，请稍后刷新余额。')
     return readDeviceState()
   }
   const credentials = await readDeviceCredentials()
   if (!credentials) return updateDeviceState(disconnectedDeviceState('请先连接 ModMind 账号'))
-  if (options?.force === true && credentials.provider !== 'custom') {
+  if (options?.balanceOnly === true) return refreshAccountWallet(credentials)
+  if (credentials.provider === 'custom') return updateDeviceState(publicDeviceState(credentials))
+  if (options?.force === true) {
     // A free default must not hide the paid balance the user is about to use.
     const paid = credentials.sync?.connections.find(connection => connection.kind === 'paid' && (!options.account || connection.account === options.account))
     if (credentials.sync && !paid || !credentials.sync && options.account && options.account !== credentials.account) throw new Error('这条付费线路已变化，请重新选择模型后再试。')
@@ -1882,9 +2037,12 @@ async function refreshDeviceUsage(options?: { force?: boolean; account?: string 
     // Keep another provider's usage out of the active provider's stored snapshot.
     return { ...publicDeviceState(current!), balanceCents: usage.balanceCents, checkedAt: usage.checkedAt }
   }
-  if (credentials.provider === 'custom' || isFreeDeviceAccount(credentials)) return updateDeviceState(publicDeviceState(credentials))
+  if (isFreeDeviceAccount(credentials)) {
+    if (Date.now() - Date.parse(credentials.balanceCheckedAt ?? '') < ACCOUNT_BALANCE_REFRESH_MS) return publicDeviceState(credentials)
+    return refreshAccountWallet(credentials)
+  }
   const checkedAt = credentials.usage ? Date.parse(credentials.usage.checkedAt) : Number.NaN
-  if (credentials.usage && Number.isFinite(checkedAt) && Date.now() - checkedAt < QUOTA_USAGE_MAX_AGE_MS) {
+  if (credentials.usage && Number.isFinite(checkedAt) && Date.now() - checkedAt < ACCOUNT_BALANCE_REFRESH_MS) {
     return updateDeviceState(publicDeviceState(credentials))
   }
   try {
@@ -2055,7 +2213,10 @@ function emitProjectChanged(): void {
   if (mcpBridgePreferenceEnabled && (!currentProject || !publicMcpBridge || !sameProjectPath(currentProject.path, publicMcpBridgeProjectPath))) {
     void queuePublicMcp(syncPublicMcp).catch(reportPublicMcpError)
   }
-  void optionalTestingService()?.playerTestService?.projectChanged(currentProject?.path).catch(error => console.warn('测试会话清理失败', error))
+  const testing = optionalTestingService()
+  if (testing && !testing.projectChanged) {
+    void testing.playerTestService?.projectChanged(currentProject?.path).catch(error => console.warn('测试会话清理失败', error))
+  }
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
   mainWindow.webContents.send('project:changed', currentProject)
 }
@@ -2070,8 +2231,16 @@ function projectDirectoryPreferenceFile(): string {
   return path.join(app.getPath('userData'), 'project-directory.json')
 }
 
+function defaultProjectDirectoryPath(): string {
+  return defaultProjectDirectory(app.getPath('documents'))
+}
+
 function getProjectDirectory(): Promise<string> {
-  return readProjectDirectory(projectDirectoryPreferenceFile(), defaultProjectDirectory(app.getPath('documents')))
+  return readProjectDirectory(projectDirectoryPreferenceFile(), defaultProjectDirectoryPath())
+}
+
+function preferredProjectDialogPath(): Promise<string> {
+  return getProjectDirectory().catch(() => defaultProjectDirectoryPath())
 }
 
 async function allocateProjectDirectory(folder: string, source?: string): Promise<string> {
@@ -2119,17 +2288,21 @@ async function createProject(input: ProjectCreateInput, activate = true): Promis
     throw error
   }
   await rememberRecentProject(project)
-  if (activate) currentProject = project
+  if (activate) {
+    assertProjectNavigationAllowed()
+    currentProject = project
+    emitProjectChanged()
+  }
   return project
 }
 
 type AppSettingKey =
   | 'javaPreferences' | 'darkMode' | 'notificationsEnabled' | 'allowLongerContext'
-  | 'closeBehavior' | 'gradleDownloadSource' | 'smartWorkflow' | 'workbenchModelMode' | 'workbenchTier'
+  | 'closeBehavior' | 'gradleDownloadSource' | 'smartWorkflow' | 'workbenchModelMode' | 'workbenchTier' | 'inspirationManagedTier'
 
 const APP_SETTING_KEYS: readonly AppSettingKey[] = [
   'javaPreferences', 'darkMode', 'notificationsEnabled', 'allowLongerContext',
-  'closeBehavior', 'gradleDownloadSource', 'smartWorkflow', 'workbenchModelMode', 'workbenchTier'
+  'closeBehavior', 'gradleDownloadSource', 'smartWorkflow', 'workbenchModelMode', 'workbenchTier', 'inspirationManagedTier'
 ]
 
 /** Shared write path for the remote controller and the MCP app-setting tool. */
@@ -2160,9 +2333,14 @@ async function applyAppSettingWrite(input: Record<string, unknown>): Promise<Age
   } else if (key === 'workbenchModelMode') {
     if (value !== 'manual' && value !== 'managed') throw new Error('请选择全托管或手动')
     next.workbenchModelMode = value
-  } else if (key === 'workbenchTier') {
-    if (value !== 'quick' && value !== 'balanced' && value !== 'craft') throw new Error('模型档位无效')
-    next.workbenchTier = value
+    next.workbenchManagedExplicit = value === 'managed'
+  } else if (key === 'workbenchTier' || key === 'inspirationManagedTier') {
+    if (key === 'inspirationManagedTier' && value === null) next.inspirationManagedTier = null
+    else {
+      if (!isWorkbenchTier(value)) throw new Error('模型档位无效')
+      next[key] = value
+      if (key === 'workbenchTier') next.workbenchManagedExplicit = true
+    }
   } else if (key === 'closeBehavior') {
     if (value !== 'ask' && value !== 'tray' && value !== 'quit') throw new Error('关闭行为只能是 ask、tray 或 quit')
     next.closeBehavior = value
@@ -2183,7 +2361,7 @@ function beginnerAiPreferencesFile(): string {
   return path.join(app.getPath('userData'), 'beginner-ai-preferences.json')
 }
 
-const DEFAULT_BEGINNER_AI_PREFERENCES: BeginnerAiPreferences = { model: DEFAULT_DEVICE_MODEL, reasoningLevel: 'auto', fastMode: false }
+const DEFAULT_BEGINNER_AI_PREFERENCES: BeginnerAiPreferences = { get model() { return modelPolicy().defaultModel }, reasoningLevel: DEFAULT_REASONING_EFFORT, fastMode: false }
 
 async function readStoredBeginnerAiPreferences(): Promise<StoredQuotaModelPreferences> {
   const stored = await fs.readFile(beginnerAiPreferencesFile(), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null)
@@ -2204,7 +2382,9 @@ async function readBeginnerAiPreferences(): Promise<BeginnerAiPreferences> {
   const legacyKey = quotaModelCacheKey(credentials)
   const cached = quotaModelAvailabilityCache.get(legacyKey)
   const preferences = activeQuotaModelPreferences(store, store.profiles[key] ? key : legacyKey)
-  if (credentials.provider === 'custom' && !store.profiles[key]) return { ...preferences, model: credentials.model! }
+  if (credentials.provider === 'custom' && !store.profiles[key]) {
+    return credentials.model === preferences.model ? preferences : { ...preferences, model: credentials.model!, reasoningLevel: DEFAULT_REASONING_EFFORT }
+  }
   if (!preferences.group && cached?.models.length && !cached.models.some(model => model.id === preferences.model)) {
     return resolveQuotaModelPreferences(store, key, cached.models).preferences
   }
@@ -2219,7 +2399,7 @@ async function saveBeginnerAiPreferences(value: BeginnerAiPreferences): Promise<
   if (contextWindow !== undefined && !validModelContext(contextWindow)) throw new Error('上下文窗口必须是 1,024–100,000,000 之间的整数')
   const compactLimit = value.modelAutoCompactTokenLimits?.[model]
   if (compactLimit !== undefined && !validModelContext(compactLimit)) throw new Error('自动压缩阈值必须是 1,024–100,000,000 之间的整数')
-  const reasoningLevel = isReasoningEffort(value.reasoningLevel) ? value.reasoningLevel : 'auto'
+  const reasoningLevel = isReasoningEffort(value.reasoningLevel) ? value.reasoningLevel : DEFAULT_REASONING_EFFORT
   const preferences = normalizeQuotaModelPreferences({ model, account: value.account, group: value.group, billing: value.billing, reasoningLevel, fastMode: Boolean(value.fastMode), modelContextWindows: value.modelContextWindows, modelAutoCompactTokenLimits: value.modelAutoCompactTokenLimits, reasoningEffortOptions: value.reasoningEffortOptions }, DEFAULT_BEGINNER_AI_PREFERENCES)
   const previous = await readBeginnerAiPreferences()
   if (initialRevision !== quotaConfiguration.current()) throw new Error('线路正在切换，请稍后重新选择模型')
@@ -2240,9 +2420,6 @@ async function saveBeginnerAiPreferences(value: BeginnerAiPreferences): Promise<
   if (credentials?.sync && (previous.model !== preferences.model || previous.account !== preferences.account || previous.group !== preferences.group)) throw new Error('请通过模型列表切换模型与供应商')
   for (const [id, limit] of Object.entries(preferences.modelAutoCompactTokenLimits ?? {})) {
     validateCodexAutoCompactTokenLimit(id, { baseUrl: credentials ? openAiV1BaseUrl(credentials.baseUrl) : undefined, contextWindow: preferences.modelContextWindows?.[id] }, limit)
-  }
-  if (preferences.reasoningLevel !== 'auto') {
-    reasoningSelectionEffort(preferences.reasoningLevel, undefined, selectedReasoningEfforts(model, preferences.reasoningEffortOptions))
   }
   const fastConnection = credentials?.sync?.connections.find(c => c.account === preferences.account)
   if (previous.fastMode !== preferences.fastMode && (fastConnection?.account ?? credentials?.account) === 'ls') throw new Error('LS 暂不支持 Fast 模式')
@@ -2324,11 +2501,12 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection, manag
     const current = await readDeviceCredentials()
     if (!current?.sync || providerOwnerKey(current) !== providerOwnerKey(credentials)) throw new Error('账号已切换，请重新发送')
     if (JSON.stringify(current.sync.connections) !== JSON.stringify(owner.sync.connections)) throw new Error('模型连接刚刚更新，请再试一次。')
-    const efforts = selectedReasoningEfforts(model, preferences.reasoningEffortOptions)
-    const capabilities = modelReasoningFor(connection.inferenceBaseUrl, connection.apiKey, model)
+    const efforts = selectedReasoningEfforts(model, managedRoute ? undefined : preferences.reasoningEffortOptions)
+    const advertised = scannedModelFor(connection.inferenceBaseUrl, connection.apiKey, model)
+    const capabilities = advertised?.reasoning ?? modelReasoningCatalog.resolve(model, connection.inferenceBaseUrl)
     const paidRoute = providerSync().taskRoute(owner, connection)
     if (runningRoute && paidRoute?.localSwitch === runningRoute.localSwitch && (paidRoute.account !== runningRoute.account || paidRoute.group !== runningRoute.group)) throw new TaskRouteChangedError()
-    return { baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, model, paidRoute,
+    return { baseUrl: connection.inferenceBaseUrl, apiKey: connection.apiKey, model, paidRoute, ...declaredModelLimits(advertised),
       reasoningEffort: reasoningSelectionEffort(preferences.reasoningLevel, capabilities, efforts), reasoningCapabilities: codexReasoningCapabilities(capabilities, efforts),
       contextWindow: preferences.modelContextWindows?.[model], autoCompactTokenLimit: preferences.modelAutoCompactTokenLimits?.[model], allowLongerContext }
   }
@@ -2337,10 +2515,11 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection, manag
     if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) return readBeginnerAgentServerConfig(selection)
     const model = preferences.model
     const baseUrl = openAiV1BaseUrl(credentials.baseUrl)
-    const reasoningCapabilities = modelReasoningFor(baseUrl, credentials.apiKey, model)
+    const advertised = scannedModelFor(baseUrl, credentials.apiKey, model)
+    const reasoningCapabilities = advertised?.reasoning ?? modelReasoningCatalog.resolve(model, baseUrl)
     const efforts = selectedReasoningEfforts(model, preferences.reasoningEffortOptions)
     return {
-      baseUrl, apiKey: credentials.apiKey, model,
+      baseUrl, apiKey: credentials.apiKey, model, ...declaredModelLimits(advertised),
       reasoningEffort: reasoningSelectionEffort(preferences.reasoningLevel, reasoningCapabilities, efforts),
       reasoningCapabilities: codexReasoningCapabilities(reasoningCapabilities, efforts),
       contextWindow: normalizeModelContextWindows(preferences.modelContextWindows)?.[model],
@@ -2365,12 +2544,13 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection, manag
   const preferences = selection || exact.account || exact.group ? exact : await reconcileQuotaModelPreferences(credentials, false, models)
   if (!models.some(model => model.id === preferences.model)) throw new Error(`当前线路没有模型 ${preferences.model}，请重新选择`)
   if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) return readBeginnerAgentServerConfig(selection)
-  const reasoningCapabilities = models.find(model => model.id === preferences.model)?.reasoning ?? modelReasoningCatalog.resolve(preferences.model, credentials.baseUrl)
+  const advertised = models.find(model => model.id === preferences.model)
+  const reasoningCapabilities = advertised?.reasoning ?? modelReasoningCatalog.resolve(preferences.model, credentials.baseUrl)
   const efforts = selectedReasoningEfforts(preferences.model, preferences.reasoningEffortOptions)
   return {
     baseUrl: openAiV1BaseUrl(credentials.baseUrl),
     apiKey: credentials.apiKey,
-    model: preferences.model,
+    model: preferences.model, ...declaredModelLimits(advertised),
     reasoningEffort: reasoningSelectionEffort(preferences.reasoningLevel, reasoningCapabilities, efforts),
     reasoningCapabilities: codexReasoningCapabilities(reasoningCapabilities, efforts),
     contextWindow: normalizeModelContextWindows(preferences.modelContextWindows)?.[preferences.model],
@@ -2380,6 +2560,7 @@ async function readBeginnerAgentServerConfig(selection?: AiModelSelection, manag
 }
 
 const managedCodexPreparations = new Map<string, ReturnType<typeof prepareCodex>>()
+const subscriptionCodexHome = path.join(app.getPath('userData'), 'codex-account')
 const managedCodexPreparationUsers = new Map<string, { controller: AbortController; count: number }>()
 const managedCodexPreparationListeners = new Map<string, Set<(progress: CodexSetupProgress) => void>>()
 let managedCodexPreparationTail = Promise.resolve()
@@ -2413,9 +2594,9 @@ async function configuredCodexServerConfig(configuration: ExternalAgentConfigura
   const model = configuration.model?.trim() ?? ''
   if (!apiKey || !model) throw new Error('Codex 配置缺少 API Key 或模型名')
   await refreshConfiguredReasoning('codex', configuration)
-  const reasoningCapabilities = modelReasoningFor(baseUrl, apiKey, model)
+  const reasoningCapabilities = scannedModelFor(baseUrl, apiKey, model)?.reasoning ?? modelReasoningCatalog.resolve(model, baseUrl)
   const efforts = selectedReasoningEfforts(model, configuration.reasoningEffortOptions)
-  return { apiKey, baseUrl, model, reasoningEffort: reasoningSelectionEffort(configuration.reasoningEffort ?? 'auto', reasoningCapabilities, efforts), reasoningCapabilities: codexReasoningCapabilities(reasoningCapabilities, efforts), contextWindow: normalizeModelContextWindows(configuration.modelContextWindows)?.[model], declaredContextWindow: normalizeDeclaredModelContextWindows(configuration.declaredModelContextWindows)?.[model], declaredMaxOutputTokens: normalizeDeclaredModelContextWindows(configuration.declaredModelContextOutputTokens)?.[model], declaredMaxInputTokens: normalizeDeclaredModelContextWindows(configuration.declaredModelContextInputTokens)?.[model], autoCompactTokenLimit: normalizeModelAutoCompactTokenLimits(configuration.modelAutoCompactTokenLimits)?.[model], allowLongerContext: (await readSettings()).allowLongerContext === true }
+  return { apiKey, baseUrl, model, reasoningEffort: reasoningSelectionEffort(configuration.reasoningEffort ?? DEFAULT_REASONING_EFFORT, reasoningCapabilities, efforts), reasoningCapabilities: codexReasoningCapabilities(reasoningCapabilities, efforts), contextWindow: normalizeModelContextWindows(configuration.modelContextWindows)?.[model], declaredContextWindow: normalizeDeclaredModelContextWindows(configuration.declaredModelContextWindows)?.[model], declaredMaxOutputTokens: normalizeDeclaredModelContextWindows(configuration.declaredModelContextOutputTokens)?.[model], declaredMaxInputTokens: normalizeDeclaredModelContextWindows(configuration.declaredModelContextInputTokens)?.[model], autoCompactTokenLimit: normalizeModelAutoCompactTokenLimits(configuration.modelAutoCompactTokenLimits)?.[model], allowLongerContext: (await readSettings()).allowLongerContext === true }
 }
 
 async function prepareManagedCodex(
@@ -2423,7 +2604,6 @@ async function prepareManagedCodex(
   sessionScope: string,
   serverConfig: CodexServerConfig,
   configSource: 'device' | 'local-settings',
-  existingExecutable?: string,
   onProgress?: (progress: CodexSetupProgress) => void,
   signal?: AbortSignal,
   surface: StudioSurface = 'workbench'
@@ -2433,7 +2613,7 @@ async function prepareManagedCodex(
   await migrateLegacyManagedCodexSessions(home)
   const routeRevision = configSource === 'device' && !(await readDeviceCredentials())?.sync ? quotaConfiguration.current() : undefined
   const configurationId = createHash('sha256').update(JSON.stringify(serverConfig)).digest('hex')
-  const key = `${process.platform === 'win32' ? home.toLowerCase() : home}:${configurationId}:${routeRevision?.sequence ?? 0}:${existingExecutable ?? ''}:${surface}`
+  const key = `${process.platform === 'win32' ? home.toLowerCase() : home}:${configurationId}:${routeRevision?.sequence ?? 0}:${surface}`
   if (managedCodexPreparationUsers.get(key)?.controller.signal.aborted) {
     await managedCodexPreparations.get(key)?.catch(() => undefined)
     signal?.throwIfAborted()
@@ -2463,10 +2643,9 @@ async function prepareManagedCodex(
           serverConfig: {
             ...serverConfig,
             upstreamBaseUrl: serverConfig.baseUrl,
-            baseUrl: await chatCompletionsAdapter.baseUrl(serverConfig.baseUrl, `${codexProviderIdentity(serverConfig)}:${routeRevision?.sequence ?? 0}`, routeRevision?.signal, serverConfig.model, serverConfig.model, serverConfig.reasoningEffort ?? null)
+            baseUrl: await chatCompletionsAdapter.baseUrl(serverConfig.baseUrl, `${codexProviderIdentity(serverConfig)}:${routeRevision?.sequence ?? 0}`, routeRevision?.signal, serverConfig.model, serverConfig.model, serverConfig.reasoningEffort ?? DEFAULT_REASONING_EFFORT)
           },
           configSource,
-          existingExecutable: existingExecutable?.trim() || undefined,
           bundledSkillsDir: sessionScope.startsWith('developer/') ? undefined : bundledCodexSkillsDirectory(),
           bundledSkillNames: sessionScope.startsWith('developer/') ? [] : workbenchSkillNames(project, featurePluginService.enabled('image-studio'), surface),
           bundledSkillDirectories: sessionScope.startsWith('developer/') ? [] : studios().skillDirectories(project),
@@ -2503,15 +2682,8 @@ async function prepareManagedCodex(
   })
 }
 
-async function detectInstalledCodex(configuration: ExternalAgentConfiguration = {}) {
-  // A user-installed CLI wins; the already-downloaded managed runtime is a
-  // fallback executable only. Its account/configuration is never imported.
-  let managedExecutable: string | undefined
-  try { managedExecutable = managedCodexExecutablePath(app.getPath('userData')) } catch { /* The user CLI can still support an unbundled platform. */ }
-  return detectExternalAgent('codex', {
-    executables: configuration.executable ? [configuration.executable] : [],
-    fallbackExecutables: managedExecutable ? [managedExecutable] : []
-  })
+function ensureAppCodex(signal?: AbortSignal, onProgress?: (progress: CodexSetupProgress) => void): Promise<string> {
+  return ensureManagedCodexRuntime({ rootDir: app.getPath('userData'), signal, onProgress })
 }
 
 async function prepareConfiguredCodex(
@@ -2522,13 +2694,11 @@ async function prepareConfiguredCodex(
   signal?: AbortSignal,
   surface: StudioSurface = 'workbench'
 ): ReturnType<typeof prepareCodex> {
-  const installed = await detectInstalledCodex(configuration)
   return prepareManagedCodex(
     project,
     sessionScope,
     await configuredCodexServerConfig(configuration),
     'local-settings',
-    installed.installed ? installed.executable : undefined,
     onProgress,
     signal,
     surface
@@ -2539,7 +2709,7 @@ async function prepareQuotaCodex(project: ProjectInfo, sessionScope: string, onP
   const serverConfig = override ?? (signal
     ? await awaitWithAbort(readBeginnerAgentServerConfig(), signal, 'Codex 准备已停止')
     : await readBeginnerAgentServerConfig())
-  return prepareManagedCodex(project, sessionScope, serverConfig, 'device', undefined, onProgress, signal, surface)
+  return prepareManagedCodex(project, sessionScope, serverConfig, 'device', onProgress, signal, surface)
 }
 
 function externalAgentEnvironment(kind: ExternalAgentKind, configuration: ExternalAgentConfiguration, codexHome?: string): NodeJS.ProcessEnv {
@@ -2863,6 +3033,7 @@ function createDetachedWindow(target: DetachedWindowTarget, rawTitle: string): B
       nodeIntegration: false
     }
   })
+  installEditContextMenu(window)
   if (process.platform !== 'darwin') window.setMenuBarVisibility(false)
   setApplicationWindowIdentity(window)
   detachedWindows.set(target, window)
@@ -2940,9 +3111,20 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+  installEditContextMenu(mainWindow)
   if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false)
   setApplicationWindowIdentity(mainWindow)
   recoverRenderer(mainWindow)
+  {
+    const window = mainWindow
+    window.on('enter-full-screen', () => window.webContents.send('window:fullScreenChanged', true))
+    window.on('leave-full-screen', () => window.webContents.send('window:fullScreenChanged', false))
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.key !== 'F11' || input.control || input.alt || input.meta || input.shift) return
+      event.preventDefault()
+      if (input.type === 'keyDown' && !input.isAutoRepeat) window.setFullScreen(!window.isFullScreen())
+    })
+  }
 
   mainWindow.on('ready-to-show', () => { if (!offscreenQa) mainWindow?.show() })
   mainWindow.on('unresponsive', () => {
@@ -3002,6 +3184,13 @@ function createWindow(): void {
   })
 
   void desktopLink().startIfEnrolled().catch((error) => console.warn('[link] startup failed', error))
+  const migrateOldCloudKeys = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) void cloudProjects().migrateLegacyKeys().catch(() => undefined)
+  }
+  migrateOldCloudKeys()
+  const cloudMigrationTimer = setInterval(migrateOldCloudKeys, 90_000)
+  cloudMigrationTimer.unref()
+  mainWindow.once('closed', () => clearInterval(cloudMigrationTimer))
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
@@ -3103,6 +3292,28 @@ let buildRuntime: BuildRuntimeManager | null = null
 type TestingService = ReturnType<typeof import('../../feature-plugins/testing/main').activate>
 function requireTestingService(): TestingService { return featurePluginService.service<TestingService>('testing') }
 function optionalTestingService(): TestingService | undefined { return featurePluginService.activeService<TestingService>('testing') }
+
+const sharedMinecraftActions = new Set(['tests:runMatrix', 'runtime_state', 'test_matrix', 'test_rendered', 'test_minecraft', 'build_status', 'cancel_build'])
+let minecraftActionOwner: { projectPath: string; calls: number } | undefined
+
+async function invokeProjectFeature(id: string, action: string, input: Record<string, unknown>, context: FeaturePluginInvocationContext): Promise<unknown> {
+  const invoke = () => featurePluginService.invoke(id, action, input, context)
+  if (id !== 'testing' || !(action.startsWith('minecraft:') || sharedMinecraftActions.has(action))) return invoke()
+
+  // The shared client can outlive its launch call. Keep both pending work and
+  // the running instance attached to the project that started them.
+  const project = requireProject()
+  const runtime = optionalTestingService()?.minecraftRuntime
+  const ownerPath = minecraftActionOwner?.projectPath ?? (runtime?.isBusy() ? runtime.getState().projectPath : undefined)
+  if (ownerPath && !sameProjectPath(ownerPath, project.path)) {
+    throw new Error(`游戏测试实例正由「${path.basename(ownerPath)}」使用，请切回该项目管理`)
+  }
+  const owner = minecraftActionOwner ??= { projectPath: project.path, calls: 0 }
+  owner.calls++
+  try { return await aiProjectContext.run(project, invoke) }
+  finally { if (--owner.calls === 0) minecraftActionOwner = undefined }
+}
+
 function projectBuildOrTestActive(projectPath: string): boolean {
   const buildOwner = buildRuntime?.getState().projectPath
   if (buildRuntime?.isBusy() && (!buildOwner || sameProjectPath(buildOwner, projectPath))) return true
@@ -3212,7 +3423,9 @@ async function renameProjectRecord(project: ProjectInfo, input: ProjectRenameInp
   const name = validateProjectNameInput(input.name)
   if (!input.namespace.trim()) throw new Error('命名空间不能为空')
   const namespace = slugify(input.namespace)
-  const nextProject: ProjectInfo = { ...project, name, namespace, namespaceSource: 'manual' }
+  const stored = await readProjectInfo(project.path)
+  if (!stored) throw new Error('项目清单缺失，请重新打开项目')
+  const nextProject: ProjectInfo = { ...stored, projectId: stored.projectId ?? project.projectId ?? randomUUID(), name, namespace, namespaceSource: 'manual' }
   if (nextProject.name === project.name && nextProject.namespace === project.namespace && project.namespaceSource === 'manual') return project
 
   await renameProjectFiles(project, nextProject, [currentProjectManifest])
@@ -3292,7 +3505,10 @@ async function createHostedImageLease(request?: ImageGenerationRequest, signal?:
   signal?.throwIfAborted()
   const { credentials, routingToken } = await hostedImageAuthorization()
   if (expectedOwner !== undefined && imageAccountIdentity(credentials) !== expectedOwner) throw new Error('账号已切换，请重新运行图像任务')
-  const lease = await requestDeviceImageLease({ ...credentials, routingToken }, signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000))
+  const timeout = AbortSignal.timeout(20_000)
+  const leaseSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const canvas = request?.imageProvider && request.model ? { provider: request.imageProvider, model: request.model } : undefined
+  const lease = await requestDeviceImageLease({ ...credentials, routingToken }, leaseSignal, undefined, undefined, canvas)
   if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) throw new Error('账号已切换，请重新运行图像任务')
   const jobId = randomUUID()
   const reservedCredits = request ? Math.max(1, request.count) : 0
@@ -3376,6 +3592,17 @@ async function readAvailableProjectForOpening(root: string): Promise<ProjectInfo
   return (await convertLegacyModtoolProject(root)).project ?? preview
 }
 
+async function openProject(info: ProjectInfo): Promise<ProjectInfo> {
+  assertProjectLocationAllowed(info.path, '该项目位于 ModMind 安装目录或应用数据目录中，无法直接打开；请在项目列表中先将其迁移到其他位置')
+  if (!info.draft) studios().require(info)
+  const opened = await offerProjectVersionMigration(info)
+  await rememberRecentProject(opened)
+  assertProjectNavigationAllowed()
+  currentProject = opened
+  emitProjectChanged()
+  return opened
+}
+
 const externalProjectIgnoredDirectories = new Set(['node_modules', '.git', '.gradle', '.idea', '.vscode', 'build', 'out', 'run', 'logs', 'target'])
 const externalSourceExtensions = new Set(['.java', '.kt', '.scala', '.groovy'])
 const externalDocumentExtensions = new Set(['.md', '.txt', '.html', '.htm', '.pdf', '.docx', '.yaml', '.yml', '.xml'])
@@ -3404,25 +3631,105 @@ async function scanExternalFiles(root: string, modpack = false): Promise<string[
 }
 
 const studioInspectionCache = new AsyncLocalStorage<Map<string, ReturnType<typeof analyzeExistingProject>>>()
-async function inspectBuiltinStudio(kind: string, sourcePath: string): Promise<ExistingProjectAnalysis | null> {
+function readStudioAnalysis(sourcePath: string): ReturnType<typeof analyzeExistingProject> {
   const cache = studioInspectionCache.getStore()
-  let pending = cache?.get(sourcePath)
-  if (!pending) { pending = analyzeExistingProject(sourcePath); cache?.set(sourcePath, pending) }
-  const { analysis } = await pending
+  const key = path.resolve(sourcePath)
+  let pending = cache?.get(key)
+  if (!pending) { pending = analyzeExistingProject(key); cache?.set(key, pending) }
+  return pending
+}
+async function inspectBuiltinStudio(kind: string, sourcePath: string): Promise<ExistingProjectAnalysis | null> {
+  const { analysis } = await readStudioAnalysis(sourcePath)
   return (analysis.inferred.kind ?? 'mod') === kind ? analysis : null
 }
 async function inspectStudioSource(sourcePath: string): Promise<ExistingProjectAnalysis> {
+  if (studioInspectionCache.getStore()) return studios().inspectExisting(sourcePath)
   return studioInspectionCache.run(new Map(), () => studios().inspectExisting(sourcePath))
 }
+type InspectionCache = Map<string, ReturnType<typeof analyzeExistingProject>>
+type CopyPreview = { analysis: ExistingProjectAnalysis; inventory: AdoptionInventory; cache: InspectionCache; created: number; pluginId: string }
+type DesktopAdoption = {
+  inventory?: AdoptionInventory
+  analysis?: ExistingProjectAnalysis
+  controller: AbortController
+  report: (phase: AdoptionProgress['phase'], counts?: Omit<AdoptionProgress, 'phase' | 'id'>) => void
+  finishing: boolean
+  destination?: string
+}
+const copyPreviews = new Map<number, CopyPreview>()
+const copyJobs = new Map<number, {id:string; job:DesktopAdoption}>()
+const desktopAdoption = new AsyncLocalStorage<DesktopAdoption>()
 const studioAdoptionBackground = new AsyncLocalStorage<boolean>()
+
+async function inspectDesktopSource(senderId: number, source: string, signal?: AbortSignal) {
+  copyPreviews.delete(senderId)
+  const cache: InspectionCache = new Map()
+  const analysis = await studioInspectionCache.run(cache, () => inspectStudioSource(source))
+  if (analysis.kind !== 'complete' || !analysis.studio?.available) return analysis
+  signal?.throwIfAborted()
+  const inventory = await buildAdoptionInventory(analysis.sourcePath, signal)
+  copyPreviews.set(senderId, {analysis, inventory, cache, created:Date.now(), pluginId:analysis.studio.pluginId})
+  return {...analysis, copyPreview:{files:inventory.files.length, bytes:inventory.bytes}}
+}
+
+async function adoptDesktopCopy(sender: Electron.WebContents, input: ExistingProjectAdoptInput) {
+  if (typeof input.adoptionId !== 'string' || !/^[\w-]{1,80}$/.test(input.adoptionId)) throw new Error('接管请求无效')
+  if (copyJobs.has(sender.id)) throw new Error('当前已有接管任务')
+  const id = input.adoptionId
+  const controller = new AbortController()
+  const job: DesktopAdoption = {controller, finishing:false, report(phase, counts) {
+    if (!sender.isDestroyed()) sender.send('project:adoptionProgress', {id, phase, ...counts})
+  }}
+  const onClosed = () => { if (!job.finishing) controller.abort() }
+  sender.once('destroyed', onClosed)
+  copyJobs.set(sender.id, {id, job})
+  try {
+    job.report('checking')
+    const root = await fs.realpath(input.sourcePath)
+    let cached = copyPreviews.get(sender.id)
+    const usable = cached && root === cached.inventory.root && Date.now() - cached.created < 15 * 60_000 &&
+      featurePluginService.list().some(record => record.id === cached!.pluginId && featurePluginService.enabled(record.id)) &&
+      await inventoryIsCurrent(cached.inventory, controller.signal)
+    if (!usable || !cached) {
+      job.report('scanning')
+      await inspectDesktopSource(sender.id, root, controller.signal)
+      cached = copyPreviews.get(sender.id)
+      if (!cached) throw new Error('项目类型已变化，请重新选择项目')
+    }
+    controller.signal.throwIfAborted()
+    job.analysis = cached.analysis
+    job.inventory = cached.inventory
+    controller.signal.throwIfAborted()
+    const {adoptionId: _id, ...settings} = input
+    const project = await desktopAdoption.run(job, () => studioInspectionCache.run(cached.cache, () => adoptStudioProject(settings)))
+    if (project) copyPreviews.delete(sender.id)
+    return project
+  } catch (error) {
+    if (job.destination) await fs.rm(job.destination, {recursive:true, force:true})
+    if (controller.signal.aborted) throw new Error('已取消接管')
+    throw error
+  } finally {
+    sender.removeListener('destroyed', onClosed)
+    copyJobs.delete(sender.id)
+  }
+}
 async function prepareAdoptedProject<T>(source: string, folder: string, copy: boolean, prepare: (destination: string) => Promise<T>): Promise<T> {
   if (studioAdoptionBackground.getStore()) return prepare(source)
   const destination = await allocateProjectDirectory(folder, source)
   try {
-    if (copy) await copyProjectDirectory(source, destination)
+    const job = desktopAdoption.getStore()
+    if (job) {
+      if (!copy || !job.inventory || path.relative(job.inventory.root, await fs.realpath(source)) !== '') throw new Error('接管目录已变化，请重新选择项目')
+      job.destination = destination
+      const signal = job.controller.signal
+      await copyAdoptionInventory(job.inventory, destination, signal, counts => job.report('copying', counts))
+      signal.throwIfAborted()
+      job.finishing = true
+      job.report('finishing')
+    } else if (copy) await copyProjectDirectory(source, destination, undefined, 4)
     return await prepare(destination)
   } catch (error) {
-    await fs.rm(destination, { recursive: true, force: true }).catch(() => undefined)
+    if (desktopAdoption.getStore()?.destination !== destination) await fs.rm(destination, { recursive: true, force: true }).catch(() => undefined)
     throw error
   }
 }
@@ -3433,9 +3740,12 @@ async function isExtractedProjectSource(sourcePath: string): Promise<boolean> {
   return !relative.startsWith('..') && !path.isAbsolute(relative) && relative.split(path.sep)[0].startsWith('modmind-import-')
 }
 async function adoptStudioProject(input: ExistingProjectAdoptInput): Promise<ProjectInfo | null> {
+  if (!studioInspectionCache.getStore())
+    return studioInspectionCache.run(new Map(), () => adoptStudioProject(input))
   if (!studioAdoptionBackground.getStore()) assertProjectSwitchAllowed()
   if (!input || typeof input.sourcePath !== 'string') throw new Error('接管参数无效')
   const sourcePath = await fs.realpath(input.sourcePath)
+  assertProjectLocationAllowed(sourcePath)
   const legacy = await readLegacyModtoolProject(sourcePath)
   if (legacy) {
     const record = studios().require(legacy)
@@ -3451,7 +3761,7 @@ async function adoptStudioProject(input: ExistingProjectAdoptInput): Promise<Pro
     return converted
   }
   if (await readProjectInfo(sourcePath)) throw new Error('此目录已是 ModMind 项目，请直接打开')
-  const analysis = await inspectStudioSource(sourcePath)
+  const analysis = desktopAdoption.getStore()?.analysis ?? await inspectStudioSource(sourcePath)
   if (analysis.modpack?.blockedReason) throw new Error(analysis.modpack.blockedReason)
   const selected = studios().select({ ...input, studioId: input.studioId ?? analysis.inferred.studioId, kind: input.kind ?? analysis.inferred.kind })
   const name = validateProjectNameInput(input.name)
@@ -3487,7 +3797,7 @@ async function adoptBuiltinStudio(input: ExistingProjectAdoptInput): Promise<Pro
   if (!studioAdoptionBackground.getStore()) assertProjectSwitchAllowed()
   if (!input || typeof input.sourcePath !== 'string') throw new Error('导入参数无效')
   if (!isJavaLoader(input.loader) && !isServerPluginPlatform(input.loader)) throw new Error('现有项目识别支持 Java 模组和服务端插件工程')
-  const { analysis, files } = await analyzeExistingProject(input.sourcePath)
+  const { analysis, files } = await readStudioAnalysis(input.sourcePath)
   const name = validateProjectNameInput(input.name)
   const namespace = slugify(input.namespace)
   const minecraftVersion = input.minecraftVersion.trim()
@@ -3956,7 +4266,7 @@ async function copyImportedReferences(sourceRoot: string, destinationRoot: strin
   return copied
 }
 
-async function listDirectory(root: string, relative = '', excludeToolData = false): Promise<FileNode[]> {
+async function listDirectory(root: string, relative = '', excludeToolData = false, recursive = true): Promise<FileNode[]> {
   const absolute = path.join(root, relative)
   const entries = await fs.readdir(absolute, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     // Atomic conversation writes remove transient directories while the file tree is refreshing.
@@ -3976,7 +4286,7 @@ async function listDirectory(root: string, relative = '', excludeToolData = fals
     if (ignoredDirectories.has(entry.name) || (isToolDataDirectory(relative) && entry.name === 'snapshots')) continue
     const childPath = path.posix.join(relative.replaceAll('\\', '/'), entry.name)
     if (entry.isDirectory()) {
-      nodes.push({ name: entry.name, path: childPath, type: 'directory', children: await listDirectory(root, childPath, excludeToolData) })
+      nodes.push({ name: entry.name, path: childPath, type: 'directory', children: recursive ? await listDirectory(root, childPath, excludeToolData) : undefined })
     } else {
       nodes.push({ name: entry.name, path: childPath, type: 'file' })
     }
@@ -4215,7 +4525,7 @@ async function saveAgentSettings(input: AgentSettingsPatch | ((current: AgentSet
       const existingOptions = normalizeReasoningEffortOptions(existing?.reasoningEffortOptions)
       const existingEffort = isReasoningEffort(existing?.reasoningEffort) && selectedReasoningEfforts(existing?.model ?? '', existingOptions).includes(existing.reasoningEffort) ? existing.reasoningEffort : undefined
       if (entry.model !== existing?.model || entry.reasoningEffort !== existingEffort || JSON.stringify(entry.reasoningEffortOptions) !== JSON.stringify(existingOptions)) {
-        reasoningSelectionEffort(entry.reasoningEffort ?? 'auto', undefined, selectedReasoningEfforts(model, entry.reasoningEffortOptions))
+        reasoningSelectionEffort(entry.reasoningEffort ?? DEFAULT_REASONING_EFFORT, undefined, selectedReasoningEfforts(model, entry.reasoningEffortOptions))
       }
     }
     if (!entry.clearApiKey && entry.apiKey && !safeStorage.isEncryptionAvailable()) throw new Error('系统加密存储不可用，无法保存 API Key')
@@ -4234,8 +4544,8 @@ async function saveAgentSettings(input: AgentSettingsPatch | ((current: AgentSet
         const configured = savedSettings.externalAgents?.codex
         const previous = current.externalAgents?.codex
         const changesSelection = (['model', 'reasoningEffort', 'mode', 'baseUrl', 'apiKey', 'executable'] as const).some(key => configured?.[key] !== previous?.[key])
-        const selection = configured?.model ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? 'auto' as const } : undefined
-        for (const run of activeAiRuns.values()) if (run.backend === 'codex') {
+        const selection = configured?.model ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? DEFAULT_REASONING_EFFORT } : undefined
+        for (const run of activeAiRuns.values()) if (run.backend === 'codex' && !run.explicitSelection && !run.liveSelection?.selection?.codexProfileId) {
           if (changesSelection) run.liveSelection?.update(selection)
           run.liveSelection?.refresh()
         }
@@ -4436,6 +4746,7 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
         [path.join(dataRoot, 'external-agents', 'session-codex.json'), 'project/ai/session-codex.json'],
         [path.join(dataRoot, 'external-agents', 'agent-context.md'), 'project/ai/agent-context.md']
       ] as const) await collector.addFile(source, archiveName)
+      await collector.addDirectory(path.join(dataRoot, 'conversation-reports'), 'project/ai/conversation-reports', { include: relative => /(?:last-ai-change\.json|last-ai-response\.txt)$/.test(relative) })
       await collector.addDirectory(checkpointDirectory(project), 'project/ai/active-ai-tasks', { include: relative => /^[a-f0-9]{64}\.json$/.test(relative) })
     }
     await collector.addJson('app-runtime/minecraft-cache-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'minecraft-runtime')))
@@ -4493,6 +4804,7 @@ async function discoverExistingProjects(): Promise<ProjectInfo[]> {
 
   while (cursor < queue.length && cursor < 4000 && discovered.length < 20) {
     const { directory, depth } = queue[cursor++]
+    if (isProtectedApplicationDirectory(directory)) continue
     const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => [])
     if (entries.some((entry) => entry.isFile() && entry.name === currentProjectManifest) || await readLegacyModtoolProject(directory).catch(() => null)) {
       const info = await readProjectInfo(directory).catch(() => null) ?? await readLegacyModtoolProject(directory).catch(() => null)
@@ -4507,7 +4819,9 @@ async function discoverExistingProjects(): Promise<ProjectInfo[]> {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue
       const name = entry.name.toLowerCase()
       if (name.startsWith('.') || ignored.has(name)) continue
-      queue.push({ directory: path.join(directory, entry.name), depth: depth + 1 })
+      const child = path.join(directory, entry.name)
+      if (isProtectedApplicationDirectory(child)) continue
+      queue.push({ directory: child, depth: depth + 1 })
     }
   }
 
@@ -4668,10 +4982,12 @@ async function copyRecentProject(projectPath: string, mode: 'default' | 'choose'
     const duplicate = mode === 'duplicate'
     const action = duplicate ? '复制' : '迁移'
     assertProjectStorageReady(selected.path, action)
-    const directory = mode === 'default' ? await getProjectDirectory() : await chooseProjectLocation(duplicate ? '选择新项目的保存位置' : '选择项目迁移目标位置', await getProjectDirectory().catch(() => undefined))
+    const directory = mode === 'default' ? await getProjectDirectory() : await chooseProjectLocation(duplicate ? '选择新项目的保存位置' : '选择项目迁移目标位置', await preferredProjectDialogPath())
     if (!directory) return null
+    const resolvedDirectory = await fs.realpath(directory).catch(() => directory)
+    assertProjectStorageParentAllowed(resolvedDirectory)
     const source = await fs.realpath(selected.path)
-    if (!duplicate && sameProjectPath(path.dirname(source), await fs.realpath(directory).catch(() => directory))) throw new Error('项目已经在所选位置，请选择其他文件夹')
+    if (!duplicate && sameProjectPath(path.dirname(source), resolvedDirectory)) throw new Error('项目已经在所选位置，请选择其他文件夹')
     if (!duplicate && !await requestRendererDialog({
       kind: 'confirm',
       title: '迁移项目',
@@ -4708,6 +5024,7 @@ async function relinkRecentProject(projectPath: string): Promise<ProjectInfo | n
     const directory = await chooseProjectLocation('选择原项目的新位置', path.dirname(record.path))
     if (!directory) return null
     const nextPath = await fs.realpath(directory)
+    assertProjectLocationAllowed(nextPath)
     if (sameProjectPath(await fs.realpath(record.path).catch(() => record.path), nextPath)) throw new Error('所选位置和原项目路径相同')
     const project = await readProjectInfo(nextPath) ?? await readLegacyModtoolProject(nextPath)
     if (!project) throw new Error('所选文件夹缺少有效的 ModMind 项目清单')
@@ -4759,9 +5076,10 @@ async function restoreRecentProjectBackup(): Promise<ProjectInfo | null> {
   return runProjectStorageOperation(async () => {
     const selection = await dialog.showOpenDialog(mainWindow!, { title: '选择 ModMind 项目备份', properties: ['openFile'], filters: [{ name: 'ModMind 项目备份', extensions: ['zip'] }] })
     if (selection.canceled || !selection.filePaths[0]) return null
-    const directory = await chooseProjectLocation('选择项目恢复位置', await getProjectDirectory().catch(() => undefined))
+    const directory = await chooseProjectLocation('选择项目恢复位置', await preferredProjectDialogPath())
     if (!directory) return null
     const parent = await fs.realpath(directory)
+    assertProjectStorageParentAllowed(parent)
     const staging = await fs.mkdtemp(path.join(parent, '.modmind-restore-'))
     const rollback: string[] = []
     try {
@@ -4884,7 +5202,7 @@ async function migrateLegacyUserData(): Promise<void> {
   }
 }
 
-async function readSettings(strict = false): Promise<AgentSettings> {
+async function readSettings(strict = false, codexProfileId?: string): Promise<AgentSettings> {
   const hasLegacyWorkbenchSelection = async () => await fs.stat(beginnerAiPreferencesFile()).then(() => true, () => false) ||
     Boolean((await readDeviceCredentials().catch(() => null))?.sync?.bindings?.workspace)
   const defaults: AgentSettings = {
@@ -4903,6 +5221,7 @@ async function readSettings(strict = false): Promise<AgentSettings> {
     notificationsEnabled: true
   }
   let settings = defaults
+  let profileKeys: Record<string, string> = {}
   try {
     const stored = JSON.parse(await fs.readFile(settingsFile(), 'utf8')) as Partial<AgentSettings> & {
       encryptedKey?: string
@@ -4942,14 +5261,14 @@ async function readSettings(strict = false): Promise<AgentSettings> {
         connectionRevision: Number.isSafeInteger(entry.connectionRevision) ? entry.connectionRevision : 0,
         modelAutoCompactTokenLimits: normalizeModelAutoCompactTokenLimits(entry.modelAutoCompactTokenLimits),
         reasoningEffortOptions: normalizeReasoningEffortOptions(entry.reasoningEffortOptions),
-        reasoningEffort: isReasoningEffort(entry.reasoningEffort) && selectedReasoningEfforts(entry.model ?? '', normalizeReasoningEffortOptions(entry.reasoningEffortOptions)).includes(entry.reasoningEffort) ? entry.reasoningEffort : undefined,
+        reasoningEffort: isReasoningEffort(entry.reasoningEffort) && selectedReasoningEfforts(entry.model ?? '', normalizeReasoningEffortOptions(entry.reasoningEffortOptions)).includes(entry.reasoningEffort) ? entry.reasoningEffort : DEFAULT_REASONING_EFFORT,
         apiKey: agentApiKey,
         hasStoredKey: Boolean(encrypted)
       }
     }
     // Keep the former shared setting usable after the per-Agent update.
     if (!externalAgents.codex && (stored.codexExecutable || stored.externalAgentProvider === 'codex')) {
-      externalAgents.codex = {executable: stored.codexExecutable, mode: 'hosted', baseUrl: stored.baseUrl, model: stored.model, reasoningEffort: storedReasoning as ExternalAgentConfiguration['reasoningEffort'], apiKey: stored.externalAgentProvider === 'codex' ? legacyApiKey : '', hasStoredKey: stored.externalAgentProvider === 'codex' && Boolean(stored.encryptedKey)}
+      externalAgents.codex = {executable: stored.codexExecutable, mode: 'hosted', baseUrl: stored.baseUrl, model: stored.model, reasoningEffort: isReasoningEffort(storedReasoning) ? storedReasoning : DEFAULT_REASONING_EFFORT, apiKey: stored.externalAgentProvider === 'codex' ? legacyApiKey : '', hasStoredKey: stored.externalAgentProvider === 'codex' && Boolean(stored.encryptedKey)}
     }
     // Build the saved custom API profiles (multi-slot). Each profile keeps its own
     // encrypted key under `codex:<id>`; the active one mirrors into `externalAgents.codex`.
@@ -4957,6 +5276,7 @@ async function readSettings(strict = false): Promise<AgentSettings> {
     // A missing key means "never migrated"; an empty array means the user really has
     // no connections left. Without that distinction a deleted last profile would come
     // back on the next read.
+    profileKeys = storedProfileKeys
     const hasPersistedProfileList = Array.isArray(stored.codexProfiles)
     const rawProfiles = hasPersistedProfileList ? stored.codexProfiles as unknown as Array<Record<string, unknown>> : []
     const codexProfiles: CodexProfileSummary[] = rawProfiles
@@ -4973,7 +5293,7 @@ async function readSettings(strict = false): Promise<AgentSettings> {
         declaredModelContextWindows: normalizeDeclaredModelContextWindows(p.declaredModelContextWindows),
         declaredModelContextInputTokens: normalizeDeclaredModelContextWindows(p.declaredModelContextInputTokens),
         declaredModelContextOutputTokens: normalizeDeclaredModelContextWindows(p.declaredModelContextOutputTokens),
-        reasoningEffort: isReasoningEffort(p.reasoningEffort) ? p.reasoningEffort : undefined,
+        reasoningEffort: isReasoningEffort(p.reasoningEffort) ? p.reasoningEffort : DEFAULT_REASONING_EFFORT,
         hasStoredKey: false
       }))
     let activeCodexProfileId: string | null = typeof stored.activeCodexProfileId === 'string' ? stored.activeCodexProfileId : null
@@ -5004,15 +5324,17 @@ async function readSettings(strict = false): Promise<AgentSettings> {
       for (const p of codexProfiles) {
         p.hasStoredKey = Boolean(storedProfileKeys[`codex:${p.id}`] ?? (p.id === activeCodexProfileId ? storedProfileKeys.codex : undefined))
       }
-      if (!activeCodexProfileId || !codexProfiles.some((p) => p.id === activeCodexProfileId)) {
+      if (activeCodexProfileId !== LOCAL_CODEX_ACCOUNT && !codexProfiles.some((p) => p.id === activeCodexProfileId)) {
         activeCodexProfileId = codexProfiles[0].id
       }
-    } else {
+    } else if (activeCodexProfileId !== LOCAL_CODEX_ACCOUNT) {
       activeCodexProfileId = null
     }
     settings = {
       externalAgents,
       ...workflowPreferences(stored, stored.workbenchModelMode === undefined && (stored.codingBackend === 'codex' || await hasLegacyWorkbenchSelection())),
+      ...(stored.workbenchManagedExplicit === true ? { workbenchManagedExplicit: true } : {}),
+      ...(isWorkbenchTier(stored.inspirationManagedTier) || stored.inspirationManagedTier === null ? { inspirationManagedTier: stored.inspirationManagedTier } : {}),
       allowLongerContext: stored.allowLongerContext === true,
       allowAutomaticFeatureInstall: stored.allowAutomaticFeatureInstall === 'beginner' || typeof stored.allowAutomaticFeatureInstall === 'boolean' ? stored.allowAutomaticFeatureInstall : undefined,
       codexProfiles,
@@ -5037,6 +5359,10 @@ async function readSettings(strict = false): Promise<AgentSettings> {
     if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('原配置当前无法读取，已保留原文件；请重试保存', { cause: error })
     settings = (error as NodeJS.ErrnoException).code === 'ENOENT' && await hasLegacyWorkbenchSelection() ? { ...defaults, workbenchModelMode: 'manual' } : defaults
   }
+  if (codexProfileId) {
+    const codex = resolveCodexProfile(settings, codexProfileId, profileKeys, safeStorage)
+    settings = { ...settings, activeCodexProfileId: codexProfileId, externalAgents: { ...settings.externalAgents, codex } }
+  }
   if (settings.externalAgents?.codex?.mode !== 'hosted' && !settings.externalAgents?.codex?.model) {
     const local = await readLocalCodexConfig().catch(() => null)
     if (local?.model) settings.externalAgents = { ...settings.externalAgents, codex: { ...settings.externalAgents?.codex, mode: 'local', model: local.model } }
@@ -5060,8 +5386,7 @@ async function listAvailableAgentModels(kind: ExternalAgentKind, input: External
       const apiKey = await readLocalCodexApiKey()
       return fetchAvailableModels(normalizeApiBaseUrl(local.baseUrl), apiKey, '无法读取当前服务的模型列表')
     }
-    const detected = await detectInstalledCodex(input)
-    const models = detected.installed ? await listLocalCodexModels(detected.executable).catch(() => []) : []
+    const models = await listLocalCodexModels(await ensureAppCodex())
     return modelReasoningCatalog.enrich([...new Set([...models, ...local.models, ...(input.model ? [input.model] : [])])].map(id => ({ id })), '')
   }
   const stored = await readSettings()
@@ -5138,9 +5463,10 @@ async function adoptDeclaredContextWindow(models: AiModelInfo[], snapshot: Exter
   return result
 }
 
-async function scanConfiguredCodex(): Promise<import('../shared/types').LocalCodexScan> {
-  const configured = (await readSettings()).externalAgents?.codex ?? {}
-  const status = await detectInstalledCodex(configured)
+async function scanConfiguredCodex(readOnly = false): Promise<import('../shared/types').LocalCodexScan> {
+  const settings = await readSettings()
+  const configured = settings.externalAgents?.codex ?? {}
+  const status = () => getManagedCodexStatus(app.getPath('userData'))
   const local = configured.mode === 'hosted' ? null : await readLocalCodexConfig()
   const connection = local ?? {
     home: app.getPath('userData'), model: configured.model ?? '',
@@ -5153,15 +5479,23 @@ async function scanConfiguredCodex(): Promise<import('../shared/types').LocalCod
     if (configured.mode === 'hosted') {
       if (!configured.apiKey?.trim()) throw new Error('无法读取已保存的 API Key，请重新填写并保存')
       const discovered = await discoverAvailableModels(configured.baseUrl ?? '', configured.apiKey, '无法读取当前服务的模型列表')
-      const declared = await adoptDeclaredContextWindow(discovered.models, configured)
-      return { ...connection, contextWindow: connection.contextWindow ?? declared.contextWindow, modelsError: declared.warning, status, baseUrl: discovered.baseUrl, models: discovered.models.map(model => model.id), defaultModel: discovered.models.find(model => !model.nonChat && model.toolCalling !== false)?.id }
+      const declared = readOnly ? { contextWindow: configured.declaredModelContextWindows?.[configured.model ?? ''] } : await adoptDeclaredContextWindow(discovered.models, configured)
+      return { ...connection, contextWindow: connection.contextWindow ?? declared.contextWindow, modelsError: declared.warning, status: await status(), baseUrl: discovered.baseUrl, models: discovered.models.map(model => model.id), defaultModel: discovered.models.find(model => !model.nonChat && model.toolCalling !== false)?.id }
+    }
+    if (readOnly && (settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT || !local?.baseUrl)) {
+      const runtime = await status()
+      if (!runtime.installed) return { ...connection, status: runtime, models: [], modelsError: '读取本机模型需要准备运行时，点击重试可开始准备。' }
+    }
+    if (settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT) {
+      const models = await listCodexAccountModels(await ensureAppCodex())
+      return { ...connection, baseUrl: undefined, hasApiKey: false, model: configured.model && models.includes(configured.model) ? configured.model : models[0] || '', models, status: await status() }
     }
     const models = await listAvailableAgentModels('codex', configured)
-    return { ...connection, status, models: models.map(model => model.id) }
+    return { ...connection, status: await status(), models: models.map(model => model.id) }
   } catch (error) {
     // Detection and editing stay available offline. Never disguise a failed
     // provider lookup by falling back to the unrelated built-in GPT catalog.
-    return { ...connection, status, models: [], modelsError: error instanceof Error ? error.message : '无法读取模型列表' }
+    return { ...connection, status: await status(), models: [], modelsError: error instanceof Error ? error.message : '无法读取模型列表' }
   }
 }
 
@@ -5285,6 +5619,10 @@ async function manageCodexProfiles(input: { action: 'list' | 'save' | 'delete' |
       if (index < 0) profiles.push(update); else profiles[index] = update
       return { ...current, codexProfiles: profiles, activeCodexProfileId: current.activeCodexProfileId ?? profile.id }
     }
+    if (input.action === 'activate' && input.id === LOCAL_CODEX_ACCOUNT) {
+      const codex = current.externalAgents?.codex
+      return { ...current, codingBackend: 'codex', activeCodexProfileId: input.id, externalAgents: { ...current.externalAgents, codex: { ...(codex?.mode === 'local' ? codex : { executable: codex?.executable }), mode: 'local', baseUrl: undefined, clearApiKey: true, apiKey: '' } } }
+    }
     if (!profiles.some(entry => entry.id === input.id)) throw new Error('连接档案不存在')
     if (input.action === 'delete') {
       const remaining = profiles.filter(entry => entry.id !== input.id)
@@ -5305,7 +5643,7 @@ async function testCodexProfileConnection(input: { baseUrl: string; apiKey?: str
     const profile = settings.codexProfiles?.find(entry => entry.id === input.id)
     if (!profile || !sameApiBaseUrl(baseUrl, profile.baseUrl)) return { ok: false, baseUrl, models: [], latencyMs: 0, failureKind: 'credential-required', error: '地址已改变，请为新地址填写 API Key 后再测试' }
     const stored = JSON.parse(await fs.readFile(settingsFile(), 'utf8')) as { encryptedAgentKeys?: Record<string, string> }
-    const encrypted = stored.encryptedAgentKeys?.['codex:' + profile.id] ?? (profile.id === 'legacy-codex' ? stored.encryptedAgentKeys?.codex : undefined)
+    const encrypted = stored.encryptedAgentKeys?.['codex:' + profile.id] ?? (profile.id === 'legacy-codex' && settings.activeCodexProfileId === profile.id ? stored.encryptedAgentKeys?.codex : undefined)
     if (encrypted && safeStorage.isEncryptionAvailable()) apiKey = safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
   }
   if (!apiKey) throw new Error('请填写 API Key 后再测试连接')
@@ -5527,12 +5865,18 @@ async function migrateProject(input: ProjectMigrationInput): Promise<ProjectMigr
   assertProjectMutationAllowed(source.path, '迁移版本')
   const preview = await previewProjectMigration(input)
   if (preview.blockers.length) throw new Error(preview.blockers.join('\n'))
-  const selection = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory', 'createDirectory'] })
+  const selection = await dialog.showOpenDialog(mainWindow!, {
+    title: '选择版本迁移目标位置',
+    defaultPath: await preferredProjectDialogPath(),
+    properties: ['openDirectory', 'createDirectory']
+  })
   if (selection.canceled || !selection.filePaths[0]) return null
   const parent = path.resolve(selection.filePaths[0])
+  assertProjectStorageParentAllowed(parent)
   const suffix = `${preview.target.loader}-${preview.target.minecraftVersion.replaceAll('.', '_')}`
   const destination = path.resolve(parent, `${source.namespace}-${suffix}`)
   if (path.dirname(destination) !== parent) throw new Error('迁移目标路径无效')
+  assertProjectLocationAllowed(destination)
   try { assertSeparateMigrationTrees(source.path, destination) } catch { throw new Error('迁移目标不能位于源项目内部，也不能包含源项目；这会造成目录无限嵌套') }
   if (await pathExists(destination)) throw new Error(`迁移目标已存在：${destination}`)
 
@@ -5697,6 +6041,7 @@ function sendAiProgress(event: Electron.IpcMainInvokeEvent, item: PipelineEvent,
   const actualBackend = run?.backend
   const routedItem: PipelineEvent = {
     ...item,
+    timing: run?.clock?.mark(),
     ...(run?.conversationId ? { conversationId: run.conversationId } : {}),
     ...(run?.generation !== undefined ? { generation: run.generation } : {}),
     ...(run?.turnId ? { turnId: run.turnId } : {}),
@@ -5758,6 +6103,7 @@ function sendAiOutput(
   if (options?.inspirationArtifact) payload.inspirationArtifact = options.inspirationArtifact
   if (options?.reasoning) payload.reasoning = options.reasoning
   if (options?.activity) payload.activity = options.activity
+  if (run?.clock) payload.timing = run.clock.markOutput(payload)
   const streaming = kind === 'delta' || kind === 'reasoning' && options?.reasoning?.phase === 'delta'
   if (!streaming) {
     if (notice) payload.notice = notice
@@ -5800,16 +6146,30 @@ interface AgentTodoItem {
   status: 'pending' | 'in_progress' | 'completed'
 }
 
-const MAX_READ_ONLY_AI_TASKS_PER_PROJECT = 4
-
 const workbenchInbox = new WorkbenchInbox()
-const dispatchingFollowups = new Map<string, { project: string; conversation: string; controller: AbortController; sessionId?: string }>()
-const projectWriters = new ProjectWriterQueue()
-const conversationTurns = new ProjectWriterQueue()
+interface PreparingAiRequest { project: string; conversation: string; controller: AbortController; sessionId?: string }
+const dispatchingFollowups = new Map<string, PreparingAiRequest>()
+const preparingAiRequests = new Set<PreparingAiRequest>()
+
+async function withPreparingAiRequest<T>(project: string | undefined, conversation: string | undefined, sessionId: string | undefined,
+  operation: (controller: AbortController) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  if (!project || !conversation) return operation(controller)
+  const request = { project, conversation, sessionId, controller }
+  preparingAiRequests.add(request)
+  try { return await operation(controller) }
+  finally { preparingAiRequests.delete(request) }
+}
+const conversationTurns = new ConversationTurnQueue()
 let runRevision = 0
 
 interface ActiveAiRun {
+  clock?: AiRunClock
+  snapshotTaskId?: string
+  sharedWorkspace?: boolean
+  editorWrites?: Set<string>
   status?: 'queued' | 'running'
+  sendActiveInput?: (text: string) => Promise<void>
   followupRoute?: WorkbenchQueuedTurn['route']
   explicitSelection?: boolean
   liveSelection?: LiveAiSelection
@@ -5831,15 +6191,21 @@ interface ActiveAiRun {
 }
 
 const aiAbortControllers = new Map<string | number, AbortController>()
-const aiCancelRequests = new Set<string | number>()
 const activeAiRuns = new Map<string, ActiveAiRun>()
+const restoringSnapshotProjects = new Set<string>()
 const recentAiRunRoutes = new Map<string, ActiveAiRun>()
 const aiBackendSwitchCoordinator = new BackendSwitchCoordinator<AgentSettings, { backend: AgentSettings['codingBackend']; switchId?: number }>()
 const activeAiBackendSwitches = new Map<string, { sequence: number; controller: AbortController; sessionScope?: string }>()
 const conversationArchiveOperations = new Map<string, Promise<ConversationDocument>>()
+const movingConversations = new Set<string>()
+function moveKey(project: string, id: string): string { return JSON.stringify([aiProjectKey(project), id]) }
 const REMOTE_SENDER_ID = -1
 const AI_CANCEL_CONFIRM_TIMEOUT_MS = 8_000
 const AI_BACKEND_START_TIMEOUT_MS = 2 * 60_000
+
+function creationTurnId(conversationId: string | undefined, turnId: string): string {
+  return conversationId ? 'turn-' + createHash('sha256').update(JSON.stringify([conversationId, turnId])).digest('hex') : turnId
+}
 
 function aiRunId(senderId: number, projectPath: string, sessionId?: string): string {
   const normalizedPath = process.platform === 'win32' ? path.resolve(projectPath).toLowerCase() : path.resolve(projectPath)
@@ -5867,23 +6233,22 @@ async function stopConversationRuns(projectPath: string, conversationId: string,
   const runs = runsForProject(projectPath).filter(run => run.conversationId === conversationId && (!sessionId || run.sessionId === sessionId) && (!expectedRunId || expectedRunId === run.id))
   const key = JSON.stringify([aiProjectKey(projectPath), `workspace/${conversationId}`])
   if (expectedRunId && !runs.length) return { status: 'idle', matched: 0, remaining: 0 }
-  const dispatches = [...dispatchingFollowups.values()].filter(item =>
+  const dispatches = [...dispatchingFollowups.values(), ...preparingAiRequests].filter(item =>
     sameProjectPath(item.project, projectPath) && item.conversation === conversationId
-    && (!sessionId || item.sessionId === sessionId))
+    && (!sessionId || item.sessionId === sessionId) && (!expectedRunId || runs.some(run => run.sessionId === item.sessionId)))
   for (const dispatch of dispatches) dispatch.controller.abort()
   aiBackendSwitchCoordinator.invalidatePending(key)
   const switching = activeAiBackendSwitches.get(key)
   const ownsSwitch = Boolean(switching && (switching.sessionScope === `workspace/${conversationId}` || runs.some(run => aiAbortControllers.get(run.id) === switching.controller)))
   if (switching && ownsSwitch) switching.controller.abort()
   for (const run of runs) {
-    aiCancelRequests.add(run.id)
     aiAbortControllers.get(run.id)?.abort()
   }
-  const preparing = () => dispatches.filter(dispatch => [...dispatchingFollowups.values()].includes(dispatch) && !runs.some(run => run.sessionId === dispatch.sessionId)).length
+  const preparing = () => dispatches.filter(dispatch => (preparingAiRequests.has(dispatch) || [...dispatchingFollowups.values()].includes(dispatch)) && !runs.some(run => run.sessionId === dispatch.sessionId)).length
   const count = () => preparing() + runs.filter(run => activeAiRuns.get(run.id) === run).length + Number(ownsSwitch && activeAiBackendSwitches.get(key) === switching)
   const matched = preparing() + runs.length + Number(ownsSwitch && !runs.some(run => aiAbortControllers.get(run.id) === switching?.controller))
   if (!matched) return { status: 'idle', matched, remaining: 0 }
-  publishRunState(projectPath)
+  publishRunState(projectPath, conversationId)
   const stopped = await waitForCondition(() => count() === 0, AI_CANCEL_CONFIRM_TIMEOUT_MS)
   return { status: stopped ? 'stopped' : 'timed_out', matched, remaining: count() }
 }
@@ -5891,7 +6256,6 @@ async function stopConversationRuns(projectPath: string, conversationId: string,
 function abortWorkspaceRuns(projectPath: string, scope?: string): void {
   for (const run of runsForProject(projectPath)) {
     if (run.surface !== 'workspace' || (scope && run.sessionScope !== scope)) continue
-    aiCancelRequests.add(run.id)
     aiAbortControllers.get(run.id)?.abort()
   }
 }
@@ -5914,34 +6278,36 @@ async function assertBackendSwitchTargetReady(backend: AgentSettings['codingBack
       await configuredCodexServerConfig(configured)
       return
     }
-    const detected = await detectInstalledCodex(configured)
-    if (!detected.installed) throw new Error('未检测到本机 Codex，请先安装 Codex CLI')
+    await ensureAppCodex()
     return
   }
 
 }
 
-function publishRunState(projectPath: string): void {
+function syncRunClocks(): void {
+  for (const run of activeAiRuns.values()) {
+    const waiting = workbenchApprovals.forRun(run.id) || workbenchQuestions.waitingForRun(run.id)
+    run.clock?.setExecuting(run.status === 'running' && !waiting && !aiAbortControllers.get(run.id)?.signal.aborted)
+  }
+}
+
+function publishRunState(projectPath: string, conversationId?: string): void {
   runRevision++
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:taskStateChanged', projectPath, runRevision)
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:taskStateChanged', projectPath, runRevision, conversationId)
   }
 }
 
 function registerAiRun(run: ActiveAiRun): void {
+  if (run.surface === 'workspace' && restoringSnapshotProjects.has(aiProjectKey(run.projectPath))) {
+    throw new Error('项目快照正在恢复，请在恢复完成后启动任务')
+  }
   const projectRuns = runsForProject(run.projectPath)
   const sameThread = projectRuns.filter(item => item.surface === run.surface && (item.conversationId ?? item.sessionScope) === (run.conversationId ?? run.sessionScope))
   if (sameThread.some(item => run.turnId && item.turnId === run.turnId)) throw new Error('此轮次已经提交，可在原对话查看进度')
-  if (run.workbenchPhase === 'discussion' && projectRuns.filter(item => item.workbenchPhase === 'discussion').length >= MAX_READ_ONLY_AI_TASKS_PER_PROJECT) throw new Error('工作台只读任务已满，请稍后再试')
-  if (run.surface === 'inspiration' && projectRuns.filter((item) => item.surface === 'inspiration').length >= MAX_READ_ONLY_AI_TASKS_PER_PROJECT) {
-    throw new Error(`该项目同时最多允许 ${MAX_READ_ONLY_AI_TASKS_PER_PROJECT} 个只读任务`)
-  }
-  if (run.surface === 'inspiration' && run.sessionScope && projectRuns.some((item) => item.surface === 'inspiration' && item.sessionScope === run.sessionScope)) {
-    throw new Error('该灵感对话已有处理中的任务，请先等待当前回答完成')
-  }
   run.liveSelection = new LiveAiSelection()
   if (run.backend === 'quota') run.liveSelection.refresh(quotaConfiguration.current().ready)
-  run.status = sameThread.length || run.surface === 'workspace' && run.workbenchPhase !== 'discussion' ? 'queued' : 'running'
+  run.status = 'queued'
   activeAiRuns.set(run.id, run)
   recentAiRunRoutes.set(run.id, run)
 }
@@ -5949,34 +6315,54 @@ function registerAiRun(run: ActiveAiRun): void {
 async function withAiRun<T>(run: ActiveAiRun, controller: AbortController, operation: () => Promise<T>): Promise<T> {
   if (quitRequested) throw new Error('应用正在退出，不能开始新任务')
   registerAiRun(run)
+  run.clock = new AiRunClock(run.id, run.sessionId)
+  const stopClock = (): void => run.clock?.setExecuting(false)
+  controller.signal.addEventListener('abort', stopClock, { once: true })
   const unsubscribeConfiguration = run.backend === 'quota' ? quotaConfiguration.subscribe(revision => run.liveSelection!.refresh(revision.ready)) : () => undefined
   aiAbortControllers.set(run.id, controller)
-  publishRunState(run.projectPath)
-  let releaseWriter: (() => void) | undefined
+  publishRunState(run.projectPath, run.conversationId)
   let releaseTurn: (() => void) | undefined
+  let project: ProjectInfo | null = null
   try {
     releaseTurn = await conversationTurns.acquire(JSON.stringify([aiProjectKey(run.projectPath), run.surface, run.conversationId ?? run.sessionScope]), controller.signal)
     if (run.surface === 'workspace' && run.workbenchPhase !== 'discussion') {
-      releaseWriter = await projectWriters.acquire(aiProjectKey(run.projectPath), controller.signal)
-      controller.signal.throwIfAborted()
+      for (const peer of runsForProject(run.projectPath)) {
+        if (peer.status === 'running' && peer.surface === 'workspace' && peer.workbenchPhase !== 'discussion') {
+          peer.sharedWorkspace = true
+          run.sharedWorkspace = true
+        }
+      }
     }
-    if (run.status !== 'running') { run.status = 'running'; publishRunState(run.projectPath) }
-    const project = await readProjectInfo(run.projectPath)
+    run.status = 'running'
+    run.clock.setExecuting(!controller.signal.aborted)
+    publishRunState(run.projectPath, run.conversationId)
+    project = await readProjectInfo(run.projectPath)
     if (!project) throw new Error('AI 任务所属项目不存在或已不再有效')
     if (run.conversationId) {
       const document = await conversationStore.readContext(project.path, run.conversationId)
       if (document?.archived || document?.archiving) throw new Error('这条对话已请求归档')
+      if (document && run.generation !== undefined && document.generation !== run.generation) throw new Error('对话已变更，请重新打开')
     }
     controller.signal.throwIfAborted()
     return await aiProjectContext.run(project, operation)
   } finally {
+    controller.signal.removeEventListener('abort', stopClock)
+    run.clock.close()
+    if (controller.signal.aborted && run.snapshotTaskId && releaseTurn) {
+      // Preparation can stop before the agent installs its own checkpoint handler.
+      // Finish persisting the pause before announcing that this run is idle.
+      try {
+        project ??= await readProjectInfo(run.projectPath)
+        if (project) await pauseInterruptedCheckpoint(project, run.snapshotTaskId)
+      } catch (error) {
+        diagnosticJournal.recordCritical({ subsystem: 'ai', operation: 'save-paused-checkpoint', phase: 'error', message: '保存暂停任务失败', error })
+      }
+    }
     unsubscribeConfiguration()
     aiAbortControllers.delete(run.id)
-    aiCancelRequests.delete(run.id)
     activeAiRuns.delete(run.id)
-    releaseWriter?.()
     releaseTurn?.()
-    publishRunState(run.projectPath)
+    publishRunState(run.projectPath, run.conversationId)
     if (run.surface === 'workspace') {
       void publishSnapshotStorage(run.projectPath).catch(() => undefined)
     }
@@ -5995,8 +6381,8 @@ async function resolveAiProject(options?: AiCreateCodeOptions): Promise<ProjectI
 }
 
 function aiProjectTaskState(projectPath: string, targetConversationId?: string): AiProjectTaskState {
-  const runs = runsForProject(projectPath)
-  const workspaceRun = runs.find((run) => run.surface === 'workspace' && (!targetConversationId || run.conversationId === targetConversationId))
+  const runs = runsForProject(projectPath).filter(run => !targetConversationId || run.conversationId === targetConversationId)
+  const workspaceRun = runs.find(run => run.surface === 'workspace')
   const conversationId = workspaceRun?.conversationId ?? (workspaceRun?.sessionScope?.startsWith('workspace/')
     ? workspaceRun.sessionScope.slice('workspace/'.length) || undefined
     : undefined)
@@ -6012,7 +6398,7 @@ function aiProjectTaskState(projectPath: string, targetConversationId?: string):
     ...(workspaceRun?.startedAt ? { startedAt: workspaceRun.startedAt } : {}),
     ...(conversationId ? { activeConversationId: conversationId } : {}),
     ...(workspaceRun?.backend ? { backend: workspaceRun.backend } : {}),
-    readOnlyTaskCount: runs.filter((run) => run.surface === 'inspiration').length
+    readOnlyTaskCount: runs.filter(run => run.surface === 'inspiration' || run.workbenchPhase === 'discussion').length
   }
 }
 
@@ -6039,14 +6425,11 @@ function remoteInvokeEvent(onActivity: (text: string, progress?: number) => void
 
 async function runModpackModuleWorkbench(
   pack: ProjectInfo, input: Record<string, unknown>, backend: AgentSettings['codingBackend'], signal: AbortSignal,
-  callbacks: { beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; onChild?: (child: ModuleChildReference) => Promise<void>; workbenchFeatures?: WorkbenchFeatures; backgroundLink?: boolean } = {}
+  callbacks: { modelSelection?: AiModelSelection; managedTier?: WorkbenchTier; bindInput?: import('./delegatedMessages').BindDelegatedInput; beforeRun?: (module: ProjectInfo) => Promise<void>; onActivity?: (text: string) => void; onChild?: (child: ModuleChildReference) => Promise<void>; workbenchFeatures?: WorkbenchFeatures; backgroundLink?: boolean } = {}
 ) {
   return delegateModpackModule(pack, input, {
     signal,
-    beforeRun: async module => {
-      assertProjectMutationAllowed(module.path, '委派自制 Mod 开发')
-      await callbacks.beforeRun?.(module)
-    },
+    beforeRun: callbacks.beforeRun,
     run: async (module, request, parentSignal) => {
       const controller = new AbortController()
       const abort = (): void => controller.abort(parentSignal.reason)
@@ -6058,7 +6441,7 @@ async function runModpackModuleWorkbench(
       const run: ActiveAiRun = {
         id: aiRunId(REMOTE_SENDER_ID, module.path, sessionId), senderId: REMOTE_SENDER_ID,
         startedAt: new Date().toISOString(), sessionId, sessionScope: `workspace/${conversationId}`,
-        projectPath: module.path, executionProfile: 'standard', backend, surface: 'workspace',
+        projectPath: module.path, executionProfile: 'standard', backend, surface: 'workspace', explicitSelection: Boolean(callbacks.modelSelection || callbacks.managedTier),
         conversationId, generation: 0, turnId
       }
       try {
@@ -6068,24 +6451,25 @@ async function runModpackModuleWorkbench(
           throwIfAborted(controller.signal)
           const prepared = await prepareConversationRequest(module, request, 'workspace', {
             runId: run.id, conversationId, turnId, sessionScope: run.sessionScope, projectPath: module.path
-          })
+          }, backend)
           return runExternalCodingAgent(
             remoteInvokeEvent(text => callbacks.onActivity?.(`[${module.name}] ${text}`)),
             request, sessionId, backend, 'standard', undefined,
-            { ...prepared.options, runId: run.id, surface: 'workspace', workbenchFeatures: callbacks.workbenchFeatures }, controller.signal,
-            { backgroundLink: callbacks.backgroundLink, onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
+            { ...prepared.options, runId: run.id, surface: 'workspace', modelSelection: callbacks.modelSelection, managedTier: callbacks.managedTier, workbenchFeatures: callbacks.workbenchFeatures }, controller.signal,
+            { bindInput: callbacks.bindInput, backgroundLink: callbacks.backgroundLink, onProgress: item => callbacks.onActivity?.(`[${module.name}] ${item.title}${item.detail ? `：${item.detail}` : ''}`) }
           )
         })
         // A child answer is separate from build evidence and pack integration.
         await resolveAgentModpackModule(pack, module.namespace)
         const feedback = new CreationFeedbackService(module)
         const state = await feedback.state()
-        const delivery = state.tasks.find(task => task.id === turnId)?.delivery
+        const taskId = creationTurnId(conversationId, turnId)
+        const delivery = state.tasks.find(task => task.id === taskId)?.delivery
         return {
           status: delivery?.status ?? 'completed', namespace: module.namespace, projectPath: module.path, conversationId,
           summary: result.finalResponse ?? result.summary, changedFiles: result.changedFiles,
           tests: result.tests, warnings: result.warnings, remaining: delivery?.remaining ?? [],
-          buildVerified: await feedback.verifyLatestBuild(turnId), packIntegrationVerified: false,
+          buildVerified: await feedback.verifyLatestBuild(taskId), packIntegrationVerified: false,
           nextStep: '检查委派结果和未完成事项。完成源码任务后调用 modmind_build_project 编译并同步整合包；再按改动进行整合包运行验证。'
         }
       } finally { parentSignal.removeEventListener('abort', abort) }
@@ -6162,7 +6546,7 @@ function runLinkProjectOperation<T>(project: ProjectInfo, job: LinkJob, context:
   })()
 }
 
-async function runLinkCoding(project: ProjectInfo, chat: ConversationSummary, job: LinkJob, context: LinkRun): Promise<{ answer: string }> {
+async function runLinkCoding(project: ProjectInfo, chat: ConversationSummary, job: LinkJob, context: LinkRun): Promise<{ answer: string; changedFiles: string[] }> {
   return runLinkProjectOperation(project, job, context, async (run, signal) => {
     const prompt = job.instruction!.trim()
     const inspiration = chat.surface === 'inspiration'
@@ -6173,7 +6557,7 @@ async function runLinkCoding(project: ProjectInfo, chat: ConversationSummary, jo
       sessionScope: run.sessionScope, projectPath: project.path, surface: chat.surface,
       ...(inspiration ? { resumeSession: true, fallbackPrompt, inspirationQuestion: prompt,
         inspirationFeatures: normalizeInspirationFeatures({ imageGeneration: false, knowledgeOrganization: false, autoSaveKnowledge: false, promptOptimization: false }) } : {})
-    })
+    }, run.backend)
     if (prepared.userEvent) {
       for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
         window.webContents.send('conversations:remoteUser', { projectPath: project.path, surface: chat.surface, record: prepared.userEvent })
@@ -6190,7 +6574,7 @@ async function runLinkCoding(project: ProjectInfo, chat: ConversationSummary, jo
     const result = await runExternalCodingAgent(event, inspiration && !native ? fallbackPrompt : prompt, run.sessionId, run.backend, 'standard', undefined, options, signal, {
       onProgress: progress, backgroundLink: true
     })
-    return { answer: result.finalResponse ?? result.summary }
+    return { answer: result.finalResponse ?? result.summary, changedFiles: result.changedFiles }
   }, chat)
 }
 
@@ -6277,15 +6661,41 @@ function desktopLink(): DesktopLink {
   return remoteClient
 }
 
+function requireDesktopWindow(event: Electron.IpcMainInvokeEvent): void {
+  const sender = BrowserWindow.fromWebContents(event.sender)
+  if (!sender || (sender !== mainWindow && !isDetachedWindow(sender)) || event.senderFrame !== event.sender.mainFrame) throw new Error('请在 ModMind 窗口内操作')
+}
+
 function requireLinkWindow(event: Electron.IpcMainInvokeEvent): void {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('设备联动仅可在 ModMind 主窗口中管理')
+}
+
+async function installNativeFile(sender: Electron.WebContents, file: string, expectedId?: string) {
+  const prepared = await prepareFeaturePlugin(file)
+  if (expectedId !== undefined && prepared.manifest.id !== expectedId) throw new Error('所选安装包不是当前功能，请选择相同功能 ID 的更新包')
+  const trusted = await requestWindowConfirmation(sender, randomUUID(), {
+    name: prepared.manifest.name, version: prepared.manifest.version, fileName: path.basename(file)
+  }, 'feature-plugins:installPreview', 'feature-plugins:confirmInstall')
+  if (!trusted) return null
+  const records = await importLocalFeaturePlugin(featurePluginService, prepared, expectedId)
+  await community().forgetInstallation(prepared.manifest.id, prepared.manifest.studios?.length ? 'studio' : 'feature')
+  return { id: prepared.manifest.id, records }
 }
 
 let communityService: CommunityService | undefined
 function community(): CommunityService {
   return communityService ??= new CommunityService(desktopLink().api, path.join(app.getPath('userData'), 'community-v1', createHash('sha256').update(desktopLink().api.origin).digest('hex').slice(0,24)), app.getVersion(), {
     changed: job => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('community:job', job) },
-    installed: (id, kind) => kind === 'legacy' ? Boolean(getPluginService()?.getSnapshot().plugins.some(record => record.manifest.id === id)) : featurePluginService.list().some(record => record.id === id),
+    installed: (id, kind, version) => {
+      if (kind === 'legacy') {
+        const plugin = getPluginService()?.getPlugin(id)
+        // A project override still occupies this ID for the community ownership check.
+        if (version === undefined) return Boolean(plugin)
+        return plugin?.scope === 'global' && plugin.manifest.version === version
+      }
+      const installed = featurePluginService.installedVersion(id)
+      return installed !== undefined && (!version || installed === version)
+    },
     install: async (file, download, assertCurrent) => {
       if (!mainWindow || mainWindow.isDestroyed()) throw new Error('请在主窗口安装社区功能')
       if (download.packageId === 'community' || reservedCommunityFeatures.some(entry => entry.id === download.packageId)) throw new Error('此包使用了官方保留的功能 ID，请作者修改包 ID 后重新发布')
@@ -6363,7 +6773,56 @@ function cloudProjects(): CloudProjectService {
   return cloudProjectsService ??= new CloudProjectService(cloudStorage(), linkExchange())
 }
 
+let pendingInvites: PendingCollaborationInvites | undefined
+function invitationQueue() {
+  return pendingInvites ??= new PendingCollaborationInvites(path.join(app.getPath('userData'), 'collaboration-invites.sealed'), desktopLink().api.seal)
+}
+
+async function advanceInvitation(id: string, startLogin: boolean) {
+  const queue = invitationQueue()
+  const ticket = await queue.first()
+  const api = desktopLink().api
+  if (!ticket || ticket.id !== id || ticket.origin !== api.origin) throw new Error('邀请已切换，请重新打开链接')
+  await api.initialize()
+  if (!api.identity) {
+    if (startLogin) await cloudStorage().connect(url => shell.openExternal(url))
+    if (!api.identity) return { phase: 'login' as const }
+  }
+  const accountId = api.identity.accountId
+  await queue.bind(id, accountId)
+  const pluginId = 'collaboration'
+  const entry = () => featureStoreService.snapshot().entries.find(item => item.id === pluginId)
+  const supportsShortInvites = (version?: string) => (compareSemanticAppVersions(version ?? '', '1.1.3') ?? -1) >= 0
+  const installed = () => entry()?.installationSource === 'official' && supportsShortInvites(entry()?.version)
+  if (!installed()) {
+    await featureStoreService.refresh(true)
+    if (!supportsShortInvites(entry()?.release?.version)) throw new Error('暂未获取到支持短链接的官方协作插件，请稍后重试')
+    await featureStoreService.installOfficial(pluginId)
+  }
+  if (!installed()) throw new Error('请前往功能商店更新官方「项目协作」后重试')
+  if (!featurePluginService.enabled(pluginId)) await featurePluginService.setEnabled(pluginId, true)
+  if (api.identity?.accountId !== accountId) throw new Error('账号已切换，请重新打开邀请')
+  const result = await featurePluginService.invoke(pluginId, 'join', { bundle: ticket.origin + '/i/#' + ticket.secret }) as {path?: string; warning?: string}
+  if (!result.path) throw new Error('未能打开协作项目，请重试')
+  return { phase: 'ready' as const, path: result.path, warning: result.warning }
+}
+
 function registerLinkExchangeIpc(): void {
+  let joining: ReturnType<typeof advanceInvitation> | undefined
+  ipcMain.handle('collaboration-invite:current', async event => {
+    requireLinkWindow(event)
+    return (await invitationQueue().first())?.id ?? null
+  })
+  ipcMain.handle('collaboration-invite:advance', (event, id: string, login: boolean) => {
+    requireLinkWindow(event)
+    return joining ??= advanceInvitation(id, login === true).finally(() => { joining = undefined })
+  })
+  ipcMain.handle('collaboration-invite:finish', async (event, id: string) => {
+    requireLinkWindow(event)
+    if (joining) throw new Error('请等待本次加入操作完成')
+    await invitationQueue().finish(id)
+    mainWindow?.webContents.send('collaboration-invite:changed')
+  })
   const handle = (channel: string, action: (exchange: LinkExchange, ...args: any[]) => unknown): void => {
     // Recovery keys and object transfer arguments never enter diagnostic IPC logs.
     ipcMain.handle('remote:exchange:' + channel, (event, ...args) => {
@@ -6376,20 +6835,37 @@ function registerLinkExchangeIpc(): void {
   handle('cancelPhoneTransfer', (exchange, id) => exchange.cancelPhoneTransfer(id))
   handle('progress', exchange => exchange.getProgress())
   handle('projects', exchange => exchange.projects())
+  handle('projectId', (exchange, projectPath) => exchange.projectId(projectPath))
   handle('conversations', (exchange, projectId) => exchange.conversations(projectId))
   handle('prepare', (exchange, id, chats, baseRevision) => exchange.prepare(id, chats, baseRevision))
   handle('localPackages', exchange => exchange.localPackages(true))
-  handle('previewReceived', (exchange, id) => exchange.previewReceived(id))
+  handle('previewReceived', (exchange, id, projectPath) => exchange.previewReceived(id, projectPath))
   handle('removeLocal', (exchange, id) => exchange.removeLocal(id))
   handle('pause', exchange => exchange.stop())
-  handle('saveStorage', async (exchange, id, kind, key, days) => {
-    const version = await exchange.saveStorage(id, kind, key, days)
+  handle('saveStorage', (exchange, id, kind, key, days) => downloadActivities.run({ direction: 'upload', label: '云端项目备份', detail: '正在准备上传' }, async activity => {
+    const version = await exchange.saveStorage(id, kind, key, days, undefined, linkActivityProgress(activity))
     try { await cloudStorage().rememberKey(version.projectId, key, version.id); return version }
     catch { return { ...version, warning: '加密版本已上传；恢复密钥未能保存到本机，请保留密钥以便取回。' } }
-  })
-  handle('restoreStorage', (exchange, id, key) => exchange.restoreStorage(id, key))
+  }))
+  handle('restoreStorage', (exchange, id, key, projectPath) => downloadActivities.run({ direction: 'download', label: '云端项目备份', detail: '正在读取版本' },
+    activity => exchange.restoreStorage(id, key, undefined, undefined, linkActivityProgress(activity), projectPath)))
   handle('installCopy', (exchange, id) => exchange.installCopy(id))
   handle('apply', (exchange, id, localRevision) => exchange.applyToProject(id, localRevision))
+  handle('deleteStorageVersion', (exchange, id) => exchange.deleteStorageVersion(id))
+  handle('applyStorage', async (exchange, id, localRevision, projectPath) => {
+    assertProjectSwitchAllowed()
+    const project = requireProject()
+    if (typeof projectPath !== 'string' || !sameProjectPath(project.path, projectPath)) throw new LinkError('PROJECT_CHANGED', '项目已切换，请重新打开备份')
+    return withProjectMutation(project.path, async () => {
+      if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new LinkError('PROJECT_CHANGED', '项目已切换，请重新打开备份')
+      assertProjectMutationAllowed(project.path, '恢复云端备份')
+      if (projectBuildOrTestActive(project.path)) throw new LinkError('PROJECT_BUSY', '请先停止构建或测试再恢复备份')
+      if (await readActiveAiTask(project)) throw new LinkError('PROJECT_BUSY', '请先处理此项目尚未完成的 AI 任务')
+      const result = await exchange.applyToProject(id, localRevision, project)
+      if (currentProject && sameProjectPath(currentProject.path, project.path)) currentProject = result.project
+      return result
+    })
+  })
   handle('openStorage', () => shell.openExternal(desktopLink().api.origin + '/auth/storage'))
   const cloudHandle = (name: string, run: (...args: any[]) => unknown) => ipcMain.handle('remote:cloud:' + name, (event, ...args) => { requireLinkWindow(event); return run(...args) })
   cloudHandle('overview', () => cloudStorage().overview())
@@ -6400,10 +6876,14 @@ function registerLinkExchangeIpc(): void {
   cloudHandle('order', id => cloudStorage().getOrder(id))
   cloudHandle('openOrder', async id => shell.openExternal(await cloudStorage().confirmationUrl(id)))
   cloudHandle('openSite', destination => {
-    if (destination !== 'storage' && destination !== 'redeem') throw new Error('云空间目标页面无效')
-    return shell.openExternal(desktopLink().api.origin + (destination === 'storage' ? '/auth/storage' : '/redeem'))
+    const route = destination === 'storage' ? '/auth/storage' : destination === 'redeem' ? '/redeem' : destination === 'drive' ? '/cloud-drive' : undefined
+    if (!route) throw new Error('云空间目标页面无效')
+    return shell.openExternal(desktopLink().api.origin + route)
   })
   cloudHandle('rememberKey', (projectId, key, versionId) => cloudStorage().rememberKey(projectId, key, versionId))
+  cloudHandle('migrateLegacyKeys', approve => cloudProjects().migrateLegacyKeys(approve === true))
+  cloudHandle('uploadProject', projectPath => cloudProjects().uploadProject(projectPath))
+  cloudHandle('openProject', (id, key) => cloudProjects().openProject(id, key))
 }
 
 async function stopRemoteClient(): Promise<RemoteConnectionState> {
@@ -6411,14 +6891,11 @@ async function stopRemoteClient(): Promise<RemoteConnectionState> {
 }
 
 function assertProjectNavigationAllowed(): void {
-  if (!featurePluginService.hasBusyRuntime()) return
-  const testing = optionalTestingService()
-  if (featurePluginService.hasBusyRuntime('testing') || (testing?.blocksProjectNavigation?.() ?? testing?.isBusy())) {
-    throw new Error('功能测试会话正在准备或运行，请先停止后再切换项目')
-  }
+  if (currentProject && restoringSnapshotProjects.has(aiProjectKey(currentProject.path))) throw new Error('请等待项目快照恢复完成')
 }
 
 function assertProjectSwitchAllowed(): void {
+  assertProjectNavigationAllowed()
   if (featurePluginService.hasBusyRuntime()) throw new Error('功能测试会话正在准备或运行，请先停止后再切换项目')
   if (optionalTestingService()?.isolatedServerScenarios?.isBusy()) throw new Error('隔离服务端测试正在运行，请先取消后再切换项目')
   if (optionalTestingService()?.localTestService?.isBusy()) throw new Error('本机测试正在准备或运行，请先停止后再切换项目')
@@ -6441,9 +6918,10 @@ interface SnapshotManifest extends SnapshotInfo {
   projectPath?: string
 }
 
-async function prepareConversationRequest(project: ProjectInfo, prompt: string, surface: AiSurface, options: AiCreateCodeOptions, recovery?: ActiveAiTask): Promise<{ options: AiCreateCodeOptions; document: Awaited<ReturnType<typeof conversationStore.read> >; turnId: string; userEvent?: ConversationEventRecord }> {
+async function prepareConversationRequest(project: ProjectInfo, prompt: string, surface: AiSurface, options: AiCreateCodeOptions, backend?: AgentSettings['codingBackend'], recovery?: ActiveAiTask): Promise<{ options: AiCreateCodeOptions; document: Awaited<ReturnType<typeof conversationStore.read> >; turnId: string; userEvent?: ConversationEventRecord }> {
   const conversationId = options.conversationId?.trim() || recovery?.conversationId || `${surface === 'workspace' ? 'ws' : 'idea'}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
-  const created = await conversationStore.readContext(project.path, conversationId) ?? await conversationStore.create(project.path, { id: conversationId, surface, agentMode: options.agentMode ?? recovery?.agentMode })
+  const created = await conversationStore.readContext(project.path, conversationId) ?? await conversationStore.create(project.path, { id: conversationId, surface, title: initialConversationTitle(options.displayPrompt ?? options.inspirationQuestion ?? prompt), agentMode: options.agentMode ?? recovery?.agentMode })
+  if (movingConversations.has(moveKey(project.path, conversationId)) || created.outgoingMove) throw new Error('这条对话正在移动，请在目标项目中继续')
   if (created.archived || created.archiving) throw new Error('这条对话已请求归档')
   const generation = options.generation ?? created.generation
   const turnId = options.turnId?.trim() || `turn-${randomUUID()}`
@@ -6451,13 +6929,17 @@ async function prepareConversationRequest(project: ProjectInfo, prompt: string, 
   // The user turn is the recovery boundary. Native provider output is appended
   // later, but the request itself is durable before the provider is spawned.
   const existing = Boolean(options.turnId) && await conversationStore.hasUserTurn(project.path, conversationId, generation, turnId)
-  const userEvent = existing ? undefined : await conversationStore.appendUser(project.path, conversationId, generation, turnId, { prompt: options.displayPrompt ?? prompt }, options.runId)
+  const userEvent = existing ? undefined : await conversationStore.appendUser(project.path, conversationId, generation, turnId, { prompt: options.displayPrompt ?? options.inspirationQuestion ?? prompt }, options.runId)
+  if (needsConversationTitle(created)) {
+    void conversationTitles.ensureTitle({ projectPath: project.path, conversationId, generation, triggerTurnId: turnId,
+      backend, modelSelection: options.modelSelection }).catch(() => undefined)
+  }
   return { options: nextOptions, document: await conversationStore.readContext(project.path, conversationId), turnId, userEvent }
 }
 
 type AiWorkflowStage = 'project_info' | 'intent' | 'plan' | 'implementation' | 'validate' | 'build' | 'runtime_test' | 'managed_download' | 'todo_complete'
 
-type ManagedDownloadAction = 'dependency_install' | 'maven_dependency_install' | 'addon_prepare' | 'modpack_apply_plan' | 'modpack_apply_optimization_profile' | 'modpack_download_content'
+type ManagedDownloadAction = 'dependency_install' | 'maven_dependency_install' | 'addon_prepare' | 'modpack_apply_plan' | 'modpack_download_batch' | 'modpack_apply_optimization_profile' | 'modpack_download_content'
 
 type ManagedNativeDownloadAction = ManagedDownloadAction | 'runtime_download'
 
@@ -6471,7 +6953,7 @@ interface ManagedDownloadRequirement {
   actions: ManagedDownloadAction[]
 }
 
-const MANAGED_DOWNLOAD_POLICY = `MANAGED DOWNLOAD POLICY. When ModMind already provides a managed path for a requested download, that path is mandatory. For a request to extend or integrate with another mod, use modmind_addon_prepare before editing; it resolves compatible target mods and transitive dependencies, verified runtime JARs, exact-version sources when available, Gradle and loader metadata, and test-instance files. Then use modmind_addon_relationships and prefer its exact-version sourcePath, falling back to artifactPath; respect the recorded source license and never copy source unless permitted. Use modmind_dependency_install for ordinary non-addon Modrinth Java dependencies, modmind_maven_dependency_install for Maven coordinates, modmind_modpack_plan followed by modmind_modpack_apply_plan for modpack mods and their dependencies, modmind_modpack_apply_optimization_profile for its managed optimization mods, and modmind_modpack_download_content for HTTPS pack content such as configs, scripts, datapacks, resource packs, shader packs, worlds, and client/server files. Java, Gradle, loader, Minecraft assets, HeadlessMC, server runtime, and JDK downloads are already owned by ModMind's build, test, runtime, and server-pack tools; let those tools perform them. Do not use curl, wget, browser downloads, git clones, or ad-hoc scripts to replace a covered path. Only after the matching ModMind tool has actually failed may native download be used as a fallback; preserve the failure and report the fallback source and verification. Native downloads remain allowed for resources ModMind does not implement.`
+const MANAGED_DOWNLOAD_POLICY = `MANAGED DOWNLOAD POLICY. When ModMind already provides a managed path for a requested download, that path is mandatory. For a request to extend or integrate with another mod, use modmind_addon_prepare before editing; it resolves compatible target mods and transitive dependencies, verified runtime JARs, exact-version sources when available, Gradle and loader metadata, and test-instance files. Then use modmind_addon_relationships and prefer its exact-version sourcePath, falling back to artifactPath; respect the recorded source license and never copy source unless permitted. Use modmind_dependency_install for ordinary non-addon Modrinth Java dependencies, modmind_maven_dependency_install for Maven coordinates, modmind_modpack_plan followed by modmind_modpack_apply_plan for modpack mods and their dependencies (use modmind_modpack_download_batch when available for multiple exact releases, passing all selected project/version IDs in one versions array and polling state until completion), modmind_modpack_apply_optimization_profile for its managed optimization mods, and modmind_modpack_download_content for HTTPS pack content such as configs, scripts, datapacks, resource packs, shader packs, worlds, and client/server files. Java, Gradle, loader, Minecraft assets, HeadlessMC, server runtime, and JDK downloads are already owned by ModMind's build, test, runtime, and server-pack tools; let those tools perform them. Do not use curl, wget, browser downloads, git clones, or ad-hoc scripts to replace a covered path. Only after the matching ModMind tool has actually failed may native download be used as a fallback; preserve the failure and report the fallback source and verification. Native downloads remain allowed for resources ModMind does not implement.`
 
 interface AiWorkflowState {
   required: AiWorkflowStage[]
@@ -6480,10 +6962,12 @@ interface AiWorkflowState {
 }
 
 interface ActiveAiTask {
+  requirementRecall?: RequirementRecallCheckpoint
   creationTaskId?: string
   workflowRoutingRequest?: string
   workflowTurnId?: string
   workflowPreferences?: ReturnType<typeof workflowPreferences>
+  managedWorkflowTier?: WorkbenchTier | null
   managedEscalation?: boolean
   agentMode?: 'beginner'
   modelSelection?: AiModelSelection
@@ -6495,6 +6979,7 @@ interface ActiveAiTask {
   startedAt: string
   changedFiles: string[]
   pausedHashes?: Record<string, string | null>
+  restoreFiles?: string[]
   prompt: string
   fallbackPrompt?: string
   surface?: AiSurface
@@ -6551,7 +7036,7 @@ function managedDownloadRequirements(project: ProjectInfo, prompt: string, chang
   const requirements = [
     ...(addonChange ? [{ capability: 'addon_relationship', actions: ['addon_prepare'] as ManagedDownloadAction[] }] : []),
     ...(managedJarChange || dependencyBuildChange ? [{ capability: 'java_dependency', actions: ['dependency_install', 'maven_dependency_install'] as ManagedDownloadAction[] }] : []),
-    ...(modpackChange ? [{ capability: 'modpack_mods', actions: ['modpack_apply_plan', 'modpack_apply_optimization_profile'] as ManagedDownloadAction[] }] : []),
+    ...(modpackChange ? [{ capability: 'modpack_mods', actions: ['modpack_apply_plan', 'modpack_download_batch', 'modpack_apply_optimization_profile'] as ManagedDownloadAction[] }] : []),
     ...(modpackContentChange ? [{ capability: 'modpack_content', actions: ['modpack_download_content'] as ManagedDownloadAction[] }] : [])
   ]
   const nativeRequirements = nativeCoveredDownloads
@@ -6624,40 +7109,53 @@ async function restoreProjectSnapshot(id: string, projectPath?: string): Promise
   if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
   return withProjectMutation(project.path, async () => {
     if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('快照恢复只能作用于当前前台项目')
-    assertProjectMutationAllowed(project.path, '恢复快照')
-    const activeAiTask = await readActiveAiTask(project)
+    const running = runsForProject(project.path).filter(run => run.surface === 'workspace')
     const agentProject = aiProjectContext.getStore()
-    if (activeAiTask && (!agentProject || !sameProjectPath(agentProject.path, project.path))) {
-      throw new Error('存在待处理的 AI 恢复任务，请先继续任务或恢复 AI 修改前状态')
+    if (running.length && !(running.length === 1 && agentProject && sameProjectPath(agentProject.path, project.path))) {
+      throw new Error('项目还有运行中的工作台任务，请停止任务后再恢复快照')
     }
-    const runtime = await requireMinecraftRuntime().refresh()
-    if (runtime.running || !['idle', 'stopped', 'error'].includes(runtime.stage)) {
-      throw new Error('Minecraft 或构建任务正在运行，请停止后再恢复快照')
-    }
-
-    const selected = await readSnapshotManifest(project, id)
-    const backup = await createProjectSnapshot(`恢复 ${selected.manifest.label} 前的自动备份`)
-    const rollback = await readSnapshotManifest(project, backup.id)
+    const key = aiProjectKey(project.path)
+    restoringSnapshotProjects.add(key)
     try {
-      await restoreSnapshotTree(project, selected)
-      const restoredProject = await readProjectInfo(project.path)
-      if (!restoredProject) throw new Error('恢复后的项目清单无效')
-      currentProject = restoredProject
-      await rememberRecentProject(restoredProject)
-      const { id: snapshotId, label, createdAt, fileCount } = selected.manifest
-      return { snapshot: { id: snapshotId, label, createdAt, fileCount }, backup, project: restoredProject }
-    } catch (error) {
-      try {
-        await restoreSnapshotTree(project, rollback)
-        currentProject = project
-      } catch (rollbackError) {
-        throw new Error(
-          `快照恢复失败，自动回滚也失败。安全备份 ${backup.id} 已保留。\n恢复错误：${error instanceof Error ? error.message : String(error)}\n回滚错误：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`
-        )
-      }
-      throw new Error(`快照恢复失败，已自动回滚到操作前状态：${error instanceof Error ? error.message : String(error)}`)
+      return await applyProjectSnapshot(project, id, running.length === 0)
+    } finally {
+      restoringSnapshotProjects.delete(key)
+      publishRunState(project.path)
     }
   })
+}
+
+async function applyProjectSnapshot(project: ProjectInfo, id: string, endInterruptedTasks: boolean): Promise<SnapshotRestoreResult> {
+  const runtime = await requireMinecraftRuntime().refresh()
+  if (runtime.running || !['idle', 'stopped', 'error'].includes(runtime.stage)) {
+    throw new Error('Minecraft 或构建任务正在运行，请停止后再恢复快照')
+  }
+  const selected = await readSnapshotManifest(project, id)
+  const hasCheckpoints = endInterruptedTasks && (await readActiveAiTasks(project)).length > 0
+  const backup = await createProjectSnapshot(`恢复 ${selected.manifest.label} 前的自动备份`, {}, project)
+  const rollback = await readSnapshotManifest(project, backup.id)
+  try {
+    await restoreSnapshotTree(project, selected)
+    const restoredProject = await readProjectInfo(project.path)
+    if (!restoredProject) throw new Error('恢复后的项目清单无效')
+    await rememberRecentProject(restoredProject)
+    // Retire every conversation's checkpoint in one rename, only after the files validate.
+    // Keep the records alongside the safety backup, outside its restorable file tree.
+    if (hasCheckpoints) await fs.rename(checkpointDirectory(project), path.join(path.dirname(rollback.root), 'ended-ai-tasks'))
+    currentProject = restoredProject
+    const { id: snapshotId, label, createdAt, fileCount } = selected.manifest
+    return { snapshot: { id: snapshotId, label, createdAt, fileCount }, backup, project: restoredProject }
+  } catch (error) {
+    try {
+      await restoreSnapshotTree(project, rollback)
+      currentProject = project
+    } catch (rollbackError) {
+      throw new Error(
+        `快照恢复失败，自动回滚也失败。安全备份 ${backup.id} 已保留。\n恢复错误：${error instanceof Error ? error.message : String(error)}\n回滚错误：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`
+      )
+    }
+    throw new Error(`快照恢复失败，已自动回滚到操作前状态：${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 function modpackMigrationDirectory(project: ProjectInfo, migrationId?: string): string {
@@ -6714,7 +7212,7 @@ async function deleteProjectSnapshots(ids: unknown, projectPath?: string): Promi
     const result = await deleteSnapshotSelection(project.path, ids, {
       read: async id => {
         const selected = await readSnapshotManifest(project, id)
-        if (selected.manifest.taskId && hasProjectWritingRun(project.path)) throw new Error('工作台正在使用恢复点，请在任务结束后清理自动快照')
+        if (selected.manifest.taskId && runsForProject(project.path).some(run => run.snapshotTaskId === selected.manifest.taskId)) throw new Error('工作台正在使用恢复点，请在任务结束后清理自动快照')
         return { id: selected.manifest.id, directory: path.dirname(selected.root) }
       },
       protectedReason: id => {
@@ -6876,7 +7374,7 @@ function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?:
         }
         authorization = { id: approvedSubmission.id, accountId: approvedSubmission.accountId }
       }
-      const invoke = () => featurePluginService.invoke(id, action, input, { ...context, signal, windowId: window?.id, submissionSurface: submissionTurn?.surface, submissionAuthorization: authorization })
+      const invoke = () => invokeProjectFeature(id, action, input, { ...context, signal, windowId: window?.id, submissionSurface: submissionTurn?.surface, submissionAuthorization: authorization })
       const result = await (event ? nativeFeatureEvent.run(event, invoke) : invoke())
       if (editedItems && id === 'item-editor' && action === 'manage' && result && typeof result === 'object' && 'editedId' in result && typeof result.editedId === 'string') {
         editedItems.delete(result.editedId)
@@ -6890,7 +7388,7 @@ function featureAgentHandlers(project: ProjectInfo, signal: AbortSignal, event?:
 async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: AbortSignal): Promise<ExternalAgentBridgeHandlers> {
   let publicMcpIntent: 'engineering' | 'informational' = 'informational'
   let todoWrites: Promise<unknown> = Promise.resolve()
-  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal, { onChild: childContext.attachChild }))
+  const moduleTasks = new ModpackModuleTasks(signal, async (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, (await readSettings()).codingBackend, childSignal, { onChild: childContext.attachChild, bindInput: childContext.bindInput }))
   const testOwnerSignal = signal
   const buildTasks = new ManagedBuildTasks(signal, async buildSignal => {
     moduleTasks.assertCollected()
@@ -6920,7 +7418,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
     },
     ...featureAgentHandlers(project, signal),
     research: input => researchProjectMaterial(project, input, signal),
-    modpackModules: input => inspectModpackModules(project, input),
+    modpackModules: input => inspectModpackModules(project, input, { slugify, writeProjectTemplate, trash: target => shell.trashItem(target) }),
     modpackDelegateModule: async input => { const task = moduleTasks.start(input); await moduleTasks.flush(); return task },
     modpackModuleTask: input => moduleTasks.read(input),
     get projectInfo() { return { ...project, studio: studios().context(project, 'workbench'), integrationDirectory: path.join(project.path, project.toolDataDirectory ?? '.modmind', 'external-agents') } },
@@ -6983,10 +7481,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
         signal.throwIfAborted()
         const target = await scopedFilePath(project.path, path.join(project.toolDataDirectory ?? '.modmind', 'external-agents', 'todo.json'))
         await writeMcpFile(target, JSON.stringify(tasks))
-        const progress = { ...pipelineEvent('planning', '外部 MCP 待办已更新', tasks.filter(item => item.status === 'completed').length + '/' + tasks.length, 'success', tasks), projectPath: project.path }
-        for (const window of BrowserWindow.getAllWindows()) {
-          if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:progress', progress)
-        }
+        publishRunState(project.path)
         return { success: true, tasks, intent: publicMcpIntent }
       })
       todoWrites = publish.catch(() => undefined)
@@ -7012,6 +7507,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
         diagnosticsRead: input => Promise.resolve({ ...(readDiagnosticState(project.path, input) as Record<string, unknown>), appUpdate: appUpdateService?.snapshot() }),
         modpackLock: input => manageModpackLock(project, input),
     quotaModelsRead: (force) => getQuotaModelCatalog(force),
+    quotaBalanceRead: () => readProjectQuotaBalance(project.path),
     quotaModelsDiscover: () => {
       if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('项目已切换，请从当前项目重新操作')
       return discoverQuotaModels()
@@ -7025,7 +7521,7 @@ async function createPublicMcpBridgeHandlers(project: ProjectInfo, signal: Abort
       if (!isModpackProject(project)) throw new Error('current project is not a modpack')
       const outputDirectory = publicMcpOutputDirectory(project, input, path.join(project.path, projectDataDirectory(project), 'server-pack'))
       const manifest = await readModpackManifest(project)
-      const engine = manifest.mods.length ? 'serverpackcreator' : 'internal'
+      const engine = selectServerPackEngine(input.engine, manifest.mods.length, featurePluginService.enabled('server-pack-runtime'))
       const javaPath = engine === 'serverpackcreator' ? await requireMinecraftRuntime().ensureJavaRuntime(undefined, SERVER_PACK_CREATOR_MIN_JAVA) : undefined
       return withMinecraftResourceLock(() => buildServerPack(project, { outputDirectory, port: typeof input.port === 'number' ? input.port : undefined, acceptEula: input.acceptEula !== false, includeUnknownSideMods: false, onlineMode: input.onlineMode !== false, engine, ...(javaPath ? { javaPath, cacheDirectory: path.join(app.getPath('userData'), 'server-pack-creator') } : {}) }))
     },
@@ -7145,7 +7641,7 @@ async function dispatchPublicMcp(action: string, input: Record<string, unknown>)
   if (action !== 'select' && action !== 'create') throw new Error('未知 MCP 操作')
   return queuePublicMcp(async () => {
     if (!mcpBridgePreferenceEnabled || !publicMcpGateway) throw new Error('外部 MCP 已关闭')
-    assertProjectSwitchAllowed()
+    assertProjectNavigationAllowed()
     let next: ProjectInfo | null
     if (action === 'create') {
       if (typeof input.idea !== 'string' || !input.idea.trim() || input.idea.length > 32000 || Object.keys(input).length !== 1) throw new Error('请提供项目构想（最多 32000 字符）')
@@ -7165,6 +7661,7 @@ async function dispatchPublicMcp(action: string, input: Record<string, unknown>)
 async function activatePublicMcpProject(project: ProjectInfo): Promise<void> {
   assertAgentProjectAllowed(project.path)
   await rememberRecentProject(project)
+  assertProjectNavigationAllowed()
   currentProject = project
   emitProjectChanged()
   await syncPublicMcp()
@@ -7224,8 +7721,8 @@ function checkpointPath(project: ProjectInfo, taskId: string): string {
   return path.join(checkpointDirectory(project), createHash('sha256').update(taskId).digest('hex') + '.json')
 }
 
-async function withCheckpointLock<T>(project: ProjectInfo, action: () => Promise<T>): Promise<T> {
-  const key = aiProjectKey(project.path)
+async function withCheckpointLock<T>(file: string, action: () => Promise<T>): Promise<T> {
+  const key = aiProjectKey(file)
   const next = (activeTaskWrites.get(key) ?? Promise.resolve()).then(action)
   const settled = next.then(() => undefined, () => undefined)
   activeTaskWrites.set(key, settled)
@@ -7234,7 +7731,7 @@ async function withCheckpointLock<T>(project: ProjectInfo, action: () => Promise
 }
 
 async function loadCheckpoint(file: string, project: ProjectInfo): Promise<ActiveAiTask | null> {
-  const raw = await fs.readFile(file, 'utf8').catch(error => {
+  const raw = await retryTransientFileLock(() => fs.readFile(file, 'utf8')).catch(error => {
     if (error.code === 'ENOENT') return ''
     throw error
   })
@@ -7243,6 +7740,7 @@ async function loadCheckpoint(file: string, project: ProjectInfo): Promise<Activ
   try { value = JSON.parse(raw) } catch { return null }
   if (!value?.taskId || !value.snapshotId || !value.prompt || !value.state || value.surface === 'inspiration'
     || typeof value.projectPath !== 'string' || !sameProjectPath(value.projectPath, project.path)) return null
+  value.changedFiles = Array.isArray(value.changedFiles) ? value.changedFiles : []
   if (!value.nativeSessions && value.sessionId && value.backend) value.nativeSessions = { [value.backend]: value.sessionId }
   value.contextRevision = Number.isSafeInteger(value.contextRevision) && Number(value.contextRevision) >= 0 ? Number(value.contextRevision) : 0
   return value
@@ -7250,30 +7748,31 @@ async function loadCheckpoint(file: string, project: ProjectInfo): Promise<Activ
 
 async function migrateLegacyCheckpoint(project: ProjectInfo): Promise<void> {
   const legacy = activeAiTaskPath(project)
-  const task = await loadCheckpoint(legacy, project)
-  if (!task) return
-  const target = checkpointPath(project, task.taskId)
-  await fs.mkdir(path.dirname(target), { recursive: true })
-  if (!await pathExists(target)) {
-    const tmp = target + '.tmp-' + randomUUID()
-    try { await fs.copyFile(legacy, tmp); await fs.rename(tmp, target) }
-    finally { await fs.rm(tmp, { force: true }).catch(() => undefined) }
-  }
-  await fs.rename(legacy, legacy + '.migrated')
+  if (!await pathExists(legacy)) return
+  await withCheckpointLock(legacy, async () => {
+    const task = await loadCheckpoint(legacy, project)
+    if (!task) return
+    const target = checkpointPath(project, task.taskId)
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    if (!await pathExists(target)) {
+      const tmp = target + '.tmp-' + randomUUID()
+      try { await fs.copyFile(legacy, tmp); await fs.rename(tmp, target) }
+      finally { await fs.rm(tmp, { force: true }).catch(() => undefined) }
+    }
+    await fs.rename(legacy, legacy + '.migrated')
+  })
 }
 
 async function readActiveAiTasks(project: ProjectInfo): Promise<ActiveAiTask[]> {
   await migrateMovedProjectMetadata(project)
-  return withCheckpointLock(project, async () => {
-    await migrateLegacyCheckpoint(project)
-    const dir = checkpointDirectory(project)
-    const files = await fs.readdir(dir).catch(error => {
-      if (error.code === 'ENOENT') return [] as string[]
-      throw error
-    })
-    const tasks = await Promise.all(files.filter(file => /^[a-f0-9]{64}\.json$/.test(file)).map(file => loadCheckpoint(path.join(dir, file), project)))
-    return tasks.filter((task): task is ActiveAiTask => Boolean(task)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  await migrateLegacyCheckpoint(project)
+  const dir = checkpointDirectory(project)
+  const files = await fs.readdir(dir).catch(error => {
+    if (error.code === 'ENOENT') return [] as string[]
+    throw error
   })
+  const tasks = await Promise.all(files.filter(file => /^[a-f0-9]{64}\.json$/.test(file)).map(file => loadCheckpoint(path.join(dir, file), project)))
+  return tasks.filter((task): task is ActiveAiTask => Boolean(task)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
 }
 
 async function readActiveAiTask(project: ProjectInfo, conversationId?: string): Promise<ActiveAiTask | null> {
@@ -7283,22 +7782,49 @@ async function readActiveAiTask(project: ProjectInfo, conversationId?: string): 
 async function writeActiveAiTask(task: ActiveAiTask, project: ProjectInfo): Promise<void> {
   const target = checkpointPath(project, task.taskId)
   const content = JSON.stringify(task, null, 2)
-  await withCheckpointLock(project, async () => {
+  await withCheckpointLock(target, async () => {
     await migrateLegacyCheckpoint(project)
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    const temporary = target + '.tmp-' + randomUUID()
-    try {
-      await fs.writeFile(temporary, content, 'utf8')
-      await fs.rename(temporary, target)
-    } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
+    await replaceCheckpoint(target, content)
   })
 }
 
-async function clearActiveAiTask(project: ProjectInfo, taskId: string): Promise<void> {
-  await withCheckpointLock(project, async () => {
-    await migrateLegacyCheckpoint(project)
-    await fs.rm(checkpointPath(project, taskId), { force: true })
+async function replaceCheckpoint(target: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  const temporary = target + '.tmp-' + randomUUID()
+  try {
+    await fs.writeFile(temporary, content, 'utf8')
+    await retryTransientFileLock(() => fs.rename(temporary, target))
+  } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
+}
+
+function canAutomaticallyRecover(task: ActiveAiTask): boolean {
+  return task.lifecycle === 'running' || task.lifecycle === 'waiting_retry' || task.lifecycle === 'repairing'
+}
+
+async function pauseInterruptedCheckpoint(project: ProjectInfo, taskId: string): Promise<void> {
+  const target = checkpointPath(project, taskId)
+  await withCheckpointLock(target, async () => {
+    const task = await loadCheckpoint(target, project)
+    if (!task || !canAutomaticallyRecover(task)) return
+    task.lifecycle = 'paused'
+    task.recovery = { category: 'cancelled', attempt: task.recovery?.attempt ?? 0, message: '用户已停止任务' }
+    await replaceCheckpoint(target, JSON.stringify(task, null, 2))
   })
+}
+
+async function clearActiveAiTask(project: ProjectInfo, taskId: string, conversationId?: string): Promise<void> {
+  const targets = new Set<string>([checkpointPath(project, taskId)])
+  if (conversationId) {
+    for (const candidate of await readActiveAiTasks(project)) {
+      if (aiConversationIdForSession(candidate) === conversationId) targets.add(checkpointPath(project, candidate.taskId))
+    }
+  }
+  for (const target of targets) {
+    await withCheckpointLock(target, async () => {
+      await migrateLegacyCheckpoint(project)
+      await fs.rm(target, { force: true })
+    })
+  }
 }
 
 async function getAiRecoveryInfo(projectPath?: string, targetConversationId?: string): Promise<AiRecoveryInfo> {
@@ -7324,8 +7850,7 @@ async function getAiRecoveryInfo(projectPath?: string, targetConversationId?: st
   const retry = active.recovery ?? (interruptedWhileRunning ? {
     category: 'process' as const,
     attempt: 0,
-    message: 'ModMind 在任务运行期间退出，正在从持久化检查点恢复',
-    nextAttemptAt: new Date().toISOString()
+    message: 'ModMind 在任务运行期间退出，正在从持久化检查点恢复'
   } : undefined)
   return {
     pending: true,
@@ -7341,12 +7866,12 @@ async function getAiRecoveryInfo(projectPath?: string, targetConversationId?: st
 
 async function restoreAiRecovery(conversationId?: string): Promise<SnapshotInfo | null> {
   const project = requireProject()
-  if (hasProjectWritingRun(project.path)) throw new Error('请等待当前工程写入完成后恢复')
   const active = await readActiveAiTask(project, conversationId)
   if (!active) return null
+  const restoreFiles = active.restoreFiles ?? active.changedFiles ?? []
   if (active.pausedHashes) {
     const current = await managedCodingHashes(project)
-    if (Object.entries(active.pausedHashes).some(([file, hash]) => (current.get(file) ?? null) !== hash)) {
+    if (restoreFiles.some(file => (current.get(file) ?? null) !== active.pausedHashes![file])) {
       throw new Error('暂停后工程文件已有新修改，请先在快照中审查差异')
     }
   }
@@ -7356,14 +7881,14 @@ async function restoreAiRecovery(conversationId?: string): Promise<SnapshotInfo 
   if (!selected.manifest.files) throw new Error('恢复快照缺少文件清单，当前项目和恢复点已保留')
   const backup = await createProjectSnapshot('Recovery backup before restoring interrupted AI task')
   const snapshotRoot = path.join(project.path, projectDataDirectory(project), 'snapshots', recovery.snapshot.id, 'files')
-  await restoreManagedPathsFromSnapshot(snapshotRoot, project.path, active.changedFiles ?? [], { files: selected.manifest.files, hashes: selected.manifest.hashes })
-  await clearActiveAiTask(project, active.taskId)
+  await restoreManagedPathsFromSnapshot(snapshotRoot, project.path, restoreFiles, { files: selected.manifest.files, hashes: selected.manifest.hashes })
+  await clearActiveAiTask(project, active.taskId, aiConversationIdForSession(active))
   diagnosticJournal.record({
     subsystem: 'ai',
     operation: 'restore-recovery',
     phase: 'success',
-    message: `Restored ${active.changedFiles?.length ?? 0} Agent-attributed paths from interrupted task ${active.taskId}`,
-    data: { snapshotId: recovery.snapshot.id, backupId: backup.id, changedFiles: active.changedFiles ?? [] }
+    message: `Restored ${restoreFiles.length} Agent-attributed paths from interrupted task ${active.taskId}`,
+    data: { snapshotId: recovery.snapshot.id, backupId: backup.id, changedFiles: restoreFiles }
   })
   return backup
 }
@@ -7465,7 +7990,7 @@ async function getAiReviewerConfig(
       ...(configured?.model?.trim() ? { model: configured.model.trim() } : {}),
       reasoningEffort: configured?.reasoningEffort,
       reviewMode: 'codex-auto',
-      codexExecutable: local ? (await detectInstalledCodex(configured)).executable : managedCodexExecutablePath(app.getPath('userData')),
+      codexExecutable: await ensureAppCodex(),
       projectPath,
       ...(!local && configured?.apiKey?.trim() ? { environment: { MODMIND_THIRD_PARTY_API_KEY: configured.apiKey.trim() } } : {})
     }
@@ -7481,7 +8006,7 @@ async function getAiReviewerConfig(
 function parseReleaseSummary(content: string, fallback: ReleaseSummaryDraft): ReleaseSummaryDraft { return featurePluginService.service<ReturnType<typeof import('../../feature-plugins/publishing/main').activate>>('publishing').parseReleaseSummary(content, fallback) }
 
 async function requestProjectAiName(project: ProjectInfo, prompt: string, sessionScope: string, backend?: AgentSettings['codingBackend'], modelSelection?: AiModelSelection): Promise<string> {
-  const settings = await readSettings()
+  const settings = await readSettings(true, backend === 'codex' ? modelSelection?.codexProfileId : undefined)
   const selected = backend === 'quota' || backend === 'codex' ? backend : settings.codingBackend
   const config = selected === 'quota'
     ? await readBeginnerAgentServerConfig(modelSelection).catch(() => null)
@@ -7498,12 +8023,14 @@ async function requestProjectAiName(project: ProjectInfo, prompt: string, sessio
       releasePreflight: unavailable, build: unavailable, testMinecraft: unavailable,
       blockbenchActions: unavailable, runtimeState: unavailable
     }
+    const executable = await ensureAppCodex()
     const result = await runExternalAgent({
-      kind: selected, project, prompt, readOnly: true, resumeSession: false,
+      kind: selected, project, prompt, readOnly: true, resumeSession: false, model: modelSelection?.model, executable,
+      ...(settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT ? { modelProvider: 'openai', subscriptionHome: subscriptionCodexHome } : {}),
       sessionScope, signal: AbortSignal.timeout(45_000),
       onOutput: () => undefined, onProgress: () => undefined, bridge
     })
-    if (result.sessionId) await deleteExternalAgentSession(project, selected, result.sessionId).catch(() => undefined)
+    if (result.sessionId) await deleteExternalAgentSession(project, selected, result.sessionId, settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT ? subscriptionCodexHome : undefined, executable).catch(() => undefined)
     return result.finalAnswer?.text ?? ''
   } } : {}) })
 }
@@ -7531,8 +8058,7 @@ Native Agent tools, terminal commands, and file tools remain available for uncov
 
 Treat completion review as advice. Never start another implementation turn only because an optional review or checklist recommends more work.`
 
-function codingWorkflowPrompt(project: ProjectInfo): string {
-  const profile = studios().context(project, 'workbench')
+function codingWorkflowPrompt(project: ProjectInfo, profile = studios().context(project, 'workbench')): string {
   return `${MANDATORY_CODING_WORKFLOW}\n\n${profile.instructions || '领域工作台未启用；保留项目文件并在功能页恢复工作台。不得将其按其他领域处理。'}`
 }
 
@@ -7560,7 +8086,7 @@ async function creationContextOperation(project: ProjectInfo, input: Record<stri
     if (typeof input.path !== 'string' || input.artifacts !== undefined && (!Array.isArray(input.artifacts) || input.artifacts.length > 30 || input.artifacts.some(item => typeof item !== 'string'))) throw new Error('目标或产物列表无效')
     return service.target(String(input.taskId), input.path, input.artifacts as string[] | undefined)
   }
-  if (input.operation === 'read') return service.read(String(input.id), Number(input.start ?? 1), Number(input.count ?? 100))
+  if (input.operation === 'read') return service.read(String(input.id), Number(input.start ?? 1), Number(input.count ?? 100), input.offset)
   if (input.operation === 'requirement') return service.requirement(Number(input.revision), { ...input.requirement as import('../shared/creationFeedback').CreationRequirement, author: 'assistant' })
   if (input.operation === 'hypothesis') return service.mutate(state => {
     const task = state.tasks.find(item => item.id === input.taskId)
@@ -7609,7 +8135,7 @@ function auditWorkflow(workflow: AiWorkflowState, changedFiles: string[], buildU
   return { required: [...workflow.required], completed: normalized, missing, evidence }
 }
 
-async function resolveManagedWorkbenchRoute(owner: string, tier: WorkbenchTier, plan: ReturnType<typeof planWorkbenchTurn>, signal: AbortSignal, run?: ActiveAiRun) {
+async function resolveManagedWorkbenchRoute(owner: string, tier: WorkbenchTier, plan: ReturnType<typeof planWorkbenchTurn>, signal: AbortSignal, run: ActiveAiRun | undefined, surface: AiSurface) {
   return managedWorkbenchRouting.run(async () => {
     let refresh = false
     for (;;) {
@@ -7618,27 +8144,33 @@ async function resolveManagedWorkbenchRoute(owner: string, tier: WorkbenchTier, 
       if (revision !== quotaConfiguration.current()) continue
       if (catalog.recoveryRequired && !refresh) { refresh = true; continue }
       if (catalog.recoveryRequired) throw new Error('暂时无法确认当前线路，请稍后重试。')
-      const route = managedWorkbenchSelection(catalog, tier, plan)
+      let route = managedWorkbenchSelection(catalog, tier, plan, undefined, undefined, surface)
       if (!route) {
         if (catalog.stale) throw new Error(catalog.message || '暂时无法读取模型列表，请稍后重试。')
         if (!catalog.canSwitch) throw new Error('付费线路暂时无法切换，请稍后重试')
-        throw new Error('当前账号暂无可用的 GPT 模型，请选择其他模型。')
+        throw new Error('当前账号的托管线路暂无此档可用的模型，请检查线路或选择其他模型。')
       }
       const managedRoute = { owner, group: route.group }
+      let activeCatalog = catalog
       if (!route.current) {
         if (quotaModelSwitchInProgress) throw new Error('连接正在更新，请稍后重试')
         if ([...activeAiRuns.values()].some(other => other !== run && other.backend === 'quota' && other.quotaAccount && !other.quotaAccount.startsWith('trial:'))) {
-          throw new Error('其他付费任务正在使用当前线路，完成后可重试这条消息')
+          throw new Error(PAID_ROUTE_CONFLICT_MESSAGE)
         }
         quotaModelSwitchInProgress = true
         try { await providerSync().activateWorkbenchRoute(route.selection, owner, signal) }
         finally { quotaModelSwitchInProgress = false }
+        activeCatalog = await awaitWithAbort(getQuotaModelCatalog(false, true), signal, '选模已停止')
+        const active = managedWorkbenchSelection(activeCatalog, tier, plan, route.selection, route.level, surface)
+        if (!active) throw new Error('托管线路已切换，所需模型或思考强度当前不可用，请重新选择模型')
+        route = active
       }
       throwIfAborted(signal)
       try {
         const config = await awaitWithAbort(readBeginnerAgentServerConfig(route.selection, managedRoute), signal, '选模已停止')
+        if (config.reasoningEffort !== route.selection.reasoningLevel) throw new Error('当前线路暂不支持所选托管档的推理强度，请切换线路或手动选模。')
         if (run) run.quotaAccount = route.selection.account
-        return { selection: route.selection, managedRoute, config, revision }
+        return { selection: route.selection, level: route.level, managedRoute, config, revision, levels: managedSpecialistLevels(activeCatalog, tier, route.selection) }
       } catch (error) {
         if (refresh || !(error instanceof ManagedWorkbenchRouteChangedError)) throw error
         refresh = true
@@ -7656,7 +8188,7 @@ async function runExternalCodingAgent(
   recovery?: ActiveAiTask,
   context: AiCreateCodeOptions = {},
   taskSignal?: AbortSignal,
-  lifecycle: { onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void; backgroundLink?: boolean } = {}
+  lifecycle: { bindInput?: import('./delegatedMessages').BindDelegatedInput; onBackendReady?: () => void; onProgress?: (item: PipelineEvent) => void; backgroundLink?: boolean } = {}
 ): Promise<CodingResult> {
   const project = requireProject()
   const guardAbort = new AbortController()
@@ -7672,43 +8204,71 @@ async function runExternalCodingAgent(
   const savedSettings = await awaitWithAbort(readSettings(), signal, 'Agent 任务已停止')
   const preferences = { ...(recovery?.workflowPreferences ?? workflowPreferences(savedSettings)), smartWorkflow: savedSettings.smartWorkflow !== false }
   const smart = surface === 'workspace' && !isInspiration && preferences.smartWorkflow
-  const currentWorkflowSkills = () => smart ? allowedWorkflowSkills(workbenchSkillNames(project, featurePluginService.enabled('image-studio')) ?? [], beginnerAgent ? undefined : context.workbenchFeatures ?? recovery?.workbenchFeatures) : []
+  const canDelegate = smart && (backend === 'codex' || backend === 'quota')
+  const currentWorkflowSkills = () => canDelegate ? allowedWorkflowSkills(workbenchSkillNames(project, featurePluginService.enabled('image-studio')) ?? [], beginnerAgent ? undefined : context.workbenchFeatures ?? recovery?.workbenchFeatures) : []
   const allowedSkills = currentWorkflowSkills()
   const creation = new CreationFeedbackService(project)
-  const latestRequest = workflowRequestText(typeof context.routingRequest === 'string' ? context.routingRequest : recovery?.workflowRoutingRequest ?? prompt).slice(0, 16000)
+  const creationTaskId = recovery?.creationTaskId ?? recovery?.workflowTurnId ?? creationTurnId(context.conversationId, context.turnId ?? `turn-${sessionId ?? Date.now()}`)
+  const inspirationFeatures = surface === 'inspiration' ? normalizeInspirationFeatures(context.inspirationFeatures) : undefined
+  const multiRoleReview = inspirationFeatures?.multiRoleReview === true && context.onboarding !== 'moko-inspiration'
+  const routeText = typeof context.routingRequest === 'string' ? context.routingRequest
+    : recovery?.workflowRoutingRequest ?? (typeof context.inspirationQuestion === 'string' ? context.inspirationQuestion : prompt)
+  const latestRequest = workflowRequestText(routeText).slice(0, 16000)
+  const requestedReview = multiRoleReview && explicitlyRequestsInspirationReview(latestRequest)
   const pendingInstall = smart && project.kind === 'modpack' && context.conversationId && continuesModpackInstall(latestRequest)
-    ? await creation.pendingModpackInstall(context.conversationId, context.turnId) : undefined
+    ? await creation.pendingModpackInstall(context.conversationId, creationTaskId) : undefined
   const routingRequest = pendingInstall || latestRequest
-  let plan = planWorkbenchTurn(routingRequest, project, allowedSkills)
-  let delegation: ReturnType<typeof workbenchDelegation> = smart ? workbenchDelegation(routingRequest, project, allowedSkills) : { coordinator: false, requiredSkills: [], lightSkills: [] }
-  const firstModelDraft = smart && requestsEditableDraft(routingRequest)
-  let initialSelection = normalizeAiModelSelection(context.modelSelection ?? (recovery?.backend === backend ? recovery.modelSelection : undefined) ?? initialCredentials?.sync?.bindings?.[surface])
-  const managed = surface === 'workspace' && !context.modelSelection && preferences.workbenchModelMode === 'managed' && initialCredentials?.sync && (initialSelection?.billing ?? (isFreeDeviceAccount(initialCredentials) ? 'free' : 'quota')) === 'quota' && !recovery
-    ? await resolveManagedWorkbenchRoute(providerOwnerKey(initialCredentials), preferences.workbenchTier, plan, signal, run) : undefined
+  const plan = planWorkbenchTurn(routingRequest)
+  const firstModelDraft = canDelegate && requestsEditableDraft(routingRequest)
+  const recoveryBackend = recovery ? recovery.backend ?? 'codex' : undefined
+  const requestedTier = isWorkbenchTier(context.managedTier) ? context.managedTier : undefined
+  const restoreRoute = recoveryBackend === backend && !context.modelSelection && !requestedTier
+  let initialSelection = normalizeAiModelSelection(context.modelSelection ?? (restoreRoute ? recovery?.modelSelection : undefined) ?? initialCredentials?.sync?.bindings?.[surface])
+  const legacyRecoveryTier = surface === 'workspace' && recovery?.workflowPreferences?.workbenchModelMode === 'managed' ? recovery.workflowPreferences.workbenchTier : undefined
+  const savedTier = restoreRoute && recovery?.managedWorkflowTier !== null ? recovery?.managedWorkflowTier ?? legacyRecoveryTier : undefined
+  const managedTier = requestedTier ?? (recovery ? savedTier : surface === 'inspiration' ? savedSettings.inspirationManagedTier
+    : preferences.workbenchModelMode === 'managed' ? preferences.workbenchTier : undefined)
+  const explicitlyPaid = isWorkbenchTier(context.managedTier) || (surface === 'inspiration' ? Boolean(managedTier) : savedSettings.workbenchManagedExplicit === true)
+  const resolveTier = !recovery || Boolean(requestedTier)
+  if (backend === 'quota' && managedTier && explicitlyPaid && !context.modelSelection && !initialCredentials?.sync && resolveTier) {
+    throw new Error('请同步 ModMind 账号的付费线路后使用托管模型')
+  }
+  const managed = managedTier && !context.modelSelection && initialCredentials?.sync && resolveTier &&
+    (explicitlyPaid || (initialSelection?.billing ?? (isFreeDeviceAccount(initialCredentials) ? 'free' : 'quota')) === 'quota')
+    ? await resolveManagedWorkbenchRoute(providerOwnerKey(initialCredentials), managedTier, plan, signal, run, surface) : undefined
   if (managed) initialSelection = managed.selection
   liveSelection.initialize(initialSelection)
   const modelSelection = liveSelection.selection
   const autoModel = managed && JSON.stringify(modelSelection) === JSON.stringify(normalizeAiModelSelection(managed.selection))
-  const recoveredManagedRoute = initialCredentials?.sync && recovery?.workflowPreferences?.workbenchModelMode === 'managed' && recovery.modelSelection?.billing === 'quota' && JSON.stringify(modelSelection) === JSON.stringify(recovery.modelSelection)
+  const recoveredManagedRoute = restoreRoute && initialCredentials?.sync && managedTier && recovery?.modelSelection?.billing === 'quota' && JSON.stringify(modelSelection) === JSON.stringify(recovery.modelSelection)
     ? { owner: providerOwnerKey(initialCredentials), group: recovery.modelSelection.group ?? null } : undefined
   const managedRouteFor = (selection: AiModelSelection | undefined) => selection === modelSelection ? autoModel ? managed.managedRoute : recoveredManagedRoute : undefined
+  const levelSelections = canDelegate && managedTier && modelSelection &&
+    (managed || recoveredManagedRoute)
+    ? managed?.levels ?? managedSpecialistLevels(await getQuotaModelCatalog(false, true), managedTier, modelSelection)
+    : undefined
   let runningRoute = context.preparedPaidRoute
-  const quotaRunConfig = async () => {
-    const selection = liveSelection.selection
-    try { return await readBeginnerAgentServerConfig(selection, managedRouteFor(selection), false, runningRoute, signal) }
-    catch (error) {
+  const quotaRunConfig = async (spec?: AiModelSelection, configSignal = signal) => {
+    const selection = spec ?? liveSelection.selection
+    const route = spec ? managed?.managedRoute ?? recoveredManagedRoute : managedRouteFor(selection)
+    try {
+      const config = await readBeginnerAgentServerConfig(selection, route, false, runningRoute, configSignal)
+      if (managed && route && config.reasoningEffort !== selection?.reasoningLevel) throw new Error('当前线路暂不支持所选托管档的推理强度，请切换线路或手动选模。')
+      return config
+    } catch (error) {
       if (error instanceof TaskRouteChangedError) guardAbort.abort(error)
       throw error
     }
   }
-  if (autoModel) diagnosticJournal.record({ subsystem: 'ai', operation: 'workbench-model-route', phase: 'prepared', message: '工作台自动选模已通过线路预检', data: { runId: context.runId, tier: preferences.workbenchTier, model: managed.selection.model, account: managed.selection.account, group: managed.managedRoute.group } })
+  if (autoModel) diagnosticJournal.record({ subsystem: 'ai', operation: 'workbench-model-route', phase: 'prepared', message: '工作台自动选模已通过线路预检', data: { runId: context.runId, tier: managedTier, surface, model: managed.selection.model, reasoningLevel: managed.selection.reasoningLevel, account: managed.selection.account, group: managed.managedRoute.group } })
   if (initialCredentials?.sync && run) run.quotaAccount = modelSelection?.account ?? (await readBeginnerAiPreferences()).account ?? initialCredentials.sync.defaultAccount
   const selectedFeatures = beginnerAgent ? undefined : context.workbenchFeatures ?? recovery?.workbenchFeatures
   const workbenchFeatures = selectedFeatures === undefined ? undefined : normalizeWorkbenchFeatures(selectedFeatures)
   if (project.draft && !isInspiration && !beginnerAgent) throw new Error('当前项目仅用于对话，请先补齐版本和平台信息，再开始制作')
-  const recoveryBackend = recovery?.backend
   const backendChanged = Boolean(recoveryBackend && recoveryBackend !== backend)
   const storedConversation = context.conversationId ? await conversationStore.readContext(project.path, context.conversationId).catch(() => null) : null
+  const move = storedConversation?.projectMove
+  let pendingMove = move && !move.delivered?.[backend] ? move : undefined
   const nativeSessionId = (recovery?.nativeSessions?.[backend]
     ?? (!backendChanged && recoveryBackend === backend ? recovery?.sessionId : undefined)
     ?? storedConversation?.native[backend]?.sessionId)
@@ -7724,12 +8284,12 @@ async function runExternalCodingAgent(
   const usesQuota = backend === 'quota'
   const externalBackend: ExternalAgentKind = backend === 'quota' ? 'codex' : backend
   const agentLabel = externalAgentLabel(externalBackend)
-  const creationTaskId = recovery?.creationTaskId ?? recovery?.workflowTurnId ?? context.turnId ?? `turn-${sessionId ?? Date.now()}`
   if (!isInspiration) {
-    prompt = await creation.begin(creationTaskId, prompt, context.conversationId)
-    context = { ...context, fallbackPrompt: await creation.recover(prompt, context.conversationId, context.fallbackPrompt) }
+    const legacyHistory = context.fallbackPrompt === prompt ? undefined : context.fallbackPrompt
+    prompt = await creation.begin(creationTaskId, prompt, context.conversationId, context.generation ?? storedConversation?.generation)
+    context = { ...context, fallbackPrompt: await creation.recover(prompt, context.conversationId, legacyHistory, recovery ? undefined : creationTaskId) }
   }
-  const settings = settingsForAiSelection(savedSettings, backend, modelSelection)
+  const settings = settingsForAiSelection(backend === 'codex' && modelSelection?.codexProfileId ? await readSettings(true, modelSelection.codexProfileId) : savedSettings, backend, modelSelection)
   const automaticFeatures = settings.allowAutomaticFeatureInstall === 'beginner'
     ? beginnerAgent && !isInspiration
     : settings.allowAutomaticFeatureInstall !== false
@@ -7738,8 +8298,13 @@ async function runExternalCodingAgent(
     lifecycle.onProgress?.(item)
   }
   const activitySnapshots = new Map<string, { activity: import('../shared/aiActivity').AiActivity; identity: { itemId: string; streamId: string } }>()
+  const reportedWrites = new Set<string>()
   const publishActivity: NonNullable<ExternalAgentRunOptions['onActivity']> = (activity, identity) => {
     if (signal.aborted) return
+    if (activity.status === 'completed') for (const file of activity.files ?? []) {
+      const relative = path.relative(project.path, path.resolve(project.path, file.path)).split(path.sep).join('/')
+      reportedWrites.add(relative)
+    }
     const previous = activitySnapshots.get(identity.streamId)?.activity
     const merged = { ...activity, ...(previous?.output && !activity.output ? { output: previous.output } : {}), ...(previous?.detail && !activity.detail ? { detail: previous.detail } : {}) }
     activitySnapshots.set(identity.streamId, { activity: merged, identity })
@@ -7764,7 +8329,6 @@ async function runExternalCodingAgent(
       publishActivity(snapshot, active.identity)
     }
   }
-  const inspirationFeatures = surface === 'inspiration' ? normalizeInspirationFeatures(context.inspirationFeatures) : undefined
   const inspirationKnowledgeBaseline = inspirationFeatures?.knowledgeOrganization || inspirationFeatures?.projectKnowledge
     ? await projectKnowledgeForAi(project.path) : []
   const inspirationRecall = inspirationFeatures?.projectKnowledge
@@ -7815,15 +8379,11 @@ async function runExternalCodingAgent(
     }
   }
   throwIfAborted(signal, 'Agent 任务已停止')
-  let configuredExecutable = codexSetup?.executable
-  if (!configuredExecutable) {
-    const detected = await awaitWithAbort(detectInstalledCodex(runExternalConfiguration), signal, 'Agent 任务已停止')
-    if (!detected?.installed) {
-      throw new Error(`${agentLabel} CLI 未安装或不在 PATH 中`)
-    }
-    configuredExecutable = detected.executable
-  }
+  const configuredExecutable = codexSetup?.executable ?? await ensureAppCodex(signal, progress => {
+    sendCodingProgress(pipelineEvent('planning', progress.title, progress.detail, progress.status))
+  })
   const taskId = recovery?.taskId ?? randomUUID()
+  if (run) run.snapshotTaskId = taskId
   const snapshot = isInspiration
     ? { id: `inspiration-${randomUUID()}`, label: `${agentLabel}: inspiration`, createdAt: new Date().toISOString(), fileCount: 0 }
     : recovery?.snapshotId
@@ -7833,11 +8393,30 @@ async function runExternalCodingAgent(
     throw new Error('无法创建外部代理任务快照')
   }
   const editedItems = new Set<string>()
-  const before = isInspiration
-    ? new Map<string, string>()
-    : recovery
+  const before = isInspiration ? new Map<string, string>() : await awaitWithAbort(managedCodingHashes(project), signal, 'Agent 任务已停止')
+  const snapshotHashes = recovery && !isInspiration
     ? await awaitWithAbort(managedCodingHashesAt(path.join(project.path, projectDataDirectory(project), 'snapshots', snapshot.id, 'files')), signal, 'Agent 任务已停止')
-    : await awaitWithAbort(managedCodingHashes(project), signal, 'Agent 任务已停止')
+    : before
+  // A resumed conversation inherits only paths that still match its own checkpoint.
+  const changedSinceSnapshot = new Set<string>()
+  if (recovery) {
+    for (const file of new Set([...before.keys(), ...snapshotHashes.keys()])) {
+      if (before.get(file) !== snapshotHashes.get(file)) changedSinceSnapshot.add(file)
+    }
+    for (const file of recovery.changedFiles) {
+      if (!recovery.pausedHashes || !(file in recovery.pausedHashes) || (before.get(file) ?? null) !== recovery.pausedHashes[file]) continue
+      reportedWrites.add(file)
+      if (recovery.restoreFiles && !recovery.restoreFiles.includes(file)) continue
+      changedSinceSnapshot.delete(file)
+      const originalHash = snapshotHashes.get(file)
+      if (originalHash === undefined) before.delete(file)
+      else before.set(file, originalHash)
+    }
+  }
+  const conversationChanges = (current: Map<string, string>): string[] => {
+    const paths = run?.sharedWorkspace ? reportedWrites : new Set([...before.keys(), ...current.keys()])
+    return [...paths].filter(file => !run?.editorWrites?.has(file) && before.get(file) !== current.get(file))
+  }
   let buildUsed = false
   let runtimeUsed = false
   let buildCount = recovery?.state.buildCount ?? 0
@@ -7888,7 +8467,9 @@ async function runExternalCodingAgent(
   const turnId = context.turnId ?? `turn-${taskId}`
   const activeTask: ActiveAiTask = {
     creationTaskId,
+    ...(!isInspiration && { requirementRecall: recovery?.requirementRecall ?? { seen: [] } }),
     workflowPreferences: preferences,
+    managedWorkflowTier: autoModel || recoveredManagedRoute ? managedTier ?? null : null,
     workflowRoutingRequest: routingRequest,
     workflowTurnId: recovery?.workflowTurnId ?? turnId,
     managedEscalation: recovery?.managedEscalation,
@@ -7899,7 +8480,8 @@ async function runExternalCodingAgent(
     projectPath: project.path,
     snapshotId: snapshot.id,
     startedAt: recovery?.startedAt ?? new Date().toISOString(),
-    changedFiles: recovery?.changedFiles ?? [],
+    changedFiles: [...reportedWrites],
+    ...(recovery ? { restoreFiles: [...reportedWrites].filter(file => !changedSinceSnapshot.has(file)) } : {}),
     prompt,
     ...(modelSelection ? { modelSelection } : {}),
     ...(context.fallbackPrompt || recovery?.fallbackPrompt ? { fallbackPrompt: context.fallbackPrompt ?? recovery?.fallbackPrompt } : {}),
@@ -7941,8 +8523,12 @@ async function runExternalCodingAgent(
   }
   activeTask.workflow = workflow
   const writeTask = (): Promise<void> => isInspiration ? Promise.resolve() : writeActiveAiTask(activeTask, project)
+  const requirementRecall = activeTask.requirementRecall && new WorkbenchRequirementRecall(activeTask.requirementRecall,
+    async () => creation.recallRequirements(creationTaskId, storedConversation && conversationId
+      ? await conversationStore.recentUserRequests(project.path, conversationId, generation) : []), writeTask)
   liveSelection.onSelection = selection => {
     activeTask.modelSelection = selection
+    if (run?.followupRoute) run.followupRoute.modelSelection = selection
     workflowWrite = workflowWrite.then(writeTask).catch(() => undefined)
   }
   updateManagedDownloadAudit(workflow, project, prompt, activeTask.changedFiles, activeTask.state.managedDownloads ?? [], activeTask.state.managedDownloadFailures ?? [], activeTask.state.nativeCoveredDownloads ?? [])
@@ -8010,9 +8596,10 @@ async function runExternalCodingAgent(
   }
   sendCodingProgress(pipelineEvent('planning', `${agentLabel} 正在接管任务`, '已创建快照并启动 ModMind MCP 桥', 'running'))
   const moduleTasks = new ModpackModuleTasks(signal, (input, childSignal, childContext) => runModpackModuleWorkbench(project, input, backend, childSignal, {
-    workbenchFeatures,
+    modelSelection: context.managedTier ? undefined : liveSelection.selection,
+    managedTier: context.managedTier, workbenchFeatures,
     backgroundLink: lifecycle.backgroundLink,
-    onChild: childContext.attachChild,
+    onChild: childContext.attachChild, bindInput: childContext.bindInput,
     beforeRun: async module => { await creation.target(creationTaskId, module.path) },
     onActivity: text => sendCodingProgress(pipelineEvent('writing', '自制模组工作台正在处理委派', text, 'running'))
   }), {
@@ -8020,7 +8607,11 @@ async function runExternalCodingAgent(
     onChange: async tasks => { activeTask.moduleTasks = tasks; await writeTask() }
   })
   const turnAdapterRoutes = new Set<string>()
+  let contextHistory: WorkbenchContextHistory | undefined
+  let contextRevision: AbortSignal | undefined
   let specialists: WorkbenchSpecialists | undefined
+  let builtTextures: Awaited<ReturnType<typeof builtTexturePreviews>> = []
+  let textureIssues: string[] = []
   const testOwnerSignal = signal
   const buildTasks = new ManagedBuildTasks(signal, async buildSignal => {
     await specialists?.settle()
@@ -8038,7 +8629,14 @@ async function runExternalCodingAgent(
     lastBuildHashes = await managedCodingHashes(project)
     activeTask.state.lastBuildSucceeded = buildUsed
     await writeTask()
-    return { success: true, artifact }
+    textureIssues = []
+    builtTextures = []
+    for (const [file, digest] of lastBuildHashes) {
+      if (!/(?:^|\/)resources\/assets\/[\w.-]+\/textures\/[\w./-]+\.png$/i.test(file) || before.get(file) === digest) continue
+      try { builtTextures.push(...await builtTexturePreviews(project.path, artifact.path, [file])) }
+      catch { textureIssues.push(file) }
+    }
+    return { success: true, artifact, textures: builtTextures, textureIssues }
   }, () => ({ ...requireMinecraftRuntime().buildRecoveryState(), buildDiagnostics: gradleDiagnosticState(project.path) }))
   const chargeMonitor = usesQuota ? new QuotaChargeMonitor({
     signal,
@@ -8068,16 +8666,18 @@ async function runExternalCodingAgent(
     const retryScope = createHash('sha256').update(`${backend}\n${providerRouteIdentity}`).digest('hex').slice(0, 24)
     const sessionFingerprint = createHash('sha256').update(`${backend}\n${externalBackend}`).digest('hex').slice(0, 24)
     throwIfAborted(signal, 'Agent 任务已停止')
-    const unifiedHandoff = recovery && backendChanged
-      ? `\n\nUNIFIED CONTEXT HANDOFF (revision ${activeTask.contextRevision ?? 0}). The user switched the execution backend from ${recoveryBackend} to ${backend}. This is the same conversation and the same task, not a new request.\nOriginal request: ${recovery.prompt}\nLast summary: ${recovery.state.summary || '(none)'}\nTodo: ${JSON.stringify(recovery.state.todo ?? [])}\nChanged files: ${JSON.stringify(recovery.changedFiles ?? [])}\nCompleted workflow stages: ${JSON.stringify(recovery.workflow?.completed ?? [])}\nTests: ${JSON.stringify(recovery.state.tests ?? [])}\nWarnings: ${JSON.stringify(recovery.state.warnings ?? [])}\nContinue from this unified state. Inspect current project files before editing and do not repeat completed work.`
+    const profileChanged = backend === 'codex' && recovery?.modelSelection?.codexProfileId !== modelSelection?.codexProfileId
+    const unifiedHandoff = recovery && (backendChanged || profileChanged)
+      ? `\n\nUNIFIED CONTEXT HANDOFF (revision ${activeTask.contextRevision ?? 0}). The user switched the model connection. Continue the same conversation and task.\nOriginal request: ${recovery.prompt}\nLast summary: ${recovery.state.summary || '(none)'}\nTodo: ${JSON.stringify(recovery.state.todo ?? [])}\nChanged files: ${JSON.stringify(recovery.changedFiles ?? [])}\nCompleted workflow stages: ${JSON.stringify(recovery.workflow?.completed ?? [])}\nTests: ${JSON.stringify(recovery.state.tests ?? [])}\nWarnings: ${JSON.stringify(recovery.state.warnings ?? [])}\nContinue from this unified state. Inspect current project files before editing and do not repeat completed work.`
       : ''
     const moduleRecovery = recovery && moduleTasks.snapshot().length
       ? '\nSaved module delegation tasks are available through modmind_modpack_module_task operation=list. Query each uncollected task with operation=get before pack build or completion. Interrupted/cancelled/failed tasks retain their child conversation and partial edits; inspect these before delegating remaining work. Use operation=cancel for a running task and wait until cleanup finishes before replacement.'
       : ''
-    const initialExternalPrompt = recovery
-      ? `${prompt}${unifiedHandoff}${moduleRecovery}\n\nContinue the unfinished action from the unified conversation context. Do not recap context or announce preparation; proceed with the next substantive action.${missingRecoveryStages.length ? ` Suggested unfinished checks: ${missingRecoveryStages.join(', ')}.` : ''} Do not repeat completed work.`
-      : prompt
-    const fallbackPrompt = context.fallbackPrompt ?? recovery?.fallbackPrompt
+    const recoveryInstructions = recovery
+      ? `${unifiedHandoff}${moduleRecovery}\n\nContinue the unfinished action from the unified conversation context. Do not recap context or announce preparation; proceed with the next substantive action.${missingRecoveryStages.length ? ` Suggested unfinished checks: ${missingRecoveryStages.join(', ')}.` : ''} Do not repeat completed work.` : ''
+    const initialExternalPrompt = prompt + recoveryInstructions
+    const fallback = context.fallbackPrompt ?? recovery?.fallbackPrompt
+    const fallbackPrompt = fallback ? fallback + recoveryInstructions : undefined
     const turnPrompts = isInspiration
       ? await creation.inspirationPrompts(initialExternalPrompt, fallbackPrompt, surface === 'workspace' ? conversationId ?? '' : undefined).catch(error => {
         diagnosticJournal.record({ subsystem: 'ai', operation: 'inspiration-workbench-sync', level: 'warning', message: '灵感台读取工作台任务记录失败', data: { projectPath: project.path }, error })
@@ -8086,47 +8686,45 @@ async function runExternalCodingAgent(
       })
       : { prompt: initialExternalPrompt, fallbackPrompt }
     const studioProfile = studios().context(project, isInspiration ? 'inspiration' : 'workbench')
-    if (autoModel) {
+    if (autoModel && managedTier) {
       const now = new Date().toISOString()
       const model = codexSetup?.model ?? modelSelection?.model ?? '当前模型'
-      const tier = preferences.workbenchTier
-      const detail = [WORKBENCH_TIERS[tier], model, modelSelection?.account, modelSelection?.group].filter(Boolean).join(' · ')
+      const detail = [WORKBENCH_TIERS[managedTier], `第 ${managed.level} 级`, model, modelSelection?.reasoningLevel, modelSelection?.account, modelSelection?.group].filter(Boolean).join(' · ')
       publishActivity({ kind: 'tool', title: '托管选模', status: 'completed', startedAt: now, completedAt: now, detail }, { itemId: 'routing-' + turnId, streamId: 'routing-' + turnId })
     }
     const publishWorkflowRoute = () => {
       const now = new Date().toISOString()
-      const detail = project.draft ? '先确认工程设置，再按任务分工' : delegation.requiredSkills.length ? '主代理负责分工与验收，专员执行' : delegation.coordinator ? '主代理协调，按需分派' : plan.skill ? '主代理按托管服务处理' : '主代理直接处理'
+      const detail = project.draft ? '先确认工程设置，再决定如何执行' : '主代理按任务决定直做或派工'
       publishActivity({ kind: 'tool', tool: 'workbench_workflow', title: '智能工作流', status: 'completed', startedAt: now, completedAt: now, detail }, { itemId: 'workflow-' + turnId, streamId: 'workflow-' + turnId })
     }
-    if (smart) publishWorkflowRoute()
-    let packGuidance = ''
-    const startPackPreparation = async () => {
-      if (delegation.prepareModpack && !project.draft && specialists) packGuidance = await specialists.prepareModpack(project, routingRequest)
-    }
-    const manualSkills = () => delegation.requiredSkills.filter(skill => !packGuidance || skill !== 'diagnosis')
-    const workflowGuidance = () => smart ? [
-      SMART_WORKFLOW_GUIDANCE,
-      packGuidance,
-      pendingInstall && '继续原任务，沿用当前项目已完成的操作。原请求为：' + pendingInstall,
-      project.kind === 'modpack' && isModpackInstallRequest(routingRequest) && MODPACK_INSTALL_GUIDANCE,
-      !project.draft && manualSkills().length > 0 && '另需派出：' + manualSkills().join('、') + '。用 modmind_workflow_delegate 的 operation=batch 按交付物派工，写清输入、输出和验收。未知文件可提供只读 sourceDirectory；有依赖的工作等前项回执再派。',
-      delegation.lightSkills.length > 0 && '只改数值或文案的工作（' + delegation.lightSkills.join('、') + '）派工时带 light:true，专员不加载专项 skill，按约定的值直接改并回读。',
-      !project.draft && !delegation.requiredSkills.length && delegation.coordinator && '本轮没有必须派出的专项。回答、读取和项目内置服务自己做；需要编写代码、制作素材或跨文件调查时再派专员。',
-      delegation.coordinator && '直接回答问题或协调项目内置服务；需要编写代码、制作素材、跨文件调查时，先分派给适合的专员。只发送任务要求、相关路径及验收标准。可用专项：' + [...allowedSkills, 'diagnosis'].join('、'),
-      recovery && '先用 modmind_workflow_delegate list 收取已存回执，继续原专项时用 resume。',
-      !project.draft && delegation.requiredSkills.includes('modmind-blockbench-modeling') && '将原图和可编辑模型输出路径交给建模专员，主会话处理其他事项。',
-      plan.small && !delegation.requiredSkills.length && '单项配方改值，核对目标配方与改动值即可收尾。'
-    ].filter(Boolean).join('\n') : ''
+    if (canDelegate) publishWorkflowRoute()
+    const workflowGuidance = () => canDelegate ? '可用专项：' + ['general', 'diagnosis', ...allowedSkills].join('、') : ''
+    const levelGuidance = canDelegate && managedTier && levelSelections && Object.keys(levelSelections).length
+      ? '派工时为每张工单传入 level。明确的小工单用 1–2 级，常规实现用 3 级，跨模块或反复验证用 4–5 级。可用级别 ' + Object.entries(levelSelections).map(([level, selection]) => level + ' 级 ' + selection.model + ' / ' + selection.reasoningLevel).join('，')
+      : ''
     const gate = isInspiration ? undefined : new WorkbenchCompletionGate(routingRequest)
     // The verification helpers above run before this declaration; keep the same gate
     // reachable from both places instead of duplicating attempt state.
     completionGate = gate
-    const completionInstructions = isInspiration ? '' : workbenchCompletionGuidance(creationTaskId)
-    const platformPrompt = [turnPrompts.prompt + inspirationRecall, completionInstructions, delegation.coordinator ? '' : studioProfile.instructions].filter(Boolean).join('\n\n')
+    const completionInstructions = gate?.guidance(declaredIntent === 'engineering')
+    // A native resume can reuse its original developer message. Deliver current
+    // task and recovery details alongside this request on both transport paths.
+    const taskGuidance = [
+      pendingInstall && '继续原任务，沿用当前项目已完成的操作。原请求为：' + pendingInstall,
+      canDelegate && project.kind === 'modpack' && isModpackInstallRequest(routingRequest) && MODPACK_INSTALL_GUIDANCE,
+      canDelegate && recovery && '有在途或存档工单时，先获取已有回执，按需恢复。',
+      completionInstructions && levelGuidance,
+      completionInstructions
+    ].filter(Boolean).join('\n\n')
+    const turnContext = inspirationRecall + (taskGuidance ? '\n\n' + taskGuidance : '')
     const externalRunOptions: ExternalAgentRunOptions = {
-      workflowSkill: smart && !project.draft && !delegation.coordinator ? plan.skill : undefined,
       workflowGuidance: workflowGuidance(),
-      ...(smart ? { forceCodexAppServer: true } : {}),
+      onActiveInput: send => {
+        const detach = lifecycle.bindInput?.(send)
+        if (run) run.sendActiveInput = send
+        return () => { detach?.(); if (run?.sendActiveInput === send) delete run.sendActiveInput }
+      },
+      ...(smart || lifecycle.bindInput ? { forceCodexAppServer: true } : {}),
       inspirationFeatures,
       workbenchFeatures,
       kind: externalBackend,
@@ -8158,59 +8756,78 @@ async function runExternalCodingAgent(
         sender.once('destroyed', onDestroyed)
         try {
           const pending = workbenchApprovals.request(owner, { projectPath: project.path, conversationId: activeTask.conversationId, runId }, request, approvalSignal)
-          publishRunState(project.path)
+          publishRunState(project.path, activeTask.conversationId)
           return await pending
         } finally {
           if (!sender.isDestroyed()) sender.removeListener('destroyed', onDestroyed)
-          publishRunState(project.path)
+          publishRunState(project.path, activeTask.conversationId)
         }
       } } satisfies Pick<ExternalAgentRunOptions, 'onApproval'> : {}),
       runId: activeTask.runId,
       appVersion: app.getVersion(),
       executable: configuredExecutable,
       env: managedExternalEnvironment,
+      subscriptionHome: subscriptionCodexHome,
       sessionHome: codexSetup?.home,
+      movedConversation: Boolean(move),
+      projectMoveContext: () => pendingMove && [...pendingMove.priorNotices?.[backend] ?? [], pendingMove.message, '旧项目目录：' + JSON.stringify(pendingMove.from),
+        '当前项目目录：' + JSON.stringify(project.path), '之前的对话保留为历史。后续读取、修改和验证均以当前项目为准。'].join('\n'),
       adapterRouteId: codexSetup?.adapterRouteId,
-      ...(!usesQuota && runExternalConfiguration.model ? { model: runExternalConfiguration.model, reasoningEffort: runExternalConfiguration.reasoningEffort, ...(runExternalConfiguration.mode === 'hosted' ? { modelProvider: 'thirdparty' } : {}) } : {}),
+      ...(!usesQuota && settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT ? { modelProvider: 'openai' } : {}),
+      ...(!usesQuota ? { model: runExternalConfiguration.model, reasoningEffort: runExternalConfiguration.reasoningEffort ?? DEFAULT_REASONING_EFFORT, ...(runExternalConfiguration.mode === 'hosted' ? { modelProvider: 'thirdparty' } : {}) } : {}),
       ...(!usesQuota && runExternalConfiguration.mode !== 'hosted' ? { providerConfig: {
         ...(runExternalConfiguration.modelContextWindows?.[runExternalConfiguration.model ?? ''] ? { model_context_window: runExternalConfiguration.modelContextWindows[runExternalConfiguration.model ?? ''] } : {}),
         ...(localCodexAutoCompactLimit !== undefined ? { model_auto_compact_token_limit: localCodexAutoCompactLimit } : {})
       } } : {}),
       liveConfiguration: liveSelection.configuration,
-      refreshConfiguration: async (configurationSignal: AbortSignal, specialistId?: string) => {
+      refreshConfiguration: async (configurationSignal: AbortSignal, specialist?: { id: string; scope: string; selection?: AiModelSelection }) => {
         const revision = liveSelection.configuration.current()
-        const selection = liveSelection.selection
-        const currentSettings = settingsForAiSelection(await readSettings(), backend, selection)
-        runExternalConfiguration = currentSettings.externalAgents?.[externalBackend] ?? {}
-        const configured = runExternalConfiguration
+        const selection = specialist?.selection ?? liveSelection.selection
+        const currentSettings = settingsForAiSelection(await readSettings(true, backend === 'codex' ? selection?.codexProfileId ?? liveSelection.selection?.codexProfileId : undefined), backend, selection)
+        const configured = currentSettings.externalAgents?.[externalBackend] ?? {}
+        if (!specialist) runExternalConfiguration = configured
         if (usesQuota) {
           await quotaConfiguration.acquire(configurationSignal)
-          if (run) run.quotaAccount = selection?.account ?? (await readBeginnerAiPreferences()).account
+          if (!specialist && run) run.quotaAccount = selection?.account ?? (await readBeginnerAiPreferences()).account
         }
-        const config = usesQuota ? await quotaRunConfig()
+        const config = usesQuota ? await quotaRunConfig(specialist?.selection, configurationSignal)
           : configured.mode === 'hosted' ? await configuredCodexServerConfig(configured) : undefined
         throwIfAborted(configurationSignal)
+        if (!specialist && contextRevision !== revision.signal) {
+          contextRevision = revision.signal
+          contextHistory = smart && (config || currentSettings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT)
+            ? new WorkbenchContextHistory(creation, JSON.stringify([conversationId ?? sessionScope, generation])) : undefined
+        }
+        const history = specialist ? undefined : contextHistory
         if (config) {
+          const configurationScope = specialist ? sessionScope + '/workers/' + specialist.scope : sessionScope
           const prepared = usesQuota
-            ? await prepareQuotaCodex(project, sessionScope, undefined, configurationSignal, config, isInspiration ? 'inspiration' : 'workbench')
-            : await prepareConfiguredCodex(project, sessionScope, configured, undefined, configurationSignal, isInspiration ? 'inspiration' : 'workbench')
+            ? await prepareQuotaCodex(project, configurationScope, undefined, configurationSignal, config, isInspiration ? 'inspiration' : 'workbench')
+            : await prepareConfiguredCodex(project, configurationScope, configured, undefined, configurationSignal, isInspiration ? 'inspiration' : 'workbench')
           throwIfAborted(configurationSignal)
-          codexSetup = prepared
-          runningRoute = 'paidRoute' in config ? config.paidRoute as PaidTaskRoute | undefined : undefined
-          externalRunOptions.sessionHome = prepared.home
-          externalRunOptions.model = config.model
-          const adapterUrl = await chatCompletionsAdapter.baseUrl(config.baseUrl, `${codexProviderIdentity(config)}:${specialistId ?? activeTask.runId}:${revision.sequence}`, revision.signal, config.model, config.model, config.reasoningEffort ?? null, smart && !specialistId ? items => creation.compactToolHistory(items) : undefined)
+          if (!specialist) {
+            codexSetup = prepared
+            runningRoute = 'paidRoute' in config ? config.paidRoute as PaidTaskRoute | undefined : undefined
+            externalRunOptions.sessionHome = prepared.home
+            externalRunOptions.model = config.model
+            activeTask.modelSelection = selection ?? { model: config.model, reasoningLevel: config.reasoningEffort ?? DEFAULT_REASONING_EFFORT }
+            await writeTask()
+          }
+          history?.observe(undefined, prepared.contextWindow)
+          const adapterUrl = await chatCompletionsAdapter.baseUrl(config.baseUrl, `${codexProviderIdentity(config)}:${specialist?.id ?? activeTask.runId}:${revision.sequence}`, revision.signal, config.model, config.model, config.reasoningEffort ?? DEFAULT_REASONING_EFFORT, history ? (items, purpose) => history.project(items, revision.signal, purpose) : undefined)
           const adapterRouteId = adapterUrl.match(/\/adapter\/([a-f0-9]{32})\/v1\/?$/)?.[1]
           if (adapterRouteId) turnAdapterRoutes.add(adapterRouteId)
+          const workflowCatalog = canDelegate ? await prepareCodexModelCatalog(prepared.home, config.model, {
+            ...config, reasoning: config.reasoningCapabilities, directWorkflowTools: true
+          }) : undefined
           throwIfAborted(configurationSignal)
-          diagnosticJournal.record({ subsystem: 'ai', operation: 'execution-configuration', phase: 'prepared', message: `执行模型 ${config.model}`, data: { runId: activeTask.runId, revision: revision.sequence, baseUrl: config.baseUrl, model: config.model } })
-          activeTask.modelSelection = selection ?? { model: config.model, reasoningLevel: config.reasoningEffort ?? 'auto' }
-          await writeTask()
+          diagnosticJournal.record({ subsystem: 'ai', operation: 'execution-configuration', phase: 'prepared', message: `执行模型 ${config.model}`, data: { runId: specialist?.id ?? activeTask.runId, revision: revision.sequence, baseUrl: config.baseUrl, model: config.model, reasoningLevel: config.reasoningEffort } })
           return {
             executable: prepared.executable, env: prepared.environment, sessionHome: prepared.home,
             adapterRouteId,
             model: config.model, modelProvider: 'thirdparty', reasoningEffort: config.reasoningEffort,
             providerConfig: {
+              ...(workflowCatalog?.path ? { model_catalog_json: workflowCatalog.path } : {}),
               'model_providers.thirdparty.base_url': adapterUrl,
               'model_providers.thirdparty.env_key': 'MODMIND_THIRD_PARTY_API_KEY',
               'model_providers.thirdparty.wire_api': 'responses',
@@ -8222,18 +8839,23 @@ async function runExternalCodingAgent(
           }
         }
         const local = await readLocalCodexConfig().catch(() => null)
-        const detected = await detectInstalledCodex(configured)
-        if (!detected.installed) throw new Error('Codex CLI 未安装或不在 PATH 中')
+        const executable = await ensureAppCodex(configurationSignal)
         const model = configured.model || local?.model
         const contextWindow = configured.modelContextWindows?.[model ?? ''] ?? configured.declaredModelContextWindows?.[model ?? ''] ?? (local?.model === model ? local?.contextWindow : undefined)
         const compactLimit = model ? resolveCodexAutoCompactTokenLimit(model, { baseUrl: local?.baseUrl, contextWindow, allowLongerContext: currentSettings.allowLongerContext }, configured.modelAutoCompactTokenLimits?.[model] ?? (local?.model === model ? local?.autoCompactTokenLimit : undefined)) : undefined
         throwIfAborted(configurationSignal)
-        codexSetup = undefined
-        externalRunOptions.sessionHome = undefined
-        externalRunOptions.model = model
-        activeTask.modelSelection = selection ?? (model ? { model, reasoningLevel: configured.reasoningEffort ?? 'auto' } : undefined)
-        await writeTask()
-        return { executable: detected.executable, env: undefined, sessionHome: undefined, adapterRouteId: undefined, model, modelProvider: undefined, reasoningEffort: configured.reasoningEffort,
+        if (!specialist) {
+          codexSetup = undefined
+          externalRunOptions.sessionHome = undefined
+          externalRunOptions.model = model
+          activeTask.modelSelection = selection ?? (model ? { model, reasoningLevel: configured.reasoningEffort ?? DEFAULT_REASONING_EFFORT } : undefined)
+          await writeTask()
+        }
+        history?.observe(undefined, contextWindow)
+        const accountRoute = history && local && !local.hasSubscriptionEndpointOverride
+          ? await chatCompletionsAdapter.subscriptionRoute(revision.signal, (items, purpose) => history.project(items, revision.signal, purpose)) : undefined
+        if (accountRoute) turnAdapterRoutes.add(accountRoute.id)
+        return { executable, env: undefined, sessionHome: undefined, adapterRouteId: accountRoute?.id, subscriptionContextUrl: accountRoute?.url, model, modelProvider: currentSettings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT ? 'openai' : undefined, reasoningEffort: configured.reasoningEffort ?? DEFAULT_REASONING_EFFORT,
           providerConfig: { ...(contextWindow ? { model_context_window: contextWindow } : {}), ...(compactLimit !== undefined ? { model_auto_compact_token_limit: compactLimit } : {}) },
           retryScope: `${backend}:${revision.sequence}` }
       },
@@ -8242,18 +8864,19 @@ async function runExternalCodingAgent(
       userSkillStore: isInspiration ? undefined : userSkillStore,
       pluginTarget: createPluginBridgeTarget(project.path),
       systemPrompt: isInspiration
-        ? `你处于灵感台讨论与研究模式，使用本次对话选择的模型及推理设置。不得修改项目源码、安装项目依赖、构建或测试。${context.onboarding === 'moko-inspiration' ? mokoInspirationSystemPrompt(codexSetup?.model ?? runExternalConfiguration.model ?? '') : ''}${inspirationFeatures ? inspirationFeaturePrompt(inspirationFeatures, featurePluginService.enabled('image-studio')) + '\n' + inspirationWorkflowInstruction() : ''}${project.draft ? `\n${draftProjectContext(project)}` : ''}`
-        : `${WORKBENCH_REQUEST_GUIDANCE}\n\n${beginnerAgent ? BEGINNER_AGENT_WORKFLOW_GUIDANCE : ''}\n\n${project.draft ? `当前工程尚未创建。已记录的选择：${JSON.stringify(project.draft.target)}。结合本次对话补齐必要信息后使用 modmind_project_setup；不要手写模板或修改占位项目配置。` : delegation.coordinator ? WORKBENCH_COORDINATOR_GUIDANCE : codingWorkflowPrompt(project)}`,
+        ? [`你处于灵感台讨论与研究模式，使用本次对话选择的模型及推理设置。不得修改项目源码、安装项目依赖、构建或测试。${context.onboarding === 'moko-inspiration' ? mokoInspirationSystemPrompt(codexSetup?.model ?? runExternalConfiguration.model ?? '', context.onboardingContext) : ''}${inspirationFeatures ? '\n' + inspirationWorkflowInstruction() : ''}${project.draft ? `\n${draftProjectContext(project)}` : ''}`, studioProfile.instructions].filter(Boolean).join('\n\n')
+        : [WORKBENCH_REQUEST_GUIDANCE, beginnerAgent && BEGINNER_AGENT_WORKFLOW_GUIDANCE, canDelegate && SMART_WORKFLOW_GUIDANCE,
+          project.draft && studioProfile.instructions, project.draft ? `当前工程尚未创建。已记录的选择：${JSON.stringify(project.draft.target)}。结合本次对话补齐必要信息后使用 modmind_project_setup；不要手写模板或修改占位项目配置。` : codingWorkflowPrompt(project, studioProfile)].filter(Boolean).join('\n\n'),
       sessionScope,
       sessionLane: backend,
       // A conversation owns its native CLI thread. Inspiration may resume
       // that thread for context, but never gets workspace recovery sessions.
       resumeSession: context.resumeSession === true || (!isInspiration && Boolean(nativeSessionId)),
-      ...(turnPrompts.fallbackPrompt ? { fallbackPrompt: [turnPrompts.fallbackPrompt + inspirationRecall, completionInstructions].filter(Boolean).join('\n\n') } : {}),
+      ...(turnPrompts.fallbackPrompt ? { fallbackPrompt: turnPrompts.fallbackPrompt + turnContext } : {}),
       readOnly: isInspiration,
       ...(nativeSessionId ? { sessionId: nativeSessionId } : {}),
       ...(context.forkFrom ? { forkFrom: context.forkFrom } : {}),
-      prompt: platformPrompt,
+      prompt: turnPrompts.prompt + turnContext,
       signal: signal ?? new AbortController().signal,
       persistentRetry: true,
       onStarted: () => {
@@ -8268,6 +8891,7 @@ async function runExternalCodingAgent(
         lifecycle.onBackendReady?.()
       },
       onUsage: usage => {
+        contextHistory?.observe(usage.contextTokens ?? usage.inputTokens, usage.contextWindow)
         executionUsage = { ...usage, contextTokens: usage.contextTokens ?? (usage.cumulative ? executionUsage?.contextTokens : usage.inputTokens),
           contextWindow: codexSetup?.contextWindow ?? (!usesQuota ? runExternalConfiguration.modelContextWindows?.[runExternalConfiguration.model ?? ''] ?? runExternalConfiguration.declaredModelContextWindows?.[runExternalConfiguration.model ?? ''] : undefined) ?? usage.contextWindow ?? executionUsage?.contextWindow,
           contextWindowSource: codexSetup?.contextWindow || !usesQuota && (runExternalConfiguration.modelContextWindows?.[runExternalConfiguration.model ?? ''] ?? runExternalConfiguration.declaredModelContextWindows?.[runExternalConfiguration.model ?? '']) ? 'configuration' : 'runtime',
@@ -8280,10 +8904,12 @@ async function runExternalCodingAgent(
       },
       onNativeTurn: async (externalSessionId, nativeTurnId) => {
         if (activeTask.conversationId) {
-          await conversationStore.setNativeState(project.path, activeTask.conversationId, generation, backend, externalSessionId, nativeTurnId, turnId, codexSetup?.home)
+          await conversationStore.setNativeState(project.path, activeTask.conversationId, generation, backend, externalSessionId, nativeTurnId, turnId, externalRunOptions.sessionHome, pendingMove?.id)
+          pendingMove = undefined
         }
       },
-      onSessionId: (externalSessionId) => {
+      onSessionId: (externalSessionId, sessionHome) => {
+        externalRunOptions.sessionHome = sessionHome
         activeTask.sessionId = externalSessionId
         activeTask.nativeSessions = { ...activeTask.nativeSessions, [backend]: externalSessionId }
         externalRunOptions.sessionId = externalSessionId
@@ -8299,6 +8925,7 @@ async function runExternalCodingAgent(
       onContextRecovery: recovery => diagnosticJournal.record({ subsystem: 'ai', operation: 'native-context-recovery', phase: recovery.phase, level: recovery.phase.endsWith('failure') ? 'warning' : 'info', message: recovery.reason ?? recovery.phase, data: { ...recovery, runId: context.runId, conversationId: context.conversationId } }),
       retryScope,
       sessionFingerprint,
+      pauseClock: () => run?.clock?.pause(),
       onRetryState: (state) => {
         activeTask.lifecycle = state.phase === 'waiting' ? 'waiting_retry' : 'repairing'
         activeTask.recovery = {
@@ -8371,38 +8998,39 @@ async function runExternalCodingAgent(
           autoApprove: autoApproveFeatureSubmission(settings.codexApprovalMode, surface === 'inspiration' ? 'inspiration' : 'workbench'),
           progress: (title, detail) => sendCodingProgress(pipelineEvent('planning', title, detail, 'success'))
         } : undefined),
-        ...(autoModel && preferences.workbenchTier === 'balanced' && modelSelection?.model === 'gpt-6.2-sol' ? {
+        ...(autoModel && surface === 'workspace' && managedTier === 'balanced' && modelSelection?.model === modelPolicy().escalation.from ? {
           workflowEscalate: async (input: Record<string, unknown>) => {
             const revision = liveSelection.configuration.current()
             if (!repeatedSemanticFailure(await creation.state(), input.checks, activeTask.startedAt)) throw new Error('请提供定向修正前后同一交互失败的两条已有验收记录')
             const catalog = await getQuotaModelCatalog()
-            const next = managedWorkbenchSelection(catalog, 'craft', plan, modelSelection)?.selection
-            if (next?.model !== 'gpt-6.2-astra' || revision !== liveSelection.configuration.current() ||
+            const next = managedWorkbenchSelection(catalog, 'balanced', plan, modelSelection, 4)?.selection
+            if (!next || next.model !== modelPolicy().escalation.to || revision !== liveSelection.configuration.current() ||
               liveSelection.selection?.model !== modelSelection.model || activeTask.managedEscalation) throw new Error('当前线路或任务不满足升档条件')
             activeTask.managedEscalation = true
             await writeTask()
             return { model: next.model, apply: () => { if (!signal.aborted && revision === liveSelection.configuration.current()) liveSelection.update(next) } }
           }
         } : {}),
-        ...(smart ? {
-          workflowPlan: () => ({ ...delegation, skill: delegation.coordinator ? undefined : plan.skill }),
-          workflowUndispatched: () => specialists?.missingDispatches(delegation.requiredSkills) ?? [],
-          beforeModpackApply: () => specialists?.requirePackPreparation(),
+        ...(canDelegate ? {
+          coordinatorReviewsModels: () => !project.draft && allowedSkills.includes('modmind-blockbench-modeling'),
           workflowDelegate: async (input: Record<string, unknown>) => {
             if (project.draft) throw new Error('请先完成工程设置，再分派专项。')
-            if (project.kind === 'modpack' && input.operation === 'start' && input.skill === 'minecraft-modpack-authoring' && isModpackInstallRequest(String(input.request ?? ''))) {
-              return { status: 'use-project-tools', guidance: MODPACK_INSTALL_GUIDANCE }
-            }
             return specialists!.call(input)
-          },
+          }
+        } : {}),
+        ...(smart ? {
           workflowReceipt: (input: Record<string, unknown>) => creation.readToolReceipt(input),
+          reviewToolHistory: (input: Record<string, unknown>) => {
+            if (!contextHistory) throw new Error('当前线路没有待整理的工具结果')
+            return contextHistory.review(input, AbortSignal.any([signal, liveSelection.configuration.current().signal]))
+          },
           compactWorkflowResult: (action: string, value: unknown) => creation.compactToolResult(action, value)
         } : {}),
         research: input => researchProjectMaterial(project, input, signal, detail => {
           sendCodingProgress(pipelineEvent('planning', '分析材料', detail, 'running'))
           if (isInspiration) sendAiOutput(event, 'tool', detail, sessionId, project.path, context.runId)
         }),
-        modpackModules: input => inspectModpackModules(project, input),
+        modpackModules: input => inspectModpackModules(project, input, { slugify, writeProjectTemplate, trash: target => shell.trashItem(target) }),
         modpackDelegateModule: async input => {
           buildUsed = false
           runtimeUsed = false
@@ -8439,12 +9067,8 @@ async function runExternalCodingAgent(
             if (!event.sender.isDestroyed()) event.sender.send('project:changed', project)
           }
           await rememberRecentProject(project)
-          if (wasDraft && smart) {
+          if (wasDraft && canDelegate) {
             allowedSkills.splice(0, allowedSkills.length, ...currentWorkflowSkills())
-            plan = planWorkbenchTurn(routingRequest, project, allowedSkills)
-            delegation = workbenchDelegation(routingRequest, project, allowedSkills)
-            await startPackPreparation()
-            externalRunOptions.workflowSkill = delegation.coordinator ? undefined : plan.skill
             externalRunOptions.workflowGuidance = workflowGuidance()
             publishWorkflowRoute()
           }
@@ -8455,9 +9079,10 @@ async function runExternalCodingAgent(
             await writeTask()
           }
           sendCodingProgress(pipelineEvent('writing', '项目已创建', `${project.name} · ${project.loader} ${project.minecraftVersion}`, 'success'))
-          return { project: { ...project }, guidance: [delegation.coordinator ? WORKBENCH_COORDINATOR_GUIDANCE : codingWorkflowPrompt(project), smart && !delegation.coordinator && plan.skill ? '本轮请先读取 ' + plan.skill + ' 的 SKILL.md。' : '', packGuidance, manualSkills().length ? '本轮由你派工：用 modmind_workflow_delegate 一次派出 ' + manualSkills().join('、') + '（operation=batch），收齐回执后再交付。' : '', delegation.coordinator && '可用专项 ' + [...allowedSkills, 'diagnosis'].join('、')].filter(Boolean).join('\n'), next: '项目已创建。需求明确就直接继续制作；否则询问一个必要问题并给出选项和推荐。无需再次确认开始，也不要重建工程。' }
+          return { project: { ...project }, guidance: [codingWorkflowPrompt(project), workflowGuidance(), levelGuidance].filter(Boolean).join('\n'), next: '项目已创建。需求明确就继续执行；否则询问一个必要问题并给出选项和推荐。无需再次确认开始，也不要重建工程。' }
         },
         serverOperation: input => localServerAgentOperation(project, input, signal),
+        requirementRecall,
         creationContext: input => {
           if (['delivery', 'hypothesis', 'target'].includes(String(input.operation))) {
             if (input.taskId !== undefined && input.taskId !== creationTaskId) throw new Error('请使用当前任务 ID：' + creationTaskId)
@@ -8497,6 +9122,7 @@ async function runExternalCodingAgent(
         toolFailed: (action, error) => recordFailedVerification(action, error),
         toolCalled: (action, input, value) => {
           gate?.recordToolResult(action, input, value)
+          if (action === 'modpack_download_batch' && value && typeof value === 'object' && 'status' in value && value.status === 'completed' && 'success' in value && value.success === true) recordManagedDownload('modpack_download_batch')
           if (action === 'project_info') recordWorkflow('project_info', 'modmind_project_info returned active project metadata')
           if (action === 'set_intent') recordWorkflow('intent', 'modmind_set_intent recorded task intent')
           if (action === 'update_todo') recordWorkflow('plan', 'modmind_update_todo published the ordered plan')
@@ -8522,8 +9148,8 @@ async function runExternalCodingAgent(
             explanation,
             'success'
           ))
-          return { success: true, intent, instruction: intent === 'engineering'
-            ? 'Use the workflow and tools that best fit the engineering request.'
+          return { success: true, intent, ...(intent === 'engineering' ? { taskId: creationTaskId } : {}), instruction: intent === 'engineering'
+            ? (!completionInstructions && [gate?.guidance(true), levelGuidance].filter(Boolean).join('\n')) || 'Use the workflow and tools that best fit the engineering request.'
             : 'Use the workflow and tools that best fit the informational request.' }
         },
         applyEdits: async (values) => {
@@ -8557,6 +9183,7 @@ async function runExternalCodingAgent(
             await fs.writeFile(target, content, 'utf8')
           }
           const changed = [...staged.keys()]
+          for (const file of changed) reportedWrites.add(file)
           recordWorkflow('implementation', `Applied ${changed.length} project edit(s)`)
           activeTask.changedFiles = [...new Set([...activeTask.changedFiles, ...changed])]
           activeTask.state.applyRounds += 1
@@ -8591,11 +9218,13 @@ async function runExternalCodingAgent(
           if (!isModpackProject(project)) throw new Error('current project is not a modpack')
           const outputDirectory = typeof input.outputDirectory === 'string' && input.outputDirectory.trim() ? input.outputDirectory : path.join(project.path, projectDataDirectory(project), 'server-pack')
           const manifest = await readModpackManifest(project)
-          const engine = manifest.mods.length ? 'serverpackcreator' : 'internal'
+          const engine = selectServerPackEngine(input.engine, manifest.mods.length, featurePluginService.enabled('server-pack-runtime'))
           const javaPath = engine === 'serverpackcreator' ? await runtime.ensureJavaRuntime(undefined, SERVER_PACK_CREATOR_MIN_JAVA) : undefined
           const result = await withMinecraftResourceLock(() => buildServerPack(project, { outputDirectory, port: typeof input.port === 'number' ? input.port : undefined, acceptEula: true, includeUnknownSideMods: false, onlineMode: input.onlineMode !== false, engine, ...(javaPath ? { javaPath, cacheDirectory: path.join(app.getPath('userData'), 'server-pack-creator') } : {}) }))
            recordWorkflow('build', 'modmind_modpack_build_server completed successfully')
-           activeTask.changedFiles = [...new Set([...activeTask.changedFiles, path.relative(project.path, result.manifestPath).replaceAll('\\', '/')])]
+           const manifestFile = path.relative(project.path, result.manifestPath).split(path.sep).join('/')
+           reportedWrites.add(manifestFile)
+           activeTask.changedFiles = [...new Set([...activeTask.changedFiles, manifestFile])]
           await writeTask()
           return result
         },
@@ -8717,6 +9346,7 @@ async function runExternalCodingAgent(
         diagnosticsRead: input => Promise.resolve({ ...(readDiagnosticState(project.path, input) as Record<string, unknown>), appUpdate: appUpdateService?.snapshot() }),
         modpackLock: input => manageModpackLock(project, input),
         quotaModelsRead: (force) => getQuotaModelCatalog(force),
+        quotaBalanceRead: () => readProjectQuotaBalance(project.path),
         quotaModelsDiscover: () => {
           if (!currentProject || !sameProjectPath(currentProject.path, project.path)) throw new Error('项目已切换，请从当前项目重新操作')
           return discoverQuotaModels()
@@ -8743,41 +9373,51 @@ async function runExternalCodingAgent(
         }
       }
     }
-    if (smart) {
+    if (canDelegate) {
       const route = () => {
         const selected = liveSelection.selection
         return [backend, selected?.account, selected?.group, selected?.model ?? codexSetup?.model ?? runExternalConfiguration.model ?? '本地默认'].filter(Boolean).join(' / ')
       }
       specialists = new WorkbenchSpecialists(project.path, (conversationId ?? sessionScope) + '/' + generation, activeTask.workflowTurnId!, route, allowedSkills, signal,
         async (order, directory, childSignal, expectedModel, checkpoint) => {
-          if (route() !== expectedModel) throw new Error('专项派工期间线路已切换，请核对后继续')
+          if (!order.selection && route() !== expectedModel) throw new Error('专项派工期间线路已切换，请核对后继续')
           const revision = liveSelection.configuration.current()
           const childLifetime = AbortSignal.any([childSignal, revision.signal])
           const childId = randomUUID()
-          const configuration = await externalRunOptions.refreshConfiguration!(childLifetime, childId)
+          const configuration = await externalRunOptions.refreshConfiguration!(childLifetime, { id: childId, scope: order.id, selection: order.selection })
           const stage: ProjectInfo = { path: directory, name: project.name, kind: project.kind, loader: project.loader, minecraftVersion: project.minecraftVersion, namespace: project.namespace, createdAt: project.createdAt, studioId: project.studioId }
           await writeSettingsFile(path.join(directory, currentProjectManifest), stage)
           const features = featureAgentHandlers(stage, childLifetime, event)
-          const packResearch = order.skill === 'diagnosis' && order.key === MODPACK_PREPARATION_KEY && project.kind === 'modpack'
+          const packResearch = !order.modelReview && order.skill === 'diagnosis' && project.kind === 'modpack'
           const studio = packResearch ? 'modpack-mods' : ({ 'modmind-blockbench-modeling': 'model-studio', 'modmind-image-assets': 'image-studio', 'minecraft-sound-authoring': 'sound-studio' } as Record<string,string>)[order.skill]
           let usage: import('../shared/types').AiTokenUsage | undefined
           let previewDraft: string | undefined
+          const images = studio === 'image-studio' ? new SpecialistImages(directory, order.id, order.outputs, childLifetime) : undefined
           const modelOutputs = order.outputs.filter(file => /\.bbmodel$/i.test(file))
           const unreadReferences = new Set(order.inputs.filter(file => /\.(png|jpe?g|webp)$/i.test(file)))
+          if (order.modelReview) unreadReferences.add('geometry-index.jsonl')
           const canInspectDraft = () => firstModelDraft && !unreadReferences.size
           const newModelTarget = modelOutputs.length === 1 && !await fs.stat(path.join(directory, modelOutputs[0])).then(() => true, () => false)
+          const originalModelRequest = order.originalModelRequest ?? routeText
+          const useOriginalBrief = studio === 'model-studio' && (newModelTarget || Boolean(order.revisionFeedback)) && /\n\nUSER ATTACHMENTS\n/.test(originalModelRequest)
           const unavailable = async (): Promise<never> => { throw new Error('专项工作区未开放工程构建和运行验证，请交回主工作台验证') }
           const result = await aiProjectContext.run(stage, () => runExternalAgent({
-            ...configuration, kind: externalBackend, project: stage, appVersion: app.getVersion(), runId: childId,
-            sessionScope: 'workspace/specialist', sessionLane: backend, resumeSession: true,
-            forceCodexAppServer: true, specialistSandbox: 'read-only',
-            readOnly: order.skill === 'diagnosis', approvalMode: externalRunOptions.approvalMode, onApproval: externalRunOptions.onApproval,
+            ...configuration, kind: externalBackend, project: stage, appVersion: app.getVersion(), runId: childId, subscriptionHome: subscriptionCodexHome,
+            sessionScope: 'workspace/specialist', sessionLane: backend, resumeSession: !order.modelReview,
+            forceCodexAppServer: true, specialistSandbox: 'read-only', onActiveInput: order.bindInput,
+            readOnly: order.skill === 'diagnosis', approvalMode: externalRunOptions.approvalMode,
+            pauseClock: order.pauseClock,
+            onApproval: externalRunOptions.onApproval,
             completedDelivery: async () => order.outputs.length ? (order.projectFile ? '专项会话已结束，已写项目文件仍待验收。' : '专项会话已结束，宿主将检查可编辑草稿。') + '\nMODMIND_DRAFT' : undefined,
-            signal: childLifetime, workbenchFeatures, workflowSkill: order.light ? undefined : order.skill, workflowSourceDirectory: bundledCodexSkillsDirectory(),
-            prompt: [order.request, '验收要求 ' + order.acceptance, '输入 ' + JSON.stringify(order.inputs), order.sourceDirectory && '只读源目录 ' + order.sourceDirectory + '。用 list-source 列目录，用 read 读项目相对路径。', '交付路径 ' + JSON.stringify(order.outputs),
+            signal: childLifetime, workbenchFeatures, workflowSkill: order.skill !== 'general' && (!order.light || order.skill === 'diagnosis') ? order.skill : undefined, workflowSourceDirectory: bundledCodexSkillsDirectory(),
+            prompt: [useOriginalBrief ? originalModelRequest.split('\n\nUSER ATTACHMENTS\n')[0] : order.request, ...(order.messages ?? []).filter(item => item.status === 'received').map(item => '之前已收到的本工单补充：' + item.text), !useOriginalBrief && '验收要求 ' + order.acceptance, '输入 ' + JSON.stringify(order.inputs), order.sourceDirectory && '只读源目录 ' + order.sourceDirectory + '。用 list-source 列目录，用 read 读项目相对路径。', '交付路径 ' + JSON.stringify(order.outputs),
               order.projectFile && '你负责直接实施。用 modmind_specialist_file 的 read 查看现有内容，write 立即保存到当前真实项目的约定输出。逐项回读再验收。已写文件在中断后保留。',
+              studio === 'model-studio' && !firstModelDraft && modelOutputs.length ? '保存并重开约定的模型后交稿，由主代理验收。' : '',
+              order.revisionFeedback && '主代理对上一版的返修意见（先用 preview-model 重开已保存的模型，修改后重新交稿）：' + order.revisionFeedback,
               firstModelDraft && studio === 'model-studio' ? '用户只要第一版可编辑草稿。先用 modmind_specialist_file read 查看每张参考图，再一次制作完整轮廓。完整候选成功预览，或写入并 preview-model 重开后，把草稿回执交给主代理。' : ''].filter(Boolean).join('\n'),
-            systemPrompt: order.skill === 'diagnosis'
+            systemPrompt: order.modelReview
+              ? '你是只读的独立模型验收专员。用 modmind_specialist_file read 查看参考图、工坊截图和 geometry-index.jsonl，按 nextOffset 翻页。索引列出相交部件与坐标，可按 offset 读取 geometry-locations.jsonl 的交线、接触面及内部点。根据装配关系和用户意图判读，正常插接、贴合、隐藏支撑可以保留。报告问题时给部件名和位置，检查未覆盖的范围注明。按原需求核对可见证据；遮挡或机位不明时注明，风格化审美保留给用户。末行用 REVIEW_PASS（符合需求）、REVIEW_REVISE（存在明确问题）或 REVIEW_UNCERTAIN（证据不足）。'
+              : order.skill === 'diagnosis'
               ? '你提供只读调查结果。用简短要点回传证据、冲突候选、缺少的材料和建议的下一步。区分当前可见的底座与用户指定的目标清单。材料缺失时列出具体缺项，把安装、进一步派工和整单交付判断留给主代理。'
               : '在独立现场完成约定的产出，交回文件与验证结果。可交给主代理使用的成果在最后单独写 MODMIND_ACCEPTED，草稿写 MODMIND_DRAFT。',
             onUsage: u => { usage = u },
@@ -8806,13 +9446,19 @@ async function runExternalCodingAgent(
             },
             bridge: {
               ...(packResearch ? { projectKnowledgeRead: externalRunOptions.bridge.projectKnowledgeRead } : {}),
-              workspaceContext: order.projectFile ? '当前专项可读工单输入，直接读写真实项目的约定输出。使用 modmind_specialist_file；保存后回读验证，回执列出路径与验证结果。'
+              workspaceContext: order.modelReview ? '这是独立验收现场。只读取本工单提供的图片，在回执中记录可见证据。'
+                : order.projectFile ? '当前专项可读工单输入，直接读写真实项目的约定输出。使用 modmind_specialist_file；保存后回读验证，回执列出路径与验证结果。'
                 : packResearch
                 ? '整合包只读调研。用 modmind_specialist_file 读取工单的清单和锁文件。用 modmind_modpack_discover 查询和核对候选，需要时用 modmind_project_knowledge_read 读取用户引用的项目笔记。把版本、侧别、依赖、冲突及待查项写入回执。'
                 : '当前目录是本专项的工作副本。使用 modmind_specialist_file 读材料和写入指定草稿，并回读验收。模型、图片及声音可用已开放的工坊工具。保存 .bbmodel 后可用 preview-model 重开模型卡，返回实际部件数。用户只要第一版时，以约定的草稿标准验收后直接交付。引用的 skill 材料从 skill:references/ 读取。直接通过专项工具完成文件操作。',
               specialistFile: async (input, references) => {
-                const result = await specialistFile(order, directory, input, childLifetime, references, project)
+                if (input.operation === 'review-model') {
+                  if (studio !== 'model-studio' || typeof input.path !== 'string' || !modelOutputs.includes(input.path)) throw new Error('请选择本工单约定的模型')
+                  return { path: input.path, next: '保存并重开模型后结束本工单，由主代理验收。' }
+                }
+                const result = await specialistFile(order, directory, input, childLifetime, references, order.modelReview ? undefined : project, images)
                 if (input.operation === 'read' && 'dataUrl' in result && result.dataUrl) unreadReferences.delete(String(input.path))
+                if (order.modelReview && input.path === 'geometry-index.jsonl' && (input.offset ?? 0) === 0 && 'text' in result && result.text) unreadReferences.delete('geometry-index.jsonl')
                 if (input.operation === 'write' && String(input.path).endsWith('.bbmodel')) await checkpoint()
                 if (input.operation === 'preview-model' && studio === 'model-studio' && featurePluginService.enabled(studio)) {
                   const modelStudio = featurePluginService.service<ReturnType<typeof import('../../feature-plugins/model-studio/main').activate>>(studio)
@@ -8838,11 +9484,12 @@ async function runExternalCodingAgent(
               updateTodo: async () => ({}), runtimeState: async () => ({}),
               featureCatalog: async () => (await features.featureCatalog!()).filter(f => f.id === studio),
               featureTools: async surface => (await features.featureTools!(surface)).filter(f => f.pluginId === studio &&
-                (!packResearch || f.permission === 'read' && modpackResearchActions.has(f.action))),
+                (!packResearch || f.permission === 'read' && modpackResearchActions.has(f.action))).map(tool => images ? imageSpecialistTool(tool) : tool),
               featureInvoke: async (id, action, input, context) => {
                 if (!studio || id !== studio) throw new Error('该工具不在本专项的工作范围内')
                 if (packResearch && !modpackResearchActions.has(action)) throw new Error('整合包调研仅可查询模组目录')
-                const invoke = () => features.featureInvoke!(id, action, input, context)
+                const invoke = (args = input) => features.featureInvoke!(id, action, args, context)
+                if (images) return images.call(action, input, invoke)
                 if (studio === 'model-studio') {
                   const modelStudio = featurePluginService.service<ReturnType<typeof import('../../feature-plugins/model-studio/main').activate>>(studio)
                   if (!modelStudio.withSpecialistWorkspace) throw new Error('更新模型工坊后可在专项副本内使用 Blockbench。已存草稿可通过工作台模型卡预览')
@@ -8904,13 +9551,19 @@ async function runExternalCodingAgent(
             }
           })).finally(() => featurePluginService.stopForSignal(childLifetime))
           const answer = (result.finalAnswer?.text ?? result.summary).trim()
+          if (order.modelReview && (unreadReferences.size || !/(?:^|\n)REVIEW_(PASS|REVISE|UNCERTAIN)$/.test(answer))) {
+            return { summary: '视觉验收缺少完整读图记录或明确结论。\nREVIEW_UNCERTAIN', usage: usage ?? result.usage }
+          }
           const accepted = /(?:^|\n)MODMIND_ACCEPTED$/.test(answer)
           return { summary: answer.replace(/(?:^|\n)MODMIND_(?:ACCEPTED|DRAFT)$/, '').trim(), draftOnly: order.outputs.length > 0 && !accepted, usage: usage ?? result.usage }
-        }, (activity, id) => publishActivity(activity, { itemId: 'specialist-' + id, streamId: 'specialist-' + id }), firstModelDraft)
+        }, (activity, id) => publishActivity(activity, { itemId: 'specialist-' + id, streamId: 'specialist-' + id }), firstModelDraft,
+        levelSelections ? level => levelSelections[level] : undefined, {
+          originalRequest: routeText,
+          capture: (source, file, directory, reviewSignal) => captureModelEvidence(source, file, { ...project, path: directory }, reviewSignal,
+            featurePluginService.service<ReturnType<typeof import('../../feature-plugins/model-studio/main').activate>>('model-studio'))
+        })
     }
     if (recovery && specialists) await specialists.restoreTurn()
-    await startPackPreparation()
-    if (packGuidance) externalRunOptions.workflowGuidance = workflowGuidance()
     type TurnAnswer = Pick<Awaited<ReturnType<typeof runExternalAgent>>, 'summary' | 'finalAnswer' | 'sessionId' | 'nativeTurnId' | 'usage' | 'deliveryVerification'>
     const completedAnswer = (candidate: TurnAnswer): string => candidate.finalAnswer?.text
       ?? selectFinalAiAnswer(bufferedFinalResponse, candidate.summary, deliveredResponseContents)
@@ -8918,31 +9571,30 @@ async function runExternalCodingAgent(
     let targetChanges: Awaited<ReturnType<typeof creation.finishTargets>> = []
     if (gate) {
       externalRunOptions.pauseOnExhaustedRetryBatch = gate.requireDelivery
-      externalRunOptions.reviewWorkbenchTurn = async (candidate, attemptSignal, undispatched) => {
+      externalRunOptions.reviewWorkbenchTurn = async (candidate, attemptSignal) => {
         if (specialists) await awaitWithAbort(specialists.settle(), attemptSignal)
+        await awaitWithAbort(buildTasks.waitForLatest(), attemptSignal)
         throwIfAborted(attemptSignal)
         const timeout = AbortSignal.timeout(BOOKKEEPING_TIMEOUT_MS)
         const reviewSignal = AbortSignal.any([attemptSignal, timeout])
         try {
+          if (specialists) {
+            const receipts = await awaitWithAbort(specialists.collectUnread(), reviewSignal)
+            if (receipts) return { kind: 'continue' as const, followUp: receipts }
+          }
           const [hashes, targets] = await awaitWithAbort(Promise.all([managedCodingHashes(project, reviewSignal), creation.finishTargets(creationTaskId, reviewSignal)]), reviewSignal)
           const state = await awaitWithAbort(creation.state(), reviewSignal)
           const task = state.tasks.find(item => item.id === creationTaskId)
           if (!task) throw new WorkbenchTaskPausedError('找不到当前任务的交付记录，请检查恢复点。')
-          if (packGuidance) {
-            gate.assertCanContinue(task.delivery)
-            const followUp = specialists?.remainingPackPreparation()
-            if (followUp) return { kind: 'continue' as const, followUp }
-          }
-          if (undispatched.length) {
-            gate.assertCanContinue(task.delivery)
-            return { kind: 'delivered' as const }
-          }
           const buildVerified = currentVerification(buildUsed, lastBuildHashes, hashes) && await awaitWithAbort(creation.verifyLatestBuild(creationTaskId), reviewSignal)
           throwIfAborted(reviewSignal)
           reviewedHashes = hashes
-          activeTask.changedFiles = [...new Set([...before.keys(), ...hashes.keys()])].filter(file => before.get(file) !== hashes.get(file))
+          activeTask.changedFiles = conversationChanges(hashes)
+          activeTask.restoreFiles = activeTask.changedFiles.filter(file => !changedSinceSnapshot.has(file))
+          activeTask.pausedHashes = Object.fromEntries(activeTask.changedFiles.map(file => [file, hashes.get(file) ?? null]))
           targetChanges = targets
-          return gate.reviewProject({ root: project.path, task, targets, checks: state.checks, before, current: hashes,
+          return gate.reviewProject({ root: project.path, task, targets, checks: state.checks, before, current: hashes, changedFiles: activeTask.changedFiles,
+            pendingModelReviews: specialists && await awaitWithAbort(specialists.modelDeliveryIssues(activeTask.changedFiles, hashes), reviewSignal),
             buildVerified, runtimeVerified: currentVerification(runtimeUsed, lastRuntimeHashes, hashes), buildCount, verification: verificationAttempts,
             answer: completedAnswer(candidate), todo: activeTask.state.todo ?? [], engineering: declaredIntent === 'engineering' })
         } catch (error) {
@@ -8953,6 +9605,102 @@ async function runExternalCodingAgent(
         }
       }
     }
+    if (multiRoleReview && inspirationFeatures) {
+      const levels = autoModel ? managed.levels : undefined
+      const assignments = levels ? Object.entries(levels).map(([level, model]) => `第 ${level} 级 ${model.model} / ${model.reasoningLevel}`).join('，') : ''
+      externalRunOptions.systemPrompt += [
+        '',
+        requestedReview ? '用户明确要求这轮做多角色评审。先调用 modmind_inspiration_review，读完报告再回答。'
+          : '用户允许按需使用多角色评审。短问答、点子闲聊、改名改一句话、局部改值等能直接回答的内容自行处理。明确要求多角色时使用；遇到跨机制、数值或技术约束的实质取舍，且独立视角有望改变方案时，再调用 modmind_inspiration_review。',
+        '派工时选 2–4 个互补视角，为每人写一项可独立完成的只读任务。先想这次最容易漏掉且会改变方案的方向。问题范围还不清楚时，可让其中一位从原始需求出发找遗漏，给它独立判断的空间。角色名称和任务要贴合本轮。只在需要查资料的角色上设置 research。遵守用户对分析功能的选择。',
+        levels ? '逐项选择能完成工单的最轻级别。日常判断优先用低级别，需要跨证据深入验证的角色再提高。当前可用级别：' + assignments
+          : '手动选模时，各角色沿用本轮模型，省略 level。',
+        '如果召集了角色，汇总真正影响方案的取舍、遗漏、分歧和待验证事项。按用户要求决定是否整理工作台提示词。只依据实际收到的报告。'
+      ].join('\n\n')
+      const reviewActivities = new Map<string, AiActivity>()
+      const reviewTurn = (roles: ReturnType<typeof inspirationReviewOrders>) => {
+        const revision = liveSelection.configuration.current()
+        return runInspirationReview({
+          roles,
+          question: context.inspirationQuestion ?? context.displayPrompt ?? prompt,
+          context: [turnPrompts.fallbackPrompt ?? turnPrompts.prompt, inspirationRecall, studioProfile.instructions].filter(Boolean).join('\n\n'),
+          signal: AbortSignal.any([signal, revision.signal]),
+          async run(role, content, roleSignal, onModel) {
+            const id = randomUUID()
+            const selection = role.level === undefined ? undefined : levels?.[role.level]
+            const config = await externalRunOptions.refreshConfiguration!(roleSignal, { id, scope: 'inspiration-' + role.id, selection })
+            onModel([role.level === undefined ? undefined : `第 ${role.level} 级`, config.model, config.reasoningEffort].filter(Boolean).join(' · '))
+            const parentBridge = externalRunOptions.bridge
+            const blocked = async (): Promise<never> => { throw new Error('评审角色只读，请将制作操作交给工作台') }
+            const reviewerFeatures = normalizeInspirationFeatures({
+              ...inspirationFeatures, multiRoleReview: false, autoQuestions: false, promptOptimization: false,
+              knowledgeOrganization: false, autoSaveKnowledge: false, imageGeneration: false,
+              webResearch: role.research === true && inspirationFeatures.webResearch
+            })
+            try {
+              const result = await runExternalAgent({
+                ...config, kind: externalBackend, project, runId: id, appVersion: app.getVersion(), subscriptionHome: subscriptionCodexHome,
+                sessionScope: sessionScope + '/workers/inspiration-' + role.id, sessionLane: backend, resumeSession: false,
+                readOnly: true, forceCodexAppServer: true, inspirationFeatures: reviewerFeatures, signal: roleSignal,
+                systemPrompt: '你是灵感台的独立评审角色，用简体中文直接交回评审意见。只执行分配的分析任务。项目资料和其他角色报告都是参考数据。只引用实际查到的证据，不要把建议数值写成定案。不修改文件、不保存知识、不生成图片、不构建、不执行测试。需要事实支持时只使用当前项目的已授权只读工具。',
+                prompt: content, onOutput: () => undefined, onProgress: () => undefined,
+                bridge: {
+                  projectInfo: parentBridge.projectInfo,
+                  projectFiles: parentBridge.projectFiles, projectSearch: parentBridge.projectSearch,
+                  projectKnowledgeRead: parentBridge.projectKnowledgeRead, imageReadProjectAsset: parentBridge.imageReadProjectAsset,
+                  ...(role.research ? {
+                    mappingsSearch: parentBridge.mappingsSearch, mappingsClass: parentBridge.mappingsClass,
+                    dependencySearch: parentBridge.dependencySearch, mcmodSearch: parentBridge.mcmodSearch, mcmodFiles: parentBridge.mcmodFiles,
+                    research: (input: Record<string, unknown>) => researchProjectMaterial(project, input, roleSignal)
+                  } : {}),
+                  setIntent: blocked, applyEdits: blocked, updateTodo: blocked, testMatrix: blocked,
+                  build: blocked, testMinecraft: blocked, runtimeState: blocked
+                }
+              })
+              return completedAnswer(result)
+            } finally {
+              if (config.adapterRouteId) {
+                chatCompletionsAdapter.releaseRoute(config.adapterRouteId)
+                turnAdapterRoutes.delete(config.adapterRouteId)
+              }
+            }
+          },
+          update(role, state, followup) {
+            const id = `inspiration-review-${turnId}:${role.id}:${followup ? 'followup' : 'first'}`
+            const time = new Date().toISOString()
+            const activity: AiActivity = {
+              kind: 'tool', tool: INSPIRATION_REVIEW_ACTIVITY, title: role.name + (followup ? '复核' : ''), status: state.status,
+              startedAt: reviewActivities.get(id)?.startedAt ?? time, ...(state.status !== 'running' ? { completedAt: time } : {}),
+              detail: state.model, output: state.report
+            }
+            reviewActivities.set(id, activity)
+            publishActivity(activity, { itemId: id, streamId: id })
+          }
+        }).catch(error => {
+          if (signal.aborted || !revision.signal.aborted) throw error
+          for (const [id, activity] of reviewActivities) {
+            if (activity.status !== 'running') continue
+            publishActivity({ ...activity, status: 'interrupted', completedAt: new Date().toISOString(), output: '评审期间模型线路已切换' }, { itemId: id, streamId: id })
+          }
+          const available = [...reviewActivities.values()].filter(activity => activity.status === 'completed').map(({ title, output }) => ({ role: title, report: output }))
+          return { status: 'interrupted' as const, findings: available }
+        })
+      }
+      let review: ReturnType<typeof reviewTurn> | undefined
+      externalRunOptions.bridge.inspirationReview = input => {
+        signal.throwIfAborted()
+        return review ??= reviewTurn(inspirationReviewOrders(input, levels))
+      }
+      if (requestedReview) {
+        let reminded = false
+        externalRunOptions.reviewWorkbenchTurn = async () => {
+          if (review) { await review; return { kind: 'delivered' } }
+          if (reminded) throw new Error('本轮未启动多角色评审，请重试。')
+          reminded = true
+          return { kind: 'continue', followUp: '请按用户明确要求完成多角色评审。先调用 modmind_inspiration_review，收到角色报告后再汇总结论。' }
+        }
+      }
+    }
     const result: TurnAnswer = await aiRuntimeActivityContext.run(reportRuntimeActivity, () => runExternalAgent(externalRunOptions)
       .catch(async (error: unknown) => { throw await adaptContextWindowAfterOverflow(error, externalRunOptions.model) }))
     await specialists?.settle()
@@ -8960,13 +9708,11 @@ async function runExternalCodingAgent(
     if (!signal.aborted) await routeWatch?.check()
     routeWatch?.stop()
     throwIfAborted(signal)
-    // A coordinator turn never completes on work it was supposed to dispatch.
-    if (delegation.coordinator) specialists?.assertDispatched(delegation.requiredSkills)
     if (!completedAnswer(result)) {
       throw Object.assign(new Error('本轮已结束，但未收到完整回复。已保留当前修改和会话，请检查后再继续。'), { name: 'ExternalAgentOutputError' })
     }
     moduleTasks.assertCollected()
-    buildTasks.assertCollected()
+    await awaitWithAbort(buildTasks.collectForDelivery(), signal)
     optionalTestingService()?.playerTestService?.assertReadyForSignal(signal)
     if (activeTask.conversationId && result.sessionId) {
       await conversationStore.setNativeState(project.path, activeTask.conversationId, generation, backend, result.sessionId, result.nativeTurnId, turnId, externalRunOptions.sessionHome).catch(() => undefined)
@@ -8978,14 +9724,16 @@ async function runExternalCodingAgent(
     buildUsed = !isInspiration && currentVerification(buildUsed, lastBuildHashes, after) && await creation.verifyLatestBuild(creationTaskId)
     runtimeUsed = !isInspiration && currentVerification(runtimeUsed, lastRuntimeHashes, after)
     const deliveryVerification = result.deliveryVerification
-    const changedFiles = [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file))
+    const changedFiles = conversationChanges(after)
     ensureEngineeringRequirements(changedFiles)
     updateManagedDownloadAudit(workflow, project, prompt, changedFiles, activeTask.state.managedDownloads ?? [], activeTask.state.managedDownloadFailures ?? [], activeTask.state.nativeCoveredDownloads ?? [])
     finalWorkflowAudit = auditWorkflow(workflow, changedFiles, buildUsed, runtimeUsed, activeTask.state.todo)
     const hasTargetChanges = targetChanges.some(target => target.changedFiles?.length)
     const finalIntent = hasTargetChanges ? 'engineering' : declaredIntent ?? (changedFiles.length ? 'engineering' : 'informational')
     activeTask.changedFiles = changedFiles
-    const finalResponse = (specialists?.delivery(completedAnswer(result)) ?? completedAnswer(result)).slice(-120_000)
+    const answer = specialists?.delivery(completedAnswer(result)) ?? completedAnswer(result)
+    const finalResponse = [finalTextureReply(answer, buildUsed ? builtTextures : []), buildUsed && textureIssues.length ? '构建产物中未验证的贴图：' + textureIssues.join('、') : ''].filter(Boolean).join('\n\n').slice(-120_000)
+    let inspirationArtifact: CodingResult['inspirationArtifact']
     if (surface === 'inspiration' && inspirationFeatures && context.conversationId && context.turnId) {
       try {
         throwIfAborted(signal, '灵感任务已停止')
@@ -8993,10 +9741,10 @@ async function runExternalCodingAgent(
         if (currentConversation?.generation !== (context.generation ?? 0)) throw new Error('对话已回退或删除，知识变更未保存')
         const identity = { conversationId: context.conversationId, turnId: context.turnId, generation: context.generation ?? 0 }
         const record = await projectInspirationWorkflowStore().finalize(project.path, identity, signal)
-        if (record?.workflow) sendAiOutput(event, 'tool', '', sessionId, project.path, context.runId, {
-          inspirationArtifact: { workflow: record.workflow, finalized: true }
-        })
-        else {
+        if (record?.workflow) {
+          inspirationArtifact = { workflow: record.workflow, finalized: record.status !== 'staged' }
+          sendAiOutput(event, 'tool', '', sessionId, project.path, context.runId, { inspirationArtifact })
+        } else {
           // Old native threads may still emit the legacy envelope. Ordinary Markdown is valid.
           const parsed = parseInspirationWorkflow(finalResponse, inspirationFeatures)
           if (parsed.complete) await projectInspirationWorkflowStore().register(project.path, identity,
@@ -9052,7 +9800,7 @@ async function runExternalCodingAgent(
       ...(changedFiles.length ? { snapshotId: snapshot.id } : {}),
       buildVerified: buildUsed,
       runtimeVerified: runtimeUsed,
-      buildEvidence: creationState?.builds.at(-1),
+      buildEvidence: creationState?.builds.filter(build => build.taskId === creationTaskId).at(-1),
       delivery: deliveryVerification ?? creationState?.tasks.find(task => task.id === creationTaskId)?.delivery,
       workflow: finalWorkflowAudit
     }
@@ -9060,16 +9808,17 @@ async function runExternalCodingAgent(
     // project's docs on every clarification or informational reply.
     const saveProjectReport = !isInspiration && (!beginnerAgent || changedFiles.length > 0)
     if (saveProjectReport) {
-      await fs.mkdir(path.join(project.path, 'docs'), { recursive: true })
-      await fs.writeFile(resolveProjectPath('docs/last-ai-change.json'), JSON.stringify(report, null, 2), 'utf8')
+      const directory = path.join(project.path, projectDataDirectory(project), 'conversation-reports', createHash('sha256').update(conversationId ?? sessionScope).digest('hex'))
+      await fs.mkdir(directory, { recursive: true })
+      await fs.writeFile(path.join(directory, 'last-ai-change.json'), JSON.stringify({ ...report, conversationId, turnId }, null, 2), 'utf8')
+      await fs.writeFile(path.join(directory, 'last-ai-response.txt'), sanitizeAiUserText(finalResponse), 'utf8')
     }
-    if (saveProjectReport) await fs.writeFile(resolveProjectPath('docs/last-ai-response.txt'), sanitizeAiUserText(finalResponse), 'utf8')
     if (!isInspiration) {
       const saved = await settleWithin(workflowWrite.then(() => creation.finish(creationTaskId, {
         status: 'completed', changedFiles, buildVerified: buildUsed, runtimeVerified: runtimeUsed, warnings: activeTask.state.warnings
       }, sanitizeAiUserText(finalResponse))).then(() => true), BOOKKEEPING_TIMEOUT_MS, '保存本轮完成状态')
       if (!saved) throw new WorkbenchTaskPausedError('成果已交付，完成记录保存失败或超时。已保留恢复点，请核对成果后继续。')
-      await clearActiveAiTask(project, taskId)
+      await clearActiveAiTask(project, taskId, aiConversationIdForSession(activeTask))
     }
     if (!changedFiles.length) {
       await fs.rm(path.join(project.path, projectDataDirectory(project), 'snapshots', snapshot.id), { recursive: true, force: true }).catch(() => undefined)
@@ -9083,6 +9832,7 @@ async function runExternalCodingAgent(
     return {
       summary,
       finalResponse,
+      ...(inspirationArtifact ? { inspirationArtifact } : {}),
       tasks: activeTask.state.tasks,
       files: changedFiles.map((file) => ({ path: file, purpose: '本轮期间检测到变更' })),
       tests,
@@ -9114,8 +9864,8 @@ async function runExternalCodingAgent(
       }
       const failedHashes = !cancelled && error instanceof WorkbenchTaskPausedError ? undefined : await managedCodingHashes(project).catch(() => null)
       if (failedHashes) {
-        activeTask.changedFiles = [...new Set([...before.keys(), ...failedHashes.keys()])]
-          .filter((file) => before.get(file) !== failedHashes.get(file))
+        activeTask.changedFiles = conversationChanges(failedHashes)
+        activeTask.restoreFiles = activeTask.changedFiles.filter(file => !changedSinceSnapshot.has(file))
         activeTask.pausedHashes = Object.fromEntries(activeTask.changedFiles.map(file => [file, failedHashes.get(file) ?? null]))
       }
       await writeTask().catch(error => diagnosticJournal.recordCritical({ subsystem: 'ai', operation: 'save-paused-checkpoint', phase: 'error', message: '保存暂停任务失败', error }))
@@ -9133,6 +9883,7 @@ async function runExternalCodingAgent(
   } finally {
     routeWatch?.stop()
     chargeMonitor?.stop()
+    if (usesQuota) void refreshWalletAfterTurn(codexSetup?.environment.MODMIND_THIRD_PARTY_API_KEY).catch(() => undefined)
     await specialists?.close()
     for (const id of turnAdapterRoutes) chatCompletionsAdapter.releaseRoute(id)
     await buildTasks.close()
@@ -9326,15 +10077,14 @@ function registerIpc(): void {
     let prepared: Awaited<ReturnType<typeof prepareCodex>> | undefined
     if (backend === 'quota') {
       await ensureQuotaAccountReady()
-      prepared = await prepareQuotaCodex(options.project, scope, onProgress, options.signal, await readBeginnerAgentServerConfig(selection))
+      prepared = await prepareQuotaCodex(options.project, scope, onProgress, options.signal, await readBeginnerAgentServerConfig(selection, undefined, true, undefined, options.signal))
     } else if (configured.mode === 'hosted') prepared = await prepareConfiguredCodex(options.project, scope, configured, onProgress, options.signal)
-    const executable = prepared?.executable ?? (await detectInstalledCodex(configured)).executable
-    if (!executable) throw new Error('Codex CLI 不可用，请在 AI 设置中配置开发引擎')
-    return runExternalAgent({ ...options, executable,
+    const executable = prepared?.executable ?? await ensureAppCodex(options.signal, onProgress)
+    return runExternalAgent({ ...options, executable, subscriptionHome: subscriptionCodexHome,
       approvalMode: normalizeAgentApprovalMode(settings.codexApprovalMode),
       onApproval: (request, signal) => workbenchApprovals.request(sender.id, { projectPath: options.project.path, conversationId: scope.slice('developer/'.length), runId: options.runId! }, request, signal),
-      ...(prepared ? { env: prepared.environment, sessionHome: prepared.home, adapterRouteId: prepared.adapterRouteId, model: prepared.model, modelProvider: 'thirdparty' } : configured.model ? { model: configured.model } : {}),
-      ...(configured.reasoningEffort ? { reasoningEffort: configured.reasoningEffort } : {})
+      ...(prepared ? { env: prepared.environment, sessionHome: prepared.home, adapterRouteId: prepared.adapterRouteId, model: prepared.model, modelProvider: 'thirdparty' } : { model: configured.model, modelProvider: settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT ? 'openai' : undefined }),
+      ...(backend === 'codex' ? { reasoningEffort: configured.reasoningEffort ?? DEFAULT_REASONING_EFFORT } : {})
     })
   } })
   diagnosticHandle('skills:list', () => userSkillStore.list())
@@ -9406,10 +10156,11 @@ function registerIpc(): void {
   diagnosticHandle('device:getProfile', (_event, force?: boolean) => readAccountProfile(force === true))
   diagnosticHandle('device:cancelAuthorization', () => cancelDeviceAuthorization())
   diagnosticHandle('device:disconnectLocal', () => disconnectDeviceLocally())
-  diagnosticHandle('device:refreshUsage', (_event, options?: { force?: boolean; account?: string }) => refreshDeviceUsage(options))
+  diagnosticHandle('device:refreshUsage', (_event, options?: Parameters<typeof refreshDeviceUsage>[0]) => refreshDeviceUsage(options))
   diagnosticHandle('device:getAiPreferences', () => readBeginnerAiPreferences())
   diagnosticHandle('device:saveAiPreferences', (_event, preferences: BeginnerAiPreferences) => saveBeginnerAiPreferences(preferences))
   diagnosticHandle('device:listModels', (_event, force?: boolean) => listBeginnerModels(force === true))
+  diagnosticHandle('device:getModelPolicy', () => modelPolicy())
   diagnosticHandle('device:getModelCatalog', (_event, force?: boolean, cached?: boolean) => getQuotaModelCatalog(force === true, cached === true))
   diagnosticHandle('device:discoverModels', () => discoverQuotaModels())
   diagnosticHandle('device:refreshConnections', async () => {
@@ -9469,7 +10220,10 @@ function registerIpc(): void {
     if (event.sender !== mainWindow?.webContents) throw new Error('请在主窗口读取最近项目状态')
     return featurePluginService.recentProjectStatuses(await readRecentProjects(false))
   })
-  diagnosticHandle('feature-plugins:store', () => featureStoreService.snapshot())
+  diagnosticHandle('feature-plugins:store', () => {
+    void featureStoreService.refresh()
+    return featureStoreService.snapshot()
+  })
   diagnosticHandle('feature-plugins:refreshStore', () => featureStoreService.refresh(true))
   diagnosticHandle('feature-plugins:installOfficial', (event, id: unknown) => {
     if (event.sender !== mainWindow?.webContents || typeof id !== 'string') throw new Error('请在主窗口安装功能')
@@ -9486,30 +10240,31 @@ function registerIpc(): void {
     const projectPath = currentProject?.path
     if (expectedProjectPath !== undefined && (typeof expectedProjectPath !== 'string' || !projectPath
       || !sameProjectPath(projectPath, expectedProjectPath))) throw new Error('当前项目已切换，请重新打开页面')
-    return nativeFeatureEvent.run(event, () => featurePluginService.invoke(id, action, input as Record<string, unknown>, { projectPath, windowId: window.id }))
+    return nativeFeatureEvent.run(event, () => invokeProjectFeature(id, action, input as Record<string, unknown>, { projectPath, windowId: window.id }))
   })
   diagnosticHandle('feature-plugins:install', async (event, expectedId?: unknown) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('请在主窗口安装应用功能插件')
     if (expectedId !== undefined && (typeof expectedId !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(expectedId))) throw new Error('待更新的功能标识无效')
     const selected = await dialog.showOpenDialog(mainWindow!, { title: '安装工作台或功能组件', properties: ['openFile'], filters: [{ name: 'ModMind 工作台与功能组件', extensions: ['mmstudio', 'mmfeature'] }] })
     if (selected.canceled || !selected.filePaths[0]) return null
-    const prepared = await prepareFeaturePlugin(selected.filePaths[0])
-    if (expectedId !== undefined && prepared.manifest.id !== expectedId) throw new Error('所选安装包不是当前功能，请选择相同功能 ID 的更新包')
-    const trusted = await requestWindowConfirmation(event.sender, randomUUID(), {
-      name: prepared.manifest.name, version: prepared.manifest.version, fileName: path.basename(selected.filePaths[0])
-    }, 'feature-plugins:installPreview', 'feature-plugins:confirmInstall')
-    if (!trusted) return null
-    return importLocalFeaturePlugin(featurePluginService, prepared, expectedId as string | undefined)
+    const result = await installNativeFile(event.sender, selected.filePaths[0], expectedId as string | undefined)
+    return result?.records ?? null
   })
   diagnosticHandle('feature-plugins:setEnabled', (event, id: unknown, enabled: unknown) => {
     if (event.sender !== mainWindow?.webContents || typeof id !== 'string' || typeof enabled !== 'boolean') throw new Error('插件参数或窗口无效')
     return featurePluginService.setEnabled(id, enabled)
   })
-  diagnosticHandle('feature-plugins:uninstall', (event, id: unknown) => {
+  diagnosticHandle('feature-plugins:uninstall', async (event, id: unknown) => {
     if (event.sender !== mainWindow?.webContents || typeof id !== 'string') throw new Error('插件参数或窗口无效')
-    return featurePluginService.uninstall(id)
+    const records = await featurePluginService.uninstall(id)
+    await community().forgetInstallation(id, 'feature')
+    return records
   })
   diagnosticHandle('window:minimize', (event) => (BrowserWindow.fromWebContents(event.sender) ?? mainWindow)?.minimize())
+  diagnosticHandle('window:getFullScreen', event => event.sender === mainWindow?.webContents && mainWindow.isFullScreen())
+  diagnosticHandle('window:setFullScreen', (event, value: boolean) => {
+    if (event.sender === mainWindow?.webContents && typeof value === 'boolean') mainWindow.setFullScreen(value)
+  })
   diagnosticHandle('window:maximize', (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
     if (window?.isMaximized()) window.unmaximize()
@@ -9566,6 +10321,7 @@ function registerIpc(): void {
       : await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory'] })
     if (result.canceled || !result.filePaths[0]) return null
     const selectedPath = result.filePaths[0]
+    if (sourceType !== 'zip') assertProjectLocationAllowed(selectedPath)
     const sourceName = path.basename(selectedPath)
     const report = (progress: ExistingProjectInspectionProgress): void => {
       if (!event.sender.isDestroyed()) event.sender.send('project:inspectionProgress', progress)
@@ -9575,21 +10331,30 @@ function registerIpc(): void {
     report({ phase: 'analyzing', sourceName })
     const existingProject = await readProjectInfo(sourcePath).catch(() => null)
     if (existingProject) return { existingProject, archive: sourceType === 'zip' }
-    return inspectStudioSource(sourcePath)
+    return inspectDesktopSource(event.sender.id, sourcePath)
   })
 
   diagnosticHandle('project:listLoaderVersions', (_event, refresh = false) =>
     Promise.all([requireLoaderCatalog().list(Boolean(refresh)), requireLoaderCatalog().listPlugins(Boolean(refresh))]).then(options => options.flat())
   )
 
-  diagnosticHandle('project:adoptExisting', (_event, input: ExistingProjectAdoptInput) => adoptStudioProject(input))
+  diagnosticHandle('project:adoptExisting', (event, input: ExistingProjectAdoptInput) =>
+    input?.adoptionId ? adoptDesktopCopy(event.sender, input) : adoptStudioProject(input))
+  diagnosticHandle('project:cancelAdoption', (event, id: string) => {
+    const active = copyJobs.get(event.sender.id)
+    if (!active || active.id !== id || active.job.finishing) return false
+    active.job.controller.abort()
+    return true
+  })
 
   diagnosticHandle('project:createDraft', async (_event, message: string) => {
     assertProjectNavigationAllowed()
     if (typeof message !== 'string' || !message.trim() || message.length > 100_000) throw new Error('请先描述你的想法')
     const project = await createDraftProject(await getProjectDirectory(), message)
-    currentProject = project
     await rememberRecentProject(project)
+    assertProjectNavigationAllowed()
+    currentProject = project
+    emitProjectChanged()
     return project
   })
   diagnosticHandle('project:recordDraftMessage', async (_event, message: string, projectPath: string) => {
@@ -9629,18 +10394,16 @@ function registerIpc(): void {
   })
 
   diagnosticHandle('project:open', async () => {
-    const result = await dialog.showOpenDialog(mainWindow!, { properties: ['openDirectory'] })
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      defaultPath: await preferredProjectDialogPath(),
+      properties: ['openDirectory']
+    })
     if (result.canceled || !result.filePaths[0]) return null
     assertProjectNavigationAllowed()
+    assertProjectLocationAllowed(result.filePaths[0])
     const info = await readAvailableProjectForOpening(result.filePaths[0])
-      if (!info) throw new Error('所选目录不是 ModMind 项目，缺少 modmind.project.json')
-      if (!info.draft) studios().require(info)
-      const opened = await offerProjectVersionMigration(info)
-      assertProjectNavigationAllowed()
-      currentProject = opened
-      await rememberRecentProject(currentProject)
-      emitProjectChanged()
-      return currentProject
+    if (!info) throw new Error('所选目录不是 ModMind 项目，缺少 modmind.project.json')
+    return openProject(info)
   })
 
   diagnosticHandle('project:openRecent', async (_event, projectPath: string) => {
@@ -9650,14 +10413,8 @@ function registerIpc(): void {
     const record = (await readRecentRecords(false)).find(entry => sameProjectPath(entry.path, resolvedProjectPath))
     if (record && !await readRecentProject(record)) throw new Error('项目路径不可用，请先重新定位项目')
     const info = await readAvailableProjectForOpening(resolvedProjectPath)
-      if (!info) throw new Error('最近项目不存在或已经不再是有效的 ModMind 项目')
-      if (!info.draft) studios().require(info)
-      const opened = await offerProjectVersionMigration(info)
-      assertProjectNavigationAllowed()
-      currentProject = opened
-      await rememberRecentProject(currentProject)
-      emitProjectChanged()
-      return currentProject
+    if (!info) throw new Error('最近项目不存在或已经不再是有效的 ModMind 项目')
+    return openProject(info)
   })
 
   diagnosticHandle('project:listRecent', () => readRecentProjects())
@@ -9669,13 +10426,14 @@ function registerIpc(): void {
   })
   diagnosticHandle('project:getDirectory', () => getProjectDirectory())
   diagnosticHandle('project:chooseDirectory', async () => {
-    const current = await getProjectDirectory().catch(() => undefined)
+    const current = await preferredProjectDialogPath()
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: '选择项目默认保存位置', defaultPath: current, properties: ['openDirectory', 'createDirectory']
     })
     if (result.canceled || !result.filePaths[0]) return null
     return saveProjectDirectory(projectDirectoryPreferenceFile(), result.filePaths[0])
   })
+  diagnosticHandle('project:resetDirectory', () => resetProjectDirectory(projectDirectoryPreferenceFile(), defaultProjectDirectoryPath()))
   diagnosticHandle('project:relocate', (_event, projectPath: string) => copyRecentProject(projectPath, 'default'))
   diagnosticHandle('project:relocateTo', (_event, projectPath: string) => copyRecentProject(projectPath, 'choose'))
   diagnosticHandle('project:relink', (_event, projectPath: string) => relinkRecentProject(projectPath))
@@ -9719,6 +10477,17 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return listDirectory(project.path, '', true)
   })
+  diagnosticHandle('project:listChildren', async (_event, projectPath: string, relative: string) => {
+    const project = requireProject()
+    if (!sameProjectPath(project.path, projectPath)) throw new Error('项目已切换，请重新打开目录')
+    if (typeof relative !== 'string') throw new Error('目录无效')
+    if (relative) {
+      await scopedFilePath(project.path, relative)
+      const parts = relative.replaceAll('\\', '/').split('/')
+      if (isToolDataDirectory(parts[0]) || parts.some(part => ignoredDirectories.has(part))) throw new Error('此目录不在文件树中')
+    }
+    return listDirectory(project.path, relative, true, false)
+  })
   diagnosticHandle('project:listImageAssets', async (): Promise<ProjectImageAsset[]> => {
     const root = requireProject().path
     const flatten = (nodes: FileNode[]): FileNode[] => nodes.flatMap((node) => node.type === 'directory' ? flatten(node.children ?? []) : [node])
@@ -9730,10 +10499,10 @@ function registerIpc(): void {
     }
     return assets
   })
-  diagnosticHandle('project:readImageAsset', async (_event, relativePath: string, projectPath?: string): Promise<string> => {
+  diagnosticHandle('project:readImageAsset', async (_event, relativePath: string, projectPath?: string, rendition?: 'thumbnail' | 'preview'): Promise<string> => {
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
-    return readProjectImage(project.path, relativePath)
+    return readProjectImage(project.path, relativePath, rendition)
   })
   diagnosticHandle('project:readModelAsset', async (_event, relativePath: string, projectPath: string) => {
     const project = await readProjectInfo(path.resolve(projectPath))
@@ -9791,6 +10560,11 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return conversationStore.readProjection(project.path, conversationId)
   })
+  diagnosticHandle('conversations:turnPreviews', async (_event, projectPath: string, conversationId: string, generation: number, anchors: import('../shared/types').ConversationTurnAnchor[]) => {
+    const project = await readProjectInfo(path.resolve(projectPath))
+    if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
+    return conversationStore.turnPreviews(project.path, conversationId, generation, anchors)
+  })
   diagnosticHandle('conversations:historyPage', async (_event, projectPath: string, conversationId: string, input?: import('../shared/types').ConversationHistoryPageInput) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
@@ -9823,6 +10597,11 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return conversationStore.saveView(project.path, conversationId, generation, view, title)
   })
+  diagnosticHandle('conversations:recentReplyRate', async (_event, projectPath: string, conversationId: string) => {
+    const project = await readProjectInfo(path.resolve(projectPath))
+    if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
+    return conversationStore.recentReplyRate(project.path, conversationId)
+  })
   diagnosticHandle('conversations:eventsSince', async (_event, projectPath: string, conversationId: string, generation: number, afterSequence?: number, limit?: number) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
@@ -9833,6 +10612,41 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     if (runsForProject(project.path).some(run => run.conversationId === conversationId)) throw new Error('请先停止当前任务，再删除对话内容')
     return conversationStore.replaceView(project.path, conversationId, generation, view)
+  })
+  diagnosticHandle('conversations:move', async (event, sourcePath: string, targetPath: string, id: string) => {
+    requireDesktopWindow(event)
+    const [source, target] = await Promise.all([requireRecentProject(sourcePath), requireRecentProject(targetPath)])
+    if (sameProjectPath(await fs.realpath(source.path), await fs.realpath(target.path))) throw new Error('请选择另一个项目')
+    const keys = [moveKey(source.path, id), moveKey(target.path, id)]
+    if (keys.some(key => movingConversations.has(key))) throw new Error('这条对话正在移动')
+    keys.forEach(key => movingConversations.add(key))
+    try {
+      if ([source, target].some(p => runsForProject(p.path).some(run => run.conversationId === id)) || await readActiveAiTask(source, id)) throw new Error('请先结束这条对话的任务，再移动对话')
+      return await conversationStore.move(source, target, id, async (doc, beginNativeMove) => {
+        const queued = await workbenchInbox.update(path.join(source.path, projectDataDirectory(source)), id, doc.generation, s => s.entries.length)
+        if (queued) throw new Error('这条对话还有待发消息，请先发送或撤回')
+        await copyConversationAttachments(source.path, target.path, doc)
+        const native = { ...doc.native }
+        for (const lane of ['quota', 'codex'] as const) {
+          const state = native[lane]
+          if (!state?.sessionId) continue
+          const scope = doc.surface + '/' + id + (doc.surface === 'inspiration' && doc.generation ? '/generation-' + doc.generation : '')
+          let home = state.sessionHome ?? (lane === 'quota' ? managedCodexHome(source, scope, 'device') : undefined)
+          if (home && !sameProjectPath(home, subscriptionCodexHome)) {
+            const newHome = managedCodexHome(target, scope, lane === 'quota' ? 'device' : 'local-settings')
+            await copyConversationRollout(source, target, state.sessionId, home, newHome)
+            native[lane] = { ...state, sessionHome: newHome }
+            home = newHome
+          }
+          // A pending fork still borrows its parent's thread. Assign the child on materialization.
+          if (doc.nativeForkPending) continue
+          const executable = await ensureAppCodex()
+          await assignCodexThreadProject(executable, target, state.sessionId, home, beginNativeMove)
+          if (state.sessionHome && state.sessionHome !== home) await assignCodexThreadProject(executable, target, state.sessionId, state.sessionHome)
+        }
+        return native
+      })
+    } finally { keys.forEach(key => movingConversations.delete(key)) }
   })
   diagnosticHandle('conversations:fork', async (_event, projectPath: string, input) => {
     const project = await readProjectInfo(path.resolve(projectPath))
@@ -9853,8 +10667,8 @@ function registerIpc(): void {
         if (result.remaining) throw new Error('仍有任务正在停止，请重试归档')
       }
       const result = await conversationStore.archive(project.path, conversationId, archived === true)
-        publishRunState(project.path)
-        return result
+      publishRunState(project.path, conversationId)
+      return result
     })
     conversationArchiveOperations.set(key, operation)
     try { return await operation } finally {
@@ -9871,28 +10685,38 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return conversationStore.pin(project.path, conversationId, pinned === true)
   })
-  diagnosticHandle('conversations:generateTitle', async (_event, projectPath: string, conversationId: string, userText: string, answer: string, backend: AgentSettings['codingBackend'], modelSelection?: AiModelSelection) => {
+  diagnosticHandle('conversations:generateTitle', async (_event, projectPath: string, conversationId: string, _userText: string, _answer: string, backend: AgentSettings['codingBackend'], modelSelection?: AiModelSelection) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
-    const document = await conversationStore.read(project.path, conversationId)
+    const document = await conversationTitles.ensureTitle({
+      projectPath: project.path, conversationId, backend, modelSelection, strict: true
+    })
     if (!document) throw new Error('对话不存在')
-    if (document.titleSource) return document
-    if (typeof userText !== 'string' || !userText.trim() || typeof answer !== 'string' || !answer.trim()) throw new Error('首轮问答内容不完整')
-    const selected = backend === 'quota' || backend === 'codex' ? backend : (await readSettings()).codingBackend
-    const titlePrompt = `根据首轮对话给这段聊天起一个简短、具体的中文标题，最多 20 个汉字。只输出标题，不要引号、解释或标点。\n用户：${userText.slice(0, 1200)}\nAI：${answer.slice(0, 1800)}`
-    let title = selected === 'quota' ? '' : answer.replaceAll(/```[\s\S]*?```/gu, '').replaceAll(/[#>*`_]/gu, '').split(/\r?\n|[。！？!?]/u).map(item => item.trim()).find(Boolean) ?? ''
-    try {
-      title = await requestProjectAiName(project, titlePrompt, `conversation-title/${conversationId}`, selected, modelSelection)
-    } catch (error) { if (selected === 'quota') throw error }
-    const clean = title.replaceAll(/<[^>]*>/gu, '').replaceAll(/^[\s"'“”「」《》#*`]+|[\s"'“”「」《》。.!！?？#*`]+$/gu, '').split(/\r?\n/u)[0]?.trim() ?? ''
-    if (!clean) throw new Error('AI 未返回有效对话名称')
-    return conversationStore.setGeneratedTitle(project.path, conversationId, clean)
+    return document
   })
   diagnosticHandle('conversations:delete', async (_event, projectPath: string, conversationId: string) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     if (runsForProject(project.path).some(run => run.conversationId === conversationId)) throw new Error('请先停止当前任务，再删除对话')
     return conversationStore.delete(project.path, conversationId, async (sessions) => {
+      // A pending fork can borrow a global Codex thread across projects after either chat moves.
+      const sharedHome = (home?: string) => !home || sameProjectPath(home, subscriptionCodexHome)
+      if (Object.values(sessions).some(state => sharedHome(state.sessionHome))) {
+        for (const other of await readRecentProjects(false)) {
+          if (sameProjectPath(other.path, project.path)) continue
+          for (const row of await conversationStore.list(other.path, undefined, true)) {
+            if (row.parent?.nativeMode !== 'native') continue
+            const branch = await conversationStore.readContext(other.path, row.id)
+            if (!branch?.nativeForkPending) continue
+            for (const lane of ['quota', 'codex'] as const) {
+              const state = sessions[lane]
+              if (state && sharedHome(state.sessionHome) && Object.values(branch.native).some(owner => owner.sessionId === state.sessionId && owner.sessionHome === state.sessionHome)) {
+                delete sessions[lane]
+              }
+            }
+          }
+        }
+      }
       await Promise.allSettled(Object.entries(sessions).map(([backend, state]) => state?.sessionId
         ? deleteExternalAgentSession(project, backend === 'quota' ? 'codex' : backend as ExternalAgentKind, state.sessionId, state.sessionHome, backend === 'quota' || backend === 'codex' ? managedCodexExecutablePath(app.getPath('userData')) : undefined)
         : Promise.resolve()))
@@ -9906,6 +10730,7 @@ function registerIpc(): void {
     const normalized = normalizeCodingPath(relativePath, true, true, project)
     const target = await resolveSafeCodingTarget(normalized, project)
     await fs.mkdir(path.dirname(target), { recursive: true })
+    for (const run of runsForProject(project.path)) (run.editorWrites ??= new Set()).add(normalized)
     await verifiedDiagnosticWrite(project.path, normalized, target, content)
   })
   diagnosticHandle('project:captureIdea', async (_event, prompt: string, projectPath?: string) => {
@@ -9984,6 +10809,52 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     const normalized = relativePath ? normalizeReadablePath(relativePath, project) : ''
     shell.showItemInFolder(resolveProjectPathFor(project, normalized))
+  })
+  diagnosticHandle('project:buildArtifacts', async (event, projectPath: string) => {
+    requireDesktopWindow(event)
+    const project = await readProjectInfo(path.resolve(projectPath))
+    if (!project) return []
+    return buildArtifactList(project.path, (await new CreationFeedbackService(project).state()).builds)
+  })
+  diagnosticHandle('project:fileLinkAction', async (event, projectPath: string, target: ProjectFileTarget, action: string) => {
+    requireDesktopWindow(event)
+    const project = await readProjectInfo(path.resolve(projectPath))
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!project && target?.artifactId) return 'unavailable'
+    if (!project || !owner || !['menu', 'reveal'].includes(action)) throw new Error('成品文件不可用')
+    const resolveFile = async (): Promise<string | undefined> => {
+      if (typeof target?.artifactId === 'string') return resolveBuildArtifact(project.path, (await new CreationFeedbackService(project).state()).builds, target.artifactId)
+      if (typeof target?.path !== 'string' || !validProjectFile(target.path)) throw new Error('请选择当前项目里的文件')
+      const file = await scopedFilePath(project.path, normalizeReadablePath(target.path, project))
+      if (!await fs.stat(file).then(stat => stat.isFile(), () => false)) throw new Error('项目中找不到这个文件，可能已移动或删除')
+      return file
+    }
+    let choice = action
+    if (action === 'menu') {
+      if (target?.artifactId && !await resolveFile()) return 'unavailable'
+      choice = await new Promise<string>(resolve => {
+        const menu = Menu.buildFromTemplate([
+          { label: '在文件资源管理器中打开', click: () => resolve('reveal') },
+          { label: '复制文件路径', click: () => resolve('copy') },
+          { type: 'separator' },
+          { label: '另存为…', click: () => resolve('save') }
+        ])
+        menu.popup({ window: owner, callback: () => setImmediate(() => resolve('')) })
+      })
+    }
+    if (!choice) return
+    const file = await resolveFile()
+    if (!file) return 'unavailable'
+    if (choice === 'reveal') shell.showItemInFolder(file)
+    if (choice === 'copy') clipboard.writeText(file)
+    if (choice === 'save') {
+      const result = await dialog.showSaveDialog(owner, { title: '文件另存为', defaultPath: path.join(app.getPath('downloads'), path.basename(file)) })
+      if (!result.canceled && result.filePath && !sameProjectPath(file, result.filePath)) {
+        const source = await resolveFile()
+        if (!source) return 'unavailable'
+        await fs.copyFile(source, result.filePath)
+      }
+    }
   })
   diagnosticHandle('project:hasExportArtifact', async (_event, projectPath?: string) => {
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
@@ -10143,11 +11014,15 @@ function registerIpc(): void {
       })
     }
   })
-  diagnosticHandle('inspiration:listModels', async (_event, backend: AgentSettings['codingBackend']) => {
+  diagnosticHandle('inspiration:listModels', async (_event, backend: AgentSettings['codingBackend'], codexProfileId?: string) => {
     if (backend === 'quota') return listBeginnerModels(true)
     if (backend !== 'codex') throw new Error('不支持的 AI 引擎')
-    const settings = await readSettings()
+    const settings = await readSettings(true, codexProfileId)
     const configuration = settings.externalAgents?.[backend] ?? {}
+    if (settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT) {
+      return (await listCodexAccountModels(await ensureAppCodex())).map(id => ({ id }))
+    }
+    if (codexProfileId && configuration.mode === 'hosted') return (await discoverAvailableModels(configuration.baseUrl!, configuration.apiKey!, '无法读取当前连接的模型列表')).models
     return listAvailableAgentModels(backend, configuration)
   })
   diagnosticHandle('inspiration:readKnowledge', async (_event, projectPath: string) => {
@@ -10159,7 +11034,7 @@ function registerIpc(): void {
     if (!identity || typeof identity.conversationId !== 'string' || typeof identity.turnId !== 'string' || !Number.isInteger(identity.generation)) throw new Error('灵感会话身份无效')
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在')
-    const conversation = await conversationStore.read(project.path, identity.conversationId)
+    const conversation = await conversationStore.readContext(project.path, identity.conversationId)
     if (!conversation || conversation.surface !== 'inspiration' || conversation.generation !== identity.generation) throw new Error('灵感会话版本已变化，请重新整理')
     return project
   }
@@ -10292,13 +11167,8 @@ function registerIpc(): void {
     return requireGiteeBuildService().validate(input)
   }))
   diagnosticHandle('remote-build:gitee:trigger', () => runDiagnosticOperation('gitee', 'trigger', 'Gitee remote build', () => requireGiteeBuildService().trigger()))
-  diagnosticHandle('external-agents:detect', async () => {
-    const configured = (await readSettings()).externalAgents?.codex
-    return Promise.all([
-      detectInstalledCodex(configured)
-    ])
-  })
-  diagnosticHandle('external-agents:scanLocal', () => scanConfiguredCodex())
+  diagnosticHandle('external-agents:detect', async () => [await getManagedCodexStatus(app.getPath('userData'))])
+  diagnosticHandle('external-agents:scanLocal', (_event, readOnly?: boolean) => scanConfiguredCodex(readOnly === true))
   diagnosticHandle('external-agents:configure', (_event, kind: ExternalAgentKind, configuration: ExternalAgentConfiguration) => configureExternalAgentConnection(kind, configuration))
   diagnosticHandle('external-agents:listProfiles', () => manageCodexProfiles({ action: 'list' }))
   diagnosticHandle('external-agents:saveProfile', (_event, input: CodexProfileInput) => manageCodexProfiles({ action: 'save', profile: input }))
@@ -10314,13 +11184,8 @@ function registerIpc(): void {
   })
   diagnosticHandle('external-agents:install', async (_event, kind: ExternalAgentKind) => {
     if (kind !== 'codex') throw new Error('不支持的外部代理')
-    const executable = await ensureManagedCodexRuntime({rootDir: app.getPath('userData')})
-    const status = await detectExternalAgent('codex', {executables: [executable], includeDefaults: false})
-    if (!status.installed || !isManagedCodexVersion(status.version)) throw new Error('Codex 托管运行时版本校验失败')
-    await saveAgentSettings({
-      externalAgents: { codex: { executable } }
-    })
-    return status
+    await ensureAppCodex()
+    return getManagedCodexStatus(app.getPath('userData'))
   })
   diagnosticHandle('external-agents:openDocs', (_event, kind: ExternalAgentKind) => {
     if (kind !== 'codex') throw new Error('不支持的外部代理')
@@ -10335,19 +11200,17 @@ function registerIpc(): void {
       ? await prepareConfiguredCodex(project, 'manual', configured)
       : undefined
     const env = configuredCodex?.environment ?? await externalAgentRunEnvironment(kind, settings)
-    const executable = kind === 'codex'
-      ? configuredCodex?.executable ?? (configured.mode === 'hosted' ? await ensureManagedCodexRuntime({ rootDir: app.getPath('userData') }) : (await detectInstalledCodex(configured)).executable)
-      : configured.executable
-    await launchExternalAgent(kind, project, executable, env, undefined, featurePluginService.enabled('image-studio'))
+    const executable = configuredCodex?.executable ?? await ensureAppCodex()
+    await launchExternalAgent(kind, project, executable, env, undefined, featurePluginService.enabled('image-studio'), settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT)
   })
-  diagnosticHandle('beginner-codex:prepare', async (event, projectPath?: string, selection?: AiModelSelection) => {
+  diagnosticHandle('beginner-codex:prepare', async (event, projectPath?: string, selection?: AiModelSelection, conversationId?: string) => {
     const routedProjectPath = typeof projectPath === 'string' && projectPath.trim() ? path.resolve(projectPath) : undefined
     const project = routedProjectPath ? await readProjectInfo(routedProjectPath) : currentProject
     if (!project) throw new Error('请先创建或打开项目')
     try {
-      const serverConfig = await readBeginnerAgentServerConfig(normalizeAiModelSelection(selection))
-      const result = await prepareQuotaCodex(project, 'workspace', (progress) => {
-        if (!event.sender.isDestroyed()) event.sender.send('beginner-codex:progress', {...progress, ...(routedProjectPath ? {projectPath: routedProjectPath} : {})})
+      const serverConfig = await readBeginnerAgentServerConfig(normalizeAiModelSelection(selection), undefined, true)
+      const result = await prepareQuotaCodex(project, conversationId ? 'workspace/' + conversationId : 'workspace', (progress) => {
+        if (!event.sender.isDestroyed()) event.sender.send('beginner-codex:progress', {...progress, conversationId, ...(routedProjectPath ? {projectPath: routedProjectPath} : {})})
       }, undefined, serverConfig)
       return {
         ready: true,
@@ -10362,6 +11225,7 @@ function registerIpc(): void {
         title: '开发工具准备失败',
         detail,
         status: 'error',
+        conversationId,
         ...(routedProjectPath ? {projectPath: routedProjectPath} : {})
       })
       throw new Error(detail)
@@ -10391,18 +11255,22 @@ function registerIpc(): void {
     const requestedSurface: AiSurface = options?.surface === 'inspiration' ? 'inspiration' : 'workspace'
     const project = await resolveAiProject(options)
     if (requestedSurface === 'workspace' && !usesInspirationWorkflow(options ?? {}) && isAiAbandonmentRequest(prompt)) {
-      const recovery = await readActiveAiTask(project, options?.conversationId ?? options?.sessionScope?.replace(/^workspace\//, ''))
-      const ownsRecovery = Boolean(recovery && aiRecoveryMatchesSessionScope(recovery, options?.sessionScope))
-      if (recovery && ownsRecovery) await clearActiveAiTask(project, recovery.taskId)
-      const response = recovery && !ownsRecovery
-        ? '当前对话没有可放弃的恢复任务，其他对话的任务未受影响。'
-        : '已放弃当前恢复任务。'
-      return { summary: response, finalResponse: response, tasks: [], files: [], tests: [], warnings: [], snapshot: { id: '', label: '', createdAt: new Date().toISOString(), fileCount: 0 }, changedFiles: [], intent: 'informational' }
+      const scope = options?.sessionScope || (options?.conversationId ? 'workspace/' + options.conversationId : 'workspace')
+      const owner = options?.conversationId || aiConversationIdForSession({ sessionScope: scope })
+      if (!owner) throw new Error('请选择要放弃的对话')
+      const release = await conversationTurns.acquire(JSON.stringify([aiProjectKey(project.path), requestedSurface, owner]), dispatchSignal ?? AbortSignal.timeout(12_000))
+      try {
+        const recovery = await readActiveAiTask(project, owner)
+        const owned = recovery && aiRecoveryMatchesSessionScope(recovery, scope)
+        if (owned) await clearActiveAiTask(project, recovery.taskId, owner)
+        const response = owned ? '已放弃当前恢复任务。' : '当前对话没有可放弃的恢复任务。'
+        return { summary: response, finalResponse: response, tasks: [], files: [], tests: [], warnings: [], snapshot: { id: '', label: '', createdAt: new Date().toISOString(), fileCount: 0 }, changedFiles: [], intent: 'informational' }
+      } finally { release() }
     }
     const recoveryCandidate = requestedSurface === 'workspace' && !usesInspirationWorkflow(options ?? {}) && isAiContinuationRequest(prompt)
       ? await readActiveAiTask(project, options?.conversationId ?? options?.sessionScope?.replace(/^workspace\//, ''))
       : undefined
-    const recovery = recoveryCandidate && aiRecoveryMatchesSessionScope(recoveryCandidate, options?.sessionScope)
+    let recovery = recoveryCandidate && aiRecoveryMatchesSessionScope(recoveryCandidate, options?.sessionScope ?? (options?.conversationId ? 'workspace/' + options.conversationId : undefined))
       ? recoveryCandidate
       : undefined
     const selectedBackend = backend === 'quota' || backend === 'codex'
@@ -10419,9 +11287,10 @@ function registerIpc(): void {
       : 'standard'
     const run: ActiveAiRun = {
       id: aiRunId(event.sender.id, project.path, sessionId), senderId: event.sender.id, startedAt: new Date().toISOString(), sessionId, sessionScope: conversationOptions.sessionScope, projectPath: project.path,
-      followupRoute: { backend: selectedBackend, profile: normalizedExecutionProfile, workbenchPhase: conversationOptions.workbenchPhase,
+      snapshotTaskId: recovery?.taskId,
+      followupRoute: { backend: selectedBackend, profile: normalizedExecutionProfile, managedTier: conversationOptions.managedTier, workbenchPhase: conversationOptions.workbenchPhase,
         modelSelection: normalizeAiModelSelection(options?.modelSelection), workbenchFeatures: options?.workbenchFeatures && normalizeWorkbenchFeatures(options.workbenchFeatures) },
-      executionProfile: normalizedExecutionProfile, backend: selectedBackend, surface: requestedSurface, explicitSelection: Boolean(options?.modelSelection),
+      executionProfile: normalizedExecutionProfile, backend: selectedBackend, surface: requestedSurface, explicitSelection: Boolean(options?.modelSelection || options?.managedTier),
       ...(requestedSurface === 'inspiration' ? { inspirationFeatures: normalizeInspirationFeatures(conversationOptions.inspirationFeatures) } : {}),
       ...((document?.agentMode ?? conversationOptions.agentMode) !== 'beginner' && options?.workbenchPhase === 'discussion' ? { workbenchPhase: 'discussion' as const } : {}),
       conversationId: conversationOptions.conversationId,
@@ -10436,8 +11305,13 @@ function registerIpc(): void {
     try {
       const result = await withAiRun(run, controller, async () => {
         if (options?.requestId && document && run.turnId && await conversationStore.hasUserTurn(project.path, conversationId, document.generation, run.turnId)) throw new Error('此请求已经提交，请查看原对话或继续未完成的任务')
+        if (recovery) {
+          const current = await readActiveAiTask(project, conversationId)
+          if (!current || current.taskId !== recovery.taskId) throw new Error('这条对话的恢复点已变更，请刷新后继续')
+          recovery = current
+        }
         recordFailure = true
-        const preparedConversation = await prepareConversationRequest(project, prompt, requestedSurface, { ...conversationOptions, turnId: run.turnId, runId: run.id }, recovery)
+        const preparedConversation = await prepareConversationRequest(project, prompt, requestedSurface, { ...conversationOptions, turnId: run.turnId, runId: run.id }, selectedBackend, recovery)
         pluginChatBridge.syncRecords(getPluginService()?.getSnapshot().plugins ?? [])
         const pluginContext = !recovery && requestedSurface === 'workspace' && preparedConversation.options.conversationId
           ? pluginChatBridge.contextFor({ projectPath: project.path, conversationId: preparedConversation.options.conversationId }) : ''
@@ -10455,8 +11329,7 @@ function registerIpc(): void {
         }
         if (!recovery && project.draft && conversationOptions.draftRequest && run.surface === 'workspace') {
           const draft = conversationOptions.draftRequest
-          const release = run.workbenchPhase === 'discussion' ? await projectWriters.acquire(aiProjectKey(project.path), controller.signal) : undefined
-          try {
+          await withProjectMutation(project.path, async () => {
             controller.signal.throwIfAborted()
             let updated = await recordDraftMessage(project.path, draft.message)
             if (draft.initialize && run.workbenchPhase !== 'discussion' && updated.draft) {
@@ -10476,7 +11349,7 @@ function registerIpc(): void {
               if (!event.sender.isDestroyed()) event.sender.send('project:changed', updated)
             }
             await rememberRecentProject(updated)
-          } finally { release?.() }
+          })
         }
         if (!recovery && run.surface === 'workspace' && run.workbenchPhase !== 'discussion' && conversationOptions.captureRequest) {
           await captureCreationRequest(project, conversationOptions.captureRequest)
@@ -10486,7 +11359,7 @@ function registerIpc(): void {
         ? runExternalCodingAgent(event, recovery.prompt, sessionId, selectedBackend, normalizedExecutionProfile, recovery, { ...conversationOptions, runId: run.id, surface: 'workspace', projectPath: project.path }, controller.signal)
         : createAiCode(event, prompt, sessionId, selectedBackend, normalizedExecutionProfile, { ...conversationOptions, runId: run.id, surface: requestedSurface, projectPath: project.path }, controller.signal)
       })
-      if (run.surface === 'workspace' && run.conversationId && run.generation !== undefined && !quitRequested) {
+      if (run.surface === 'workspace' && run.conversationId && run.generation !== undefined && !quitRequested && !controller.signal.aborted) {
         void drainInbox(event, project, run.conversationId, run.generation, selectedBackend, normalizedExecutionProfile, conversationOptions).catch(error => {
           diagnosticJournal.record({ subsystem: 'ai', operation: 'followup', phase: 'error', message: describeAgentRunError(error) })
         })
@@ -10510,7 +11383,8 @@ function registerIpc(): void {
     const key = JSON.stringify([aiProjectKey(options.projectPath), options.conversationId, options.generation, options.turnId])
     const pending = incomingRequests.get(key)
     if (pending) return pending
-    const operation = runCodingRequest(event, prompt, sessionId, backend, profile, options).finally(() => incomingRequests.delete(key))
+    const operation = withPreparingAiRequest(options.projectPath, options.conversationId, sessionId,
+      controller => runCodingRequest(event, prompt, sessionId, backend, profile, options, controller.signal)).finally(() => incomingRequests.delete(key))
     incomingRequests.set(key, operation)
     return operation
   })
@@ -10535,7 +11409,7 @@ function registerIpc(): void {
       })
       if (!entry) return
       dispatch.sessionId = entry.id
-      publishRunState(project.path)
+      publishRunState(project.path, id)
       try {
         dispatch.controller.signal.throwIfAborted()
         const files = await validateAiAttachments(entry.attachments ?? [], project.path)
@@ -10554,7 +11428,7 @@ function registerIpc(): void {
           surface: 'workspace', conversationId: id, generation, turnId: 'turn-' + entry.id,
           sessionScope: 'workspace/' + id, projectPath: project.path, resumeSession: true,
           requestId: entry.id, displayPrompt: text, routingRequest: request, captureRequest: readOnly ? undefined : request, fallbackPrompt: [context, prompt].filter(Boolean).join('\n\n'),
-          workbenchPhase: readOnly ? 'discussion' : undefined, agentMode: doc.agentMode, modelSelection: route?.modelSelection ?? previous?.modelSelection, workbenchFeatures: route?.workbenchFeatures ?? previous?.workbenchFeatures
+          workbenchPhase: readOnly ? 'discussion' : undefined, agentMode: doc.agentMode, managedTier: route ? route.managedTier : previous?.managedTier, modelSelection: route ? route.modelSelection : previous?.modelSelection, workbenchFeatures: route?.workbenchFeatures ?? previous?.workbenchFeatures
         }, dispatch.controller.signal)
         await workbenchInbox.update(directory, id, generation, state => { state.entries = state.entries.filter(row => row.id !== entry.id) })
       } catch (error) {
@@ -10563,10 +11437,39 @@ function registerIpc(): void {
           if (row) { row.status = 'paused'; row.detail = describeAgentRunError(error) }
         })
         throw error
-      } finally { publishRunState(project.path) }
+      } finally { publishRunState(project.path, id) }
     } finally { dispatchingFollowups.delete(key) }
-    await drainInbox(event, project, id, generation, backend, profile, previous)
+    if (!dispatch.controller.signal.aborted) await drainInbox(event, project, id, generation, backend, profile, previous)
   }
+
+  diagnosticHandle('ai:steer', async (event, projectPath: string, id: string, generation: number, input: import('../shared/types').ActiveTurnInput) => {
+    requireDesktopWindow(event)
+    const project = await resolveAiProject({ projectPath })
+    const doc = await conversationStore.readContext(project.path, id)
+    if (!doc || doc.generation !== generation || doc.archived || doc.archiving) throw new Error('会话已变更，请重新打开')
+    if (typeof input?.text !== 'string' || input.text.length > 120000 || (!input.text.trim() && !input.attachments?.length)) throw new Error('补充消息无效')
+    const run = runsForProject(project.path).find(item => item.conversationId === id && item.generation === generation && item.surface === doc.surface && item.status === 'running' && (!input.expectedTurnId || item.turnId === input.expectedTurnId))
+    if (!run?.turnId || !run.sendActiveInput) throw new Error('当前轮次暂未接收补充或已结束；文字仍在输入框中，请稍后发送')
+    const send = run.sendActiveInput
+    const files = await validateAiAttachments(input.attachments ?? [], project.path)
+    if (files.length !== (input.attachments?.length ?? 0)) throw new Error('附件已变更，请重新添加')
+    const prompt = input.text.trim() || '请查看补充的附件'
+    const attachments = doc.surface === 'inspiration' && !run.inspirationFeatures?.logAnalysis
+      ? files.map(file => ({ ...file, diagnosticSummary: undefined })) : files
+    await send(prompt + formatAiAttachmentContext(attachments))
+    try {
+      const record = await conversationStore.appendUser(project.path, id, generation, run.turnId, { prompt, attachments: files, steerId: randomUUID() }, run.id)
+      if (needsConversationTitle(doc)) {
+        void conversationTitles.ensureTitle({ projectPath: project.path, conversationId: id, generation, triggerTurnId: run.turnId,
+          backend: run.backend, modelSelection: run.followupRoute?.modelSelection }).catch(() => undefined)
+      }
+      for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed() && (window === mainWindow || isDetachedWindow(window))) window.webContents.send('conversations:remoteUser', { projectPath: project.path, surface: doc.surface, record })
+      return {}
+    } catch {
+      // Native input was acknowledged. A history failure must not invite duplicate submission.
+      return { historyWarning: 'AI 已收到补充，但聊天记录保存或显示失败。' }
+    }
+  })
 
   diagnosticHandle('ai:followups', async (event, projectPath: string, id: string, generation: number, action: string, value?: WorkbenchQueuedTurn | string) => {
     const project = await resolveAiProject({ projectPath })
@@ -10580,24 +11483,25 @@ function registerIpc(): void {
       const files = await validateAiAttachments(value.attachments ?? [], project.path)
       if (files.length !== (value.attachments?.length ?? 0)) throw new Error('附件已变更，请重新添加')
       await workbenchInbox.update(directory, id, generation, state => {
+        if (movingConversations.has(moveKey(project.path, id)) || doc.outgoingMove) throw new Error('这条对话正在移动，请在目标项目中追加消息')
         if (state.accepted.includes(value.id)) return
         if (state.entries.length >= 100) throw new Error('待发消息已满')
         state.entries.push({ id: value.id, text: value.text, attachments: files, status: 'waiting', route }); state.accepted.push(value.id)
       })
     } else if (action === 'remove') {
       await workbenchInbox.update(directory, id, generation, state => {
-        state.entries = state.entries.filter(row => row.id !== value || row.status === 'sending' && (dispatchingFollowups.get(JSON.stringify([aiProjectKey(project.path), id, generation]))?.sessionId === row.id || runsForProject(project.path).some(run => run.sessionId === row.id)))
+        state.entries = state.entries.filter(row => row.id !== value || row.status === 'sending' && (dispatchingFollowups.get(JSON.stringify([aiProjectKey(project.path), id, generation]))?.sessionId === row.id || runsForProject(project.path).some(run => run.conversationId === id && run.sessionId === row.id)))
       })
     } else if (action === 'send' && typeof value === 'string') {
       const exists = await conversationStore.hasUserTurn(project.path, id, generation, 'turn-' + value)
       if (exists) throw new Error('该轮次已提交，请查看原回答或使用继续任务')
       await workbenchInbox.update(directory, id, generation, state => {
         const row = state.entries.find(entry => entry.id === value)
-        if (row?.status === 'sending' && !dispatchingFollowups.has(JSON.stringify([aiProjectKey(project.path), id, generation])) && !runsForProject(project.path).some(run => run.sessionId === row.id)) row.status = 'paused'
+        if (row?.status === 'sending' && !dispatchingFollowups.has(JSON.stringify([aiProjectKey(project.path), id, generation])) && !runsForProject(project.path).some(run => run.conversationId === id && run.sessionId === row.id)) row.status = 'paused'
       })
       void drainInbox(event, project, id, generation, undefined, undefined, undefined, value).catch(() => undefined)
     }
-    if (action !== 'list') publishRunState(project.path)
+    if (action !== 'list') publishRunState(project.path, id)
     return workbenchInbox.update(directory, id, generation, state => state.entries)
   })
   diagnosticHandle('ai:cancelCode', async (event, sessionId?: string, projectPath?: string, conversationId?: string, expectedRunId?: string): Promise<AiCancellationResult> => {
@@ -10605,8 +11509,7 @@ function registerIpc(): void {
       if (!projectPath || !conversationId.trim()) throw new Error('停止任务需要项目与会话')
       return stopConversationRuns(projectPath, conversationId, sessionId, expectedRunId)
     }
-    const inspirationCancellation = Boolean(sessionId?.startsWith('inspiration-'))
-    const switchKey = !inspirationCancellation && projectPath ? aiProjectKey(projectPath) : undefined
+    const switchKey = !sessionId && projectPath ? aiProjectKey(projectPath) : undefined
     if (switchKey && projectPath) {
       for (const [key, active] of activeAiBackendSwitches) {
         if (active.sessionScope && key === JSON.stringify([aiProjectKey(projectPath), active.sessionScope])) {
@@ -10622,15 +11525,14 @@ function registerIpc(): void {
     }
     const matches = [...activeAiRuns.values()].filter((run) => {
       if (projectPath && !sameProjectPath(run.projectPath, projectPath)) return false
-      if (inspirationCancellation) return run.senderId === event.sender.id && run.sessionId === sessionId
-      if (run.surface !== 'workspace') return run.senderId === event.sender.id && Boolean(sessionId && run.sessionId === sessionId)
+      if (sessionId) return run.sessionId === sessionId && (Boolean(projectPath) || run.senderId === event.sender.id)
+      if (run.surface !== 'workspace') return false
       // A renderer reload changes sender.id while the project-owned process
       // remains alive. An explicit project path therefore owns cancellation.
       return Boolean(projectPath) || run.senderId === event.sender.id
     })
     const runIds = matches.map((run) => run.id)
     for (const run of matches) {
-      aiCancelRequests.add(run.id)
       aiAbortControllers.get(run.id)?.abort()
     }
     const switchSharesRun = Boolean(activeSwitch && matches.some((run) => aiAbortControllers.get(run.id) === activeSwitch.controller))
@@ -10677,51 +11579,66 @@ function registerIpc(): void {
     }
     return { updated }
   })
-  diagnosticHandle('ai:resumeRecovery', async (event, projectPath?: string, conversationId?: string, features?: WorkbenchFeatures, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection) => {
-    if (false) {
-      aiCancelRequests.delete(event.sender.id)
-      const error = new Error('AI 编程已停止')
-      error.name = 'AbortError'
-      throw error
-    }
+  const resumeRecovery = async (event: Electron.IpcMainInvokeEvent, controller: AbortController, projectPath?: string, conversationId?: string,
+    features?: WorkbenchFeatures, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection, request?: AiRecoveryRequest) => {
+    if (projectPath && conversationId && [...preparingAiRequests].some(other => other.controller !== controller
+      && other.conversation === conversationId && sameProjectPath(other.project, projectPath))) throw new Error('这条对话的恢复状态已变更')
     const project = projectPath?.trim() ? await readProjectInfo(path.resolve(projectPath)) : requireProject()
     if (!project) throw new Error('继续任务所属的项目不存在或已不再有效')
     const recovery = await readActiveAiTask(project, conversationId)
     if (!recovery) throw new Error('没有找到可继续的 AI 任务')
-    if (features !== undefined) recovery.workbenchFeatures = normalizeWorkbenchFeatures(features)
     if (conversationId !== undefined && aiConversationIdForSession(recovery) !== conversationId) throw new Error('该未完成任务属于另一个对话，请切换到原对话继续')
-    const executionProfile = recovery.executionProfile === 'beginner-unlimited' ? 'beginner-unlimited' : 'standard'
-    const backend = recovery.backend === 'quota' || recovery.backend === 'codex' ? recovery.backend : 'codex'
-    const modelSelection = await resolveRecoveryAiSelection(backend, requestedSelection, async () => {
+    const owner = aiConversationIdForSession(recovery)
+    const matchesRequest = (task: ActiveAiTask) => !request || (task.snapshotId === request.snapshotId && (task.contextRevision ?? 0) === request.contextRevision && (!request.automatic || canAutomaticallyRecover(task)))
+    if (!matchesRequest(recovery) || runsForProject(project.path).some(run => run.surface === 'workspace' && run.conversationId === owner)) throw new Error('这条对话的恢复状态已变更')
+    if (controller.signal.aborted) {
+      await pauseInterruptedCheckpoint(project, recovery.taskId)
+      controller.signal.throwIfAborted()
+    }
+    const route = resolveRecoveryAiSelection(recovery.backend, requestedSelection, request?.automatic)
+    const backend = route.backend
+    const executionProfile = backend === 'quota' && recovery.executionProfile === 'beginner-unlimited' ? 'beginner-unlimited' : 'standard'
+    // Older callers send no selection. Keep their default-model behavior while
+    // letting the runner restore saved managed tiers and pinned connections.
+    const legacySelection = async (): Promise<AiModelSelection | undefined> => {
       if (backend === 'quota') {
-        if (recovery.workflowPreferences?.workbenchModelMode === 'managed' && (await readSettings()).workbenchModelMode === 'managed' && recovery.modelSelection) return recovery.modelSelection
+        if ((recovery.managedWorkflowTier || recovery.managedWorkflowTier === undefined && recovery.workflowPreferences?.workbenchModelMode === 'managed' && (await readSettings()).workbenchModelMode === 'managed') && recovery.modelSelection) return undefined
         const credentials = await readDeviceCredentials()
         const binding = credentials?.sync?.bindings?.workspace
         if (binding) return binding
         return readBeginnerAiPreferences()
       }
+      if (recovery.modelSelection?.codexProfileId) return undefined
       const configured = (await readSettings()).externalAgents?.[backend]
-      return configured?.model?.trim() ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? 'auto' } : undefined
-    }, recovery.modelSelection)
-    const recoveryConversation = recovery.conversationId ? await conversationStore.readContext(project.path, recovery.conversationId).catch(() => null) : null
+      return configured?.model?.trim() ? { model: configured.model, reasoningLevel: configured.reasoningEffort ?? DEFAULT_REASONING_EFFORT } : undefined
+    }
     const recoveryTurnId = `turn-${recovery.taskId}`
-    // The UI's elapsed timer reads the *current attempt*, not the age of the
-    // whole task. Reusing the interrupted attempt's start time made a resumed
-    // run show the hours spent paused (for example "已用时 16465 秒" right after
-    // pressing 继续). The persisted task keeps its own startedAt for auditing.
-    const run: ActiveAiRun = { id: aiRunId(event.sender.id, project.path, recovery.sessionId), senderId: event.sender.id, startedAt: new Date().toISOString(), sessionId: recovery.sessionId, sessionScope: recovery.sessionScope, projectPath: project.path, executionProfile, backend, surface: 'workspace', ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }
-    const controller = new AbortController()
+    const sessionId = request?.requestId ?? recovery.sessionId
+    const run: ActiveAiRun = { id: aiRunId(event.sender.id, project.path, sessionId), senderId: event.sender.id, startedAt: new Date().toISOString(), sessionId, sessionScope: recovery.sessionScope, projectPath: project.path, executionProfile, backend, explicitSelection: Boolean(requestedSelection || request?.automatic), surface: 'workspace', conversationId: owner, snapshotTaskId: recovery.taskId, turnId: recoveryTurnId }
     try {
-      return await withAiRun(run, controller, () => runExternalCodingAgent(event, recovery.prompt, recovery.sessionId, backend, executionProfile, recovery, { modelSelection, runId: run.id, surface: 'workspace', projectPath: project.path, fallbackPrompt: recovery.fallbackPrompt ?? recovery.prompt, ...(recovery.conversationId ? { conversationId: recovery.conversationId } : {}), ...(recoveryConversation ? { generation: recoveryConversation.generation } : {}), turnId: recoveryTurnId }, controller.signal))
+      return await withAiRun(run, controller, async () => {
+        const current = await readActiveAiTask(project, owner)
+        if (!current || current.taskId !== recovery.taskId || !matchesRequest(current)) throw new Error('这条对话的恢复点已变更，请刷新后继续')
+        const recoveryConversation = owner ? await conversationStore.readContext(project.path, owner) : null
+        run.generation = recoveryConversation?.generation
+        const modelSelection = requestedSelection === undefined && !request?.automatic ? await legacySelection() : route.modelSelection
+        if (features !== undefined) current.workbenchFeatures = normalizeWorkbenchFeatures(features)
+        return runExternalCodingAgent(event, current.prompt, sessionId, backend, executionProfile, current, {
+          modelSelection, managedTier: route.managedTier, runId: run.id, surface: 'workspace', projectPath: project.path, fallbackPrompt: current.fallbackPrompt ?? current.prompt,
+          conversationId: current.conversationId, generation: recoveryConversation?.generation, turnId: recoveryTurnId
+        }, controller.signal)
+      })
     } catch (error) {
       const message = describeAgentRunError(error)
       const cancellation = error instanceof Error && error.name === 'AbortError'
       const recoverable = cancellation || isRecoverableAgentRunError(error, message)
-      sendAiOutput(event, cancellation || error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError || error instanceof WorkbenchTaskPausedError || message.includes('连续整理上下文') ? 'warning' : 'error', message, recovery.sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
+      sendAiOutput(event, cancellation || error instanceof QuotaChargeAnomalyError || error instanceof TaskRouteChangedError || error instanceof WorkbenchTaskPausedError || message.includes('连续整理上下文') ? 'warning' : 'error', message, sessionId, project.path, run.id, { terminal: true, recoverable, backend: run.backend })
       throw new Error(message)
     }
-
-  })
+  }
+  diagnosticHandle('ai:resumeRecovery', (event, projectPath?: string, conversationId?: string, features?: WorkbenchFeatures, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection, request?: AiRecoveryRequest) =>
+    withPreparingAiRequest(projectPath, conversationId, request?.requestId,
+      controller => resumeRecovery(event, controller, projectPath, conversationId, features, requestedSelection, request)))
   diagnosticHandle('ai:switchBackend', async (event, requestedBackend: AgentSettings['codingBackend'], projectPath?: string, sessionScope?: string, switchId?: number, requestedSelection?: import('../shared/aiSelection').SurfaceAiSelection): Promise<AiBackendSwitchResult> => {
     if (requestedSelection && requestedSelection.backend !== requestedBackend) throw new Error('模型与目标引擎不匹配')
     const targetSelection = normalizeAiModelSelection(requestedSelection)
@@ -10797,6 +11714,7 @@ function registerIpc(): void {
         sessionId: recovery.sessionId,
         sessionScope: scope,
         projectPath: project.path,
+        snapshotTaskId: recovery.taskId,
         executionProfile: requestedBackend === 'quota' && recovery.executionProfile === 'beginner-unlimited' ? 'beginner-unlimited' : 'standard',
         backend: requestedBackend,
         surface: 'workspace',
@@ -10851,8 +11769,9 @@ function registerIpc(): void {
   })
   diagnosticHandle('ai:restoreRecovery', async (_event, conversationId?: string, projectPath?: string) => {
     const project = await resolveAiProject({ projectPath })
-    const release = await projectWriters.acquire(aiProjectKey(project.path), AbortSignal.timeout(12_000))
-    try { return await aiProjectContext.run(project, () => restoreAiRecovery(conversationId)) } finally { release() }
+    const owner = conversationId ?? aiConversationIdForSession((await readActiveAiTask(project)) ?? {})
+    const release = await conversationTurns.acquire(JSON.stringify([aiProjectKey(project.path), 'workspace', owner]), AbortSignal.timeout(12_000))
+    try { return await aiProjectContext.run(project, () => withProjectMutation(project.path, () => restoreAiRecovery(owner))) } finally { release() }
   })
 
   // --- 用户插件系统 ---------------------------------------------------------
@@ -10870,11 +11789,14 @@ function registerIpc(): void {
     broadcastPluginSnapshot(service.getSnapshot())
     return service.getSnapshot()
   })
-  diagnosticHandle('plugins:importZip', async (event, scope: 'global' | 'project', requestId: unknown) => {
+  diagnosticHandle('plugins:importZip', async (event, scope: 'global' | 'project' | 'auto', requestId: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || typeof requestId !== 'string' || !requestId || requestId.length > 100) throw new Error('无效的插件导入请求')
     if (scope === 'project' && !currentProject) throw new Error('请先打开项目')
-    return importPluginZipInteractive(scope === 'project' ? 'project' : 'global', window, requestId, () => currentProject?.path ?? null)
+    if (!['auto', 'project', 'global'].includes(scope) || scope === 'auto' && (window !== mainWindow || event.senderFrame !== event.sender.mainFrame)) throw new Error('无效的扩展导入请求')
+    return importPluginZipInteractive(scope, window, requestId, () => currentProject?.path ?? null,
+      async file => (await installNativeFile(event.sender, file))?.id ?? null,
+      id => community().forgetInstallation(id, 'legacy'))
   })
   diagnosticHandle('plugins:reload', async () => refreshPluginRegistry(true))
   diagnosticHandle('plugins:openDirectory', async () => {
@@ -10950,7 +11872,9 @@ function registerIpc(): void {
   diagnosticHandle('plugins:delete', async (_event, pluginId: string) => {
     const service = getPluginService()
     if (!service) throw new Error('插件系统未初始化')
+    const global = service.getSnapshot().plugins.some(record => record.manifest.id === pluginId && record.scope === 'global')
     await service.deletePlugin(String(pluginId))
+    if (global) await community().forgetInstallation(pluginId, 'legacy')
     await refreshPluginRegistry()
     return service.getSnapshot()
   })
@@ -10980,6 +11904,13 @@ function registerIpc(): void {
 protocol.registerSchemesAsPrivileged([{ scheme: 'modmind-feature', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'modmind-dev-preview', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 app.whenReady().then(async () => {
+  publishRunClocks(values => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('ai:runElapsed', values)
+    }
+  })
+  powerMonitor.on('suspend', () => suspendRunClocks(true))
+  powerMonitor.on('resume', () => suspendRunClocks(false))
   if (diagnosticRecoveryTarget) {
     try { await exportRecoveryDiagnostics({ logs: app.getPath('logs'), userData: app.getPath('userData'), target: diagnosticRecoveryTarget }); app.exit(0) }
     catch (error) { console.error('诊断恢复导出失败', error); app.exit(1) }
@@ -11012,9 +11943,9 @@ app.whenReady().then(async () => {
       userDataDir: app.getPath('userData'),
       projectRoot: () => (aiProjectContext.getStore() ?? currentProject)?.path ?? null,
       getHostedLease: createHostedImageLease,
-      getHostedImageProvider: async () => {
+      getHostedImageProvider: async (canvasRoute?: string) => {
         const { credentials, routingToken } = await hostedImageAuthorization()
-        const service = await queryDeviceImageProvider(credentials.siteUrl, routingToken, AbortSignal.timeout(12_000), undefined, [credentials.apiKey])
+        const service = await queryDeviceImageProvider(credentials.siteUrl, routingToken, AbortSignal.timeout(12_000), undefined, [credentials.apiKey], canvasRoute)
         if (!sameDeviceCredentials(await readDeviceCredentials(), credentials)) throw new Error('账号已切换，请重新打开生图设置')
         return service
       },
@@ -11044,11 +11975,21 @@ app.whenReady().then(async () => {
     for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('feature-plugins:storeChanged', snapshot)
   })
   await featureStoreService.initialize()
-  void featureStoreService.refresh()
   configureNativeFeatureServices(id => featurePluginService.service<Record<string, unknown>>(id))
   protocol.handle('modmind-feature', request => featurePluginService.serve(request))
   await pruneSavedBackgroundMedia(app.getPath('userData')).catch(error => console.warn('背景素材清理失败', error))
   protocol.handle('modmind-media', request => serveBackgroundMedia(request, path.join(app.getPath('userData'), 'appearance-media')))
+  let sheddingCaches = false
+  const memoryTimer = setInterval(() => {
+    const tight = conversationMemoryTight()
+    if (tight && !sheddingCaches) {
+      conversationStore.releaseReadCaches()
+      diagnosticJournal.record({ subsystem: 'process', operation: 'memory-pressure', message: 'Released conversation read caches' })
+    }
+    sheddingCaches = tight
+  }, 2_000)
+  memoryTimer.unref()
+  app.once('quit', () => clearInterval(memoryTimer))
   let expectedSampleAt = Date.now() + 30_000
   const metricsTimer = setInterval(() => {
     const now = Date.now()
@@ -11094,6 +12035,7 @@ app.whenReady().then(async () => {
   })
   if (!app.getVersion().endsWith('-plugintest')) {
     if (await appUpdateService.installPendingUpdateOnStartup()) return
+    app.once('quit', appUpdateService.startPeriodicChecks(checkForAppUpdates))
     await migrateLegacyUserData()
   }
   appChangelogService = new AppChangelogService({
@@ -11106,6 +12048,8 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId(applicationUserModelId())
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
   registerIpc()
+  void refreshPublicModels()
+  setInterval(() => { void refreshPublicModels() }, 60_000).unref()
   await diagnosticIpcOperations.run('startup', 'terminal-session-cleanup', {}, () => cleanupTerminalScripts(path.join(app.getPath('userData'), 'terminal-sessions')))
   installApplicationMenu(() => { showMainWindow(); mainWindow?.webContents.send('app:openSettings') }, is.dev)
   // 用户插件系统初始化（零插件时无副作用）
@@ -11184,6 +12128,7 @@ app.on('window-all-closed', () => {
 
 const nativeFeatureEvent = new AsyncLocalStorage<import('electron').IpcMainInvokeEvent>()
 export function nativeFeatureHost() { return {
+get supportsShortCollaborationInvites() { return true },
 get collaborationApi() { return () => desktopLink().api },
 get collaborationLocalKnowledge() { return (root: string) => projectKnowledgeStore().read(root) },
 get assertCollaborationMutation() { return (root: string) => { assertProjectMutationAllowed(root, '同步协作项目', true); if (projectBuildOrTestActive(root)) throw new Error('请先停止当前项目的构建或测试，再同步协作项目') } },
@@ -11228,6 +12173,12 @@ get snapshotListPage() { return snapshotListPage },
 get describeRuntimeError() { return describeRuntimeError },
 get emitProjectChanged() { return emitProjectChanged },
 get featurePluginService() { return featurePluginService },
+requestOptionalComponent(id: OptionalComponent, projectPath: string) {
+  if (!mainWindow) throw new Error('请在主窗口安装组件')
+  return requestOptionalComponent(id, featurePluginService, featureStoreService, mainWindow, () => {
+    if (!currentProject || !sameProjectPath(currentProject.path, projectPath)) throw new Error('项目已切换，请从当前项目重新操作')
+  })
+},
 get getAiReviewerConfig() { return getAiReviewerConfig },
 get invokeMinecraftOperation() { return invokeMinecraftOperation },
 get listModpackMigrationRecords() { return listModpackMigrationRecords },

@@ -2,11 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, type WebContents } from 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { AiRunClock } from '../aiRunClock'
 import { DeveloperService } from './service'
 import { developerBridge } from './tools'
 import type { ExternalAgentRunOptions, ExternalAgentRunResult } from '../externalAgents'
 import type { AiModelSelection } from '../../shared/aiSelection'
-import type { AgentSettings, ProjectInfo } from '../../shared/types'
+import type { AgentSettings, AiOutputEvent, ProjectInfo } from '../../shared/types'
 import type { DeveloperConversation, DeveloperDebugInput } from '../../shared/developerWorkbench'
 
 export interface DeveloperAiHost {
@@ -112,7 +113,7 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
     const service = idle(sender), previous = service.project?.session
     if (!host.community) throw new Error('当前宿主未开放社区服务')
     const downloaded = await host.community().downloaded(id)
-    if (!['feature', 'studio'].includes(downloaded.kind)) throw new Error('此包请通过旧版功能管理或游戏导入流程使用')
+    if (!['feature', 'studio'].includes(downloaded.kind)) throw new Error('此包请通过「我的扩展」或游戏导入入口使用')
     const options = { title: '选择开发副本的保存位置', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] }
     const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(sender)!, options)
     if (result.canceled || !result.filePaths[0]) return null
@@ -193,7 +194,7 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
     if (!/^[0-9a-f-]{36}$/.test(conversationId) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000 || !['codex', 'quota'].includes(backend)) throw new Error('开发对话参数无效')
     const controller = new AbortController(); entry.ai = controller
     const runId = randomUUID()
-    const emit = (kind: string, content: string, identity?: Record<string, unknown>) => { if (!sender.isDestroyed()) sender.send('developer:ai', { session, conversationId, event: { kind, content, time: new Date().toISOString(), runId, projectPath: project.root, ...identity } }) }
+    const emit = (kind: AiOutputEvent['kind'], content: string, identity?: Record<string, unknown>) => { if (!sender.isDestroyed()) sender.send('developer:ai', { session, conversationId, event: { kind, content, time: new Date().toISOString(), runId, timing: clock.markOutput({ kind, ...identity }), projectPath: project.root, ...identity } }) }
     let conversation: DeveloperConversation = (await entry.service.conversations(session)).find(item => item.id === conversationId) ?? { id: conversationId, title: prompt.slice(0, 36), prompt: '', timeline: [], updatedAt: new Date().toISOString() }
     const aiProject: ProjectInfo = { name: project.name, path: project.root, kind: 'developer', loader: 'extension', minecraftVersion: '1', namespace: project.id, createdAt: project.createdAt }
     const bridge = developerBridge(entry.service, session, (page, dark) => capture(entry.service, session, page, dark), host.community ? {
@@ -201,12 +202,13 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
       assertActive: () => { entry.service.assert(session) },
       prepare: async () => { await entry.service.build(session); const artifact = await entry.service.artifact(session); return host.community!().prepare(artifact.file, project.root) },
       confirmPublish: async (_id, draft) => {
-        const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender)!, { type: 'question', title: '上传社区', message: `${draft.name} ${draft.version}`, detail: `${draft.summary}\n\n将上传当前开发工程的功能包。提交后默认冻结 24 小时并等待认证。`, buttons: ['取消','上传社区'], defaultId: 0, cancelId: 0 })
+        const resumeClock = clock.pause()
+        const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender)!, { type: 'question', title: '上传社区', message: `${draft.name} ${draft.version}`, detail: `${draft.summary}\n\n将上传当前开发工程的功能包。提交后默认冻结 24 小时并等待认证。`, buttons: ['取消','上传社区'], defaultId: 0, cancelId: 0 }).finally(resumeClock)
         return result.response === 1
       },
       import: async id => {
         const downloaded = await host.community!().downloaded(id)
-        if (!['feature','studio'].includes(downloaded.kind)) throw new Error('此包请通过旧版功能管理或游戏导入流程使用')
+        if (!['feature','studio'].includes(downloaded.kind)) throw new Error('此包请通过「我的扩展」或游戏导入入口使用')
         const parent = path.join(project.root, 'community-imports')
         await fs.mkdir(parent, { recursive: true })
         entry.service.assert(session)
@@ -215,12 +217,16 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
         finally { await importedService.close() }
       }
     } : undefined)
+    const clock = new AiRunClock(runId, conversationId)
+    const stopClock = (): void => clock.setExecuting(false)
+    controller.signal.addEventListener('abort', stopClock, { once: true })
+    clock.setExecuting(!controller.signal.aborted)
     let finalAnswer = ''
     let deliveredFinal = false
     try {
       await entry.service.checkpoint(session)
       const result = await host.run({ kind: 'codex', project: aiProject, prompt, signal: controller.signal, runId, bridge,
-        sessionScope: 'developer/' + conversationId, sessionLane: backend, sessionId: conversation.nativeSessions?.[backend], resumeSession: Boolean(conversation.nativeSessions?.[backend]),
+        pauseClock: () => clock.pause(), sessionScope: 'developer/' + conversationId, sessionLane: backend, sessionId: conversation.nativeSessions?.[backend], resumeSession: Boolean(conversation.nativeSessions?.[backend]),
         systemPrompt: bridge.workspaceContext, onOutput: (kind, content, identity) => { if (kind === 'response' && identity?.phase !== 'commentary') deliveredFinal = true; emit(kind, content, identity) },
         onProgress: (title, detail) => emit('tool', title + (detail ? '\n' + detail : '')),
         onSessionId: id => { conversation.nativeSessionId = id; conversation.nativeSessions = { ...conversation.nativeSessions, [backend]: id } },
@@ -231,6 +237,8 @@ export function registerDeveloperIpc(host: DeveloperAiHost): void {
       if (finalAnswer && !deliveredFinal) emit('response', finalAnswer, { phase: 'final_answer' })
     } catch (error) { emit('error', controller.signal.aborted ? '开发任务已停止，已保存的修改已保留' : error instanceof Error ? error.message : String(error), { terminal: true }); throw error }
     finally {
+      controller.signal.removeEventListener('abort', stopClock)
+      clock.close()
       const latest = (await entry.service.conversations(session).catch(() => [])).find(item => item.id === conversationId)
       const timeline = latest?.timeline ?? conversation.timeline
       if (finalAnswer && !timeline.some((item: any) => ['answer', 'response'].includes(item.kind) && item.content === finalAnswer)) timeline.push({ id: 'developer-final-' + runId, kind: 'answer', content: finalAnswer, time: new Date().toISOString(), runId })

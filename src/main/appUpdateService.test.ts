@@ -49,6 +49,7 @@ const temporaryRoots: string[] = []
 const originalLocalAppData = process.env.LOCALAPPDATA
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   process.env.LOCALAPPDATA = originalLocalAppData
   await Promise.all(temporaryRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })))
@@ -84,6 +85,58 @@ describe('AppUpdateService', () => {
     expect(updater.downloadCalls).toBe(0)
     await expect(service.checkForUpdates(async () => { throw new Error('offline') })).rejects.toThrow('offline')
     expect(service.snapshot()).toMatchObject({ phase: 'error', message: 'offline' })
+  })
+
+  it('checks every 30 minutes, retains a known update offline, and stops on quit', async () => {
+    const { service, result, updater } = await maintenanceFixture()
+    const check = vi.fn(async () => result)
+    const interval = 30 * 60_000
+    vi.useFakeTimers()
+    const stop = service.startPeriodicChecks(check)
+    await vi.advanceTimersByTimeAsync(interval - 1)
+    expect(check).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(service.snapshot()).toMatchObject({ phase: 'available', latestVersion: result.latestVersion })
+    check.mockRejectedValueOnce(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(interval)
+    expect(service.snapshot().phase).toBe('available')
+    check.mockResolvedValueOnce({ ...result, latestVersion: result.currentVersion, updateAvailable: false })
+    await vi.advanceTimersByTimeAsync(interval)
+    expect(service.snapshot().phase).toBe('up-to-date')
+    stop()
+    await vi.advanceTimersByTimeAsync(interval)
+    expect(check).toHaveBeenCalledTimes(3)
+    expect(updater.downloadCalls).toBe(0)
+  })
+
+  it('ignores a late background result after a manual update and keeps a downloaded installer ready', async () => {
+    const { service, result } = await maintenanceFixture()
+    let resolve!: (value: typeof result) => void
+    const check = vi.fn(() => new Promise<typeof result>(done => { resolve = done }))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const stop = service.startPeriodicChecks(check)
+    vi.advanceTimersByTime(60 * 60_000)
+    expect(check).toHaveBeenCalledOnce()
+    await service.checkForUpdates(async () => result)
+    await service.downloadUpdate()
+    resolve({ ...result, latestVersion: result.currentVersion, updateAvailable: false })
+    await Promise.resolve()
+    vi.advanceTimersByTime(30 * 60_000)
+    expect(check).toHaveBeenCalledOnce()
+    expect(service.snapshot().phase).toBe('downloaded')
+    stop()
+  })
+
+  it('keeps the install action after checking the same downloaded version or checking offline', async () => {
+    const { service, result } = await maintenanceFixture()
+    service.setAvailableUpdate(result)
+    await service.downloadUpdate()
+    const listener = vi.fn()
+    service.subscribe(listener)
+    await service.checkForUpdates(async () => result)
+    await expect(service.checkForUpdates(async () => { throw new Error('offline') })).rejects.toThrow('offline')
+    expect(service.hasDownloadedUpdate()).toBe(true)
+    expect(listener).not.toHaveBeenCalled()
   })
 
   it('checks, downloads, and silently installs in one action without a second update dialog', async () => {

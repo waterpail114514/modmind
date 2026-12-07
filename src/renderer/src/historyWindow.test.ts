@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinHistorySegments, shiftedHistoryIndex, type HistorySegment } from './historyWindow'
+import { joinHistorySegments, shiftedHistoryIndex, shouldExitHistoryBrowseAtBottom, type HistorySegment } from './historyWindow'
 import type { ConversationHistoryPage } from '../../shared/types'
 const segment = (start: number, end: number): HistorySegment<{ id: string }> => ({ page: { start, end, nextBefore: start || null, total: 1000 } as ConversationHistoryPage, timeline: Array.from({ length: end - start }, (_, i) => ({ id: `row-${start + i}` })) })
 describe('bounded scrolling history', () => {
@@ -23,5 +23,14 @@ describe('bounded scrolling history', () => {
     expect(shiftedHistoryIndex(segment(100, 200).timeline, segment(0, 200).timeline, 1000)).toBe(900)
     expect(shiftedHistoryIndex(segment(0, 300).timeline, segment(100, 400).timeline, 1000)).toBe(1100)
     expect(shiftedHistoryIndex([{ id: 'old-group' }, { id: 'user' }], [{ id: 'older' }, { id: 'new-group' }, { id: 'user' }], 1000)).toBe(999)
+  })
+  it('exits history browse only when actively scrolling to the bottom of the latest window', () => {
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: false, busy: false, intent: 'newer', distanceFromBottom: 2 })).toBe(true)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: true, busy: false, intent: 'newer', distanceFromBottom: 0 })).toBe(false)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: false, busy: true, intent: 'newer', distanceFromBottom: 0 })).toBe(false)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: false, busy: false, intent: 'older', distanceFromBottom: 0 })).toBe(false)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: false, busy: false, intent: null, distanceFromBottom: 0 })).toBe(false)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: true, hasNewer: false, busy: false, intent: 'newer', distanceFromBottom: 20 })).toBe(false)
+    expect(shouldExitHistoryBrowseAtBottom({ browsing: false, hasNewer: false, busy: false, intent: 'newer', distanceFromBottom: 0 })).toBe(false)
   })
 })

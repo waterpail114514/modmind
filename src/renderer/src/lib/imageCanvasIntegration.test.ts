@@ -1,6 +1,8 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {generateCanvasImages,canvasImageSize} from '../../../../feature-plugins/image-studio/vendor/open-canvas/lib/open-canvas/transport'
 import {defaultCanvasSettings} from '../../../../feature-plugins/image-studio/vendor/open-canvas/lib/open-canvas/settings'
+import {canvasImageModels,setCanvasCatalog} from '../../../../feature-plugins/image-studio/vendor/open-canvas/lib/open-canvas/catalog'
+import {buildCanvasNodeTaskDescriptor} from '../../../../feature-plugins/image-studio/vendor/open-canvas/components/open-canvas/upstream/shared/lib/canvas/execution'
 import {createDefaultCanvasNodeData,normalizeCanvasNodeData,applyCanvasNodePatch,type CanvasImageNodeData} from '../../../../feature-plugins/image-studio/vendor/open-canvas/components/open-canvas/upstream/shared/lib/canvas/types'
 import {parseCanvasDocument,exportCanvasDocument} from '../../../../feature-plugins/image-studio/vendor/open-canvas/lib/open-canvas/document'
 import {migrateImageWorkflow} from '../../../../feature-plugins/image-studio/src/renderer/src/lib/imageCanvasMigration'
@@ -11,6 +13,25 @@ const node=()=>({...createDefaultCanvasNodeData('image','zh'),model:'custom-imag
 beforeEach(()=>{generate.mockReset();generate.mockResolvedValue({assets:[],credits:0,hosted:false,jobId:'test'})})
 afterEach(()=>vi.unstubAllGlobals())
 describe('ModMind canvas adapter',()=>{
+  it('only offers and runs scanned image models across old documents and empty scans', () => {
+    const settings = defaultCanvasSettings()
+    settings.models.official = 'retired-model'
+    const graph = { version: 1 as const, viewport: { x: 0, y: 0, zoom: 1 }, edges: [], nodes: [
+      { id: 'image', type: 'image' as const, position: { x: 0, y: 0 }, data: { ...node(), prompt: 'cat', model: 'retired-model' } }
+    ] }
+    try {
+      setCanvasCatalog(settings)
+      expect(createDefaultCanvasNodeData('image', 'zh').model).toBe('')
+      expect(canvasImageModels()).toEqual([])
+      expect(buildCanvasNodeTaskDescriptor(graph, 'image')).toMatchObject({ code: 'invalid_model' })
+      settings.catalogs.official = ['htu-1.5', 'other-model']
+      expect(canvasImageModels()).toEqual(['htu-1.5', 'other-model'])
+      expect(buildCanvasNodeTaskDescriptor(graph, 'image')).toMatchObject({ model: 'htu-1.5' })
+      expect(graph.nodes[0].data.model).toBe('retired-model')
+      graph.nodes[0].data.model = 'other-model'
+      expect(buildCanvasNodeTaskDescriptor(graph, 'image')).toMatchObject({ model: 'other-model' })
+    } finally { setCanvasCatalog(defaultCanvasSettings()) }
+  })
   it('handles local canvas routes in a packaged Electron file URL without a network request',async()=>{
     vi.stubGlobal('window',{location:{origin:'null'}})
     const canvas={id:'local-canvas',graph:{version:1,nodes:[],edges:[],viewport:{x:0,y:0,zoom:1}}}

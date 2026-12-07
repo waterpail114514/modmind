@@ -1,3 +1,4 @@
+import { validateProjectResources } from '../../../../src/main/projectResourceValidation'
 import type { SoundEventSave, SoundLibraryItem, SoundProcessOptions } from "../../../../src/shared/soundLibrary"
 import { newStudioDraft, parseStudioDraft, type StudioDraft } from "../../../../src/shared/soundStudio"
 import { digestSound } from "./soundFiles"
@@ -22,6 +23,7 @@ export function createSoundMcpHandlers({ service, renderMusic, assertCurrent }: 
     read: async input => {
       assertCurrent()
       switch (input.operation) {
+        case 'validate': return validateProjectResources(service.project)
         case 'draft': return draftState()
         case 'list': {
           const list = await service.list()

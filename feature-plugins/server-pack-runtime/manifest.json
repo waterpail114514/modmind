@@ -6,6 +6,7 @@
   "name": "服务端打包组件",
   "version": "1.0.6",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "hostCapabilities": [

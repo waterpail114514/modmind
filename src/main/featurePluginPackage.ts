@@ -1,16 +1,15 @@
-import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import yauzl from 'yauzl'
 import Ajv, { type ValidateFunction } from 'ajv'
 import { STUDIO_DEFINITION_SCHEMA } from '../shared/studioSchema'
-import { FEATURE_PLUGIN_API, FEATURE_PLUGIN_HOST, FEATURE_PLUGIN_ARCHIVE_LIMIT, FEATURE_PLUGIN_UNPACKED_LIMIT, type FeaturePluginManifest, type FeaturePluginSchema } from '../shared/featurePlugins'
+import { FEATURE_PLUGIN_API, FEATURE_PLUGIN_HOST, type FeaturePluginManifest, type FeaturePluginSchema } from '../shared/featurePlugins'
+import { EXTENSION_UNPACKED_MAX_BYTES, PACKAGE_ARCHIVE_MAX_BYTES } from '../shared/packageLimits'
 
 // Archive format validation only: importing a package never activates its code.
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
+export const FEATURE_MANIFEST_MAX_BYTES = 128 * 1024 ** 2
 const packageEntryFiles = new Set(['manifest.json', 'main.cjs', 'renderer.js', 'renderer.css'])
-const limit = FEATURE_PLUGIN_UNPACKED_LIMIT
-const archiveLimit = FEATURE_PLUGIN_ARCHIVE_LIMIT
 export function isFeaturePluginFile(name: string): boolean {
   if (packageEntryFiles.has(name)) return true
   if (!name.startsWith('assets/') || name.length > 512) return false
@@ -28,6 +27,11 @@ function validateScope(scope: { studioIds?: string[]; loaders?: string[] }): voi
 }
 function validateContributions(manifest: FeaturePluginManifest): void {
   validateScope(manifest)
+  const skills = manifest.workbenchSkills
+  if (skills !== undefined && (!Array.isArray(skills) || skills.length > 32 || !Object.hasOwn(manifest.assets ?? {}, 'skills') ||
+    new Set(skills).size !== skills.length || skills.some(name => typeof name !== 'string' || !idPattern.test(name) ||
+      !name.startsWith(manifest.id + '-') || !Object.hasOwn(manifest.files, `assets/skills/${name}/SKILL.md`)) ||
+    Object.keys(manifest.files).some(file => file.startsWith('assets/skills/') && !skills.includes(file.split('/')[2])))) throw new Error('功能包的工作台 skill 声明或正文无效')
   if (manifest.recentProjectStatus !== undefined && (!object(manifest.recentProjectStatus)
     || (manifest.recentProjectStatus.changeEvent !== undefined && !manifest.events?.includes(manifest.recentProjectStatus.changeEvent)))) throw new Error('插件最近项目状态声明无效')
   if (manifest.events !== undefined && (!Array.isArray(manifest.events) || manifest.events.length > 64 || manifest.events.some(name => typeof name !== 'string' || !/^[a-zA-Z][a-zA-Z0-9:_-]{0,79}$/.test(name)) || new Set(manifest.events).size !== manifest.events.length)) throw new Error('插件事件声明无效')
@@ -39,7 +43,8 @@ function validateContributions(manifest: FeaturePluginManifest): void {
     if (identifiers.some(id => !text(id, 80) || !/^[a-zA-Z][a-zA-Z0-9:_-]*$/.test(id)) || new Set(identifiers).size !== identifiers.length) throw new Error(`插件声明标识无效：${name}`)
   }
   for (const capability of manifest.capabilities ?? []) if (!text(capability.name, 80) || !text(capability.description, 2000)) throw new Error('插件能力说明无效')
-  for (const view of manifest.views ?? []) if (!text(view.label, 80) || !text(view.component, 80) || !text(view.icon, 80) || (view.order !== undefined && !Number.isFinite(view.order)) || (view.loaders !== undefined && (!Array.isArray(view.loaders) || view.loaders.some(loader => !text(loader, 80))))) throw new Error('插件页面声明无效')
+  if (manifest.rendererLoading !== undefined && (manifest.rendererLoading !== 'pages-only' || manifest.settings?.length)) throw new Error('页面按需载入仅支持清单中声明的页面')
+  for (const view of manifest.views ?? []) if ((view.keepAlive !== undefined && typeof view.keepAlive !== 'boolean') || !text(view.label, 80) || !text(view.component, 80) || !text(view.icon, 80) || (view.order !== undefined && !Number.isFinite(view.order)) || (view.loaders !== undefined && (!Array.isArray(view.loaders) || view.loaders.some(loader => !text(loader, 80))))) throw new Error('插件页面声明无效')
   for (const setting of manifest.settings ?? []) if (!text(setting.label, 80) || !text(setting.component, 80) || !['general', 'ai', 'development', 'integrations', 'about'].includes(setting.category)) throw new Error('插件设置声明无效')
   for (const contribution of [...(manifest.views ?? []), ...(manifest.settings ?? []), ...(manifest.actions ?? [])]) validateScope(contribution)
   for (const action of manifest.actions ?? []) {
@@ -108,45 +113,71 @@ export function validateFeaturePluginInput(value: unknown, schema: FeaturePlugin
   }
 }
 export function validateFeaturePluginFiles(files: Map<string, Buffer>): FeaturePluginManifest {
-  const manifest = JSON.parse(files.get('manifest.json')?.toString('utf8') ?? '{}') as FeaturePluginManifest
+  if ([...files.values()].reduce((size, bytes) => size + bytes.length, 0) > EXTENSION_UNPACKED_MAX_BYTES) throw new Error('插件解压内容超过 1 GiB')
+  const hashes = new Map<string, string>()
+  for (const [name, bytes] of files) if (name !== 'manifest.json') hashes.set(name, hash(bytes))
+  return validateFeaturePluginManifest(files.get('manifest.json'), hashes)
+}
+
+export function validateFeaturePluginManifest(manifestBytes: Buffer | undefined, hashes: Map<string, string>): FeaturePluginManifest {
+  const manifest = JSON.parse(manifestBytes?.toString('utf8') ?? '{}') as FeaturePluginManifest
   if (manifest.format !== 'modmind-feature' || manifest.apiVersion !== FEATURE_PLUGIN_API || manifest.hostVersion !== FEATURE_PLUGIN_HOST) throw new Error(`应用功能插件接口或版本不兼容，请使用 API ${FEATURE_PLUGIN_API} 的 ${FEATURE_PLUGIN_HOST} 插件包`)
   if (!idPattern.test(manifest.id) || typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 80 || typeof manifest.version !== 'string' || manifest.version.length > 80) throw new Error('插件标识或名称无效')
   if (manifest.main !== 'main.cjs' || manifest.renderer !== 'renderer.js' || manifest.style !== 'renderer.css') throw new Error('插件入口无效')
-  if (!manifest.files || Object.keys(manifest.files).length > 512 || ['main.cjs', 'renderer.css', 'renderer.js'].some(name => !Object.hasOwn(manifest.files, name)) || files.size !== Object.keys(manifest.files).length + 1 || Object.keys(manifest.files).some(name => !isFeaturePluginFile(name) || name === 'manifest.json') || new Set([...files.keys()].map(name => name.toLowerCase())).size !== files.size) throw new Error('插件文件清单无效')
-  if ([...files.values()].reduce((size, bytes) => size + bytes.length, 0) > limit) throw new Error('插件解压内容超过 128 MiB')
+  if (!manifest.files || Object.keys(manifest.files).length > 512 || ['main.cjs', 'renderer.css', 'renderer.js'].some(name => !Object.hasOwn(manifest.files, name)) || hashes.size !== Object.keys(manifest.files).length || Object.keys(manifest.files).some(name => !isFeaturePluginFile(name) || name === 'manifest.json') || new Set([...hashes.keys()].map(name => name.toLowerCase())).size !== hashes.size) throw new Error('插件文件清单无效')
   for (const [name, digest] of Object.entries(manifest.files)) {
-    const bytes = files.get(name)
-    if (!bytes || hash(bytes) !== digest) throw new Error(`插件文件损坏：${name}`)
+    if (!hashes.has(name) || hashes.get(name) !== digest) throw new Error(`插件文件损坏：${name}`)
   }
   validateContributions(manifest)
   return manifest
 }
 
 export async function prepareFeaturePlugin(archive: string): Promise<PreparedPlugin> {
-  if ((await fs.stat(archive)).size > archiveLimit) throw new Error('插件包超过 64 MiB')
-  const bytes = await fs.readFile(archive)
+  return readFeaturePluginArchive(archive, true)
+}
+
+export async function inspectFeaturePlugin(archive: string): Promise<FeaturePluginManifest> {
+  return (await readFeaturePluginArchive(archive, false)).manifest
+}
+
+function readFeaturePluginArchive(archive: string, retainFiles: boolean): Promise<PreparedPlugin> {
   return new Promise((resolve, reject) => {
-    yauzl.fromBuffer(bytes, { lazyEntries: true }, (error, zip) => {
+    yauzl.open(archive, { lazyEntries: true }, (error, zip) => {
       if (error || !zip) return reject(error ?? new Error('插件包无法读取'))
       const files = new Map<string, Buffer>()
+      const hashes = new Map<string, string>()
       let total = 0
       const fail = (error: unknown): void => { zip.close(); reject(error) }
       zip.on('error', fail)
+      if (zip.fileSize > PACKAGE_ARCHIVE_MAX_BYTES) return fail(new Error('插件包超过 500 MiB'))
+      if (zip.entryCount > 513) return fail(new Error('插件包包含过多文件'))
       zip.on('entry', entry => {
+        const name = entry.fileName
         const type = (entry.externalFileAttributes >>> 16) & 0o170000
-        if (!isFeaturePluginFile(entry.fileName) || files.size >= 513 || files.has(entry.fileName) || (type !== 0 && type !== 0o100000) || entry.uncompressedSize > limit || (total += entry.uncompressedSize) > limit) return fail(new Error('插件包包含不允许的路径、重复文件或过大的内容'))
-        files.set(entry.fileName, Buffer.alloc(0))
+        if (name === 'manifest.json' && entry.uncompressedSize > FEATURE_MANIFEST_MAX_BYTES) return fail(new Error('插件清单过大'))
+        if (!isFeaturePluginFile(name) || hashes.has(name) || files.has(name) || (type !== 0 && type !== 0o100000) || (total += entry.uncompressedSize) > EXTENSION_UNPACKED_MAX_BYTES) return fail(new Error('插件包包含不允许的路径、重复文件或过大的内容'))
         zip.openReadStream(entry, (error, stream) => {
           if (error || !stream) return fail(error ?? new Error('插件文件无法读取'))
-          const chunks: Buffer[] = []
+          const contents = retainFiles || name === 'manifest.json' ? Buffer.allocUnsafe(entry.uncompressedSize) : undefined
+          const digest = name === 'manifest.json' ? undefined : createHash('sha256')
           let size = 0
           stream.on('error', fail)
-          stream.on('data', chunk => { size += chunk.length; if (size > entry.uncompressedSize || size > limit) { stream.destroy(); fail(new Error('插件文件大小无效')) } else chunks.push(chunk) })
-          stream.on('end', () => { files.set(entry.fileName, Buffer.concat(chunks)); zip.readEntry() })
+          stream.on('data', (chunk: Buffer) => {
+            if (size + chunk.length > entry.uncompressedSize) { stream.destroy(new Error('插件文件大小无效')); return }
+            if (contents) chunk.copy(contents, size)
+            digest?.update(chunk)
+            size += chunk.length
+          })
+          stream.on('end', () => {
+            if (size !== entry.uncompressedSize) return fail(new Error('插件文件大小无效'))
+            if (contents) files.set(name, contents)
+            if (digest) hashes.set(name, digest.digest('hex'))
+            zip.readEntry()
+          })
         })
       })
       zip.on('end', () => { try {
-        const manifest = validateFeaturePluginFiles(files)
+        const manifest = validateFeaturePluginManifest(files.get('manifest.json'), hashes)
         if (path.extname(archive).toLowerCase() === '.mmstudio' && !manifest.studios?.length) throw new Error('工作台包未声明领域工作台')
         resolve({ manifest, files })
       } catch (error) { reject(error) } })

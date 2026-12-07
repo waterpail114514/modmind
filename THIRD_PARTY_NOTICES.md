@@ -127,6 +127,15 @@ under `vendor/blockbench`. Distribution of ModMind must preserve these materials
 the corresponding Blockbench source available as required by its license. The licensing of
 the combined distributed application should be reviewed before a public release.
 
+## Forma
+
+The model-studio plugin bundles the Forma 0.4.5 WebAssembly engine and JavaScript
+bindings for offline parametric modeling. The upstream package is `forma-3d`
+by wrong-nebula, licensed under GPL-3.0-or-later.
+
+- Source and build instructions: https://github.com/wrong-nebula/forma/tree/v0.4.5
+- Distribution: https://www.npmjs.com/package/forma-3d/v/0.4.5
+
 ## XMCL Launcher Core
 
 The optional `shader-testing` feature also bundles `@xmcl/core` 2.15.1

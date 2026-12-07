@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { AGENT_TOOL_RECOVERY_GUIDANCE, classifyAiFailure, describeAiFailureForUser } from './aiFailure'
 
 describe('describeAiFailureForUser', () => {
+  it('keeps the subscription limit distinct from a temporarily busy route', () => {
+    const message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 7:11 PM."
+    const expected = '你的codex账户已达到限额，请等待限额重置'
+    expect(describeAiFailureForUser(message)).toBe(expected)
+    expect(describeAiFailureForUser(expected)).toBe(expected)
+    expect(classifyAiFailure('HTTP 429: ' + message)).toMatchObject({ code: 'CODEX_USAGE_LIMIT', transient: false })
+    expect(classifyAiFailure('HTTP 429 Too Many Requests')).toMatchObject({ code: 'RATE_LIMIT', transient: true })
+  })
   it.each(['网络请求超时', '网络连接失败', '无法解析供应商地址', '供应商证书校验失败', '模型列表接口不存在或不支持访问', 'HTTP 401'])('preserves model discovery context and reason through IPC presentation: %s', reason => {
     const message = `无法读取供应商模型列表（${reason}），请检查网络后重试`
     expect(describeAiFailureForUser(new Error(`Error invoking remote method 'beginner-codex:prepare': Error: ${message}`))).toBe(message)
@@ -65,7 +73,7 @@ describe('describeAiFailureForUser', () => {
 
   it('keeps authentication, quota, model, and connection causes distinct', () => {
     expect(describeAiFailureForUser(`{"error":{"message":"Invalid value: 'ultra'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'.","type":"invalid_request_error"}}`))
-      .toBe('模型线路不支持 ultra 思考强度。请选择自动或线路支持的档位后重试。')
+      .toBe('模型线路不支持 ultra 思考强度。请选择线路支持的档位后重试。')
     expect(describeAiFailureForUser('401 Unauthorized: {"code":"API_KEY_DISABLED","message":"API key is disabled"}'))
       .toContain('API Key 已被禁用')
     expect(describeAiFailureForUser('401 Unauthorized')).toContain('凭证无效')

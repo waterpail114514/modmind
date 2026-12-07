@@ -68,9 +68,12 @@ export function ImageComposer({ data, models, ratios, references, context, busy,
     }} />
     <div className="oc-prompt-resize" role="separator" aria-label="调整提示词高度" aria-orientation="horizontal" aria-valuenow={promptHeight} aria-valuemin={64} aria-valuemax={360} tabIndex={0} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeRef.current = { pointer: event.pointerId, y: event.clientY, height: promptHeight }; }} onPointerMove={event => { if (resizeRef.current?.pointer === event.pointerId) setPromptHeight(Math.max(64, Math.min(360, resizeRef.current.height + event.clientY - resizeRef.current.y))); }} onPointerUp={event => { resizeRef.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { resizeRef.current = null; }} onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); setPromptHeight(value => Math.max(64, Math.min(360, value + (event.key === 'ArrowDown' ? 16 : -16)))); } }}><i /></div>
     <div className="oc-composer-controls">
-      <label className="oc-model-select"><select aria-label="图片模型" value={data.model} disabled={locked} onChange={event => onModelChange(event.target.value)}>{[...new Set([data.model, ...models])].filter(Boolean).map(model => <option key={model} value={model}>{model}</option>)}</select><ChevronDown size={12} /></label>
+      <label className="oc-model-select"><select aria-label="图片模型" value={data.model} disabled={locked || !models.length} onChange={event => onModelChange(event.target.value)}>
+        {!models.length && <option value="">暂无可用模型</option>}
+        {models.map(model => <option key={model} value={model}>{model}</option>)}
+      </select><ChevronDown size={12} /></label>
+      <ImagePresetFields field="preset" data={{kind:'generate',title:data.title,subtitle:'',style:data.style,presetId:data.presetId,presetPrompt:data.presetPrompt}} onChange={patch=>onChange({presetId:patch.presetId,presetPrompt:patch.presetPrompt,style:patch.style})} />
       <div className="oc-composer-spacer" />
-      {data.image?.url && data.image.url !== own?.url && <button className="oc-use-image" disabled={locked} onClick={() => onChange({ referenceImage: data.image })}>使用当前图片</button>}
       <button className="oc-composer-icon" aria-label="上传参考图" title="上传参考图" disabled={locked} onClick={() => upload.current?.click()}>{uploading ? <LoaderCircle size={16} className="animate-spin" /> : <ImagePlus size={16} />}</button>
       <input ref={upload} type="file" accept={IMAGE_ACCEPT} data-testid="node-reference-upload" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; void selectFile(file); }} />
       <div className="oc-image-settings-wrap">
@@ -78,7 +81,7 @@ export function ImageComposer({ data, models, ratios, references, context, busy,
         {settingsAnchor && <CanvasPopover anchor={settingsAnchor} above className="oc-image-settings" role="dialog" label="图像设置" onClose={() => setSettingsAnchor(null)}>
           <div className="oc-settings-heading">图像设置<button aria-label="关闭图像设置" onClick={() => setSettingsAnchor(null)}><X size={14} /></button></div>
           <label className="oc-field">质量<select aria-label="生成质量" value={data.quality ?? "medium"} onChange={event => onChange({quality: event.target.value as CanvasImageNodeData["quality"]})}>{[["low","低"],["medium","中"],["high","高"],["auto","自动"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <ImagePresetFields data={{kind:'generate',title:data.title,subtitle:'',style:data.style,presetId:data.presetId,presetPrompt:data.presetPrompt}} onChange={patch=>onChange({presetId:patch.presetId,presetPrompt:patch.presetPrompt,style:patch.style})} />
+          <ImagePresetFields field="prompt" data={{kind:'generate',title:data.title,subtitle:'',style:data.style,presetId:data.presetId,presetPrompt:data.presetPrompt}} onChange={patch=>onChange({presetId:patch.presetId,presetPrompt:patch.presetPrompt,style:patch.style})} />
           {resolutions.length > 1 && <>
             <span className="oc-settings-label">分辨率</span>
             <div className="oc-resolution-options">{resolutions.map(option => <button key={option.label} aria-pressed={size === option.size} onClick={() => onChange({ resolution: option.label })}>{option.label}{size === option.size && <Check size={12} />}</button>)}</div>
@@ -91,7 +94,6 @@ export function ImageComposer({ data, models, ratios, references, context, busy,
       <label className="oc-count-control">数量<select aria-label="批量生成数量" value={data.count ?? 1} disabled={locked} onChange={event => onChange({ count: Number(event.target.value) })}>{Array.from({length:10}, (_,i) => <option key={i+1} value={i+1}>{i+1} 张</option>)}</select></label>
       <button className="oc-generate" aria-label={busy ? "正在生成" : "生成"} title="生成 · Ctrl / ⌘ + Enter" disabled={locked || !canGenerate} onClick={onGenerate}>{busy ? <LoaderCircle size={17} className="animate-spin" /> : <ArrowUp size={18} />}</button>
     </div>
-    <div className="oc-result-actions" aria-hidden={!data.image?.url} style={{visibility:data.image?.url?'visible':'hidden'}}>{[["process","送去处理"],["save","另存为"],["project","加入项目"]].map(([action,label]) => <button key={action} className="oc-button" disabled={!data.image?.url} onClick={() => window.dispatchEvent(new CustomEvent("modmind-canvas-image-action", {detail:{action, url:data.image!.url, model:data.model, title:data.title}}))}>{label}</button>)}</div>
     {expanded && <Dialog open onOpenChange={setExpanded}><DialogContent className="open-canvas-modal oc-expanded-prompt"><DialogTitle>编辑提示词</DialogTitle><DialogDescription>修改会同步到当前节点，关闭后保留内容。</DialogDescription><textarea autoFocus aria-label="放大提示词编辑器" style={{ fontSize }} value={data.prompt} onChange={event => onChange({ prompt: event.target.value })} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !locked && canGenerate) { event.preventDefault(); setExpanded(false); onGenerate(); } }} /><div className="oc-actions"><button className="oc-button" onClick={() => setExpanded(false)}>完成</button></div></DialogContent></Dialog>}
   </div>;
 }

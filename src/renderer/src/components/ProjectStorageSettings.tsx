@@ -9,7 +9,7 @@ export default function ProjectStorageSettings({ project, recent, editorDirty, o
 }): React.JSX.Element {
   const [directory, setDirectory] = useState('')
   const [selected, setSelected] = useState('')
-  const [busy, setBusy] = useState<'choose' | 'relocate' | ''>('')
+  const [busy, setBusy] = useState<'choose' | 'reset' | 'relocate' | ''>('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const api = window.modmind.project
@@ -25,7 +25,7 @@ export default function ProjectStorageSettings({ project, recent, editorDirty, o
     return () => { mounted = false }
   }, [api])
 
-  const run = async (operation: 'choose' | 'relocate'): Promise<void> => {
+  const run = async (operation: 'choose' | 'reset' | 'relocate'): Promise<void> => {
     setBusy(operation)
     setError('')
     setMessage('')
@@ -33,6 +33,10 @@ export default function ProjectStorageSettings({ project, recent, editorDirty, o
       if (operation === 'choose') {
         const chosen = await api.chooseDirectory()
         if (chosen) setDirectory(chosen)
+      } else if (operation === 'reset') {
+        const restored = await api.resetDirectory()
+        setDirectory(restored)
+        setMessage('已恢复默认保存位置')
       } else if (candidate) {
         const relocated = await api.relocate(candidate.path)
         if (relocated) {
@@ -52,7 +56,10 @@ export default function ProjectStorageSettings({ project, recent, editorDirty, o
     <div className="settings-heading"><h2>项目存储</h2></div>
     <div className="settings-actions">
       <span title={directory}>{directory || '默认保存位置'}</span>
-      <button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void run('choose')}>更改默认位置</button>
+      <div className="settings-button-group">
+        <button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void run('choose')}>更改默认位置</button>
+        <button className="secondary-button compact" type="button" disabled={Boolean(busy)} onClick={() => void run('reset')}>恢复默认位置</button>
+      </div>
     </div>
     <div className="settings-form">
       <label className="field-label" style={{ gridColumn: '1 / -1', minWidth: 0 }}>迁移已有项目

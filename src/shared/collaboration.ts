@@ -47,17 +47,19 @@ export interface CollaborationSpace {
   storageRemainingBytes?: string; downloadLimitBytes?: string; downloadGrantedBytes?: string; downloadRemainingBytes?: string
 }
 export interface CollaborationCapabilities {
-  enabled: boolean; protocolVersion: number; formatVersions?: number[]; objectTypes?: string[]
+  shortInvites?: boolean
+  enabled: boolean; protocolVersion: number; reviewedProjectName?: boolean; independentTransfers?: boolean; formatVersions?: number[]; objectTypes?: string[]
   maxObjectBytes?: number; batchSize?: number; dependenciesPerObject?: number; stateBytes?: number
 }
 export interface CollaborationTransfer {
   id: string; operation: string; status: 'running' | 'succeeded' | 'failed' | 'cancelled'
-  phase: string; done: number; total: number; error?: string; errorCode?: string; result?: Record<string, unknown>
+  phase: string; done: number; total: number; progressUnit?: 'bytes'; error?: string; errorCode?: string; result?: Record<string, unknown>
 }
 export interface CollaborationSyncStatus {
   projectId: string; currentVersionId: string | null; baseVersionId: string | null
 }
 export interface CollaborationOverview {
+  independentTransfers?: boolean; peerReview?: boolean; autoSync?: boolean
   accountId?: string; connected: boolean; enabled: boolean; keyReady: boolean; offline: boolean; error?: string; updatedAt?: string
   project?: CollaborationProject; projects: CollaborationProject[]; members: CollaborationMember[]
   tasks: CollaborationTask[]; knowledge: CollaborationEntry[]; submissions: CollaborationEntry[]

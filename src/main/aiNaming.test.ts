@@ -7,10 +7,10 @@ afterEach(() => vi.unstubAllGlobals())
 it('shares the configured naming request while honoring model selection', async () => {
   const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: '{"namespace":"lightning_sword"}' } }] })))
   vi.stubGlobal('fetch', fetcher)
-  const result = await requestAiName({ prompt: 'name this project', config: { baseUrl: 'https://naming.invalid/v1/', apiKey: 'test', model: 'default' }, model: 'selected' })
+  const result = await requestAiName({ prompt: 'name this project', config: { baseUrl: 'https://naming.invalid/v1/', apiKey: 'test', model: 'default' }, model: 'selected', reasoningEffort: 'minimal' })
   expect(result).toBe('{"namespace":"lightning_sword"}')
   expect(fetcher.mock.calls[0][0]).toBe('https://naming.invalid/v1/chat/completions')
-  expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({ model: 'selected', messages: [{ role: 'user', content: 'name this project' }] })
+  expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({ model: 'selected', reasoning_effort: 'minimal', messages: [{ role: 'user', content: 'name this project' }] })
 })
 
 it('supports the local naming runner and rejects unavailable or empty results', async () => {

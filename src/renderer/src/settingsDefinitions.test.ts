@@ -22,9 +22,10 @@ describe('settings definition compatibility', () => {
     expect(result.visibleSections.map(section => section.id)).toEqual(['settings-ai'])
   })
   it('preserves category and section IDs, order, labels, descriptions and search keywords', () => {
-    expect(settingsCategories.filter(category => category.id !== 'cloud')).toEqual(baseline.settings.categories)
-    const externalIds = new Set(['settings-image', 'settings-release'])
-    const addedIds = new Set(['settings-cloud', 'settings-authors', 'settings-feature-plugins', 'settings-contributions', 'settings-project-storage', 'settings-feature-install'])
+    // The former standalone cloud category moved into 通用 when the account page took over cloud storage.
+    expect(settingsCategories).toEqual((baseline.settings.categories as typeof settingsCategories).map(category => category.id === 'ai' ? { ...category, description: '选择适合你的模型，管理图像服务。' } : category))
+    const externalIds = new Set(['settings-image', 'settings-release', 'settings-approval'])
+    const addedIds = new Set(['settings-cloud', 'settings-authors', 'settings-support', 'settings-feature-plugins', 'settings-contributions', 'settings-project-storage', 'settings-feature-install'])
     expect(settingsSections.filter(section => !addedIds.has(section.id)).map(section => section.id === 'settings-ai'
       ? { ...section, keywords: section.keywords.replace(' 更长上下文 超长上下文 256K 272K 消费', '') } : section.id === 'settings-appearance' ? { ...section, keywords: section.keywords.replace(' 字体大小 字号 缩放 font size zoom', '') } : section)).toEqual(baseline.settings.sections.filter(section => !externalIds.has(section.id)))
   })
@@ -51,11 +52,17 @@ describe('settings definition compatibility', () => {
     }
   })
 
+  it('finds the Star link in About and from settings search', () => {
+    const available = new Set(settingsSections.map(section => section.id))
+    expect(findSettingsSections(available, 'about', '').visibleSections.map(section => section.id)).toContain('settings-support')
+    expect(findSettingsSections(available, 'general', 'GitHub Star').visibleSections.map(section => section.id)).toEqual(['settings-support'])
+  })
+
   it.each(baseline.searchCases)('preserves "$query" in $activeCategory for the available sections', scenario => {
     const external = baseline.settings.sections.filter(section => ['settings-image', 'settings-release'].includes(section.id))
     const result = findSettingsSections(new Set(scenario.availableIds), scenario.activeCategory, scenario.query, external)
     expect(result.searching).toBe(scenario.searching)
-    expect(result.visibleSections.map(section => section.id).sort()).toEqual([...scenario.visibleIds].sort())
+    expect(result.visibleSections.map(section => section.id).sort()).toEqual(scenario.visibleIds.filter(id => id !== 'settings-approval').sort())
   })
 
   it('does not expose a removed plugin setting or lose it from search after registration', () => {

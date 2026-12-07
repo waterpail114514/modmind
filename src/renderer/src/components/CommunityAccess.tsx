@@ -15,7 +15,7 @@ export function CommunityAccess({ children }: { children: (account: CommunityOve
       const body = next.termsAccepted ? undefined : await window.modmind.community.terms()
       if (generation.current !== request) return
       setAccount(next); setTerms(body); setRead(false); setWaiting(false)
-    } catch (cause) { if (generation.current === request) { const message = communityError(cause); if (/账号.*切换|请先.*(?:连接|登录|登记)|设备身份.*改变|授权.*到期|撤销/.test(message)) setAccount(undefined); setError(message) } }
+    } catch (cause) { if (generation.current === request) { const message = communityError(cause); if (/账号.*切换|请先.*(?:连接|登录|登记)|设备身份.*改变|授权.*到期|撤销/.test(message)) setAccount(undefined); setError(/^请先(?:连接|登录|登记)/.test(message) ? '' : message) } }
     finally { if (generation.current === request) setBusy(false) }
   }
   useEffect(() => {

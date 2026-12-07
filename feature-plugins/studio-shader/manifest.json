@@ -6,6 +6,7 @@
   "name": "光影工作台",
   "version": "1.2.4",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "hostCapabilities": [

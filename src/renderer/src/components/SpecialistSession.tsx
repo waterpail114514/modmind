@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, CircleAlert, LoaderCircle } from 'lucide-react'
+import { ArrowLeft, CircleAlert, Info, LoaderCircle } from 'lucide-react'
 import type { SpecialistSessionEvent, SpecialistSessionHeader } from '../../../shared/specialistSession'
 import { specialistGapNoticePrefix } from '../../../shared/specialistSession'
 import { replaySpecialistEvents, type WorkbenchTimelineItem } from '../workbenchTimeline'
 import AgentActivityList from './AgentActivityList'
 import AgentMessage from './AgentMessage'
 import AgentReasoning from './AgentReasoning'
+import { ConversationPageTitle, ConversationRailToggle, type ConversationRailControl } from './ConversationPageHeader'
+import MoreActions from './MoreActions'
 import { ReplyMarkdown } from './ReplyImages'
 import WorkbenchConversation from './WorkbenchConversation'
 import './specialist-session.css'
@@ -41,7 +43,7 @@ function groupTimeline(items: WorkbenchTimelineItem[]): Row[] {
 
 function TimelineRow({ item, onOpenFile }: { item: WorkbenchTimelineItem; onOpenFile?: (path: string) => void }): React.JSX.Element | null {
   if (item.kind === 'user') return <AgentMessage role="user" content={item.content} time={item.time} />
-  if (item.kind === 'reasoning') return <AgentReasoning reasoning={item.reasoning} running={item.status === 'running'} startedAt={item.time} expandWhileRunning />
+  if (item.kind === 'reasoning') return <AgentReasoning reasoning={item.reasoning} running={item.status === 'running'} timing={item.timing} expandWhileRunning />
   if (item.kind === 'thinking') return <AgentActivityList items={[item]} onOpenFile={onOpenFile} />
   if (item.kind === 'diff') return <AgentActivityList onOpenFile={onOpenFile} items={(item.diff ?? []).map(file => ({
     ...item, id: `${item.id}:${file.path}`, kind: 'tool' as const,
@@ -62,11 +64,12 @@ function TimelineRow({ item, onOpenFile }: { item: WorkbenchTimelineItem; onOpen
  * One specialist's own trajectory. It replaces the workbench above the coordinator
  * breadcrumb and reuses the same transcript, so its rules match exactly.
  */
-export default function SpecialistSession({ projectPath, taskId, title, parentTitle, onBack, onOpenFile }: {
+export default function SpecialistSession({ projectPath, taskId, title, parentTitle = '主代理对话', conversationRail, onBack, onOpenFile }: {
   projectPath: string
   taskId: string
   title?: string
   parentTitle?: string
+  conversationRail?: ConversationRailControl
   onBack: () => void
   onOpenFile?: (path: string) => void
 }): React.JSX.Element {
@@ -106,23 +109,32 @@ export default function SpecialistSession({ projectPath, taskId, title, parentTi
   }, [projectPath, taskId, retry])
   const timeline = useMemo(() => replaySpecialistEvents(events, taskId, !finished), [events, taskId, finished])
   const rows = useMemo(() => groupTimeline(timeline), [timeline])
-  const heading = title ?? header?.request ?? ''
+  const heading = title || header?.request || '专员工作记录'
   const status = header ? PHASE_LABELS[header.phase] : loading ? '读取中' : ''
   const fallback = finished && !rows.length ? header?.summary || header?.error : ''
   return <section className="specialist-session" aria-label="专员工作记录">
-    <header className="specialist-session-crumb">
-      <button type="button" className="icon-button specialist-crumb-back" aria-label="返回主代理对话" title="返回主代理对话" onClick={onBack}><ArrowLeft size={17} /></button>
-      <button type="button" className="specialist-crumb-parent" onClick={onBack} title="返回主代理对话">{parentTitle || '主代理对话'}</button>
-      <span className="specialist-crumb-separator" aria-hidden="true">/</span>
-      <strong className="specialist-crumb-current" title={heading}>{heading || '专员工作记录'}</strong>
-      <small>{[header ? SKILL_LABELS[header.skill] ?? header.skill : '', status].filter(Boolean).join(' · ')}</small>
+    <header className="conversation-page-header">
+      <nav className="specialist-session-crumb" aria-label="专员工作记录导航">
+        <button type="button" className="specialist-crumb-parent" onClick={onBack} aria-label={parentTitle} aria-description="返回主代理对话">
+          <ArrowLeft size={15} />
+          <ConversationPageTitle as="span" title={parentTitle} />
+        </button>
+        <span className="specialist-crumb-separator" aria-hidden="true">/</span>
+        <div className="specialist-crumb-current"><ConversationPageTitle title={heading} /></div>
+      </nav>
+      <div className="agent-workbench-actions">
+        <small className="specialist-session-phase">{[header ? SKILL_LABELS[header.skill] ?? header.skill : '', status].filter(Boolean).join(' · ')}</small>
+        {header ? <MoreActions label="专员详情" icon={<Info size={15} />}>
+          <dl className="specialist-session-details">
+            <dt>模型</dt><dd>{header.model}</dd>
+            {header.peer ? <><dt>独立核查</dt><dd>{header.peer}</dd></> : null}
+            {header.inputs.length ? <><dt>参考输入</dt><dd>{header.inputs.join('\n')}</dd></> : null}
+            {header.outputs.length ? <><dt>交付文件</dt><dd>{header.outputs.join('\n')}</dd></> : null}
+          </dl>
+        </MoreActions> : null}
+        {conversationRail ? <ConversationRailToggle {...conversationRail} /> : null}
+      </div>
     </header>
-    {header ? <div className="specialist-session-meta">
-      <span>{header.model}</span>
-      {header.peer ? <span>独立核查 {header.peer}</span> : null}
-      {header.outputs.length ? <span title={header.outputs.join('\n')}>交付 {header.outputs.length} 个文件</span> : null}
-      {header.inputs.length ? <span title={header.inputs.join('\n')}>参考 {header.inputs.length} 个输入</span> : null}
-    </div> : null}
     {error ? <div className="specialist-session-status" role="alert"><CircleAlert size={15} /><span>{error}</span><button type="button" className="secondary-button compact" onClick={() => setRetry(value => value + 1)}>重试</button></div>
       : loading ? <div className="specialist-session-status" role="status"><LoaderCircle className="spin" size={15} /><span>正在读取这位专员的工作记录…</span></div>
       : rows.length ? <WorkbenchConversation projectPath={projectPath} rows={rows} isUserRow={row => row.kind === 'user'} renderRow={row => row.kind === 'tool-group'

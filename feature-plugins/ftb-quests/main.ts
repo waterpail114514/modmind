@@ -46,6 +46,31 @@ return { modpackWriteFtbQuest: async (input) => {
     return { success: true, path: relative };
 } }
 }
+actions["modpack_ftb_quests_query"] = async (input) => {
+    const project = host.requireProject();
+    if (!isModpackProject(project))
+        throw new Error('current project is not a modpack');
+    switch (input.operation) {
+        case 'book': return readFtbQuestBook(project);
+        case 'backups': return listFtbQuestBackups(project);
+        case 'shapes': return resolveFtbQuestShapes(project);
+        case 'item-names': {
+            const ids = Array.isArray(input.itemIds) ? input.itemIds.filter((id): id is string => typeof id === 'string').slice(0, 200) : [];
+            return resolveFtbQuestItemNames(project, ids);
+        }
+        default: throw new Error('未知 FTB 任务书查询操作');
+    }
+}
+actions["modpack_restore_ftb_quest_backup"] = async (input) => {
+    const project = host.requireProject();
+    if (!isModpackProject(project))
+        throw new Error('current project is not a modpack');
+    if (input.confirmed !== true)
+        throw new Error('恢复 FTB 任务书备份需要用户明确要求并传 confirmed=true');
+    if (typeof input.id !== 'string' || !input.id.trim() || typeof input.baseline !== 'string' || !input.baseline.trim())
+        throw new Error('恢复备份需要 id 和当前书本的 baseline');
+    return restoreFtbQuestBackup(project, input.id.trim(), input.baseline.trim());
+}
 actions["modpack_write_ftb_quest"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackWriteFtbQuest!(input)
 return { actions, createMcpHandlers, inspectFtbQuestIcon, refreshFtbQuestResources, resolveFtbQuestDependencyTexture, resolveFtbQuestIcon, resolveFtbQuestItemNames, resolveFtbQuestShapes, listFtbQuestBackups, readFtbQuestBook, restoreFtbQuestBackup, saveFtbQuestBook,  }
 }

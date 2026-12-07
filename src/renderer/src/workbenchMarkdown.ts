@@ -1,15 +1,19 @@
-import { marked, Marked } from 'marked'
+import { marked, Marked, type Tokens, type Renderer } from 'marked'
+import { markdownProjectFile } from '../../shared/projectFileLinks'
 import { projectImageReference } from '../../shared/projectImages'
 import { projectModelReference } from '../../shared/projectModels'
 
 const renderer = new marked.Renderer()
 const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
 renderer.html = ({ text }) => escapeHtml(text)
-renderer.link = function ({ href, tokens, text }) {
+function renderLink(this: Renderer, { href, tokens, text }: Tokens.Link, projectPath?: string, sources = false): string {
   const label = this.parser.parseInline(tokens)
   if (/data-reply-(image|model)=/.test(label)) return label
+  if (sources && href.startsWith('modmind-source:')) return `<button type="button" class="inspiration-source-link" data-source="${escapeHtml(href)}">${label}</button>`
   const model = projectModelReference(href)
   if (model) return `<span class="reply-model-slot" data-reply-model="${escapeHtml(model)}" data-image-caption="${escapeHtml(text)}"></span>`
+  const file = markdownProjectFile(href, projectPath)
+  if (file) return `<span data-project-file="${escapeHtml(file)}">${label}</span>`
   return /^https?:\/\//i.test(href)
     ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
     : label
@@ -30,13 +34,6 @@ renderer.text = function (token) {
   return renderText.call(this, { ...token, text: token.text.replace(/\\u(?:200[bcd]|feff)/gi, '') })
 }
 
-const sourceRenderer = new marked.Renderer()
-Object.assign(sourceRenderer, renderer)
-sourceRenderer.link = function (token) {
-  if (token.href.startsWith('modmind-source:')) return `<button type="button" class="inspiration-source-link" data-source="${escapeHtml(token.href)}">${this.parser.parseInline(token.tokens)}</button>`
-  return renderer.link.call(this, token)
-}
-
 const replyMarkdown = new Marked({
   tokenizer: {
     emStrong(src, maskedSrc, prevChar) {
@@ -52,6 +49,8 @@ const replyMarkdown = new Marked({
   }
 })
 
-export function renderWorkbenchMarkdown(content: string, sources = false): string {
-  return replyMarkdown.parse(content, { async: false, gfm: true, breaks: true, renderer: sources ? sourceRenderer : renderer })
+export function renderWorkbenchMarkdown(content: string, sources = false, projectPath?: string): string {
+  const scoped: Renderer = Object.create(renderer)
+  scoped.link = function (token) { return renderLink.call(this, token, projectPath, sources) }
+  return replyMarkdown.parse(content, { async: false, gfm: true, breaks: true, renderer: scoped })
 }

@@ -6,6 +6,7 @@
   "name": "光影源码",
   "version": "1.0.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "dependencies": [
@@ -22,6 +23,7 @@
     {
       "id": "shader-source",
       "label": "光影源码",
+      "keepAlive": true,
       "component": "ShaderSources",
       "icon": "FileCode2",
       "group": "开发",

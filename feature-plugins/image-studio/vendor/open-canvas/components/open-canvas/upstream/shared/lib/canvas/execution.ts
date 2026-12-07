@@ -23,6 +23,7 @@ import {
   SerializedCanvasGraph,
 } from './types';
 import { resolvePublicModelRoute } from '../../services/public-ai-models';
+import { canvasCatalogSettings, canvasImageModel } from '../../../../../../lib/open-canvas/catalog';
 
 export interface ResolvedCanvasNodeInputs {
   textInputs: Array<{
@@ -794,7 +795,8 @@ export function buildCanvasMediaTaskDescriptor(
 
 export function buildCanvasNodeTaskDescriptor(
   graph: SerializedCanvasGraph,
-  nodeId: string
+  nodeId: string,
+  catalog = canvasCatalogSettings()
 ):
   | CanvasTextTaskDescriptor
   | CanvasMediaTaskDescriptor
@@ -809,6 +811,10 @@ export function buildCanvasNodeTaskDescriptor(
   }
 
   const nodeData = normalizeCanvasNodeData(node.type, node.data);
+  if (nodeData.nodeType === 'image') {
+    nodeData.model = canvasImageModel(nodeData.model, catalog);
+    if (!nodeData.model) return { ok: false, code: 'invalid_model', message: '暂无可用图片模型，请重新读取模型列表' };
+  }
   const inputs = resolveCanvasNodeInputs(graph, nodeId);
 
   if (nodeData.nodeType === 'text' || nodeData.nodeType === 'note') {

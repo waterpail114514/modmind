@@ -81,6 +81,24 @@ describe('device integration protocol', () => {
     expect(new Headers(calls[0][1].headers).get('Idempotency-Key')).not.toBe(new Headers(calls[1][1].headers).get('Idempotency-Key'))
   })
 
+  it('scans and leases the exact provider/model pair chosen for a single canvas job', async () => {
+    const canvas = { provider: 'future-west', model: 'west-image-b' }
+    const signal = new AbortController().signal
+    const metadata = { selection: 'follow', ...canvas, available: true, choices: [{account: canvas.provider, label: 'West', available: true}], models: ['west-image-a', canvas.model] }
+    const scan = vi.fn(async (_url: string | URL | Request) => jsonResponse({ success: true, data: metadata }))
+    const result = await queryDeviceImageProvider('https://site.example.com', 'account-key', signal, scan, [], canvas.provider)
+    expect(String(scan.mock.calls[0][0])).toContain('?canvasRoute=future-west')
+    expect(result.models).toEqual(metadata.models)
+    const credentials = { siteUrl: 'https://site.example.com', apiKey: 'account-key', username: 'example' }
+    const grant = { baseUrl: 'https://images.example.com/v1', apiKey: 'temporary-image', transport: 'sse', ...canvas }
+    const lease = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body)).canvas).toEqual(canvas)
+      return jsonResponse(grant)
+    })
+    await expect(requestDeviceImageLease(credentials, signal, lease, undefined, canvas)).resolves.toMatchObject({ ...canvas, transport: 'sse' })
+    await expect(requestDeviceImageLease(credentials, signal, async () => jsonResponse({ ...grant, model: 'other-model' }), undefined, canvas)).rejects.toThrow('不一致')
+  })
+
   it('uses a routing session and preserves the complete independently selected image context', async () => {
     const context = { baseUrl: 'https://ls.example.com/v1', apiKey: 'temporary-ls', model: 'gpt-image-2', provider: 'ls', expiresAt: new Date(Date.now() + 600_000).toISOString() }
     const fetcher = vi.fn(async () => jsonResponse(context))
@@ -126,7 +144,8 @@ describe('device integration protocol', () => {
   })
 
   it.each([
-    { model: undefined }, { model: '' }, { provider: 'unknown' }, { expiresAt: 'invalid' },
+    { model: undefined }, { model: '' }, { provider: '' }, { provider: ['ls'] }, { provider: 'follow' },
+    { provider: 'with\nnewline' }, { provider: 'x'.repeat(129) }, { expiresAt: 'invalid' },
     { expiresAt: '2000-01-01T00:00:00.000Z' }
   ])('rejects incomplete or expired official image contexts (%j)', async invalid => {
     const fetcher = vi.fn(async () => jsonResponse({ baseUrl: 'https://images.example.test/v1', apiKey: 'temporary', model: 'gpt-image-2', provider: 'ls', ...invalid }))
@@ -134,13 +153,27 @@ describe('device integration protocol', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
-  it('queries independent image metadata without requesting an image lease', async () => {
-    const metadata = { selection: 'ls', provider: 'ls', available: true, message: '生图配置已就绪', choices: [{ account: 'ls', label: 'LS', available: true }], model: 'gpt-image-2', leasePath: '/api/device/image-lease' }
+  it.each([
+    ['ls', 'ls', 'gpt-image-2'], ['htu', 'htu', 'htu-1.5'], ['follow', 'future-route.v2', 'future-model']
+  ])('reads image selection %s and provider %s without requesting a lease', async (selection, provider, model) => {
+    const metadata = { selection, provider, available: true, message: '生图配置已就绪', choices: [{ account: provider, label: '当前线路', available: true }, { account: 'future:standby', label: '备用线路', available: false }], model, leasePath: '/api/device/image-lease' }
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => jsonResponse({ success: true, data: metadata }))
     await expect(queryDeviceImageProvider('https://site.example.com', 'mdr_session', new AbortController().signal, fetcher)).resolves.toEqual(metadata)
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(fetcher.mock.calls[0][0]).toBe('https://site.example.com/api/device/image-provider')
     expect(new Headers(fetcher.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer mdr_session')
+  })
+
+  it('keeps unavailable image metadata and skips malformed choices', async () => {
+    const data = { selection: 'follow', provider: null, available: false, model: null, choices: [{ account: ['ls'], available: true }] }
+    const fetcher = async () => jsonResponse({ success: true, data })
+    await expect(queryDeviceImageProvider('https://site.example.com', 'account-key', new AbortController().signal, fetcher)).resolves.toMatchObject({ ...data, choices: [] })
+  })
+
+  it.each([{ selection: ['ls'] }, { provider: 'follow' }, { provider: '  ' }, { provider: null }, { model: null }])('rejects malformed available image metadata (%j)', async invalid => {
+    const data = { selection: 'follow', provider: 'ls', available: true, model: 'image-model', ...invalid }
+    const fetcher = async () => jsonResponse({ success: true, data })
+    await expect(queryDeviceImageProvider('https://site.example.com', 'account-key', new AbortController().signal, fetcher)).rejects.toThrow('生图配置')
   })
 
   it.each([200, 403])('redacts and bounds reflected metadata and lease errors (HTTP %s)', async status => {

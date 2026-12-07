@@ -2,7 +2,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { copyProjectDirectory, defaultProjectDirectory, readProjectDirectory, reserveProjectDirectory, saveProjectDirectory } from './projectStorage'
+import { configureAgentProtection } from './agentProtection'
+import { copyProjectDirectory, defaultProjectDirectory, readProjectDirectory, reserveProjectDirectory, resetProjectDirectory, saveProjectDirectory } from './projectStorage'
 
 const roots: string[] = []
 async function temporaryDirectory(): Promise<string> {
@@ -12,6 +13,7 @@ async function temporaryDirectory(): Promise<string> {
 }
 
 afterEach(async () => {
+  configureAgentProtection([])
   await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true })))
 })
 
@@ -48,5 +50,34 @@ describe('project storage', () => {
     await copyProjectDirectory(source, destination)
     await fs.writeFile(path.join(destination, '.modmind', 'history.json'), 'edited')
     expect(await fs.readFile(path.join(source, '.modmind', 'history.json'), 'utf8')).toBe('original')
+  })
+
+  it('rejects saving, reading, or reserving projects inside protected ModMind directories and allows reset', async () => {
+    const root = await temporaryDirectory()
+    const install = path.join(root, 'ModMind')
+    const nestedInstall = path.join(install, 'projects')
+    const userData = path.join(root, 'user-data')
+    const preference = path.join(userData, 'project-directory.json')
+    const fallback = defaultProjectDirectory(path.join(root, 'Documents'))
+    await fs.mkdir(nestedInstall, { recursive: true })
+    await fs.mkdir(userData, { recursive: true })
+    configureAgentProtection([install, userData])
+
+    await expect(saveProjectDirectory(preference, install)).rejects.toThrow('ModMind 安装目录或应用数据目录')
+    await expect(saveProjectDirectory(preference, nestedInstall)).rejects.toThrow('ModMind 安装目录或应用数据目录')
+    await expect(saveProjectDirectory(preference, userData)).rejects.toThrow('ModMind 安装目录或应用数据目录')
+    await expect(reserveProjectDirectory(install, 'demo')).rejects.toThrow('ModMind 安装目录或应用数据目录')
+    await expect(reserveProjectDirectory(path.join(install, 'missing-sub'), 'demo')).rejects.toThrow('ModMind 安装目录或应用数据目录')
+    await expect(fs.stat(path.join(install, 'missing-sub'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // Reserving under the parent of the install dir still works and skips the protected folder name.
+    const allocated = await reserveProjectDirectory(root, 'ModMind')
+    expect(allocated).toBe(path.join(root, 'ModMind-2'))
+
+    // A previously saved protected preference is rejected on read and can be restored to default.
+    await fs.writeFile(preference, JSON.stringify(install), 'utf8')
+    await expect(readProjectDirectory(preference, fallback)).rejects.toThrow('恢复默认位置')
+    expect(await resetProjectDirectory(preference, fallback)).toBe(fallback)
+    expect(await readProjectDirectory(preference, fallback)).toBe(fallback)
   })
 })

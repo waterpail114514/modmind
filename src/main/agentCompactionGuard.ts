@@ -72,6 +72,7 @@ export class AgentCompactionGuard {
       result = item.changes
     } else if (item.type === 'mcpToolCall' && item.status === 'completed' && !item.error) {
       if (/update_todo|set_intent/.test(String(item.tool))) return false
+      if (item.tool === 'modmind_creation_context' && (item.arguments as { operation?: string } | undefined)?.operation === 'recall') return false
       const value = item.result as Record<string, unknown> | undefined
       if (value?.isError === true) return false
       operation = [item.server, item.tool, item.arguments]

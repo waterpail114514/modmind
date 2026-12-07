@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { mokoAccountLine } from './mokoDialogue'
+import { mokoAccountLine, mokoIntroLine } from './mokoDialogue'
+import { mokoInspirationScript, mokoInspirationSystemPrompt } from '../../shared/mokoInspiration'
 import { freshOnboarding, parseOnboarding, resumeOnboarding } from './onboarding'
 
 describe('Moko account and tutorial boundaries', () => {
@@ -13,6 +14,23 @@ describe('Moko account and tutorial boundaries', () => {
     expect(mokoAccountLine({ status: 'connected', configured: true }).text).toBe('登录好啦！')
     expect(mokoAccountLine({ status: 'error', configured: true, username: 'old-user' }).text).not.toContain('old-user')
     expect(mokoAccountLine({ status: 'authorizing', configured: true }).pose).toBe('think')
+  })
+  it('gives returning users a warm farewell and reflects custom API and balanced tier copy', () => {
+    const account = { status: 'disconnected', configured: true } as const
+    expect(mokoIntroLine('returning', account).text).toContain('问号')
+    expect(mokoIntroLine('returning', account).pose).toBe('happy')
+    expect(mokoIntroLine('customApi', account).text).toContain('API')
+    expect(mokoIntroLine('modelReply', account, 'sol').text).toContain('均衡')
+  })
+  it('carries chosen goal and task context into inspiration greetings and system prompt', () => {
+    const script = mokoInspirationScript('gpt-6.2-sol', { goalName: '制作 Mod', taskName: '准备制作第一个物品', aiReady: true })
+    expect(script.at(-1)?.content).toContain('准备制作第一个物品')
+    const prompt = mokoInspirationSystemPrompt('gpt-6.2-sol', { goalName: '制作 Mod', taskName: '准备制作第一个物品' })
+    expect(prompt).toContain('制作 Mod')
+    expect(prompt).toContain('准备制作第一个物品')
+    const unconnected = mokoInspirationScript('', { aiReady: false })
+    expect(unconnected.at(-1)?.onboarding?.speaker).toBe('moko')
+    expect(unconnected.at(-1)?.content).toContain('自定义 API')
   })
   it('resumes the saved introduction after the account dialog or a restart', () => {
     const session = parseOnboarding(JSON.stringify({ ...freshOnboarding(), status: 'paused', introStep: 'account', experience: 'new' }))

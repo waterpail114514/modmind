@@ -11,7 +11,7 @@
 
 ---
 
-## 1. 真实游戏实例（用户本机，`E:\mc\.minecraft\versions\`）
+## 1. 真实游戏实例（用户本机，`<minecraft-directory>\versions\`）
 
 本机**只有 2 个实例**，都在下表（这是全部可得样本，不是抽样）：
 

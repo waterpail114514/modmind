@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { Decompress as ZstdDecompress } from 'fzstd'
 import { fetchWithApprovalModelFallback } from './agentApproval'
 import { networkFetch } from './networkRequest'
-import { apiEndpoint } from './apiEndpoint'
+import { apiEndpoint, CODEX_ACCOUNT_BACKEND } from './apiEndpoint'
 import { diagnosticJournal } from './diagnosticLog'
 import { MCP_PROBE_TOOL } from './agentToolReadiness'
 import type { ReasoningEffort } from '../shared/types'
@@ -57,15 +57,15 @@ export interface ChatCompletionTranslation {
 type UpstreamProtocol = 'unknown' | 'responses' | 'chat-completions'
 
 interface AdapterRoute {
-  compactHistory?: (items: unknown[]) => Promise<unknown[]>
+  compactHistory?: (items: unknown[], purpose: 'inference' | 'compaction') => Promise<unknown[]>
+  subscription?: boolean
   id: string
   upstreamBaseUrl: string
   protocol: UpstreamProtocol
   signal?: AbortSignal
   approvalFallbackModel?: string
   executionModel?: string
-  /** null means automatic: remove any stale effort emitted by a resumed runtime. */
-  reasoningEffort?: ReasoningEffort | null
+  reasoningEffort?: ReasoningEffort
 }
 
 interface ChatToolDescriptor {
@@ -650,6 +650,15 @@ export function normalizeHistoryMessageIds(body: Buffer): Buffer {
   return Buffer.from(JSON.stringify(payload))
 }
 
+async function projectRequestHistory(route: AdapterRoute, payload: JsonRecord, endpoint: string): Promise<unknown> {
+  const items = payload.input
+  if (!route.compactHistory || !Array.isArray(items) || payload.previous_response_id || payload.model === 'codex-auto-review') return items
+  // Current Codex sends a typed final input on /responses. A retained compaction item in an ordinary turn is different.
+  const tail = items.at(-1)
+  const compact = endpoint === 'responses/compact' || (isRecord(tail) && tail.type === 'compaction_trigger')
+  return route.compactHistory(items, compact ? 'compaction' : 'inference')
+}
+
 export class ChatCompletionsAdapter {
   private server: Server | null = null
   private starting: Promise<number> | null = null
@@ -657,10 +666,19 @@ export class ChatCompletionsAdapter {
   private readonly routesByIdentity = new Map<string, AdapterRoute>()
   private readonly routesById = new Map<string, AdapterRoute>()
 
-  async baseUrl(upstreamBaseUrl: string, providerIdentity = '', signal?: AbortSignal, approvalFallbackModel?: string, executionModel?: string, reasoningEffort?: ReasoningEffort | null, compactHistory?: AdapterRoute['compactHistory']): Promise<string> {
+  /** Native Codex owns login, refresh and the request. This route has one fixed HTTPS destination. */
+  async subscriptionRoute(signal: AbortSignal, compactHistory: NonNullable<AdapterRoute['compactHistory']>) {
+    const port = await this.ensureListening()
+    signal.throwIfAborted()
+    const id = randomUUID().replaceAll('-', '')
+    this.routesById.set(id, { id, upstreamBaseUrl: CODEX_ACCOUNT_BACKEND, subscription: true, protocol: 'responses', signal, compactHistory })
+    return { id, url: `http://127.0.0.1:${port}/adapter/${id}/backend-api/codex` }
+  }
+
+  async baseUrl(upstreamBaseUrl: string, providerIdentity = '', signal?: AbortSignal, approvalFallbackModel?: string, executionModel?: string, reasoningEffort?: ReasoningEffort, compactHistory?: AdapterRoute['compactHistory']): Promise<string> {
     const normalized = normalizedBaseUrl(upstreamBaseUrl)
     const port = await this.ensureListening()
-    const identity = createHash('sha256').update(`${normalized}\n${providerIdentity}\n${approvalFallbackModel ?? ''}\n${executionModel ?? ''}\n${reasoningEffort === null ? 'auto' : reasoningEffort ?? 'runtime'}`).digest('hex')
+    const identity = createHash('sha256').update(`${normalized}\n${providerIdentity}\n${approvalFallbackModel ?? ''}\n${executionModel ?? ''}\n${reasoningEffort ?? 'runtime'}`).digest('hex')
     let route = this.routesByIdentity.get(identity)
     if (!route) {
       route = { id: randomUUID().replaceAll('-', ''), upstreamBaseUrl: normalized, protocol: 'unknown', signal, approvalFallbackModel, executionModel, reasoningEffort, compactHistory }
@@ -693,6 +711,8 @@ export class ChatCompletionsAdapter {
     if (this.starting) return this.starting
     this.starting = new Promise<number>((resolve, reject) => {
       const server = createServer((request, response) => { void this.handle(request, response) })
+      // Codex treats this status as immediate negotiation of HTTP streaming with full input arrays.
+      server.on('upgrade', (_request, socket) => socket.end('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'))
       server.once('error', reject)
       server.listen(0, '127.0.0.1', () => {
         const address = server.address()
@@ -711,9 +731,38 @@ export class ChatCompletionsAdapter {
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      const native = /^\/adapter\/([a-f0-9]{32})\/backend-api\/codex\/(models|responses(?:\/(?:compact|input_tokens))?|memories\/trace_summarize)$/.exec(url.pathname)
+      if (native) {
+        const route = this.routesById.get(native[1])
+        if (!route?.subscription || route.signal?.aborted) return sendJson(response, 404, { error: 'inactive subscription route' })
+        if (request.method !== (native[2] === 'models' ? 'GET' : 'POST')) return sendJson(response, 405, { error: 'unsupported method' })
+        const disconnected = new AbortController()
+        response.once('close', () => { if (!response.writableEnded) disconnected.abort() })
+        const signal = AbortSignal.any([disconnected.signal, route.signal!, AbortSignal.timeout(300_000)])
+        const headers = requestHeaders(request.headers)
+        let body: Buffer | undefined
+        if (request.method === 'POST') {
+          const encoded = await readBody(request)
+          body = request.headers['content-encoding'] ? await decompressRequest(encoded, request.headers['content-encoding']) : encoded
+          if (native[2] === 'responses' || native[2] === 'responses/compact') {
+            const payload = JSON.parse(body.toString('utf8')) as JsonRecord
+            if (isRecord(payload)) {
+              const projected = await projectRequestHistory(route, payload, native[2])
+              if (projected !== payload.input) body = Buffer.from(JSON.stringify({ ...payload, input: projected }))
+            }
+          }
+        }
+        const upstream = await networkFetch(route.upstreamBaseUrl + '/' + native[2] + url.search, {
+          method: request.method, headers, body: body as BodyInit | undefined, signal, redirect: 'error'
+        })
+        for (const [name, value] of upstream.headers) {
+          if (name.startsWith('x-codex-') || name.startsWith('x-ratelimit-') || name === 'etag' || name === 'retry-after') response.setHeader(name, value)
+        }
+        return await relayResponse(upstream, response)
+      }
       const match = /^\/adapter\/([a-f0-9]+)\/v1\/(responses|models)$/.exec(url.pathname)
       const route = match ? this.routesById.get(match[1]) : undefined
-      if (!route || !match) {
+      if (!route || route.subscription || !match) {
         sendJson(response, 404, { error: { message: 'Adapter route not found', type: 'invalid_request_error' } })
         return
       }
@@ -748,7 +797,7 @@ export class ChatCompletionsAdapter {
         diagnosticJournal.record({ subsystem: 'ai', operation: 'model-request-size', phase: 'request', level: body.length > MAX_REQUEST_BYTES * 0.9 ? 'warning' : 'info',
           message: 'Large Agent request', data: { routeId: route.id, bytes: body.length, limitBytes: MAX_REQUEST_BYTES, ...toolDeclarationSummary(outgoingPayload.tools) } })
       }
-      if (route.compactHistory && Array.isArray(outgoingPayload.input) && outgoingPayload.model !== 'codex-auto-review') outgoingPayload.input = await route.compactHistory(outgoingPayload.input)
+      if (route.compactHistory && Array.isArray(outgoingPayload.input)) outgoingPayload.input = await projectRequestHistory(route, outgoingPayload, 'responses')
       const requestId = randomUUID()
       const declarations = toolDeclarationSummary(outgoingPayload.tools)
       diagnosticJournal.record({ subsystem: 'ai', operation: 'model-tool-catalog', phase: 'request', message: 'Model request tool declarations',
@@ -760,11 +809,8 @@ export class ChatCompletionsAdapter {
       // Bind the validated user choice at the final boundary. Older runtimes can
       // rewrite ultra to medium, and resumed threads can retain an old effort.
       if (route.reasoningEffort !== undefined && outgoingPayload.model !== 'codex-auto-review') {
-        const reasoning = isRecord(outgoingPayload.reasoning) ? { ...outgoingPayload.reasoning } : {}
-        if (route.reasoningEffort === null) delete reasoning.effort
-        else reasoning.effort = route.reasoningEffort
-        if (Object.keys(reasoning).length) outgoingPayload.reasoning = reasoning
-        else delete outgoingPayload.reasoning
+        const reasoning = isRecord(outgoingPayload.reasoning) ? outgoingPayload.reasoning : {}
+        outgoingPayload.reasoning = { ...reasoning, effort: route.reasoningEffort }
       }
       const requestUpstreamResponses = (): Promise<Response> => fetchWithApprovalModelFallback(endpoint(route.upstreamBaseUrl, 'responses'), {
         method: 'POST',

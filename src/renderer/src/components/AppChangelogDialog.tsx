@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, Check, ChevronDown, Cloud, Image, MessagesSquare, PackageCheck, ShieldCheck, SlidersHorizontal, Unplug, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, Cloud, Compass, Image, MessagesSquare, PackageCheck, ShieldCheck, SlidersHorizontal, Unplug, X } from 'lucide-react'
 import { appChangelogGuide, type AppChangelogHighlight, type AppChangelogRelease, type AppChangelogSnapshot, type AppChangelogTarget } from '../../../shared/appChangelog'
 import type { AgentSettings } from '../../../shared/types'
 import './app-changelog-dialog.css'
 
 const highlightIcons = { cloud: Cloud, connections: Unplug, dependencies: PackageCheck, models: SlidersHorizontal, image: Image, shield: ShieldCheck, workbench: MessagesSquare }
+type ChangelogSettingKey = NonNullable<AppChangelogHighlight['setting']>
 type ChangelogSettings = Pick<AgentSettings, 'allowAutomaticFeatureInstall' | 'smartWorkflow'>
 
 function ReleaseDetails({ release, showVersion = false }: { release: AppChangelogRelease; showVersion?: boolean }): React.JSX.Element {
@@ -18,24 +19,53 @@ function ReleaseDetails({ release, showVersion = false }: { release: AppChangelo
   </section>
 }
 
-function settingStatus(setting: NonNullable<AppChangelogHighlight['setting']>, settings: ChangelogSettings | null): string {
-  if (!settings) return '当前状态暂不可用'
-  if (setting === 'smartWorkflow') return settings.smartWorkflow === false ? '当前：已关闭' : '当前：已开启'
-  const installPolicy = settings?.allowAutomaticFeatureInstall ?? true
+function settingEnabled(setting: ChangelogSettingKey, settings: ChangelogSettings | null): boolean | null {
+  if (!settings) return null
+  if (setting === 'smartWorkflow') return settings.smartWorkflow !== false
+  const installPolicy = settings.allowAutomaticFeatureInstall ?? true
   // Stored legacy value 'beginner' now means "off": there is no simplified surface left.
-  return installPolicy === false || installPolicy === 'beginner' ? '当前：已关闭' : '当前：已允许'
+  return !(installPolicy === false || installPolicy === 'beginner')
 }
 
-function Highlight({ item, settings, onNavigate }: { item: AppChangelogHighlight; settings: ChangelogSettings | null; onNavigate: (target: AppChangelogTarget) => void }): React.JSX.Element {
+function settingStatus(setting: ChangelogSettingKey, settings: ChangelogSettings | null): string {
+  const enabled = settingEnabled(setting, settings)
+  if (enabled === null) return '当前状态暂不可用'
+  if (setting === 'smartWorkflow') return enabled ? '当前：已开启' : '当前：已关闭'
+  return enabled ? '当前：已允许' : '当前：已关闭'
+}
+
+function Highlight({
+  item, settings, toggling, onToggleSetting, onNavigate
+}: {
+  item: AppChangelogHighlight
+  settings: ChangelogSettings | null
+  toggling: boolean
+  onToggleSetting?: (setting: ChangelogSettingKey, enabled: boolean) => Promise<void> | void
+  onNavigate: (target: AppChangelogTarget) => void
+}): React.JSX.Element {
   const Icon = highlightIcons[item.icon]
   const action = item.action
+  const enabled = item.setting ? settingEnabled(item.setting, settings) : null
   return <article className={item.important ? 'app-changelog-notice' : 'app-changelog-highlight'}>
     {!item.important && <Icon size={19} aria-hidden="true" />}
     <div className="app-changelog-highlight-content">
       <div className="app-changelog-highlight-heading"><h3>{item.title}</h3>{item.defaultLabel && <span>{item.defaultLabel}</span>}</div>
       <p>{item.impact}</p>
       {(item.setting || action) && <div className="app-changelog-highlight-actions">
-        {item.setting && <span className="app-changelog-setting-status"><Check size={14} aria-hidden="true" />{settingStatus(item.setting, settings)}</span>}
+        {item.setting && <div className="app-changelog-setting-controls">
+          <span className="app-changelog-setting-status"><Check size={14} aria-hidden="true" />{settingStatus(item.setting, settings)}</span>
+          {enabled !== null && onToggleSetting ? (
+            <button
+              className="app-changelog-inline-toggle"
+              type="button"
+              disabled={toggling}
+              aria-pressed={enabled}
+              onClick={() => void onToggleSetting(item.setting!, !enabled)}
+            >
+              {enabled ? '设为关闭' : item.setting === 'smartWorkflow' ? '设为开启' : '设为允许'}
+            </button>
+          ) : null}
+        </div>}
         {action && <button className="app-changelog-link" type="button" onClick={() => onNavigate(action.target)}>{action.label}<ArrowUpRight size={14} aria-hidden="true" /></button>}
       </div>}
     </div>
@@ -53,10 +83,14 @@ function HistoricalRelease({ release }: { release: AppChangelogRelease }): React
   </section>
 }
 
-export default function AppChangelogDialog({ snapshot, settings, onNavigate, onClose, onPresented, open = true }: {
+export default function AppChangelogDialog({
+  snapshot, settings, onNavigate, onToggleSetting, onStartTour, onClose, onPresented, open = true
+}: {
   snapshot: AppChangelogSnapshot
   settings: ChangelogSettings | null
   onNavigate: (target: AppChangelogTarget) => void
+  onToggleSetting?: (setting: ChangelogSettingKey, enabled: boolean) => Promise<void> | void
+  onStartTour?: () => void
   onClose: () => void
   onPresented?: () => void
   open?: boolean
@@ -64,13 +98,21 @@ export default function AppChangelogDialog({ snapshot, settings, onNavigate, onC
   const id = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const closeRef = useRef<HTMLButtonElement>(null)
+  const primaryRef = useRef<HTMLButtonElement>(null)
   const scrollRef = useRef(0)
   const presentedRef = useRef(onPresented)
   const hasPresentedRef = useRef(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [togglingSetting, setTogglingSetting] = useState<ChangelogSettingKey | null>(null)
   const guide = appChangelogGuide(snapshot)
+
+  const handleToggle = async (setting: ChangelogSettingKey, enabled: boolean): Promise<void> => {
+    if (!onToggleSetting || togglingSetting) return
+    setTogglingSetting(setting)
+    try { await onToggleSetting(setting, enabled) }
+    finally { setTogglingSetting(null) }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -78,7 +120,7 @@ export default function AppChangelogDialog({ snapshot, settings, onNavigate, onC
     const background = Array.from(document.body.children).filter((element): element is HTMLElement => element instanceof HTMLElement && !element.contains(dialogRef.current))
     const inertValues = background.map(element => element.inert)
     background.forEach(element => { element.inert = true })
-    closeRef.current?.focus()
+    primaryRef.current?.focus()
     if (bodyRef.current) bodyRef.current.scrollTop = scrollRef.current
     if (!hasPresentedRef.current) { hasPresentedRef.current = true; presentedRef.current?.() }
     const body = bodyRef.current
@@ -90,6 +132,8 @@ export default function AppChangelogDialog({ snapshot, settings, onNavigate, onC
   }, [open])
 
   if (!open) return null
+  const primarySummary = guide.releases[0]?.summary ?? []
+  const showSummaryBelowHighlights = guide.highlights.length > 0 && primarySummary.length > 0
   return createPortal(<div className="modal-backdrop app-changelog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <div ref={dialogRef} className="dialog app-changelog-dialog" role="dialog" aria-modal="true" aria-label="更新日志" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
@@ -105,9 +149,13 @@ export default function AppChangelogDialog({ snapshot, settings, onNavigate, onC
         <button className="icon-button" type="button" aria-label="关闭更新日志" title="关闭更新日志" onClick={onClose}><X size={18} /></button>
       </div>
       <div ref={bodyRef} className="app-changelog-body" tabIndex={0} aria-label="版本更新内容">
-        {guide.highlights.length > 0 ? <div className="app-changelog-highlights">{guide.highlights.map(item => <Highlight key={item.id} item={item} settings={settings} onNavigate={onNavigate} />)}</div>
-          : guide.releases[0] ? <ul className="app-changelog-summary">{guide.releases[0].summary.slice(0, 5).map(item => <li key={item}>{item}</li>)}</ul>
+        {guide.highlights.length > 0 ? <div className="app-changelog-highlights">{guide.highlights.map(item => <Highlight key={item.id} item={item} settings={settings} toggling={togglingSetting === item.setting} onToggleSetting={onToggleSetting ? handleToggle : undefined} onNavigate={onNavigate} />)}</div>
+          : guide.releases[0] ? <ul className="app-changelog-summary">{primarySummary.slice(0, 5).map(item => <li key={item}>{item}</li>)}</ul>
           : <p className="app-changelog-empty">此版本尚未收录更新日志。</p>}
+        {showSummaryBelowHighlights ? <div className="app-changelog-more-summary">
+          <h3>本版主要变化</h3>
+          <ul className="app-changelog-summary">{primarySummary.map(item => <li key={item}>{item}</li>)}</ul>
+        </div> : null}
         {guide.releases.length > 0 && <div className="app-changelog-complete">
           <button className="app-changelog-toggle" type="button" aria-expanded={expanded} aria-controls={id + '-details'} onClick={() => setExpanded(value => !value)}><ChevronDown size={15} aria-hidden="true" />{expanded ? '收起完整更新' : '查看完整更新'}</button>
           <div id={id + '-details'} hidden={!expanded} className="app-changelog-details">{expanded && guide.releases.map(release => <ReleaseDetails key={release.version} release={release} showVersion={guide.releases.length > 1 || release.version !== snapshot.currentVersion} />)}</div>
@@ -117,7 +165,19 @@ export default function AppChangelogDialog({ snapshot, settings, onNavigate, onC
           <div id={id + '-history'} hidden={!historyOpen}>{historyOpen && guide.history.map(release => <HistoricalRelease key={release.version} release={release} />)}</div>
         </div>}
       </div>
-      <div className="app-changelog-footer"><button ref={closeRef} className="primary-button" type="button" onClick={onClose}>{snapshot.automatic ? '继续工作' : '关闭'}</button></div>
+      <div className="app-changelog-footer">
+        {onStartTour ? (
+          snapshot.automatic ? <>
+            <button className="secondary-button" type="button" onClick={onClose}>继续工作</button>
+            <button ref={primaryRef} className="primary-button" type="button" onClick={onStartTour}><Compass size={15} aria-hidden="true" />带我认一圈新入口</button>
+          </> : <>
+            <button className="secondary-button" type="button" onClick={onStartTour}><Compass size={15} aria-hidden="true" />重温新版入口导览</button>
+            <button ref={primaryRef} className="primary-button" type="button" onClick={onClose}>关闭</button>
+          </>
+        ) : (
+          <button ref={primaryRef} className="primary-button" type="button" onClick={onClose}>{snapshot.automatic ? '继续工作' : '关闭'}</button>
+        )}
+      </div>
     </div>
   </div>, document.body)
 }

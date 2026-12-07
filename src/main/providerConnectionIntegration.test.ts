@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { accountAppearance } from '../shared/accountProfile'
+import { ACCOUNT_BALANCE_REFRESH_MS } from '../shared/quotaCredits'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { DeviceApiError } from './deviceIntegration'
+import { quotaChargeTarget } from './quotaChargeGuard'
 import { parseProviderSnapshot, providerOwnerKey, type ProviderSnapshot } from './providerSync'
 
 // Exercise the shipped main-process integration without starting Electron.
@@ -51,9 +53,9 @@ describe('provider discovery main integration', () => {
   })
 
   it('preserves an explicit free preference instead of binding it to the new paid default', async () => {
-    const h = migration({ model: 'free-model', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' })
+    const h = migration({ model: 'free-model', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' })
     await h.state.upgradeQuotaConnections(legacy, 'routing-token')
-    expect(h.write.mock.calls[0][0].sync.defaults).toEqual({ model: 'free-model', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' })
+    expect(h.write.mock.calls[0][0].sync.defaults).toEqual({ model: 'free-model', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' })
   })
 
   it('refuses an unidentifiable legacy selection instead of inheriting the replacement provider', async () => {
@@ -70,15 +72,95 @@ describe('provider discovery main integration', () => {
     const readState = vi.fn(async () => ({ status: 'connected', username: current?.username }))
     const update = vi.fn(async value => value)
     const query = vi.fn(async () => { throw new DeviceApiError('unauthorized', 401) })
-    const state = production(['refreshDeviceUsage', 'publicDeviceState', 'isFreeDeviceAccount', 'sameDeviceCredentials'], {
+    const wallet = vi.fn<() => Promise<string | null>>(async () => '79895')
+    const write = vi.fn(async value => { current = value; return current })
+    const state = production(['refreshDeviceUsage', 'refreshAccountWallet', 'saveAccountWallet', 'publicDeviceState', 'isFreeDeviceAccount', 'sameDeviceCredentials'], {
+      walletRefresh: undefined, quotaChargeTarget, desktopLink: () => ({ api: { origin: legacy.siteUrl, accountBalanceCents: wallet } }),
+      deviceStateWrites: { run: (operation: () => Promise<unknown>) => operation() }, writeDeviceCredentialsUnlocked: write,
       DeviceApiError, providerOwnerKey, providerCatalogRevision: 0, quotaModelSwitchInProgress: false, quotaRouter: () => ({ recoveryRequired: async () => false }),
-      readDeviceCredentials: async () => current, QUOTA_USAGE_MAX_AGE_MS: 120_000,
+      readDeviceCredentials: async () => current, ACCOUNT_BALANCE_REFRESH_MS,
       queryDeviceUsage: query, updateCurrentDeviceUsage: vi.fn(), removeCurrentDeviceCredentials: remove,
       providerSync: () => ({ refresh }), updateDeviceState: update, readDeviceState: readState,
       disconnectedDeviceState: (message: string) => ({ status: 'disconnected', message })
     })
-    return { state, refresh, remove, query, update, readState, current: () => current, replace: (value: any) => { current = value } }
+    return { state, refresh, remove, query, update, readState, wallet, write, current: () => current, replace: (value: any) => { current = value } }
   }
+
+  it('reads the signed-in wallet on a custom API without using its model key or displaying the legacy zero', async () => {
+    const h = usage()
+    h.replace({ ...legacy, provider: 'custom', balanceCents: '0' })
+    expect(h.state.publicDeviceState(h.current()).walletBalanceCents).toBeUndefined()
+    expect(await h.state.refreshDeviceUsage({ balanceOnly: true })).toMatchObject({ provider: 'custom', walletBalanceCents: '79895' })
+    h.wallet.mockResolvedValueOnce(null)
+    await expect(h.state.refreshDeviceUsage({ balanceOnly: true })).rejects.toThrow()
+    expect(h.query).not.toHaveBeenCalled()
+    expect(h.state.publicDeviceState(h.current()).walletBalanceCents).toBe('79895')
+  })
+
+  it('refreshes a free account wallet once for concurrent requests, persists it and bypasses the timer cache on click', async () => {
+    const h = usage()
+    const [paid, free] = secondary.connections
+    h.replace({ ...legacy, balanceCents: '279219', account: free.account, apiKey: free.apiKey, sync: { ...secondary, defaultAccount: free.account, connections: [paid, free] } })
+    const states = await Promise.all([h.state.refreshDeviceUsage(), h.state.refreshDeviceUsage({ balanceOnly: true })])
+    expect(h.wallet).toHaveBeenCalledTimes(1)
+    expect(h.query).not.toHaveBeenCalled()
+    expect(states[0]).toMatchObject({ billing: 'free', walletBalanceCents: '79895' })
+    expect(states[1]).toEqual(states[0])
+    expect(h.state.publicDeviceState(h.current())).toEqual(states[0])
+    expect(await h.state.refreshDeviceUsage()).toEqual(states[0])
+    h.wallet.mockResolvedValueOnce('0')
+    expect(await h.state.refreshDeviceUsage({ balanceOnly: true })).toMatchObject({ billing: 'free', walletBalanceCents: '0' })
+    expect(h.wallet).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['free', 'paid'])('refreshes the %s balance when its snapshot reaches 30 seconds', async route => {
+    const h = usage()
+    const now = Date.now()
+    h.state.Date = class extends Date { static now() { return now } }
+    const read = route === 'free' ? h.wallet : h.query
+    const checkedAt = (age: number) => new Date(now - age).toISOString()
+    const seed = (age: number) => {
+      const current = h.current()
+      if (route === 'free') h.replace({ ...legacy, account: 'trial:one', balanceCheckedAt: checkedAt(age) })
+      else h.replace({ ...current, usage: { ...current.usage, checkedAt: checkedAt(age) } })
+    }
+    seed(29_999)
+    await h.state.refreshDeviceUsage()
+    expect(read).not.toHaveBeenCalled()
+    seed(30_000)
+    await h.state.refreshDeviceUsage()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the last balance on failure and accepts a retry on a legacy free-only account', async () => {
+    const h = usage()
+    h.replace({ ...legacy, balanceCents: '279219', account: 'trial:one' })
+    h.wallet.mockRejectedValueOnce(new Error('offline'))
+    await expect(h.state.refreshDeviceUsage({ balanceOnly: true })).rejects.toThrow('offline')
+    expect(h.write).not.toHaveBeenCalled()
+    expect(h.current().balanceCents).toBe('279219')
+    expect(await h.state.refreshDeviceUsage({ balanceOnly: true })).toMatchObject({ walletBalanceCents: '79895' })
+    expect(h.query).not.toHaveBeenCalled()
+  })
+
+  it('uses a paid key from the same device account if the linked identity is unavailable', async () => {
+    const h = usage()
+    const [paid, free] = secondary.connections
+    h.replace({ ...legacy, apiKey: free.apiKey, account: free.account, sync: { ...secondary, defaultAccount: free.account } })
+    h.wallet.mockResolvedValueOnce(null)
+    h.state.queryDeviceUsage = vi.fn(async () => ({ balanceCents: '79895', checkedAt: new Date().toISOString() }))
+    expect(await h.state.refreshDeviceUsage({ balanceOnly: true })).toMatchObject({ walletBalanceCents: '79895', billing: 'free' })
+    expect(h.state.queryDeviceUsage).toHaveBeenCalledWith(legacy.siteUrl, paid.apiKey, expect.anything())
+    expect(h.current().usage).toBeUndefined()
+  })
+
+  it('drops a wallet response if the active account has changed', async () => {
+    const h = usage()
+    h.wallet.mockImplementationOnce(async () => { h.replace({ ...h.current(), username: 'other-owner' }); return '79895' })
+    await expect(h.state.refreshDeviceUsage({ balanceOnly: true })).rejects.toThrow('账号连接已变化')
+    expect(h.write).not.toHaveBeenCalled()
+    expect(h.update).not.toHaveBeenCalled()
+  })
 
   it('does not import website routes on a usage 401 and retains the catalog and last usage', async () => {
     const h = usage(), previous = h.current()
@@ -122,7 +204,7 @@ describe('provider discovery main integration', () => {
   })
 
   it('broadcasts a newly pinned binding without clearing another surface or defaults', async () => {
-    const emitted = vi.fn(), previous = { ...legacy, sync: { ...secondary, bindings: { workspace: { model: 'chosen-model', account: 'secondary', billing: 'quota', reasoningLevel: 'auto' } } } }
+    const emitted = vi.fn(), previous = { ...legacy, sync: { ...secondary, bindings: { workspace: { model: 'chosen-model', account: 'secondary', billing: 'quota', reasoningLevel: 'medium' } } } }
     let dependencies: any
     const state = production(['providerSync'], {
       ProviderSyncService: class { constructor(value: unknown) { dependencies = value } }, providerSyncService: undefined,

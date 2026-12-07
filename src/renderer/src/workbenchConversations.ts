@@ -17,7 +17,7 @@ export interface WorkbenchConversation {
   updatedAt: string
   sessionScope: string
   pinned?: boolean
-  titleSource?: 'ai' | 'manual'
+  titleSource?: 'ai' | 'manual' | 'local'
 }
 
 /** Merge the durable index with legacy-only threads without nested linear scans. */
@@ -135,7 +135,7 @@ export function normalizeWorkbenchConversations(value: unknown): WorkbenchConver
     updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date(0).toISOString(),
     sessionScope: typeof entry.sessionScope === 'string' && entry.sessionScope.trim() ? entry.sessionScope : workbenchSessionScope(String(entry.id))
     ,...(entry.pinned === true ? { pinned: true } : {})
-    ,...(entry.titleSource === 'ai' || entry.titleSource === 'manual' ? { titleSource: entry.titleSource } : {})
+    ,...(entry.titleSource === 'ai' || entry.titleSource === 'manual' || entry.titleSource === 'local' ? { titleSource: entry.titleSource } : {})
   }))
 }
 

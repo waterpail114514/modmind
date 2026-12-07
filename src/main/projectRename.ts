@@ -11,7 +11,7 @@ interface ProjectEntry {
   type: 'file' | 'directory'
 }
 
-const textExtensions = /\.(?:java|kt|kts|gradle|groovy|json|mcmeta|md|txt|toml|html?|xml|ya?ml|js|jsx|mjs|ts|tsx|py|lang|mcfunction|css|scss|properties|bat|cmd|sh|gitignore)$/i
+export const textExtensions = /\.(?:java|kt|kts|gradle|groovy|json|mcmeta|md|txt|toml|html?|xml|ya?ml|js|jsx|mjs|ts|tsx|py|lang|mcfunction|css|scss|properties|bat|cmd|sh|gitignore)$/i
 
 function isIgnoredDirectory(name: string): boolean {
   return new Set(['.git', '.modmind', 'node_modules', 'build', '.gradle']).has(name)
@@ -42,12 +42,16 @@ function replaceIdentifier(text: string, previous: string, next: string): string
   return text.replace(new RegExp(`(?<![A-Za-z0-9_$-])${escaped}(?![A-Za-z0-9_$-])`, 'g'), () => next)
 }
 
-function renamedPath(relative: string, previousNamespace: string, nextNamespace: string): string {
+export function renamedPath(relative: string, previousNamespace: string, nextNamespace: string): string {
   return relative.split('/').map(segment => replaceIdentifier(segment, previousNamespace, nextNamespace)).join('/')
 }
 
 function isBinary(content: Buffer): boolean {
   return content.indexOf(0) !== -1
+}
+
+export function renamedText(previous: string, project: Pick<ProjectInfo, 'name' | 'namespace'>, next: Pick<ProjectInfo, 'name' | 'namespace'>) {
+  return replaceIdentifier(replaceIdentifier(previous, project.namespace, next.namespace), project.name, next.name)
 }
 
 /**
@@ -80,9 +84,9 @@ export async function renameProjectFiles(
 
   const contents = new Map<string, Buffer>()
   for (const entry of entries) {
-    if (entry.type !== 'file' || manifestSet.has(entry.relative)) continue
+    if (entry.type !== 'file' || manifestSet.has(entry.relative) || !textExtensions.test(entry.relative)) continue
     const content = await fs.readFile(path.join(root, ...entry.relative.split('/')))
-    if (!isBinary(content) && textExtensions.test(entry.relative)) contents.set(entry.relative, content)
+    if (!isBinary(content)) contents.set(entry.relative, content)
   }
 
   const staging = path.join(root, `.modmind-rename-${process.pid}-${Date.now()}`)
@@ -118,11 +122,11 @@ export async function renameProjectFiles(
 
     const changedFiles: string[] = []
     for (const entry of entries) {
-      if (entry.type !== 'file' || manifestSet.has(entry.relative)) continue
+      if (entry.type !== 'file' || manifestSet.has(entry.relative) || !textExtensions.test(entry.relative)) continue
       const original = contents.get(entry.relative)
       if (!original) continue
       const previous = original.toString('utf8')
-      const next = replaceIdentifier(replaceIdentifier(previous, project.namespace, nextProject.namespace), project.name, nextProject.name)
+      const next = renamedText(previous, project, nextProject)
       if (next === previous) continue
       const targetRelative = renamedPath(entry.relative, project.namespace, nextProject.namespace)
       const target = path.join(root, ...targetRelative.split('/'))

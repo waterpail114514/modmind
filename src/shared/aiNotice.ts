@@ -1,16 +1,32 @@
 import type { AiNotice } from './types'
 import { rawErrorText } from './rawError'
+import { CODEX_USAGE_LIMIT_MESSAGE, isCodexUsageLimit } from './aiFailure'
 
 export const PROVIDER_RETRY_WARNING_KEY = 'provider-retry-warning'
+export const CODEX_THREAD_BUSY_MESSAGE = '你在别的应用点开了这条对话，请完全退出那个应用后再试'
+export const PAID_ROUTE_CONFLICT_MESSAGE = '其他任务正在使用另一条额度线路。可等任务完成后重试，也可切换到那条线路再试。'
+const legacyPaidRouteConflicts = new Set([
+  '其他付费任务正在使用当前线路，完成后可重试这条消息',
+  '其他付费任务正在使用另一条线路。可等任务完成后重试，也可切换到那条线路再试。',
+  '其他任务正在使用另一条额度线路。可等任务完成后重试，也可切换过去再试。'
+])
 
 /** Old UI fallback text has no reliable cause; don't invent one during replay. */
 export function presentLegacyAiNotice(content: string, advisory = false): string {
-  if (!/^操作失败[，,]请重试[；;]仍失败可导出诊断包[。.]?$/.test(content.trim())) return content
+  const text = content.trim()
+  if (legacyPaidRouteConflicts.has(text)) return PAID_ROUTE_CONFLICT_MESSAGE
+  if (isCodexUsageLimit(text)) return CODEX_USAGE_LIMIT_MESSAGE
+  if (/^thread [\w-]+ already has an active writer$/.test(text)) return CODEX_THREAD_BUSY_MESSAGE
+  if (!/^操作失败[，,]请重试[；;]仍失败可导出诊断包[。.]?$/.test(text)) return content
   return advisory ? '历史提示未保留原始详情。' : '历史记录未保留原始错误详情。'
 }
 
 /** Curated explanations only: never put provider payloads or credentials in the UI. */
 export function aiNoticeDetails(kind: 'warning' | 'retry' | 'error', content: string): AiNotice {
+  if (content === CODEX_USAGE_LIMIT_MESSAGE) return { key: 'codex-usage-limit', detail: '限额重置后，可以在原对话中继续。' }
+  if (content === CODEX_THREAD_BUSY_MESSAGE) return {
+    key: 'codex-thread-busy', detail: '任务已暂停。释放占用后，重试会继续原对话。'
+  }
   if (content.includes('你在其他设备上进行了线路切换，本次任务已终止')) return {
     key: 'paid-route-changed', detail: '在这台设备再次发送消息时，会使用这台设备选中的模型。'
   }
@@ -50,6 +66,7 @@ export function aiNoticeDetails(kind: 'warning' | 'retry' | 'error', content: st
 
 /** Provider warnings are advisory. Empty text keeps an internal notice in diagnostics only. */
 export function describeAiNotice(message: string): string {
+  if (isCodexUsageLimit(message)) return CODEX_USAGE_LIMIT_MESSAGE
   if (/Long threads and multiple compactions can cause the model to be less accurate/i.test(message)) {
     return '对话较长，多次整理上下文可能影响回答准确度。'
   }

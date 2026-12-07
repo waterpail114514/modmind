@@ -9,6 +9,21 @@ import { LINK_APP_REDIRECT, LinkNativeLogin } from './linkNativeLogin'
 const folders: string[] = []
 afterEach(async () => { await Promise.all(folders.splice(0).map(folder => fs.rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 }))) })
 const seal = { encrypt: (s: string) => Buffer.from(s), decrypt: (b: Buffer) => b.toString() }
+it.each([
+  { status: 503, declared: false, header: 'req-server', body: 'req-envelope', expected: false, delay: null, id: 'req-server' },
+  { status: 503, declared: undefined, header: null, body: 'req-envelope', expected: true, delay: null, id: 'req-envelope' },
+  { status: 429, declared: true, header: null, body: undefined, expected: true, delay: '5', id: undefined }
+])('uses the service retry decision and keeps the request ID for HTTP $status', async ({ status, declared, header, body, expected, delay, id }) => {
+  const headers = new Headers()
+  if (header) headers.set('X-Request-Id', header)
+  if (delay) headers.set('Retry-After', delay)
+  const api = new LinkApi('https://example.test', 'unused', seal, async () => Response.json(
+    { success: false, requestId: body, error: { code: 'LINK_REJECTED', message: 'Rejected', retryable: declared } }, { status, headers }))
+  await expect(api.policy()).rejects.toMatchObject({
+    code: 'LINK_REJECTED', status, requestId: id, retryable: expected, retryAfterMs: delay ? 5000 : 0
+  })
+})
+
 async function fixture() {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-login-')); folders.push(folder)
   const file = path.join(folder, 'device.sealed')
@@ -45,6 +60,23 @@ async function fixture() {
 }
 
 describe('native device login migration', () => {
+  it('reads exact wallet amounts only for the matching signed-in account', async () => {
+    const f = await fixture()
+    await f.api.startNativeLogin('电脑', 'http://127.0.0.1:29123/link/callback', 'sample'); await f.api.exchangeNativeLogin(f.callback())
+    const account = { username: 'sample', id: f.tokens.accountId, balanceCents: '9007199254740993123' as unknown }
+    const request = vi.fn(async () => Response.json({ success: true, data: { account } }))
+    const api = new LinkApi('https://example.test', f.file, seal, request)
+    expect(await api.accountBalanceCents('other')).toBeNull()
+    expect(request).not.toHaveBeenCalled()
+    expect(await api.accountBalanceCents('sample')).toBe('9007199254740993123')
+    account.balanceCents = 0
+    expect(await api.accountBalanceCents('sample')).toBe('0')
+    account.balanceCents = Number.MAX_SAFE_INTEGER + 1
+    await expect(api.accountBalanceCents('sample')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    account.id = 'another-account'
+    expect(await api.accountBalanceCents('sample')).toBeNull()
+  })
+
   it('projects only public account fields, coalesces profile loads and clears revoked Helper frames', async () => {
     const f = await fixture()
     Object.assign(f.tokens, { avatarUrl: '/avatars/sample.webp', avatarFrameUrl: '/frames/helper.png', helperExpiresAt: new Date(Date.now() + 60_000).toISOString() })

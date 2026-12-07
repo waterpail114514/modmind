@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Download, FilePlus2, FolderOpen, Layers, ListTree, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { ChevronRight, Download, FolderOpen, Layers, ListTree, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { useConfirmDialog, usePromptDialog } from '../../src/renderer/src/components/InteractionDialogs'
 import type { FeaturePageContext } from '../sdk/renderer'
-import { emitterNames, trackNames, boundTrackTypes, clipTrackTypes, maxPhotonProjectBytes, type FieldsPage, type NativeObject, type NativeOverview, type NativeParameter, type TagPath } from '../../src/shared/photonProject'
+import { emitterNames, trackNames, boundTrackTypes, clipTrackTypes, maxPhotonProjectBytes, photonPresets, type PhotonPreset, type FieldsPage, type NativeObject, type NativeOverview, type NativeParameter, type TagPath } from '../../src/shared/photonProject'
 
 type Selection={path:TagPath;label:string;object?:NativeObject;track?:number}
 type Draft={path:TagPath;type:string;text:string}
@@ -127,16 +127,16 @@ export default function NativeEditor({context,onExport}: {context:FeaturePageCon
     const next=await edit<NativeOverview>({operation:'remove',file:base.file,revision:base.revision,path:selection.path})
     load(next);context.filesChanged();setMessage('已移除')
   }
-  async function create(file?:File) {
+  async function create(file?:File,preset?:PhotonPreset) {
     if(!await discard()) return
     if(file && file.size>maxPhotonProjectBytes) throw new Error('请选择 4 MiB 内的 .fxproj 文件')
-    const name=await prompt({title:file?'导入工程副本':'新建特效工程',inputLabel:'工程文件名',value:file?.name??'effect.fxproj',confirmLabel:file?'导入':'新建'})
+    const name=await prompt({title:file?'导入工程副本':preset?'新建'+photonPresets[preset]:'新建特效工程',inputLabel:'工程文件名',value:file?.name??(preset??'effect')+'.fxproj',confirmLabel:file?'导入':'新建'})
     if(!name) return
     if(name.includes('/') || name.includes('\\')) throw new Error('请输入文件名')
     const dest='photon/'+(/\.fxproj$/i.test(name)?name:name+'.fxproj')
     let base64:string|undefined
     if(file) base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('文件读取失败'));reader.readAsDataURL(file)})
-    const next=await edit<NativeOverview>({operation:file?'import':'create',file:dest,...(file?{base64}:{})})
+    const next=await edit<NativeOverview>({operation:file?'import':'create',file:dest,...(file?{base64}:{}),...(preset?{preset}:{})})
     load(next);context.filesChanged();setMessage(file?'已导入副本 '+dest:'已创建 '+dest)
   }
   function input(p:NativeParameter) {
@@ -159,7 +159,13 @@ export default function NativeEditor({context,onExport}: {context:FeaturePageCon
       <select aria-label="打开特效工程" disabled={busy} value={doc?.file??''} onChange={async e=>{const file=e.target.value;if(await discard()) void run(()=>refresh(file))}}>
         {!doc && <option value="">选择工程</option>}{files.map(f=><option key={f} value={f}>{f}</option>)}
       </select>
-      <button className="icon-button" title="新建特效工程" disabled={locked} onClick={()=>void run(()=>create())}><FilePlus2 size={16}/></button>
+      <select aria-label="新建特效工程" value="" disabled={locked} onChange={e=>{
+        const key=e.target.value
+        if(key) void run(()=>create(undefined,key==='empty'?undefined:key as PhotonPreset))
+      }}>
+        <option value="" disabled>新建工程…</option><option value="empty">空白工程</option>
+        {Object.entries(photonPresets).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+      </select>
       <button className="secondary-button compact" disabled={locked} onClick={()=>picker.current?.click()}><FolderOpen size={15}/>导入工程</button>
       <button className="icon-button" title="重新读取工程" disabled={busy} onClick={async()=>{if(await discard()) void run(()=>refresh(doc?.file))}}><RefreshCw size={15}/></button>
       <span className="photon-spacer"/>

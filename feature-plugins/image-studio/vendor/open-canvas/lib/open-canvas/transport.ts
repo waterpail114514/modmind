@@ -100,7 +100,8 @@ export async function generateCanvasImages({settings,node,prompt,references,sign
   signal.addEventListener('abort', cancel, { once: true });
   try {
     return await api.generate({
-      manualRequestId, prompt, model: node.model, style: node.style ?? 'free',
+      manualRequestId, prompt, model: node.model, imageConnection: settings.route === 'custom' ? 'custom' : 'hosted',
+      ...(settings.route === 'official' && settings.hostedProvider ? { imageProvider: settings.hostedProvider } : {}), style: node.style ?? 'free',
       size: canvasImageSize(node, settings), quality: node.quality ?? 'medium', moderation: node.moderation ?? 'auto',
       count: node.count ?? 1, background: 'auto', backgroundColor: '#ffffff', removeBackground: false, source: 'manual',
       ...(referenceImages.length ? { referenceImages } : {}),

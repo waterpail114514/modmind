@@ -9,6 +9,13 @@ const complete = { status: 'complete' as const, remaining: [], evidenceIds: [] }
 const followUpOf = (outcome: CompletionOutcome): string => outcome.kind === 'continue' ? outcome.followUp : ''
 
 describe('workbench delivery', () => {
+  it('adds delivery instructions for requested or recognized engineering work', () => {
+    const question = new WorkbenchCompletionGate('请用一句话解释物品注册有什么用途')
+    expect(question.guidance()).toBe('')
+    expect(new WorkbenchCompletionGate('只要方案，解释怎么实现').guidance()).toBe('')
+    expect(new WorkbenchCompletionGate('创建 first.json 和 second.json').guidance()).toContain('modmind_update_todo')
+    expect(new WorkbenchCompletionGate('继续').guidance(true)).toContain('modmind_creation_context')
+  })
   it('continues after a stage-only reply and accepts the second deliverable', () => {
     const gate = new WorkbenchCompletionGate('无人值守，创建 a.json 和 b.json')
     expect(gate.outputFiles).toEqual(['a.json', 'b.json'])
@@ -88,6 +95,16 @@ describe('workbench delivery', () => {
     expect(gate.needsBuild).toBe(false)
     expect(gate.outputFiles).toEqual(['first.json'])
     expect(gate.evaluate({ ...snapshot, answer: '第一阶段已完成。' })).toEqual({ kind: 'delivered' })
+  })
+  it('keeps a submitted model pending even when the turn also wrote other project files', () => {
+    const gate = new WorkbenchCompletionGate('制作模型')
+    const input: Parameters<typeof gate.reviewProject>[0] = {
+      root: '/p', task: { id: 't', createdAt: 'today', requestEvidence: 'request', observations: '', failure: false },
+      before: new Map(), current: new Map([['skin.png', 'new']]), targets: [], checks: [], todo: [], engineering: true,
+      buildCount: 0, buildVerified: false, runtimeVerified: false, answer: '已交付'
+    }
+    expect(followUpOf(gate.reviewProject({ ...input, pendingModelReviews: ['主代理查看本版模型'] }))).toContain('主代理查看本版模型')
+    expect(gate.reviewProject({ ...input, current: new Map([...input.current, ['bike.bbmodel', 'accepted']]) })).toEqual({ kind: 'delivered' })
   })
   it('can add a missing delivery receipt for already verified work without redoing it', () => {
     const gate = new WorkbenchCompletionGate('无人值守完成修改')

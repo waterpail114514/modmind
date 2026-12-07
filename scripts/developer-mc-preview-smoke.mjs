@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const require = createRequire(import.meta.url)
 const workspace = path.resolve(import.meta.dirname, '..')
-if (!process.argv[2]) throw Error('Usage: node scripts/developer-mc-preview-smoke.mjs <mc-preview.mmfeature>')
+if (!process.argv[2]) throw Error('Usage: node scripts/developer-mc-preview-smoke.mjs <mc-building.mmfeature>')
 const archive = path.resolve(process.argv[2])
 const output = path.join(workspace, 'test-results/developer-workbench', 'native-registration-' + Date.now())
 const profile = path.join(output, 'profile'), projects = path.join(output, 'projects')
@@ -74,7 +74,7 @@ try {
   await page.getByLabel('调试参数', { exact: true }).fill('{}')
   await page.getByRole('button', { name: '运行调试', exact: true }).click()
   await page.locator('.developer-debug-result').filter({ hasText: 'build' }).waitFor()
-  const exported = path.join(output, 'mc-preview-reexport.mmfeature')
+  const exported = path.join(output, 'mc-building-reexport.mmfeature')
   await app.evaluate(({ dialog }, file) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, exported)
   await page.locator('.developer-toolbar').getByRole('button', { name: '导出', exact: true }).click()
   await page.locator('.developer-feedback').filter({ hasText: '已导出' }).waitFor()

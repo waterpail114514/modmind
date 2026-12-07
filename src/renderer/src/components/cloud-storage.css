@@ -2,6 +2,31 @@
 .cloud-heading,.cloud-inline-actions { display:flex;align-items:center;gap:10px; }
 .cloud-heading { justify-content:space-between; }
 .cloud-feedback { min-height:24px;line-height:1.6;color:var(--theme-muted);overflow-wrap:anywhere; }
+.cloud-task-page .content-toolbar { justify-content:flex-start; }
+.cloud-task-page .content-toolbar h1 { margin:0; font-size:15px; }
+.cloud-task-page[hidden] { display:none; }
+.cloud-task-body { display:grid; justify-items:start; gap:12px; padding:16px 20px; }
+.cloud-task-body > p { margin:0; color:var(--theme-muted); }
+.project-versions-page { display:flex; flex-direction:column; height:100%; min-height:0; }
+.project-versions-content { flex:1; min-height:0; }
+.cloud-version-navigation { display:flex; flex-shrink:0; gap:16px; padding:0 20px; border-bottom:1px solid var(--theme-line); }
+.cloud-version-navigation > button { min-height:42px; padding:0 4px; border-bottom:2px solid transparent; border-radius:0; }
+.cloud-version-navigation > button[aria-pressed="true"] { color:var(--theme-accent); border-bottom-color:var(--theme-accent); }
+.cloud-task-page > .cloud-files { padding:0 20px 20px; }
+.cloud-files .device-link-files-scroll { max-height:none; overflow:visible; }
+.cloud-backup-actions { display:flex; align-items:center; gap:8px; min-height:42px; }
+.cloud-backup-actions > .device-link-status { flex:1; min-width:0; }
+.cloud-backup-create { flex-wrap:wrap; }
+.cloud-backup-create > .device-link-actions { flex:1 1 auto; justify-content:flex-end; }
+.cloud-library { display:grid; gap:10px; min-width:0; }
+.cloud-library-toolbar,.cloud-library-key { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.cloud-library-row + .cloud-library-row { border-top:1px solid var(--theme-line); }
+.cloud-library-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+.cloud-library-row > .recent-project-main { grid-area:1 / 1; width:100%; min-height:64px; }
+.cloud-library-row > .cloud-version-menu-trigger { grid-area:1 / 2; margin-inline:4px 12px; }
+.cloud-library-key { grid-column:1 / -1; padding:0 16px 12px; justify-content:flex-start; }
+.cloud-library-key input { margin-inline-start:8px; }
+.cloud-legacy-keys { margin-block:6px; color:var(--theme-muted); font-size:12px; }
 .cloud-spaces { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;min-height:180px; }
 .cloud-space { min-width:0;padding:16px 0; }
 .cloud-space h3 { display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:14px;font-weight:600; }
@@ -38,13 +63,43 @@
 .cloud-quote-total { font-size:15px; }
 .cloud-quote-total strong { font-size:25px;font-weight:600;color:var(--theme-accent); }
 .cloud-checkout > p { margin:0; }
-.cloud-storage .cloud-files .device-link-files-scroll { max-height:none;overflow:visible;border-top:0; }
-.cloud-storage .cloud-files .device-link-status { font-size:13px; }
-.cloud-files-heading,.cloud-version-filters { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
-.cloud-files-heading h3 { margin:0;font-size:14px; }
+.cloud-version-filters { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
 .cloud-version-filters input { flex:1;min-width:150px; }
 .cloud-version-filters input,.cloud-version-filters select { color:var(--theme-text);background:var(--theme-surface);padding:6px 8px;border:1px solid var(--theme-line);border-radius:5px; }
 .cloud-version-row { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:10px 0;border-bottom:1px solid var(--theme-line); }
 .cloud-version-row strong { font-weight:500; }
 .cloud-version-list { width:100%;max-height:360px;overflow:auto; }
 .cloud-inline-actions .text-button { font-size:12px; }
+
+.cloud-space h3 .cloud-space-icon { display:inline-flex; }
+.cloud-space-percent { margin-left:auto;color:var(--theme-muted);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums; }
+.cloud-space-tag { margin-left:auto;padding:2px 7px;border-radius:999px;background:var(--theme-warning-bg);color:var(--theme-warning);font-size:11px;font-weight:600; }
+.cloud-space[data-full] progress::-webkit-progress-value { background:var(--theme-warning); }
+.cloud-space[data-expired] progress::-webkit-progress-value { background:var(--theme-strong-line); }
+
+.cloud-embedded { display:flex;flex-direction:column;gap:12px; }
+.cloud-embedded .cloud-history { order:10; }
+.cloud-embedded-head { display:flex;align-items:center;gap:12px;min-height:30px; }
+.cloud-embedded-head h2 { flex:1;margin:0;font-size:15px;font-weight:650;color:var(--theme-text); }
+.cloud-embedded .cloud-feedback { min-height:0;font-size:12px; }
+.cloud-embedded .cloud-feedback:empty { display:none; }
+.cloud-embedded .cloud-spaces { min-height:0;gap:12px 28px;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); }
+.cloud-embedded .cloud-space { padding:10px 0; }
+.cloud-embedded .cloud-space h3 { gap:10px;margin:0 0 14px;font-size:13px;font-weight:600; }
+.cloud-embedded .cloud-space-icon { align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:color-mix(in srgb,var(--theme-accent) 12%,transparent);color:var(--theme-accent); }
+.cloud-embedded .cloud-space h3 svg { color:inherit; }
+.cloud-embedded .cloud-space[data-expired] .cloud-space-icon { background:var(--theme-inset);color:var(--theme-muted); }
+.cloud-embedded .cloud-capacity { font-size:12.5px;font-variant-numeric:tabular-nums; }
+.cloud-embedded .cloud-capacity strong { font-size:20px;font-weight:650;letter-spacing:-.01em; }
+.cloud-embedded .cloud-space progress,
+.cloud-embedded .cloud-progress-placeholder { height:6px;margin:12px 0 14px;background:var(--theme-inset); }
+.cloud-embedded .cloud-space progress::-webkit-progress-bar { background:var(--theme-inset); }
+.cloud-embedded dl { gap:6px;font-size:12px; }
+.cloud-embedded dd { font-variant-numeric:tabular-nums; }
+.cloud-embedded .cloud-empty { min-height:52px;gap:8px;flex-wrap:wrap; }
+.cloud-embedded .cloud-empty p { margin:0; }
+.cloud-embedded .cloud-empty .primary-button { margin-left:0; }
+.cloud-embedded .cloud-history { margin:0;padding:2px 0 0;border:0;font-size:12px; }
+.cloud-embedded .cloud-history summary { color:var(--theme-muted); }
+.cloud-embedded .cloud-history summary:hover { color:var(--theme-text); }
+.cloud-embedded .cloud-history[open] summary { margin-bottom:6px; }

@@ -262,7 +262,7 @@
     "reloadCanvasFailed": "重新加载画布失败",
     "renameCanvasFailed": "重命名画布失败",
     "generateFailed": "生成失败",
-    "latestSavedElsewhere": "其他标签页已经保存了更新版本。请先加载最新画布后再继续。"
+    "latestSavedElsewhere": "另一个窗口已保存新版画布，请加载最新版本后继续。"
   },
   "template": {
     "badge": "共享模板",

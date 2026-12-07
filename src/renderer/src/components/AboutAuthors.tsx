@@ -8,6 +8,7 @@ import sq0Avatar from '../assets/authors/sq0.webp'
 import lihuiAvatar from '../assets/authors/lihui.webp'
 import callAvatar from '../assets/authors/c-all.webp'
 import monianAnxiaAvatar from '../assets/authors/monian-anxia.webp'
+import zoblexcvAvatar from '../assets/authors/zoblexcv.webp'
 import modmindWordmark from '../assets/logo-wordmark.svg'
 import modmindWordmarkDark from '../assets/logo-wordmark-dark.svg'
 import users from '../assets/about-users-1.4.27.json'
@@ -31,7 +32,8 @@ const groups = [
       { name: 'C.all', avatar: callAvatar },
       { name: 'Hydrargyrum', avatar: hydrargyrumAvatar },
       { name: '野菜仁', avatar: yecairenAvatar },
-      { name: '末年安夏', avatar: monianAnxiaAvatar }
+      { name: '末年安夏', avatar: monianAnxiaAvatar },
+      { name: 'zoblexcv', avatar: zoblexcvAvatar }
     ]
   }
 ]

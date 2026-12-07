@@ -1,4 +1,5 @@
-import { workflowPreferences } from '../shared/smartWorkflow'
+import { LOCAL_CODEX_ACCOUNT } from '../shared/aiSelection'
+import { isWorkbenchTier, workflowPreferences } from '../shared/smartWorkflow'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { synchronizeCodexProfiles } from './codexProfiles'
 import { readFileSync, promises as fs } from 'node:fs'
@@ -12,7 +13,7 @@ import { normalizeAppearance } from '../shared/appTheme'
 import { normalizeAgentApprovalMode } from '../shared/agentApproval'
 import { mergeAgentSettingsPatch } from '../shared/agentSettingsPatch'
 import { normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits } from '../shared/modelContext'
-import { isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort } from '../shared/modelReasoning'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort } from '../shared/modelReasoning'
 import { writeSettingsFile } from './settingsFile'
 
 const ast = ts.createSourceFile('index.ts', readFileSync('src/main/index.ts', 'utf8'), ts.ScriptTarget.Latest, true)
@@ -46,12 +47,12 @@ async function fixture() {
   }
   await fs.writeFile(target, JSON.stringify(initial))
   const state: any = vm.createContext({
-    workflowPreferences, readDeviceCredentials: async () => null,
+    LOCAL_CODEX_ACCOUNT, isWorkbenchTier, workflowPreferences, readDeviceCredentials: async () => null,
     fs: { ...fs }, path, Buffer, URL, randomUUID, console, sameApiBaseUrl, synchronizeCodexProfiles, LEGACY_CODEX_PROFILE_ID: 'legacy-codex',
     activeAiRuns: new Map(), app: { getPath: () => root }, agentSettingsWriteTail: Promise.resolve(),
     normalizeAppearance, normalizeAgentApprovalMode, mergeAgentSettingsPatch,
     normalizeModelContextWindows, normalizeDeclaredModelContextWindows, normalizeModelAutoCompactTokenLimits, isReasoningEffort,
-    normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort,
+    normalizeReasoningEffortOptions, selectedReasoningEfforts, reasoningSelectionEffort, DEFAULT_REASONING_EFFORT,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
     writeSettingsFile, readLocalCodexConfig: async () => null, validateCodexAutoCompactTokenLimit: () => {},
     pruneSavedBackgroundMedia: async () => {}, BrowserWindow: { getAllWindows: () => [] }, setNetworkProxy: vi.fn(),

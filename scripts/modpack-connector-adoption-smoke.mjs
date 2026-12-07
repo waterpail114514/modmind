@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright'
-import { mkdir, readFile, writeFile, readdir, rename } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, readdir, rename, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -10,7 +10,9 @@ import yauzl from 'yauzl'
 import extractZip from 'extract-zip'
 
 const root = path.resolve(import.meta.dirname, '..')
+if (!process.argv[2]) throw new Error('Pass the source modpack archive as the first argument')
 const archive = path.resolve(process.argv[2])
+if (!await stat(archive).then(entry => entry.isFile(), () => false)) throw new Error('The source modpack archive must be an existing file')
 const runId = process.argv[3] || String(Date.now())
 assert.match(runId, /^\d+$/)
 const run = path.join(root, 'test-results', 'modpack-connector-adoption', runId)
@@ -140,12 +142,12 @@ try {
     await app.evaluate(({ dialog }, { archive, destination }) => {
       dialog.showOpenDialog = async (...args) => ({ canceled: false, filePaths: [args.at(-1).properties.includes('openDirectory') ? destination : archive] })
     }, { archive, destination })
-    await page.getByRole('button', { name: /^接管现有项目/ }).click()
+    await page.getByRole('button', { name: /^导入项目或恢复备份/ }).click()
     await page.getByRole('button', { name: /^压缩包/ }).click()
-    await page.getByRole('button', { name: '接管此整合包', exact: true }).waitFor({ timeout: 240000 })
+    await page.getByRole('button', { name: '导入此整合包', exact: true }).waitFor({ timeout: 240000 })
     await page.screenshot({ path: path.join(run, 'detected.png') })
     console.log('ZIP recognized')
-    await page.getByRole('button', { name: '接管此整合包', exact: true }).click()
+    await page.getByRole('button', { name: '导入此整合包', exact: true }).click()
     const deadline = Date.now() + 240000
     while (await page.locator('.adopt-dialog').count() && !await page.locator('.adopt-dialog .inline-error').count()) {
       assert.ok(Date.now() < deadline, 'Adoption did not complete within four minutes')

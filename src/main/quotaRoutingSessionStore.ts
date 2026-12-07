@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { RoutingSession } from './quotaModelRouting'
-import { isSelectableQuotaModel } from '../shared/quotaModels'
+import { isValidQuotaModelId } from '../shared/quotaModels'
 import { validProviderKind } from '../shared/providerAccounts'
 import { retryTransientFileLock } from './fileLockRetry'
 
@@ -18,7 +18,7 @@ export class QuotaRoutingSessionStore {
     try {
       const value = JSON.parse(this.decrypt(Buffer.from(encoded, 'base64'))) as RoutingSession
       if (!/^[a-f0-9]{64}$/.test(value.owner) || typeof value.token !== 'string' || !value.token || value.token.length > 4096 || !Number.isFinite(value.expiresAt)) throw new Error()
-      if (value.pending && (!isSelectableQuotaModel(value.pending.model) || value.pending.scan !== undefined && value.pending.scan !== true || !(validProviderKind(value.pending.route.account, 'paid') && (typeof value.pending.route.group === 'string' || value.pending.scan === true && value.pending.route.group === null)
+      if (value.pending && (!isValidQuotaModelId(value.pending.model) || value.pending.scan !== undefined && value.pending.scan !== true || !(validProviderKind(value.pending.route.account, 'paid') && (typeof value.pending.route.group === 'string' || value.pending.scan === true && value.pending.route.group === null)
         || validProviderKind(value.pending.route.account, 'free') && value.pending.route.group === null))) throw new Error()
       return value
     } catch { throw new Error('模型切换会话无法解密，请重新连接账号') }

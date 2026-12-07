@@ -4,7 +4,7 @@ import type { AiOutputEvent, InspirationChatMessage, PipelineEvent } from '../..
 export const INSPIRATION_STAGE_PROGRESS = 'modmind_stage_progress'
 
 export function inspirationProgressOutput(event: PipelineEvent): AiOutputEvent {
-  const identity = { time: event.time, sessionId: event.sessionId, projectPath: event.projectPath, runId: event.runId,
+  const identity = { timing: event.timing, time: event.time, sessionId: event.sessionId, projectPath: event.projectPath, runId: event.runId,
     conversationId: event.conversationId, generation: event.generation, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId }
   if (event.notice) return { ...identity, kind: 'retry', content: event.detail || event.title, notice: event.notice }
   return { ...identity, kind: 'tool', content: event.title,

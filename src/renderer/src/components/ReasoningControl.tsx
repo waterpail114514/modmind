@@ -15,7 +15,7 @@ export default function ReasoningControl({ value, capabilities, allowedEfforts, 
     <div className="reasoning-options" role="group" aria-label="思考强度">
       {!valid ? <button type="button" disabled aria-pressed="true">{value}（不可用）</button> : null}
       {options.map(effort => <button type="button" key={effort} aria-pressed={value === effort}
-        disabled={disabled || !onChange} onClick={() => onChange?.(effort)}>{effort === 'auto' ? '自动' : effort}</button>)}
+        disabled={disabled || !onChange} onClick={() => onChange?.(effort)}>{effort}</button>)}
     </div>
     {!compact && !valid ? <small>原思考档位不在当前可选范围，请重新选择。</small> : null}
   </div>

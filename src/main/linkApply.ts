@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { LinkError, writeLinkFile } from './linkApi'
-import { compareProjectVersions, projectVersion, type ProjectBundle } from './linkProjectFiles'
+import { compareProjectVersions, projectVersion, type ProjectBundle, type ProjectExclusion } from './linkProjectFiles'
 
 async function ensureParents(root: string, relative: string): Promise<void> {
   let current = root
@@ -18,9 +18,9 @@ async function ensureParents(root: string, relative: string): Promise<void> {
 }
 
 /** Apply only a verified fast-forward. The old bytes survive in a recovery folder. */
-export async function applyLinkBundle(projectRoot: string, stage: string, bundle: ProjectBundle, signal: AbortSignal): Promise<string> {
+export async function applyLinkBundle(projectRoot: string, stage: string, bundle: ProjectBundle, signal: AbortSignal, exclude?: ProjectExclusion): Promise<string> {
   const root = await fs.realpath(projectRoot)
-  const before = await projectVersion(root, signal)
+  const before = await projectVersion(root, signal, false, exclude)
   if (!bundle.baseRevision || before.revision !== bundle.baseRevision) throw new LinkError('REVISION_MISMATCH', '原工程已修改，请将接收版本安装为副本')
   if ((await projectVersion(stage, signal, true)).revision !== bundle.revision) throw new LinkError('INVALID_BUNDLE', '本机暂存内容已变化，请重新接收')
   const changes = compareProjectVersions(before, bundle)
@@ -52,7 +52,7 @@ export async function applyLinkBundle(projectRoot: string, stage: string, bundle
     await ensureParents(newFiles, file.path)
     await fs.copyFile(path.join(stage, file.path), path.join(newFiles, file.path))
   }
-  if ((await projectVersion(root, signal)).revision !== before.revision) throw new LinkError('REVISION_MISMATCH', '应用前原工程已变化')
+  if ((await projectVersion(root, signal, false, exclude)).revision !== before.revision) throw new LinkError('REVISION_MISMATCH', '应用前原工程已变化')
   await publishState('applying')
   const saved: string[] = []
   const installed: string[] = []
@@ -70,7 +70,7 @@ export async function applyLinkBundle(projectRoot: string, stage: string, bundle
         installed.push(change.path)
       }
     }
-    if ((await projectVersion(root, signal)).revision !== bundle.revision) throw new LinkError('PROJECT_CHANGED', '写入后工程校验失败')
+    if ((await projectVersion(root, signal, false, exclude)).revision !== bundle.revision) throw new LinkError('PROJECT_CHANGED', '写入后工程校验失败')
     await publishState('applied')
   } catch (error) {
     let rollbackFailed = false

@@ -116,18 +116,78 @@
             "type": "string",
             "enum": [
               "list",
-              "catalog"
+              "catalog",
+              "placement",
+              "placement-image",
+              "preview"
             ]
           },
           "id": {
             "type": "string",
-            "description": "Optional project item or block ID to verify after saving"
+            "description": "For preview use a fully qualified project or minecraft item ID. For list, an optional ID filters the results."
+          },
+          "refresh": { "type": "boolean" },
+          "slot": { "type": "string", "enum": ["thirdperson_righthand","thirdperson_lefthand","firstperson_righthand","firstperson_lefthand","head","ground","fixed","gui","back","chest"] },
+          "view": { "type": "string", "enum": ["oblique","rear","left","right","front"], "description": "Orthographic camera for back or chest placement-image." },
+          "guides": { "type": "boolean", "description": "Show shoulder, waist and attachment guides for back or chest placement-image." },
+          "pose": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rotation",
+              "translation",
+              "scale"
+            ],
+            "properties": {
+              "rotation": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360
+                }
+              },
+              "translation": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -80,
+                  "maximum": 80
+                }
+              },
+              "scale": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -4,
+                  "maximum": 4
+                }
+              }
+            }
           }
         },
         "additionalProperties": false,
         "required": [
           "operation"
         ]
+      }
+    },
+    {
+      "id": "preview-reference",
+      "handler": "preview-reference",
+      "permission": "network",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "pattern": "^[a-z0-9_]+:[a-z0-9_]+$" } },
+        "required": ["id"],
+        "additionalProperties": false
       }
     },
     {
@@ -146,8 +206,60 @@
             "enum": [
               "save",
               "remove",
+              "set-placement",
               "edit-source"
             ]
+          },
+          "placement": {
+            "type": "object", "required": ["baseline", "slots"], "additionalProperties": false,
+            "properties": {
+              "baseline": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "wearableBaseline": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "slots": {
+                "type": "object", "minProperties": 1, "propertyNames": { "enum": ["thirdperson_righthand","thirdperson_lefthand","firstperson_righthand","firstperson_lefthand","head","ground","fixed","gui","back","chest"] },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "rotation",
+                    "translation",
+                    "scale"
+                  ],
+                  "properties": {
+                    "rotation": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "number",
+                        "minimum": -360,
+                        "maximum": 360
+                      }
+                    },
+                    "translation": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "number",
+                        "minimum": -80,
+                        "maximum": 80
+                      }
+                    },
+                    "scale": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "number",
+                        "minimum": -4,
+                        "maximum": 4
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "definition": {
             "type": "object",
@@ -307,6 +419,7 @@
         ],
         "additionalProperties": false,
         "oneOf": [
+          { "properties": { "operation": { "const": "set-placement" } }, "required": ["id","revision","placement"] },
           {
             "properties": {
               "operation": {
@@ -349,12 +462,12 @@
     {
       "name": "modmind_items_query",
       "action": "query",
-      "description": "Read project items, source registrations with their editable fields and baselines, block support, and the current revision. Use list with an id to verify a saved object or catalog for vanilla reference items."
+      "description": "Read project items, source registrations and current revision with list, catalog for vanilla references, preview for local appearance. Use placement with id for Java display slots and baseline, or include slot=back or chest for project fitting presets and their separate baseline. placement-image with id and slot returns a scene PNG. For back/chest use view=left/right/front/rear/oblique and optional guides for shoulder, waist and attachment point. Supply optional pose {rotation,translation,scale} for current/proposed PNGs from the same camera. Fitting presets model a static player in pixel units."
     },
     {
       "name": "modmind_items_manage",
       "action": "manage",
-      "description": "Create or update a managed item or block with save and definition {revision,item}. For an existing source item, use edit-source with id, revision, source {path,baseline} and changes {name,englishName,stackSize}. Only supply changed fields. Remove takes a managed id and revision. Query the saved ID to verify."
+      "description": "Create/update with save and definition {revision,item}. For source items edit-source takes id, revision, source {path,baseline}, changes {name,englishName,stackSize}. Remove takes a managed id and revision. For placement use set-placement with id, revision and placement {baseline,slots:{<editedSlot>:{rotation,translation,scale}}}. Back/chest edits save project preview settings; use the baseline from placement with slot=back. For mixed edits use display baseline and wearableBaseline. Query placement to verify."
     }
   ]
 }

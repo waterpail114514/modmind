@@ -1,6 +1,6 @@
 import { ChevronDown, RotateCcw } from 'lucide-react'
 import { useId, useState } from 'react'
-import { DEFAULT_CODEX_REASONING_EFFORTS, MAX_SELECTABLE_REASONING_EFFORTS, REASONING_EFFORTS } from '../../../shared/modelReasoning'
+import { DEFAULT_REASONING_EFFORT, DEFAULT_CODEX_REASONING_EFFORTS, MAX_SELECTABLE_REASONING_EFFORTS, REASONING_EFFORTS } from '../../../shared/modelReasoning'
 import type { ReasoningEffort } from '../../../shared/types'
 
 export default function ReasoningEffortSettings({ value, disabled, onChange }: {
@@ -18,8 +18,8 @@ export default function ReasoningEffortSettings({ value, disabled, onChange }: {
     {open ? <div id={panelId} className="reasoning-effort-panel">
       <div role="group" aria-label="默认思考档位选项">
         {REASONING_EFFORTS.map(effort => <button key={effort} type="button" aria-pressed={value.includes(effort)}
-          disabled={disabled || !value.includes(effort) && value.length >= MAX_SELECTABLE_REASONING_EFFORTS || value.includes(effort) && value.length === 1}
-          title={!value.includes(effort) && value.length >= MAX_SELECTABLE_REASONING_EFFORTS ? '先取消一个档位' : undefined}
+          disabled={disabled || effort === DEFAULT_REASONING_EFFORT || !value.includes(effort) && value.length >= MAX_SELECTABLE_REASONING_EFFORTS}
+          title={effort === DEFAULT_REASONING_EFFORT ? '所有模型起始使用中档' : !value.includes(effort) && value.length >= MAX_SELECTABLE_REASONING_EFFORTS ? '先取消一个档位' : undefined}
           onClick={() => onChange(REASONING_EFFORTS.filter(item => value.includes(effort) ? value.includes(item) && item !== effort : value.includes(item) || item === effort))}>{effort}</button>)}
       </div>
       {value.length !== DEFAULT_CODEX_REASONING_EFFORTS.length || value.some((effort, index) => effort !== DEFAULT_CODEX_REASONING_EFFORTS[index])

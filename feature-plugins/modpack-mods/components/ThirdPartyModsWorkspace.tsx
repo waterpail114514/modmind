@@ -18,6 +18,8 @@ type LockEntry = LockIdentity & { aliases?: LockIdentity[]; fileName: string; sh
 export type InstalledMods = Map<string, Installed>
 
 const PAGE_SIZE = 20
+const CATALOG_FRESH_MS = 5 * 60_000
+const CATALOG_OFFLINE_MS = 7 * 24 * 60 * 60_000
 const initialFilter: Filter = { query: '', provider: 'all', category: '', sort: '', page: 0 }
 const categories: Array<[ModpackCatalogCategory, string]> = [
   ['optimization', '性能优化'], ['utility', '实用工具'], ['technology', '科技'], ['magic', '魔法'],
@@ -97,7 +99,9 @@ function ModCatalog({ project, visible }: { project: ProjectInfo; visible: boole
   const scroll = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const searches = useRef(0)
-  const previousFilter = useRef<Filter | undefined>(undefined)
+  const previousFilter = useRef('')
+  const visits = useRef(new Map<Provider, { key: string; expires: number }>())
+  const mcmodPages = useRef(new Map<string, { expires: number; hits: McmodSearchResult[] }>())
   const sourceRequests = useRef<Partial<Record<AutomaticProvider, number>>>({})
   const onlineAlias = useRef<{ original: string; translated: string } | undefined>(undefined)
   const inventoryRequest = useRef(0)
@@ -152,31 +156,54 @@ function ModCatalog({ project, visible }: { project: ProjectInfo; visible: boole
 
   async function loadAutomatic(provider: AutomaticProvider, request: number, query: string, refresh: boolean) {
     if (request !== searches.current) return
+    const key = JSON.stringify([project.minecraftVersion, project.loader, provider, query, filter.page, filter.category, filter.sort])
+    const previous = visits.current.get(provider)
+    if (!refresh && previous?.key === key && previous.expires > Date.now()) return
+    const visit = { key, expires: Infinity }
+    visits.current.set(provider, visit)
     const sourceRequest = (sourceRequests.current[provider] ?? 0) + 1
     sourceRequests.current[provider] = sourceRequest
     const currentRequest = () => request === searches.current && sourceRequests.current[provider] === sourceRequest
-    const key = JSON.stringify([project.minecraftVersion, project.loader, provider, query, filter.page, filter.category, filter.sort])
-    const saved = catalogPages().find(entry => entry.key === key && Date.now() - entry.time < 7 * 24 * 60 * 60 * 1_000)?.data
+    const cached = catalogPages().find(entry => entry.key === key && Date.now() - entry.time < CATALOG_OFFLINE_MS)
+    const saved = cached?.data
+    if (!refresh && cached && Date.now() - cached.time < CATALOG_FRESH_MS) {
+      visit.expires = cached.time + CATALOG_FRESH_MS
+      setSources(current => ({ ...current, [provider]: { data: cached.data, loading: false } }))
+      return
+    }
     setSources(current => ({ ...current, [provider]: { data: saved ? { ...saved, stale: true } : current[provider]?.data, loading: true } }))
     try {
       const [data] = await window.modmind.modpack.searchProviders(query, [provider], {
         offset: filter.page * PAGE_SIZE, category: filter.category || undefined, sort: filter.sort || undefined, refresh
       })
       if (!currentRequest()) return
+      visit.expires = Date.now() + (data && !data.error ? CATALOG_FRESH_MS : 5_000)
       if (data && !data.error) rememberPage(key, data)
       const failed = !data || Boolean(data.error && !data.hits.length)
       const shown = failed && saved ? { ...saved, stale: true } : data
       setSources(current => ({ ...current, [provider]: { loading: false, data: shown, error: data?.error ?? (!data ? '来源暂不可用' : undefined) } }))
     } catch (error) {
+      visit.expires = Date.now() + 5_000
       if (currentRequest()) setSources(current => ({ ...current, [provider]: { ...current[provider], loading: false, error: errorText(error) } }))
     }
   }
 
-  async function loadMcmod(request: number) {
-    setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: true, error: undefined } }))
+  async function loadMcmod(request: number, refresh = false) {
+    const key = filter.query
+    const previous = visits.current.get('mcmod')
+    if (!refresh && previous?.key === key && previous.expires > Date.now()) return
+    const visit = { key, expires: Infinity }
+    visits.current.set('mcmod', visit)
+    const cached = mcmodPages.current.get(key)
+    const fresh = !refresh && cached && cached.expires > Date.now()
+    if (!fresh) setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: true, error: undefined } }))
     try {
-      const hits = filter.query ? await window.modmind.modpack.searchMcmod(filter.query) : await window.modmind.modpack.recommendMcmod()
-      if (request !== searches.current) return
+      const hits = fresh ? cached.hits : filter.query ? await window.modmind.modpack.searchMcmod(filter.query) : await window.modmind.modpack.recommendMcmod()
+      visit.expires = fresh ? cached.expires : Date.now() + CATALOG_FRESH_MS
+      if (request !== searches.current || visits.current.get('mcmod') !== visit) return
+      mcmodPages.current.delete(key)
+      mcmodPages.current.set(key, { expires: visit.expires, hits })
+      if (mcmodPages.current.size > 32) mcmodPages.current.delete(mcmodPages.current.keys().next().value!)
       setTranslations(hits)
       setSources(current => ({ ...current, mcmod: { loading: false, data: { provider: 'mcmod', total: hits.length, hits: hits.map(fromMcmod) } } }))
       if (filter.provider === 'mcmod' || alias || onlineAlias.current?.original === filter.query || !/\p{Script=Han}/u.test(filter.query)) return
@@ -186,22 +213,27 @@ function ModCatalog({ project, visible }: { project: ProjectInfo; visible: boole
         for (const provider of automatic) void loadAutomatic(provider, request, aliases[0], false)
       }
     } catch (error) {
-      if (request === searches.current) setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: false, error: errorText(error) } }))
+      visit.expires = Date.now() + 5_000
+      if (request === searches.current && visits.current.get('mcmod') === visit) setSources(current => ({ ...current, mcmod: { ...current.mcmod, loading: false, error: errorText(error) } }))
     }
   }
 
   useEffect(() => {
     if (!visible) return
-    const request = ++searches.current
-    if (previousFilter.current !== filter) {
-      previousFilter.current = filter
+    const signature = JSON.stringify(filter)
+    if (previousFilter.current !== signature) {
+      searches.current++
+      previousFilter.current = signature
+      visits.current.clear()
       setSources({})
       setTranslations([])
     }
+    const request = searches.current
     for (const provider of automatic) void loadAutomatic(provider, request, upstreamQuery, false)
     if (activeSources.includes('mcmod')) void loadMcmod(request)
-    return () => { searches.current++ }
   }, [visible, filter, sourceList])
+
+  useEffect(() => () => { searches.current++; visits.current.clear() }, [])
 
   async function scanDependencies() {
     const request = ++scanRequest.current
@@ -319,7 +351,7 @@ function ModCatalog({ project, visible }: { project: ProjectInfo; visible: boole
         </header>
         {failed.map(source => <p key={source} className="catalog-message" role="alert">
           {providerLabels[source]} {sources[source]?.data?.stale ? '显示上次结果' : '读取失败'} · {sources[source]?.error}
-          <button onClick={() => { if (source === 'mcmod') void loadMcmod(searches.current); else void loadAutomatic(source, searches.current, onlineAlias.current?.original === filter.query ? onlineAlias.current.translated : upstreamQuery, true) }}>重试</button>
+          <button onClick={() => { if (source === 'mcmod') void loadMcmod(searches.current, true); else void loadAutomatic(source, searches.current, onlineAlias.current?.original === filter.query ? onlineAlias.current.translated : upstreamQuery, true) }}>重试</button>
         </p>)}
         <div className="catalog-rows">
           {browseRows.map(hit => {

@@ -17,7 +17,7 @@
 .shader-file-heading { min-height: 39px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--theme-line); }
 .shader-file-heading code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
 .shader-empty { min-height: 200px; display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; color: var(--theme-muted); padding: 24px; font-size: 13px; text-align: center; }
-.shader-options-list { width: min(720px, 100%); padding: 20px; box-sizing: border-box; }
+.shader-options-list { width: 100%; max-width: 1040px; margin-inline: auto; padding: 20px 28px; box-sizing: border-box; }
 .shader-option-filters { display: flex; gap: 10px; align-items: center; padding-block: 12px; flex-wrap: wrap; }
 .shader-option-filters .shader-search { margin: 0; flex: 1 1 160px; min-width: 0; }
 .shader-option-filters > select { max-width: 100%; flex: 0 1 160px; }

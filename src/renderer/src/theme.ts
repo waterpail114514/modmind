@@ -6,6 +6,16 @@ let current: AppAppearance = { darkMode: false, themePreset: 'neutral' }
 try { current = normalizeAppearance(JSON.parse(localStorage.getItem(key) ?? '{}')) } catch { /* Default theme for unavailable storage. */ }
 const listeners = new Set<() => void>()
 let backgroundReady = false
+let initialized = false
+let themeTransitionTimer: number | undefined
+function pulseThemeTransition(): void {
+  if (typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  document.documentElement.dataset.themeTransitioning = 'true'
+  window.clearTimeout(themeTransitionTimer)
+  themeTransitionTimer = window.setTimeout(() => {
+    delete document.documentElement.dataset.themeTransitioning
+  }, 220)
+}
 function renderPalette(value: AppAppearance): void {
   const variables = themeCssVariables(value.themePreset, value.darkMode ? 'dark' : 'light', value.customThemeColors)
   document.documentElement.dataset.backgroundActive = String(backgroundReady && Boolean(value.background?.media))
@@ -19,11 +29,18 @@ function renderPalette(value: AppAppearance): void {
 export function setBackgroundReady(ready: boolean): void { backgroundReady = ready; renderPalette(current) }
 export function applyAppearance(value: AppAppearance): void {
   const next = normalizeAppearance(value)
+  const themeChanged = initialized && (
+    next.darkMode !== current.darkMode ||
+    next.themePreset !== current.themePreset ||
+    JSON.stringify(next.customThemeColors ?? null) !== JSON.stringify(current.customThemeColors ?? null)
+  )
+  if (themeChanged) pulseThemeTransition()
   document.documentElement.dataset.themePreset = next.themePreset
   document.documentElement.dataset.themeMode = next.darkMode ? 'dark' : 'light'
   document.documentElement.style.zoom = String((next.fontScale ?? 100) / 100)
   if (next.background?.media?.file !== current.background?.media?.file) backgroundReady = false
   renderPalette(next)
+  initialized = true
   if (JSON.stringify(next) === JSON.stringify(current)) return
   current = next
   try { localStorage.setItem(key, JSON.stringify(current)) } catch { /* Theme remains active in memory. */ }

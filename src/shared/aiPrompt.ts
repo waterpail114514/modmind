@@ -34,3 +34,8 @@ export function isAiAbandonmentRequest(value: string): boolean {
 }
 
 export const AI_CONTINUATION_PROMPT = '继续上一次相同请求。请读取当前任务状态，只完成尚未完成的部分，不要重复已经完成的工作。'
+
+export function isWorkbenchInternalPrompt(content: string): boolean {
+  return /^\s*SYSTEM WORKFLOW INSTRUCTIONS:/iu.test(content)
+    || /(?:READ-ONLY TURN RULES:|This is a trusted local-agent session\.|Project context and workflows are available at )/iu.test(content)
+}

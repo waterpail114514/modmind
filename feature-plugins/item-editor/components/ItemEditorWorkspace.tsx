@@ -1,12 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Hammer, Image, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, Upload } from 'lucide-react'
+import { CodeXml, Hammer, Image, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, Upload } from 'lucide-react'
 import type { ItemEditorState, ProjectSourceItem, ManagedItem, ManagedItemKind, VanillaItem, VanillaItemKind } from '../../../src/shared/itemEditor'
 import { createItemSearch, itemAttackDamageIsInteger, sourceItemDefinition } from '../../../src/shared/itemEditor'
 import type { ProjectInfo } from '../../../src/shared/types'
-import type { FtbQuestIconResult } from '../../../src/shared/types'
+import ItemRowIcon from './ItemRowIcon'
+import { appearanceMessage, createAppearanceLoader, type ItemAppearance } from './itemAppearance'
 import { useConfirmDialog } from '../../../src/renderer/src/components/InteractionDialogs'
 import MoreActions from '../../../src/renderer/src/components/MoreActions'
 import '../../../src/renderer/src/components/item-editor.css'
+import type { PlacementEdit } from '../placement'
+import type { ReactNode } from 'react'
+import './placement.css'
+const PlacementPreview = lazy(() => import('./PlacementPreview'))
 
 const ModelCanvas = lazy(() => import('../../../src/renderer/src/components/ResourceModelPreview').then(module => ({ default: module.ModelCanvas })))
 
@@ -21,9 +26,7 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-type ModelPreview = NonNullable<FtbQuestIconResult['modelPreview']>
-type ItemPreview = { icon: string; model: ModelPreview | null; needsThumbnail: boolean }
-type PreviewState = { key: string; data: ItemPreview | null; loading: boolean; failed: boolean }
+type PreviewState = { key: string; data?: ItemAppearance; error?: string }
 
 export default function ItemEditorWorkspace({ project, initialId, onOpenSource, onOpenImages, onBuild, onTest, onFilesChanged }: {
   project: ProjectInfo
@@ -44,19 +47,20 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<ManagedItem>(blankItem)
   const [busy, setBusy] = useState(false)
+  const [placement, setPlacement] = useState<PlacementEdit | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [previewState, setPreviewState] = useState<PreviewState>({ key: '', data: null, loading: false, failed: false })
-  const [renderedModelKey, setRenderedModelKey] = useState('')
-  const previewCache = useRef(new Map<string, ItemPreview>())
-  const pendingPreviews = useRef(new Map<string, Promise<ItemPreview>>())
+  const [previewRevision, setPreviewRevision] = useState(0)
+  const [previewState, setPreviewState] = useState<PreviewState>({ key: '' })
+  const [rendered, setRendered] = useState<{ key: string; icon?: string }>({ key: '' })
+  const loadAppearance = useMemo(() => createAppearanceLoader(project.path, previewRevision > 0), [project.path, project.minecraftVersion, previewRevision])
   const { confirm, dialog } = useConfirmDialog()
   const [sourceEntry, setSourceEntry] = useState<ProjectSourceItem | null>(null)
   const [incomingRevision, setIncomingRevision] = useState(-1)
   const [sourceUpdate, setSourceUpdate] = useState(0)
   const selected = sourceEntry ? sourceItemDefinition(sourceEntry) : state?.items.find(item => item.id === selectedId)
   const selectedVanilla = vanillaItems?.find(item => item.id === selectedVanillaId)
-  const dirty = source === 'project' && JSON.stringify(draft) !== JSON.stringify(selected ?? blankItem)
+  const dirty = source === 'project' && (Boolean(placement) || JSON.stringify(draft) !== JSON.stringify(selected ?? blankItem))
   const valid = /^[a-z0-9_]{1,64}$/.test(draft.id)
     && draft.name.trim().length > 0 && draft.englishName.trim().length > 0
     && Number.isInteger(draft.stackSize) && draft.stackSize >= 1 && draft.stackSize <= 99
@@ -94,21 +98,19 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
     if (!values.includes(draft.texture)) values.push(draft.texture)
     return values
   }, [draft.texture, state?.textures])
-  const previewTexture = source === 'vanilla' ? selectedVanillaId ? `minecraft:${selectedVanillaId}` : '' : sourceEntry ? '' : draft.texture
-  const previewKey = `${project.path}:${previewTexture}`
-  const currentPreview = previewState.key === previewKey ? previewState : { key: previewKey, data: null, loading: Boolean(previewTexture), failed: false }
-  const displayModel = currentPreview.data?.model ?? undefined
-  const itemSprite = displayModel ? undefined : currentPreview.data?.icon || undefined
-
-  const onModelRendered = useCallback((thumbnail?: string): void => {
-    setRenderedModelKey(previewKey)
-    if (!thumbnail) return
-    const cached = previewCache.current.get(previewKey)
-    if (!cached || cached.icon) return
-    const updated = { ...cached, icon: thumbnail }
-    previewCache.current.set(previewKey, updated)
-    setPreviewState(current => current.key === previewKey ? { ...current, data: updated } : current)
-  }, [previewKey])
+  const resourceId = (id: string) => `${project.namespace}:${id}`
+  const draftResource = draft.texture.startsWith(project.namespace + ':')
+    ? `src/main/resources/assets/${project.namespace}/textures/${draft.texture.split(':')[1]}.png`
+    : draft.texture.replace(/:(?:item|block)\//, ':')
+  const previewResource = !state ? '' : source === 'vanilla' ? selectedVanillaId && `minecraft:${selectedVanillaId}`
+    : sourceEntry || (selected && draft.texture === selected.texture) ? resourceId(draft.id) : draftResource
+  const previewKey = JSON.stringify([project.path, project.minecraftVersion, previewResource, previewRevision])
+  const currentPreview = previewState.key === previewKey ? previewState : undefined
+  const displayModel = currentPreview?.data?.model
+  const itemSprite = displayModel ? undefined : currentPreview?.data?.dataUrl || undefined
+  const currentIcon = currentPreview?.data?.dataUrl || (rendered.key === previewKey ? rendered.icon : undefined)
+  const onModelRendered = useCallback((icon?: string) => setRendered({ key: previewKey, icon }), [previewKey])
+  const rowIcon = (id: string, block: boolean) => <ItemRowIcon id={id} block={block} load={loadAppearance} selectedIcon={id === previewResource ? currentIcon : undefined} />
 
   const selection = useRef({ selectedId, sourceEntry, dirty, busy })
   selection.current = { selectedId, sourceEntry, dirty, busy }
@@ -117,6 +119,7 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
   const acceptList = (value: ItemEditorState, id: string | null, selectedPath?: string) => {
     if (lastList.current && value.revision < lastList.current.revision) return
     lastList.current = value
+    setPlacement(null)
     setState(value)
     const entry = selectedPath ? value.sourceItems?.find(row => row.id === id && row.path === selectedPath) : undefined
     const matching = value.items.find(row => row.id === id)
@@ -148,8 +151,6 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
     }
     window.addEventListener('focus', checkOnFocus)
     window.addEventListener('modmind-item-sources-changed', changed)
-    previewCache.current.clear()
-    pendingPreviews.current.clear()
     setState(null)
     setSource('project')
     setVanillaItems(null)
@@ -175,6 +176,7 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
       const current = selection.current
       if (!active || current.dirty || current.busy || value.revision < incomingRevision) return
       handledSourceUpdate.current = sourceUpdate
+      setPreviewRevision(value => value + 1)
       acceptList(value, current.selectedId, current.sourceEntry?.path)
     }).catch(reason => { if (active) setError(errorText(reason)) })
     return () => { active = false }
@@ -192,40 +194,19 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
   }, [source, vanillaItems, vanillaError, project.path])
 
   useEffect(() => {
-    if (!previewTexture) { setPreviewState({ key: previewKey, data: null, loading: false, failed: false }); return }
-    const cached = previewCache.current.get(previewKey)
-    if (cached) {
-      previewCache.current.delete(previewKey)
-      previewCache.current.set(previewKey, cached)
-      setPreviewState({ key: previewKey, data: cached, loading: false, failed: false })
-      return
-    }
+    if (!previewResource) return
     let active = true
-    setPreviewState({ key: previewKey, data: null, loading: true, failed: false })
-    let task = pendingPreviews.current.get(previewKey)
-    if (!task) {
-      const local = previewTexture.startsWith(`${project.namespace}:item/`)
-      const name = previewTexture.split('/').at(-1)
-      task = local
-        ? window.modmind.project.readImageAsset(`src/main/resources/assets/${project.namespace}/textures/item/${name}.png`, project.path).then(icon => ({ icon, model: null, needsThumbnail: false }))
-        : window.modmind.modpack.inspectFtbQuestIcon(previewTexture.replace(/:(?:item|block)\//, ':'), project.path, true).then(result => ({ icon: result.icon?.url ?? '', model: result.icon?.modelPreview ?? null, needsThumbnail: Boolean(result.icon?.modelPreview && !result.icon.url) }))
-      pendingPreviews.current.set(previewKey, task)
-      void task.then(value => {
-        const cache = previewCache.current
-        cache.delete(previewKey)
-        cache.set(previewKey, value)
-        if (cache.size > 48) cache.delete(cache.keys().next().value!)
-      }).catch(() => undefined).finally(() => pendingPreviews.current.delete(previewKey))
-    }
-    void task.then(value => { if (active) setPreviewState({ key: previewKey, data: value, loading: false, failed: false }) })
-      .catch(() => { if (active) setPreviewState({ key: previewKey, data: null, loading: false, failed: true }) })
+    void loadAppearance(previewResource, true).then(data => {
+      if (active) setPreviewState({ key: previewKey, data, error: data.model || data.dataUrl ? undefined : appearanceMessage(data.reason) })
+    }).catch(reason => { if (active) setPreviewState({ key: previewKey, error: errorText(reason) }) })
     return () => { active = false }
-  }, [previewKey, previewTexture, project.namespace, project.path])
+  }, [loadAppearance, previewKey, previewResource])
 
   const canLeave = async (): Promise<boolean> => !dirty || confirm({ title: '放弃未保存的修改？', message: '当前物品的修改尚未保存。', confirmLabel: '放弃修改', tone: 'danger' })
   const select = async (item: ManagedItem | null): Promise<void> => {
     if (!await canLeave()) return
     setSourceEntry(null)
+    setPlacement(null)
     setSelectedId(item?.id ?? null)
     setDraft(item ?? blankItem)
     setError('')
@@ -233,6 +214,7 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
   }
   const changeSource = async (next: 'project' | 'vanilla'): Promise<void> => {
     if (next === source || !await canLeave()) return
+    setPlacement(null)
     setDraft(selected ?? blankItem)
     setSource(next)
     setQuery('')
@@ -245,7 +227,7 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
     setBusy(true)
     setError('')
     try {
-      previewCache.current.clear()
+      setPreviewRevision(value => value + 1)
       const value = await window.modmind.itemEditor.list(project.path)
       handledSourceUpdate.current = sourceUpdate
       acceptList(value, selectedId, sourceEntry?.path)
@@ -254,12 +236,13 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
   }
   const save = async (): Promise<void> => {
     if (!state || !valid || busy || needsReload) return
-    if (sourceEntry && !await confirm({ title: '保存源码物品修改？', message: [draft.name !== sourceEntry.name ? `中文名称：${sourceEntry.name} → ${draft.name}` : '', draft.englishName !== sourceEntry.englishName ? `英文名称：${sourceEntry.englishName} → ${draft.englishName}` : '', sourceEntry.stackSize !== undefined && draft.stackSize !== sourceEntry.stackSize ? `${sourceEntry.path} · 堆叠数 ${sourceEntry.stackSize} → ${draft.stackSize}` : ''].filter(Boolean).join('\n'), confirmLabel: '保存修改' })) return
+    if (sourceEntry && JSON.stringify(draft) !== JSON.stringify(selected) && !await confirm({ title: '保存源码物品修改？', message: [draft.name !== sourceEntry.name ? `中文名称：${sourceEntry.name} → ${draft.name}` : '', draft.englishName !== sourceEntry.englishName ? `英文名称：${sourceEntry.englishName} → ${draft.englishName}` : '', sourceEntry.stackSize !== undefined && draft.stackSize !== sourceEntry.stackSize ? `${sourceEntry.path} · 堆叠数 ${sourceEntry.stackSize} → ${draft.stackSize}` : ''].filter(Boolean).join('\n'), confirmLabel: '保存修改' })) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const value = await window.modmind.itemEditor.save(project.path, { revision: state.revision, item: draft, ...(sourceEntry ? { source: { path: sourceEntry.path, baseline: sourceEntry.baseline } } : {}) })
+      const value = await window.modmind.itemEditor.save(project.path, { revision: state.revision, item: draft, ...(placement ? { placement } : {}), ...(sourceEntry ? { source: { path: sourceEntry.path, baseline: sourceEntry.baseline } } : {}) })
+      setPreviewRevision(value => value + 1)
       acceptList(value, draft.id, sourceEntry?.path)
       setNotice('物品已保存')
       onFilesChanged()
@@ -285,7 +268,7 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
     try {
       const texture = await window.modmind.itemEditor.importTexture(project.path)
       if (!texture) return
-      previewCache.current.delete(`${project.path}:${texture}`)
+      setPreviewRevision(value => value + 1)
       const value = await window.modmind.itemEditor.list(project.path)
       setState(value)
       setDraft(current => ({ ...current, texture }))
@@ -303,6 +286,9 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
     }))
   }
 
+  const bodyPreview: ReactNode = displayModel || itemSprite
+    ? <Suspense fallback={<LoaderCircle className="spin" size={20}/>}><ModelCanvas key={previewKey} model={displayModel} itemSprite={itemSprite} captureThumbnail={Boolean(displayModel && !currentPreview?.data?.dataUrl)} onRendered={onModelRendered}/></Suspense>
+    : <div className="item-editor-model-empty" role="status">{currentPreview?.error ? <div>{currentPreview.error}<button className="secondary-button" type="button" onClick={() => setPreviewRevision(value => value + 1)}>重试预览</button></div> : <LoaderCircle className="spin" size={20}/>}</div>
   return <section className="item-editor-page">
     <header className="item-editor-header">
       <h1 className="visually-hidden">物品与装备</h1>
@@ -331,18 +317,18 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
             <div className="item-editor-filter"><label><Search size={15} /><input aria-label="筛选物品" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称或 ID" /></label><select aria-label="筛选类型" value={kindFilter} onChange={event => setKindFilter(event.target.value as VanillaItemKind | 'all')}><option value="all">全部类型</option>{(source === 'vanilla' ? vanillaKinds : kinds).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></div>
             {source === 'project' ? <>
               {visibleProjectItems.length + sourceRows.length === 0 ? <p className="item-editor-empty">{state.items.length || state.sourceItems?.length ? '没有匹配的物品' : '暂无物品'}</p> : null}
-              {sourceRows.map(entry => <button key={entry.path + ':' + entry.id} className={`item-editor-row${entry.id === sourceEntry?.id ? ' active' : ''}`} onClick={async () => { if (await canLeave()) { setSourceEntry(entry); setSelectedId(entry.id); setDraft(sourceItemDefinition(entry)); setError(''); setNotice('') } }}>
-                {entry.kind === 'block' ? <Box size={16} /> : <Package size={16} />}<span><strong>{entry.name}</strong><small>{project.namespace}:{entry.id} · 源码</small></span>
+              {sourceRows.map(entry => <button key={entry.path + ':' + entry.id} className={`item-editor-row${entry.id === sourceEntry?.id ? ' active' : ''}`} onClick={async () => { if (await canLeave()) { setPlacement(null); setSourceEntry(entry); setSelectedId(entry.id); setDraft(sourceItemDefinition(entry)); setError(''); setNotice('') } }}>
+                {rowIcon(resourceId(entry.id), entry.kind === 'block')}<span><strong>{entry.name}</strong><small>{project.namespace}:{entry.id} · 源码</small></span>
               </button>)}
               {visibleProjectItems.map(item => <button key={item.id} className={`item-editor-row${selectedId === item.id ? ' active' : ''}`} onClick={() => void select(item)}>
-                <Package size={16} /><span><strong>{item.name}</strong><small>{project.namespace}:{item.id}</small></span>
+                {rowIcon(resourceId(item.id), item.kind === 'block')}<span><strong>{item.name}</strong><small>{project.namespace}:{item.id}</small></span>
               </button>)}
             </> : <>
               {!vanillaItems && !vanillaError ? <p className="item-editor-empty" role="status">正在载入原版物品…</p> : null}
               {vanillaError ? <div className="item-editor-catalog-error" role="alert"><span>{vanillaError}</span><button type="button" onClick={() => setVanillaError('')}>重试</button></div> : null}
               {vanillaItems && visibleVanillaItems.length === 0 ? <p className="item-editor-empty">没有匹配的物品</p> : null}
               {visibleVanillaItems.map(item => <button key={item.id} className={`item-editor-row${selectedVanillaId === item.id ? ' active' : ''}`} onClick={() => setSelectedVanillaId(item.id)}>
-                {item.kind === 'block' ? <Box size={16} /> : <Package size={16} />}<span><strong>{item.name}</strong><small>minecraft:{item.id}</small></span>
+                {rowIcon('minecraft:' + item.id, item.kind === 'block')}<span><strong>{item.name}</strong><small>minecraft:{item.id}</small></span>
               </button>)}
             </>}
           </aside>
@@ -351,16 +337,15 @@ export default function ItemEditorWorkspace({ project, initialId, onOpenSource, 
               <h2>{source === 'vanilla' ? selectedVanilla?.name ?? '原版物品' : selectedId ? draft.name || draft.id : '新建物品'}</h2>
               {source === 'vanilla' ? <span className="item-editor-readonly">原版 · 只读</span> : <div className="item-editor-detail-actions">
                 {dirty ? <span className="item-editor-dirty">未保存</span> : null}
-                {sourceEntry && onOpenSource ? <button type="button" onClick={async () => { if (await canLeave()) onOpenSource(sourceEntry.path) }}>打开源码</button> : null}
+                {sourceEntry && onOpenSource ? <button className="item-editor-open-source" type="button" onClick={async () => { if (await canLeave()) onOpenSource(sourceEntry.path) }}><CodeXml size={15} aria-hidden="true" />打开源码</button> : null}
                 {selectedId && !sourceEntry ? <button className="icon-button danger" type="button" title="删除物品" aria-label="删除物品" onClick={() => void remove()} disabled={busy}><Trash2 size={16} /></button> : null}
                 <button className="primary-button" type="button" disabled={!dirty || !valid || busy || needsReload} onClick={() => void save()}>{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}保存物品</button>
               </div>}
             </div>
-            {(source === 'project' ? !sourceEntry : selectedVanilla) ? <div className="item-editor-preview" aria-label="物品预览">
-              <div className="item-editor-icon-pane"><span>图标</span><div className="item-editor-preview-image">{currentPreview.data?.icon ? <img src={currentPreview.data.icon} alt="物品图标" /> : currentPreview.loading || currentPreview.data?.model ? <LoaderCircle className="spin" size={20} /> : <Package size={28} />}</div></div>
-              <div className="item-editor-model-pane"><span>{itemSprite ? '掉落物模型' : '模型'}</span><div className="item-editor-model-stage">
-                {displayModel || itemSprite ? <><Suspense fallback={null}><ModelCanvas model={displayModel} itemSprite={itemSprite} captureThumbnail={currentPreview.data?.needsThumbnail} onRendered={onModelRendered} /></Suspense>{renderedModelKey !== previewKey ? <div className="item-editor-model-cover">{currentPreview.data?.icon ? <img src={currentPreview.data.icon} alt="" /> : <LoaderCircle className="spin" size={20} />}</div> : null}</>
-                  : <div className="item-editor-model-empty">{currentPreview.loading ? <LoaderCircle className="spin" size={20} /> : currentPreview.failed ? '预览暂不可用' : '暂无模型'}</div>}
+            {(source === 'project' || selectedVanilla) ? <div className="item-editor-preview" aria-label="物品预览">
+              <div className="item-editor-icon-pane"><span>图标</span><div className="item-editor-preview-image">{currentIcon ? <img src={currentIcon} alt="物品图标" /> : !currentPreview ? <LoaderCircle className="spin" size={20} /> : <Package size={28} />}</div></div>
+              <div className="item-editor-model-pane"><div className="item-editor-model-stage">
+                {source === 'project' && selectedId ? <Suspense fallback={bodyPreview}><PlacementPreview key={project.path + ':' + selectedId} id={selectedId} projectPath={project.path} revision={state.revision} appearance={currentPreview?.data} busy={busy || needsReload} edit={placement} onEdit={setPlacement}>{bodyPreview}</PlacementPreview></Suspense> : bodyPreview}
               </div></div>
             </div> : null}
             {source === 'vanilla' ? selectedVanilla ? <dl className="item-editor-facts"><div><dt>物品 ID</dt><dd>minecraft:{selectedVanilla.id}</dd></div><div><dt>类型</dt><dd>{vanillaKinds.find(([kind]) => kind === selectedVanilla.kind)?.[1]}</dd></div><div><dt>堆叠数</dt><dd>{selectedVanilla.stackSize}</dd></div>{selectedVanilla.maxDurability ? <div><dt>耐久</dt><dd>{selectedVanilla.maxDurability}</dd></div> : null}</dl> : null : <>

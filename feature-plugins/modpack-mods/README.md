@@ -10,6 +10,8 @@
 
 ## 工作台
 
+选定多个定版模组后，AI 可一次调用 `modmind_modpack_download_batch`，把 1–200 项 `{ provider, projectId, versionId }` 放进 `versions`。后台合并重复项、解析必需前置，最多同时下载 4 个 JAR。全部就绪后统一写入项目并校验锁文件。用返回的 `taskId` 配合 `operation: "state"` 读取进度与最终结果，或用 `"cancel"` 停止。下载或校验失败时可以修正后重新提交。任务记录保存在当前进程内。
+
 先用 `modmind_modpack_discover` 查询兼容版本。按指定发布安装时，向 `modmind_modpack_plan` 传入 `required: []` 及 `catalogVersion: { provider, projectId, versionId }`。依据返回的新增、复用、替换或冲突预览，向 `modmind_modpack_apply_plan` 传入 `plan: { catalogPlanId }`。预览绑定项目环境和本地文件状态，有效期十分钟。应用流程完成后回读模组锁和校验结果。整包前置检查继续使用 `scanInstalled`。
 
 ## 验证

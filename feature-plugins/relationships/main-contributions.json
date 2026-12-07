@@ -680,6 +680,78 @@
           "projectPath"
         ]
       }
+    },
+    {
+      "id": "relationships_audit",
+      "handler": "relationships_audit",
+      "permission": "read",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "all",
+              "dependencies",
+              "relationships"
+            ],
+            "default": "all"
+          }
+        }
+      }
+    },
+    {
+      "id": "relationships_manage",
+      "handler": "relationships_manage",
+      "permission": "write",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "set-role",
+              "remove-relationship",
+              "remove-dependency"
+            ]
+          },
+          "relationshipId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "test"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "confirmed": {
+            "type": "boolean"
+          }
+        }
+      }
     }
   ],
   "tools": [
@@ -717,6 +789,16 @@
       "name": "modmind_addon_link_project",
       "action": "addon_link_project",
       "description": "Build and link another existing ModMind Java mod project as a required add-on target. The path must point to a ModMind project with the same Minecraft version and Loader."
+    },
+    {
+      "name": "modmind_relationships_audit",
+      "action": "relationships_audit",
+      "description": "List and audit managed dependencies and add-on relationships in the current project using the same service as the UI."
+    },
+    {
+      "name": "modmind_relationships_manage",
+      "action": "relationships_manage",
+      "description": "Update an add-on relationship role (operation=set-role, relationshipId, role) or remove a relationship/dependency (operation=remove-relationship or remove-dependency with confirmed=true). Never call remove-relationship or remove-dependency unless the user explicitly asks to remove it."
     }
   ]
 }

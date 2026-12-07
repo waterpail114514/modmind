@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LiveAiSelection } from './liveAiSelection'
 import { LiveConfiguration } from './liveConfiguration'
 
-const a = { model: 'model-a', reasoningLevel: 'auto' as const }
+const a = { model: 'model-a', reasoningLevel: 'medium' as const }
 const b = { model: 'model-b', reasoningLevel: 'high' as const }
 
 describe('live task selections', () => {

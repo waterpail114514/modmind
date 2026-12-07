@@ -1,8 +1,9 @@
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
-import { applyModpackPlan, planModpack } from "./src/main/modpackPlanner"
+import { applyModpackPlan, planModpack, planModpackWithManualRequirements, modpackProviderOptions } from "./src/main/modpackPlanner"
 import { scanModpackDependencies, installModpackDependencies } from './src/main/modpackDependencies'
 import { installProviderFile } from './src/main/installProviderFile'
+import { ModpackDownloadBatches } from './src/main/modpackBatch'
 import { discoverModpackMods } from './src/main/modDiscovery'
 import { applyModpackCatalogVersion, previewModpackCatalogVersion } from './src/main/modpackCatalog'
 import type { ModpackCatalogCategory, ModpackCatalogSearch } from '../../src/shared/types'
@@ -10,6 +11,7 @@ import { curseForgePackResolver, installCurseForgePack, readCurseForgePackState 
 import { promises as fs, readFileSync, createReadStream } from "node:fs"
 import path from "node:path"
 import { onModpackManifestChanged, addModpackFiles, addModpackModule, adoptExternalModpack, createModpackTemplate, createModrinthPackArchive, isModpackProject, readModpackManifest, readModpackImportStatus, removeModpackFile, removeModpackModule, updateModpackModuleSide, auditImportedPackArtifacts } from "../../src/main/modpackService"
+import { createModpackModuleProject } from "../../src/main/modpackModuleTools"
 import { refreshModpackMods } from '../../src/main/modpackService'
 import { downloadActivities } from "../../src/main/downloadActivityService"
 import { modpackModsRoot, modpackOverridesRoot } from "../../src/main/modpackPaths"
@@ -76,17 +78,19 @@ import { readModpackModuleProject } from "../../src/main/modpackService"
 import { auditModpackLock, readModpackLock } from "../../src/main/modpackLockService"
 import { isAddonPlatform, isJavaLoader, isServerPluginPlatform, platformLabel, PROJECT_PLATFORMS } from "../../src/shared/projectPlatform"
 import { createHash } from "node:crypto"
-import { McmodService, readManualModRequirements, saveManualModRequirements } from "../../src/main/mcmodService"
+import { McmodService, readManualModRequirements } from "../../src/main/mcmodService"
 import type { NativeFeatureHost } from '../../src/main/index'
 import type { FeaturePluginInvocationContext } from '../../src/shared/featurePlugins'
 
 export function activate(options: { host: NativeFeatureHost }) {
 const host = options.host
+const batches = new ModpackDownloadBatches()
 const packImportControllers = new Map<string, AbortController>()
 const actions: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown> = {}
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "modpack-mods" }, () => handler(host.event(), ...(input.args as any[]))) }
 
 diagnosticHandle('modpack:readModsManifest', () => readModpackManifest(host.requireProject()))
+actions.removeMod = ({ fileName }) => removeModpackFile(host.requireProject(), String(fileName))
 actions['modpack:refreshMods'] = () => refreshModpackMods(host.requireProject())
 diagnosticHandle('modpack:importStatus', () => readModpackImportStatus(host.requireProject()));
 diagnosticHandle('modpack:cancelImport', () => { packImportControllers.get(host.requireProject().path)?.abort(); return undefined; });
@@ -160,41 +164,11 @@ diagnosticHandle('modpack:importModule', async (_event, mode: 'copy' | 'link') =
 });
 diagnosticHandle('modpack:createModule', async (_event, value: string) => {
     const pack = host.requireProject();
-    if (!isModpackProject(pack))
-        throw new Error('当前项目不是整合包');
-    const name = validateProjectNameInput(value);
-    const namespace = host.slugify(name);
-    if ((await readModpackManifest(pack)).modules.some(module => module.namespace === namespace))
-        throw new Error('同名自制 Mod 已存在');
-    const relativePath = `modules/${namespace}`;
-    const modulePath = path.join(pack.path, ...relativePath.split('/'));
-    if (await host.pathExists(modulePath))
-        throw new Error('同名自制 Mod 已存在');
-    const module: ProjectInfo = {
-        kind: 'mod',
-        name,
-        path: modulePath,
-        loader: pack.loader,
-        minecraftVersion: pack.minecraftVersion,
-        namespace,
-        createdAt: new Date().toISOString(),
-        loaderVersion: pack.loaderVersion,
-        apiVersion: pack.apiVersion,
-        qslVersion: pack.qslVersion,
-        javaVersion: pack.javaVersion,
-        projectVersion: CURRENT_PROJECT_VERSION,
-        toolDataDirectory: '.modmind'
-    };
-    await fs.mkdir(modulePath, { recursive: true });
-    try {
-        await host.writeProjectTemplate(module);
-        await fs.mkdir(path.join(modulePath, '.modmind'), { recursive: true });
-        return addModpackModule(pack, { name, namespace, path: relativePath, createdAt: module.createdAt });
-    }
-    catch (error) {
-        await fs.rm(modulePath, { recursive: true, force: true });
-        throw error;
-    }
+    const created = await createModpackModuleProject(pack, value, {
+        slugify: host.slugify,
+        writeProjectTemplate: module => host.writeProjectTemplate(module)
+    });
+    return created.manifest;
 });
 diagnosticHandle('modpack:updateModuleSide', async (_event, namespace: unknown, side: unknown) => {
     const pack = host.requireProject();
@@ -220,7 +194,7 @@ diagnosticHandle('modpack:openModule', async (_event, namespace: string) => {
 });
 diagnosticHandle('modpack:readLock', async () => readModpackLock(host.requireProject()));
 diagnosticHandle('modpack:auditLock', async () => auditModpackLock(host.requireProject()));
-diagnosticHandle('modpack:providers', () => host.requireModProviderRegistry().list().map((id) => ({ id, label: id === 'modrinth' ? 'Modrinth' : 'CurseForge', configured: true, supportsDependencies: true })));
+diagnosticHandle('modpack:providers', () => modpackProviderOptions(host.requireModProviderRegistry()));
 diagnosticHandle('modpack:recommendProviders', async (): Promise<ModpackSearchResponse[]> => {
     const project = host.requireProject();
     if (!isModpackProject(project) || !isJavaLoader(project.loader))
@@ -310,9 +284,7 @@ diagnosticHandle('modpack:plan', async (_event, input: unknown) => {
         throw new Error('modpack concept must be an object');
     if ('catalogVersion' in input) return previewModpackCatalogVersion(host.requireModProviderRegistry(), project, input.catalogVersion);
     if ((input as Record<string, unknown>).scanInstalled === true) return scanModpackDependencies(host.requireModProviderRegistry(), project);
-    const plan = await planModpack(host.requireModProviderRegistry(), project, input as Parameters<typeof planModpack>[2], host.mcmodService);
-    await saveManualModRequirements(project, plan.manualRequired ?? []);
-    return plan;
+    return planModpackWithManualRequirements(host.requireModProviderRegistry(), project, input as Parameters<typeof planModpack>[2], host.mcmodService);
 });
 diagnosticHandle('modpack:applyPlan', async (_event, input: unknown) => {
     const project = host.requireProject();
@@ -366,9 +338,7 @@ return { modpackPlan: async (concept) => {
         throw new Error('current project is not a modpack');
     if ('catalogVersion' in concept) return previewModpackCatalogVersion(host.requireModProviderRegistry(), project, concept.catalogVersion, signal);
     if (concept.scanInstalled === true) return scanModpackDependencies(host.requireModProviderRegistry(), project, signal);
-    const plan = await planModpack(host.requireModProviderRegistry(), project, concept as unknown as Parameters<typeof planModpack>[2], host.mcmodService, signal);
-    await saveManualModRequirements(project, plan.manualRequired ?? []);
-    return plan;
+    return planModpackWithManualRequirements(host.requireModProviderRegistry(), project, concept as unknown as Parameters<typeof planModpack>[2], host.mcmodService, signal);
 },
 modpackApplyPlan: async (plan) => {
     if (!isModpackProject(project))
@@ -388,9 +358,15 @@ mcmodFiles: async (projectId) => {
 } }
 }
 actions.modpack_discover = (input, context) => discoverModpackMods(host.requireModProviderRegistry(), host.requireProject(), input, context.signal)
+actions.modpack_download_batch = (input, context) => batches.invoke(host.requireModProviderRegistry(), host.requireProject(), input, context.signal)
 actions["modpack_plan"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackPlan!(input)
 actions["modpack_apply_plan"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackApplyPlan!((input.plan && typeof input.plan === 'object' ? input.plan : input) as Record<string, unknown>)
 actions["mcmod_search"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).mcmodSearch!(String(input.query ?? ''), Number(input.limit ?? 10))
 actions["mcmod_files"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).mcmodFiles!(String(input.projectId ?? ''))
-return { actions, createMcpHandlers, applyModpackPlan, planModpack, curseForgePackResolver, installCurseForgePack, readCurseForgePackState,  }
+return { actions, createMcpHandlers, applyModpackPlan, planModpack, curseForgePackResolver, installCurseForgePack, readCurseForgePackState,
+    isBusy: () => batches.isBusy(),
+    dispose: () => batches.stop(() => true),
+    projectChanged: (next: string | null) => batches.stop(task => task.project !== next),
+    stopForSignal: (signal: AbortSignal) => batches.stop(task => task.owner === signal)
+}
 }

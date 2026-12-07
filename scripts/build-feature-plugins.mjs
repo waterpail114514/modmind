@@ -134,8 +134,23 @@ for (const entry of await readdir(path.join(root, 'feature-plugins'), { withFile
     }
     await writeFile(path.join(directory, 'binaries.json'), JSON.stringify({ platform: process.platform, arch: process.arch, binaries }, null, 2))
   }
+  const mainInputs = Object.keys(mainBuild.metafile.inputs)
+  if (manifest.id === 'model-studio') {
+    const worker = await build({
+      entryPoints: [path.join(source, 'src/main/formaWorker.ts')],
+      outfile: path.join(output, 'assets/forma/worker.cjs'),
+      bundle: true, metafile: true, platform: 'node', format: 'cjs'
+    })
+    mainInputs.push(...Object.keys(worker.metafile.inputs))
+    const intersections = await build({
+      entryPoints: [path.join(source, 'src/main/modelIntersections.ts')],
+      outfile: path.join(output, 'assets/geometry/intersections.js'),
+      bundle: true, minify: true, metafile: true, platform: 'browser', format: 'iife', globalName: 'ModMindIntersections'
+    })
+    mainInputs.push(...Object.keys(intersections.metafile.inputs))
+  }
   // Keep upstream licenses inside each portable artifact, including transitive code.
-  const packages = new Set([...Object.keys(rendererBuild.metafile.inputs), ...Object.keys(mainBuild.metafile.inputs)].flatMap(file => {
+  const packages = new Set([...Object.keys(rendererBuild.metafile.inputs), ...mainInputs].flatMap(file => {
     const match = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(file.replaceAll('\\', '/'))
     return match ? [match[1]] : []
   }))
@@ -170,7 +185,7 @@ for (const entry of await readdir(path.join(root, 'feature-plugins'), { withFile
     for (const file of ['manifest.json', ...Object.keys(files)].sort()) zip.file(path.join(output, file), { name: file, date: new Date('2000-01-01T00:00:00.000Z') })
     zip.finalize()
   })
-  await writeFile(path.join(output, 'build-inputs.json'), JSON.stringify({ main: Object.keys(mainBuild.metafile.inputs), renderer: Object.keys(rendererBuild.metafile.inputs) }, null, 2))
+  await writeFile(path.join(output, 'build-inputs.json'), JSON.stringify({ main: mainInputs, renderer: Object.keys(rendererBuild.metafile.inputs) }, null, 2))
   console.log(archivePath)
 }
 const unknown = only?.find(id => !definitions.some(definition => definition.id === id))

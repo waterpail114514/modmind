@@ -298,7 +298,7 @@ migrations/002_add_attr_table.sql     ← 追加式；每个文件只有 up（�
 
 | 测量 | 结果 | 说明 |
 | --- | --- | --- |
-| **A 覆盖** | **1003 / 1003 = 100.0%** | 对**版本匹配**的 `E:\mc\原版素材库-1.20.1\assets\minecraft\blockstates`（1005 个文件） |
+| **A 覆盖** | **1003 / 1003 = 100.0%** | 对**版本匹配**的 `<workspace>\原版素材库-1.20.1\assets\minecraft\blockstates`（1005 个文件） |
 | A 的**反例** | 76.0%（762/1003） | 第一版我拿 **1.16.5** 实例的 jar 去对 **1.20.1** 的注册表，缺口全是 `cherry_planks`/`mangrove_*`/`bamboo_*`（**1.20 新方块**）⇒ 那是**版本差异**，不是覆盖不足。★ **A 类测量必须版本匹配，否则数字没有意义** |
 | **B 增量** | 462 个方块能抽出取值域；解析失败 **0**；纯 `multipart` **67** 个 | 平均属性数 2.10 / 平均取值总数 5.98 / **平均状态组合 13.4** |
 | **B 的关键判据** | `variants` 类 396 个里，**状态组合 >1 的 = 396 = 100.0%** | ⇒ **每一个能算状态数的方块都不止一个状态**，没有"顺手就能全画"的运气 |
@@ -379,7 +379,7 @@ migrations/002_add_attr_table.sql     ← 追加式；每个文件只有 up（�
   ],
   "activeKey": "GregTech Leisure",
   "paths": {                                     // ★ 与 B2 的解析结果同源：把"本机路径"记进项目，便于换机器时诊断
-    "MC_ROOT":  { "value": "E:/mc/.minecraft", "source": "config" },
+    "MC_ROOT":  { "value": "<minecraft-directory>", "source": "config" },
     "REGISTRY": { "value": "…/m2-registry.json", "source": "env" }
   }
 }

@@ -11,7 +11,7 @@ export interface InspirationConversation {
   updatedAt: string
   messages: InspirationChatMessage[]
   pinned?: boolean
-  titleSource?: 'ai' | 'manual'
+  titleSource?: 'ai' | 'manual' | 'local'
   /** False only for an index entry whose durable messages have not been read. */
   messagesLoaded?: boolean
 }

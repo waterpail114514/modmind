@@ -129,8 +129,16 @@ export function getThemePalette(preset: unknown = 'neutral', mode: ThemeMode = '
     success: readable(p.success, backgrounds, ink), successBg: mix(c.canvas, p.success, .1), warning: readable(p.warning, backgrounds, ink), warningBg: mix(c.canvas, p.warning, .1),
     danger: readable(p.danger, backgrounds, ink), dangerBg: mix(c.canvas, p.danger, .1), dangerAction: onAction === '#ffffff' ? neutral.light.dangerAction : '#ef958e' }
 }
+const quotaColors = {
+  light: { quotaStart: '#83c6be', quotaFirst: '#387f78', quotaSecond: '#236861', quotaDeep: '#114c47', quotaGap: '#dee8e5' },
+  dark: { quotaStart: '#abe4dc', quotaFirst: '#62b7ad', quotaSecond: '#429e94', quotaDeep: '#30867e', quotaGap: '#162623' }
+}
+
 export function themeCssVariables(preset: unknown, mode: ThemeMode, custom?: CustomThemeColors): Record<string, string> {
-  return Object.fromEntries(Object.entries(getThemePalette(preset, mode, custom)).map(([name, value]) => [`--theme-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`, value]))
+  const palette = { ...getThemePalette(preset, mode, custom), ...quotaColors[mode], updateBadge: neutral[mode].action, onUpdateBadge: neutral[mode].onAction }
+  const amber = mode === 'light' ? '#ad8127' : '#d4ac53'
+  const featureNotice = contrast(amber, palette.panel) >= 3 ? amber : palette.warning
+  return Object.fromEntries(Object.entries({ ...palette, featureNotice }).map(([name, value]) => [`--theme-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`, value]))
 }
 export function blockbenchThemeColors(preset: unknown, mode: ThemeMode, custom?: CustomThemeColors): Record<string, string> {
   const p = getThemePalette(preset, mode, custom)

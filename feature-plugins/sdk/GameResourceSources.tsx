@@ -3,7 +3,7 @@ import { Download, FolderOpen, LoaderCircle, RefreshCw, Trash2, X } from 'lucide
 import './game-resource-sources.css'
 
 type Source = { key: string; title: string; count: number | null; instanceDir: string; capturedAt: string }
-export default function GameResourceSources({ projectPath, onChanged, onClose, featureId = 'mc-pull', actionPrefix = 'pull:' }: { projectPath: string; onChanged: () => void; onClose: () => void; featureId?: string; actionPrefix?: string }): React.JSX.Element {
+export default function GameResourceSources({ projectPath, onChanged, onClose, featureId = 'mc-game-assets', actionPrefix = 'pull:' }: { projectPath: string; onChanged: () => void; onClose: () => void; featureId?: string; actionPrefix?: string }): React.JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null), alive = useRef(true)
   const [sources, setSources] = useState<Source[]>([]), [active, setActive] = useState(''), [busy, setBusy] = useState('读取资源来源'), [error, setError] = useState(''), [notice, setNotice] = useState(''), [remove, setRemove] = useState('')
   const invoke = (action: string, input: Record<string, unknown> = {}) => window.modmind.featurePlugins.invoke(featureId, action.replace(/^pull:/, actionPrefix), { ...input, projectPath })

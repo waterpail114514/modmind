@@ -2,7 +2,7 @@
 
 - 依据：《Minecraft Universal Studio 项目落地智能体规范》v1.0 §3.1 第 10 条 / §10 / §14
 - 最近更新：2026-10-12（Phase 0 审计与基线）
-- 工程根：`E:\AI工作台\mc-offline-tool`
+- 工程根：`<workspace>\mc-offline-tool`
 - 当前阶段：**Phase 0 — 审计与基线**（退出条件：知道源码位置、宿主契约、构建流程与最小回滚方案）
 
 ---
@@ -230,7 +230,7 @@ node tests/baseline/diff-stale-tests.mjs
 | 侧 | 编译工具 | 结果 |
 | --- | --- | --- |
 | forge 1.20.1 | 官方启动器自带 `java-runtime-beta` 的 **javac 17.0.15**（`tools/build-probe.ps1` 的 Python 复刻 `probe/build-probe-forge.py`） | `modmind-probe-forge-1.20.1-1.1.0.jar` **34715 B** / `cb58d585215e55…` |
-| fabric 1.21 | `E:\AI工作台\.gradle-dist` 的 **JDK 21 + Gradle 8.12**，`--offline` | `modmind-probe-fabric-1.21-1.1.0.jar` **38376 B** / `probe/build/libs/` → 投放 `.work/dist/` |
+| fabric 1.21 | `<workspace>\.gradle-dist` 的 **JDK 21 + Gradle 8.12**，`--offline` | `modmind-probe-fabric-1.21-1.1.0.jar` **38376 B** / `probe/build/libs/` → 投放 `.work/dist/` |
 
 **改动（两侧各两行 + 一处自述）**：
 - forge：`m_41776_`(getMaxDamage) → **`m_41741_`**(getMaxStackSize)、`m_41794_`(isFramed) → **`m_41763_`**(isDamageableItem)
@@ -361,14 +361,14 @@ node tests/baseline/diff-stale-tests.mjs
 
 | # | 位置 | 原默认值 | 现在 |
 | --- | --- | --- | --- |
-| 1 | `pull-feature/backend/main.js` | `'E:/mc/.minecraft'` | `opt('MC_ROOT')` |
-| 2 | 同上 | `'E:/AI工作台/mc-offline-tool/app/data'` | `opt('DATA_DIR')` |
+| 1 | `pull-feature/backend/main.js` | `'<mc-workspace>/.minecraft'` | `opt('MC_ROOT')` |
+| 2 | 同上 | `'<workspace>/mc-offline-tool/app/data'` | `opt('DATA_DIR')` |
 | 3 | 同上 | `'…/.work/gencmp/m2-registry.json'` | `opt('REGISTRY')` |
 | 4 | 同上 | `'…/.work/dist'`（`PROBE_DIRS`） | `pick('PROBE_DIR').path`，**空则空列表** |
-| 5 | `preview-feature/backend/main.js` | `'E:/mc/.minecraft'` | `opt('MC_ROOT')` |
+| 5 | `preview-feature/backend/main.js` | `'<mc-workspace>/.minecraft'` | `opt('MC_ROOT')` |
 | 6 | 同上 | `'…/app/data'` | `opt('DATA_DIR')` |
-| 7 | `preview/scene-assets.mjs`（2 处默认参数） | `'E:/mc/.minecraft'` | `mcRoot()` |
-| 8 | `preview/api.mjs` | `'E:/mc/.minecraft'` | `opt('MC_ROOT')` |
+| 7 | `preview/scene-assets.mjs`（2 处默认参数） | `'<mc-workspace>/.minecraft'` | `mcRoot()` |
+| 8 | `preview/api.mjs` | `'<mc-workspace>/.minecraft'` | `opt('MC_ROOT')` |
 
 **新增**：`src/paths.mjs`（唯一解析器）+ `tools/gen-path-config.py`（生成本机配置）。
 **解析优先级**：`env > %APPDATA%/modmind/mc-paths.json > 自动发现 > 明确报错`。

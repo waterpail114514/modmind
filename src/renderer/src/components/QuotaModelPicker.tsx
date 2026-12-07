@@ -1,8 +1,10 @@
+import { useModelPolicy } from '../useModelPolicy'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { LoaderCircle, RotateCcw, Search } from 'lucide-react'
 import type { AiModelInfo, BeginnerAiPreferences, DeviceConnectionState } from '../../../shared/types'
 import { workbenchTierName, type WorkbenchModelChoices } from './workbenchModelChoices'
+import { visibleWorkbenchTiers } from '../../../shared/smartWorkflow'
 import type { AiModelSelection } from '../../../shared/aiSelection'
 import type { QuotaModelCatalog, QuotaModelSelection, QuotaModelSwitchResult } from '../../../shared/quotaModels'
 import { quotaModelDisplayMetadata, quotaModelOptionKey } from '../../../shared/quotaModels'
@@ -11,29 +13,37 @@ import { loadQuotaModelCatalog } from '../loadQuotaModelCatalog'
 import './quota-model-picker.css'
 import gptCharacter from '../assets/model-characters/gpt.webp'
 import geminiCharacter from '../assets/model-characters/gemini.webp'
+import claudeCharacter from '../assets/model-characters/claude.webp'
 import grokCharacter from '../assets/model-characters/grok.webp'
 import glmCharacter from '../assets/model-characters/glm.webp'
 import kimiCharacter from '../assets/model-characters/kimi.webp'
 import deepseekCharacter from '../assets/model-characters/deepseek.webp'
 import qwenCharacter from '../assets/model-characters/qwen.webp'
+import minimaxCharacter from '../assets/model-characters/minimax.webp'
 import modmindCharacter from '../assets/model-characters/modmind.webp'
 import QuotaModelCharacter from './QuotaModelCharacter'
 import QuotaModelFamilies from './QuotaModelFamilies'
-import ModelCatalogRows, { filterWorkbenchModelCatalog, modelCatalogFamilies, modelCatalogFailure, modelCatalogKey, modelCatalogRouteLabel, modelCatalogSelection } from './ModelCatalogRows'
+import ModelCatalogRows, { filterWorkbenchModelCatalog, isVisibleCatalogModel, modelCatalogFamilies, modelCatalogFailure, modelCatalogKey, modelCatalogRouteLabel, modelCatalogSelection } from './ModelCatalogRows'
 import { useModelSwitchCooldowns } from '../lib/modelSwitchCooldown'
 
 const familyCharacters: Record<string, string> = {
   推荐: modmindCharacter, 全部: modmindCharacter,
-  GPT: gptCharacter, Gemini: geminiCharacter, Grok: grokCharacter, GLM: glmCharacter,
-  Kimi: kimiCharacter, DeepSeek: deepseekCharacter, Qwen: qwenCharacter
+  GPT: gptCharacter, Gemini: geminiCharacter, Claude: claudeCharacter, Grok: grokCharacter, GLM: glmCharacter,
+  Kimi: kimiCharacter, DeepSeek: deepseekCharacter, Qwen: qwenCharacter, MiniMax: minimaxCharacter
+}
+const familyCharactersByLower = Object.fromEntries(Object.entries(familyCharacters).map(([name, art]) => [name.toLowerCase(), art]))
+export function quotaModelFamilyCharacter(family: string): string | undefined {
+  return familyCharacters[family] ?? familyCharactersByLower[family.toLowerCase()]
 }
 
-export default function QuotaModelPicker({ preferences, device, disabled, onSelectModel, children, managedModel, workspaceSelection }: {
+export default function QuotaModelPicker({ active = true, preferences, device, disabled, onSelectModel, children, managedModel, workspaceSelection }: {
+  active?: boolean
   managedModel?: WorkbenchModelChoices
   workspaceSelection?: AiModelSelection
   preferences: BeginnerAiPreferences; device: DeviceConnectionState; disabled: boolean
   onSelectModel: (model: string, selection: QuotaModelSelection) => Promise<QuotaModelSwitchResult | null>; children: ReactNode
 }) {
+  useModelPolicy()
   const [catalog, setCatalog] = useState<QuotaModelCatalog | null>(null)
   const [family, setFamily] = useState('推荐')
   const [animateFamily, setAnimateFamily] = useState(false)
@@ -70,7 +80,10 @@ export default function QuotaModelPicker({ preferences, device, disabled, onSele
       const value = await loadQuotaModelCatalog(saved => {
         if (mounted.current && sequence === request.current) setCatalog(saved)
       }, discover, force)
-      if (mounted.current && sequence === request.current) { setCatalog(value); setFeedback(value.stale ? value.message || '无法更新模型列表，请重试' : ''); setFailed(value.stale) }
+      if (mounted.current && sequence === request.current) {
+        const warning = value.stale ? value.message ?? '' : ''
+        setCatalog(value); setFeedback(warning); setFailed(Boolean(warning))
+      }
     } catch {
       if (mounted.current && sequence === request.current) { setFeedback('无法读取模型列表，请重试'); setFailed(true) }
     } finally {
@@ -122,19 +135,20 @@ export default function QuotaModelPicker({ preferences, device, disabled, onSele
   if (device.provider === 'custom') return <>{children}</>
   // Unverified candidates stay listed and selectable: the route is unknown, not
   // absent. The row shows a "待验证" mark and the server answers with a reason.
-  const models = catalog?.models ?? []
+  const allModels = catalog?.models ?? []
+  const models = allModels.filter(isVisibleCatalogModel)
   const families = modelCatalogFamilies(models)
   const activeFamily = families.includes(family) ? family : '推荐'
   const tier = managedModel?.tier
   const selectionRequired = !tier && catalog?.selectionRequired
   const current = workspaceSelection?.model ?? catalog?.currentModel ?? preferences.model
   const currentKey = workspaceSelection ? quotaModelOptionKey(current, workspaceSelection.billing ?? 'quota', workspaceSelection.account, workspaceSelection.group) : catalog?.currentOptionKey ?? quotaModelOptionKey(current, device.billing === 'free' ? 'free' : 'quota', preferences.account, preferences.group)
-  const currentOption = models.find(model => modelCatalogKey(model) === currentKey)
+  const currentOption = allModels.find(model => modelCatalogKey(model) === currentKey)
   const visible = filterWorkbenchModelCatalog(models, activeFamily, query, tier ? undefined : currentKey)
   // Mid-switch the list stays usable: a click replaces the queued target.
   const busy = disabled || scanning
-  const character = !query.trim() && visible.length > 0 ? familyCharacters[activeFamily] : undefined
-  const tierChoices: WorkbenchModelChoices | undefined = managedModel && { ...managedModel, onTierChange: async tier => {
+  const character = !query.trim() && visible.length > 0 ? quotaModelFamilyCharacter(activeFamily) : undefined
+  const tierChoices: WorkbenchModelChoices | undefined = managedModel && { ...managedModel, availableTiers: catalog ? visibleWorkbenchTiers(catalog) : managedModel.availableTiers, onTierChange: async tier => {
     const saved = await managedModel.onTierChange(tier)
     if (saved && mounted.current) {
       setSelectionError(undefined)
@@ -188,22 +202,22 @@ export default function QuotaModelPicker({ preferences, device, disabled, onSele
     return seconds > 0 ? { seconds, reason: cooldowns.reasonFor(key) } : undefined
   }
   return <div className="quota-model-picker" ref={root} data-family-motion={animateFamily} data-family-direction={familyDirection}>
-    <div className="quota-model-current"><span>当前 <strong>{tier ? workbenchTierName(tier) : quotaModelDisplayMetadata(currentOption ?? { id: current }).name}{!tier && (workspaceSelection?.billing ?? catalog?.billing) === 'free' && <sup className="quota-free-mark" aria-label="免费版">免</sup>}{!tier && currentOption?.noCache && <span className="quota-no-cache-mark" title="上游明确标注此线路无缓存">无缓存</span>}</strong>{!tier && currentOption && <span className="quota-model-current-source" title={modelCatalogRouteLabel(currentOption)}>{modelCatalogRouteLabel(currentOption)}</span>}{tier && catalog?.recoveryRequired ? <span role="status">发送时会检查所选模型</span> : selectionRequired ? <span>请重新选择模型</span> : catalog && !catalog.canSwitch ? <span role="status">当前账号暂不可切换线路{catalog.message ? `（${catalog.message}）` : ''}，可点选模型重试<button type="button" className="quota-model-retry" disabled={loading || scanning} onClick={() => { setFeedback(''); setFailed(false); void load(true, true) }}>重新检查</button></span> : null}</span></div>
+    <div className="quota-model-current"><span>{active ? '当前' : '上次选择'} <strong>{tier ? workbenchTierName(tier) : quotaModelDisplayMetadata(currentOption ?? { id: current }).name}{!tier && currentOption?.noCache && <span className="quota-no-cache-mark" title="上游明确标注此线路无缓存">无缓存</span>}</strong>{!tier && currentOption && <span className="quota-model-current-source" title={modelCatalogRouteLabel(currentOption)}>{modelCatalogRouteLabel(currentOption)}</span>}{tier && catalog?.recoveryRequired ? <span role="status">发送时会检查所选模型</span> : selectionRequired ? <span>请重新选择模型</span> : catalog && !catalog.canSwitch ? <span role="status">当前账号暂不可切换线路{catalog.message ? `（${catalog.message}）` : ''}，可点选模型重试<button type="button" className="quota-model-retry" disabled={loading || scanning} onClick={() => { setFeedback(''); setFailed(false); void load(true, true) }}>重新检查</button></span> : null}</span></div>
     <div className="quota-model-filter">
-      <QuotaModelFamilies animated={animateFamily}>{families.map(value => <button type="button" key={value} aria-label={value} title={models.some(m => m.billing === 'free' && m.family === value) ? '包含免费版模型' : undefined} aria-pressed={activeFamily === value && !query} onClick={event => {
+      <QuotaModelFamilies animated={animateFamily}>{families.map(value => <button type="button" key={value} aria-label={value} aria-pressed={activeFamily === value && !query} onClick={event => {
         if (value !== family || query) {
           setAnimateFamily(event.detail > 0)
           setFamilyDirection(families.indexOf(value) > families.indexOf(family) ? 'next' : 'previous')
           setFamily(value); setQuery('')
         }
-      }}>{value}{value !== '推荐' && models.some(m => m.billing === 'free' && m.family === value) && <sup className="quota-free-mark" aria-hidden="true">免</sup>}</button>)}</QuotaModelFamilies>
+      }}>{value}</button>)}</QuotaModelFamilies>
       <div className="quota-model-search-actions"><label className="quota-model-search"><Search size={14} aria-hidden="true" /><input type="search" aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={event => { setAnimateFamily(false); setQuery(event.target.value) }} /></label><button type="button" className="icon-button" title="刷新模型与连接" aria-label="刷新模型与连接" disabled={loading || busy} onClick={() => { clearCooldowns(); setFeedback(''); setFailed(false); setSelectionError(undefined); void load(true, true) }}>{loading ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />}</button></div>
     </div>
     <div className={`quota-model-list${character ? ' has-model-character' : ''}`} ref={list} aria-busy={loading}>
       {character && <QuotaModelCharacter family={activeFamily} src={character} animated={animateFamily} direction={familyDirection} />}
       <div className="quota-model-rows" ref={rows} key={query.trim() ? 'search' : activeFamily}>
         {failed && feedback && !selectionError ? <div className="model-catalog-error" role="status">{feedback}</div> : null}
-        <ModelCatalogRows managedModel={tierChoices} family={activeFamily} models={visible} catalogModels={models} routeChoiceScope="settings" query={query} currentKey={tier ? undefined : currentKey} currentModelId={tier ? undefined : current} switchingKey={switching} disabled={busy} selectionRequired={selectionRequired || (!tier && catalog?.recoveryRequired)} selectionError={selectionError} cooldownFor={cooldownFor} onSelect={option => void switchModel(option)} emptyState={!models.length && !query.trim() ? <div className="quota-model-empty">{loading ? '正在读取模型列表…' : catalog?.stale ? '模型列表暂不可用，请稍后重试' : device.status === 'connected' ? '暂无可用模型，请稍后重试' : '连接账号后查看可用模型'}</div> : undefined} />
+        <ModelCatalogRows managedModel={tierChoices} family={activeFamily} models={visible} catalogModels={models} routeChoiceScope="settings" query={query} currentKey={active && !tier ? currentKey : undefined} currentModelId={active && !tier ? current : undefined} switchingKey={switching} disabled={busy} selectionRequired={selectionRequired || (!tier && catalog?.recoveryRequired)} selectionError={selectionError} cooldownFor={cooldownFor} onSelect={option => void switchModel(option)} emptyState={!models.length && !query.trim() ? <div className="quota-model-empty">{loading ? '正在读取模型列表…' : catalog?.stale ? '模型列表暂不可用，请稍后重试' : device.status === 'connected' ? '暂无可用模型，请稍后重试' : '连接账号后查看可用模型'}</div> : undefined} />
         {device.status !== 'connected' && <button type="button" className="secondary-button compact" onClick={() => void window.modmind.device.authorize().catch(() => { setFailed(true); setFeedback('无法开始授权，请从账号入口重试') })}>连接账号</button>}
       </div>
     </div>

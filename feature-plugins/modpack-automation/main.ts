@@ -1,3 +1,5 @@
+import { planModpackWithManualRequirements, modpackProviderOptions, applyModpackPlan, type ModpackConcept, type ModpackPlan } from '../modpack-mods/src/main/modpackPlanner'
+import { readModpackLock, auditModpackLock } from '../../src/main/modpackLockService'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { applyOptimizationProfile, BUILTIN_OPTIMIZATION_PROFILES } from "./src/main/optimizationService"
@@ -9,6 +11,11 @@ export function activate(options: { host: NativeFeatureHost }) {
 const host = options.host
 const actions: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown> = {}
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "modpack-automation" }, () => handler(host.event(), ...(input.args as any[]))) }
+actions.providers = () => modpackProviderOptions(host.requireModProviderRegistry())
+actions.readLock = () => readModpackLock(host.requireProject())
+actions.auditLock = () => auditModpackLock(host.requireProject())
+actions.plan = (input, context) => planModpackWithManualRequirements(host.requireModProviderRegistry(), host.requireProject(), input as unknown as ModpackConcept, host.mcmodService, context.signal)
+actions.applyPlan = (input, context) => applyModpackPlan(host.requireModProviderRegistry(), host.requireProject(), input.plan as ModpackPlan, context.signal)
 diagnosticHandle('modpack:listOptimizationProfiles', () => BUILTIN_OPTIMIZATION_PROFILES);
 diagnosticHandle('modpack:applyOptimizationProfile', async (_event, input: unknown) => {
     const project = host.requireProject();
@@ -37,6 +44,12 @@ return { modpackApplyOptimizationProfile: async (input) => {
         throw new Error(`optimization profile not found: ${profileId}`);
     return applyOptimizationProfile(host.requireModProviderRegistry(), project, profile as Parameters<typeof applyOptimizationProfile>[2], signal);
 } }
+}
+actions["modpack_list_optimization_profiles"] = () => {
+    const project = host.requireProject();
+    if (!isModpackProject(project))
+        throw new Error('current project is not a modpack');
+    return { profiles: BUILTIN_OPTIMIZATION_PROFILES };
 }
 actions["modpack_apply_optimization_profile"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackApplyOptimizationProfile!(input)
 return { actions, createMcpHandlers, applyOptimizationProfile, BUILTIN_OPTIMIZATION_PROFILES,  }

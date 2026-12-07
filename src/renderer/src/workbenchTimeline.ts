@@ -1,6 +1,9 @@
+import { mergeRunTiming, type AiRunTiming } from '../../shared/aiRunTiming'
+import { isWorkbenchInternalPrompt } from '../../shared/aiPrompt'
 import { normalizeAiTurnReplay, replayUserText } from '../../shared/aiReplay'
 import { contextPressure, latestContextUsage, mergeContextUsage } from '../../shared/contextUsage'
-import { presentLegacyAiNotice } from '../../shared/aiNotice'
+import { aiNoticeDetails, CODEX_THREAD_BUSY_MESSAGE, presentLegacyAiNotice } from '../../shared/aiNotice'
+import { CODEX_USAGE_LIMIT_MESSAGE } from '../../shared/aiFailure'
 import { ReplayTextBuffer } from './replayTextBuffer'
 import { mergeAgentReasoning } from './agentReasoning'
 import type { SpecialistSessionEvent } from '../../shared/specialistSession'
@@ -9,8 +12,12 @@ import type { AiNotice, AiOutputEvent, AiTokenUsage, AiTurnReplay, ConversationE
 export type WorkbenchTimelineDiff = { path: string; added: number; removed: number; additions: string[]; removals: string[] }
 
 export type WorkbenchTimelineItem = {
+  timing?: AiRunTiming
   activity?: import('../../shared/aiActivity').AiActivity
   changedFiles?: string[]
+  buildArtifact?: import('../../shared/creationFeedback').BuildArtifactLink
+  replyArtifact?: import('../../shared/creationFeedback').BuildArtifactLink
+  buildPending?: boolean
   notice?: AiNotice
   id: string
   kind: 'user' | 'answer' | 'response' | 'thinking' | 'reasoning' | 'tool' | 'diff' | 'warning' | 'error' | 'start' | 'retry' | 'history' | 'status'
@@ -108,10 +115,7 @@ function orderTimeline(items: WorkbenchTimelineItem[]): WorkbenchTimelineItem[] 
   }).map(({ item }) => item)
 }
 
-export function isWorkbenchInternalPrompt(content: string): boolean {
-  return /^\s*SYSTEM WORKFLOW INSTRUCTIONS:/iu.test(content)
-    || /(?:READ-ONLY TURN RULES:|This is a trusted local-agent session\.|Project context and workflows are available at )/iu.test(content)
-}
+export { isWorkbenchInternalPrompt } from '../../shared/aiPrompt'
 
 export function normalizeWorkbenchTimeline(items: WorkbenchTimelineItem[]): WorkbenchTimelineItem[] {
   const result: WorkbenchTimelineItem[] = []
@@ -139,15 +143,13 @@ function connectionActivity(item: Pick<WorkbenchTimelineItem, 'kind' | 'content'
 
 function connectionActivityIdentity(item: WorkbenchTimelineItem): string | undefined {
   const activity = connectionActivity(item)
-  const turn = item.turnId ?? item.runId
+  const turn = item.timing?.runId ?? item.turnId ?? item.runId
   return activity && turn ? JSON.stringify([turn, activity]) : undefined
 }
 
 /**
- * Reconnects repeat these host lifecycle messages, so one row is kept per
- * turn+activity. The row must not keep a stale clock: a turn resumed hours
- * later reported the paused time as "已用时". A gap longer than this is treated
- * as a new attempt and the row's time moves forward.
+ * Old journals lack attempt timing. Keep their original reconnect ordering
+ * when the same lifecycle row was reused hours later.
  */
 const CONNECTION_ROW_REUSE_MS = 5 * 60_000
 
@@ -155,8 +157,8 @@ function mergeConnectionActivity(previous: WorkbenchTimelineItem, incoming: Work
   if (previous.sequence !== undefined && incoming.sequence !== undefined && previous.sequence >= incoming.sequence) return previous
   const before = Date.parse(previous.time)
   const after = Date.parse(incoming.time)
-  const resumedLater = Number.isFinite(before) && Number.isFinite(after) && after - before >= CONNECTION_ROW_REUSE_MS
-  return { ...previous, ...incoming, id: previous.id, time: resumedLater ? incoming.time : previous.time }
+  const resumedLater = !incoming.timing && Number.isFinite(before) && Number.isFinite(after) && after - before >= CONNECTION_ROW_REUSE_MS
+  return { ...previous, ...incoming, id: previous.id, timing: mergeRunTiming(previous.timing, incoming.timing), time: resumedLater ? incoming.time : previous.time }
 }
 
 export function mergeStreamingText(current: string, incoming: string): string {
@@ -202,7 +204,7 @@ function legacyReduceWorkbenchOutput(
     : items
   if (event.kind === 'delta') {
     const index = currentItems.findIndex((item) => item.id === assistantId)
-    if (index < 0) return bounded([...currentItems, { id: assistantId, kind: 'response', content, time: event.time, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: 'running' }])
+    if (index < 0) return bounded([...currentItems, { id: assistantId, kind: 'response', content, time: event.time, timing: event.timing, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: 'running' }])
     const next = [...currentItems]
     next[index] = { ...next[index], content: mergeStreamingText(next[index].content, content), sequence: event.sequence ?? next[index].sequence, status: 'running' }
     return next
@@ -222,7 +224,7 @@ function legacyReduceWorkbenchOutput(
     const matchingIndex = currentItems.findIndex((item) => item.id === assistantId)
     if (matchingIndex >= 0) {
       const next = [...currentItems]
-      next[matchingIndex] = { ...next[matchingIndex], kind: event.kind, content: content || next[matchingIndex].content, time: event.time, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: event.kind === 'answer' ? 'done' : 'running', ...(event.usage ? { usage: event.usage } : {}) }
+      next[matchingIndex] = { ...next[matchingIndex], kind: event.kind, content: content || next[matchingIndex].content, time: event.time, timing: event.timing, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: event.kind === 'answer' ? 'done' : 'running', ...(event.usage ? { usage: event.usage } : {}) }
       return next
     }
     const lastUserIndex = findLastMatchingIndex(currentItems, (item) => item.kind === 'user')
@@ -233,13 +235,13 @@ function legacyReduceWorkbenchOutput(
     ))
     if (event.kind === 'answer' && lastResponseIndex >= 0 && currentItems[lastResponseIndex].content.trim() === content.trim()) {
       const next = [...currentItems]
-      next[lastResponseIndex] = { ...next[lastResponseIndex], id: assistantId, kind: event.kind, content: content || next[lastResponseIndex].content, time: event.time, runId: event.runId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) }
+      next[lastResponseIndex] = { ...next[lastResponseIndex], id: assistantId, kind: event.kind, content: content || next[lastResponseIndex].content, time: event.time, timing: event.timing, runId: event.runId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) }
       return next
     }
-    return bounded([...currentItems, { id: assistantId, kind: event.kind, content, time: event.time, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: event.kind === 'answer' ? 'done' : 'running', ...(event.usage ? { usage: event.usage } : {}) }])
+    return bounded([...currentItems, { id: assistantId, kind: event.kind, content, time: event.time, timing: event.timing, runId: event.runId, turnId: event.turnId, sequence: event.sequence, status: event.kind === 'answer' ? 'done' : 'running', ...(event.usage ? { usage: event.usage } : {}) }])
   }
-  if (event.kind === 'start') return bounded([...currentItems, { id: `${identity}:start:${event.time}`, kind: 'start', content, time: event.time, runId: event.runId, status: 'done' }])
-  if (event.kind === 'retry') return bounded([...currentItems, { id: `${identity}:retry:${event.time}`, kind: 'retry', content, time: event.time, runId: event.runId, status: 'warning', terminal: false, recoverable: true }])
+  if (event.kind === 'start') return bounded([...currentItems, { id: `${identity}:start:${event.time}`, kind: 'start', content, time: event.time, timing: event.timing, runId: event.runId, status: 'done' }])
+  if (event.kind === 'retry') return bounded([...currentItems, { id: `${identity}:retry:${event.time}`, kind: 'retry', content, time: event.time, timing: event.timing, runId: event.runId, status: 'warning', terminal: false, recoverable: true }])
   const kind = event.kind === 'tool' ? 'tool' : event.kind === 'warning' ? 'warning' : event.kind === 'error' ? 'error' : 'status'
   const errorLike = event.kind === 'error' || event.kind === 'warning'
   const terminal = errorLike ? event.terminal === true : event.terminal
@@ -249,6 +251,7 @@ function legacyReduceWorkbenchOutput(
     kind,
     content,
     time: event.time,
+    timing: event.timing,
     runId: event.runId,
     status: event.kind === 'error' ? 'error' : event.kind === 'warning' ? 'warning' : 'done',
     ...(terminal !== undefined ? { terminal } : {}),
@@ -257,18 +260,18 @@ function legacyReduceWorkbenchOutput(
 }
 
 function reasoningIdentity(event: AiOutputEvent): string {
-  return `reasoning:${JSON.stringify([event.turnId ?? event.runId ?? event.sessionId, streamIdentity(event)])}`
+  return `reasoning:${JSON.stringify([event.timing?.runId ?? event.turnId ?? event.runId ?? event.sessionId, streamIdentity(event)])}`
 }
 
 function activityIdentity(event: AiOutputEvent): string {
-  return `activity:${JSON.stringify([event.turnId ?? event.runId ?? event.sessionId, streamIdentity(event)])}`
+  return `activity:${JSON.stringify([event.timing?.runId ?? event.turnId ?? event.runId ?? event.sessionId, streamIdentity(event)])}`
 }
 
 function activityItem(previous: WorkbenchTimelineItem | undefined, event: AiOutputEvent): WorkbenchTimelineItem | undefined {
   if (!event.activity || previous?.sequence !== undefined && event.sequence !== undefined && previous.sequence >= event.sequence) return previous
   if (previous?.activity?.status !== 'running' && previous?.activity?.completedAt && event.activity.status === 'running') return previous
   const activity = event.activity
-  return { ...previous, id: activityIdentity(event), kind: 'tool', activity, content: activity.title,
+  return { ...previous, id: activityIdentity(event), kind: 'tool', timing: mergeRunTiming(previous?.timing, event.timing), activity, content: activity.title,
     activityOrder: previous?.activityOrder ?? event.sequence,
     time: previous?.time ?? event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId: event.streamId,
     sequence: event.sequence, eventId: event.eventId, status: activity.status === 'running' ? 'running' : activity.status === 'failed' ? 'error' : activity.status === 'cancelled' || activity.status === 'interrupted' ? 'warning' : 'done' }
@@ -281,7 +284,7 @@ function reasoningItem(previous: WorkbenchTimelineItem | undefined, event: AiOut
   if (previous?.status === 'done' && update.phase !== 'completed') return previous
   const reasoning = mergeAgentReasoning(previous?.reasoning, event)
   if (!reasoning) return previous
-  return { ...previous, id: previous?.id ?? reasoningIdentity(event), kind: 'reasoning', reasoning,
+  return { ...previous, id: previous?.id ?? reasoningIdentity(event), kind: 'reasoning', timing: mergeRunTiming(previous?.timing, event.timing), reasoning,
     content: [...reasoning.summary, ...reasoning.text].filter(Boolean).join('\n\n'), time: previous?.time ?? event.time,
     runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId: event.streamId,
     sequence: event.sequence, eventId: event.eventId, status: update.phase === 'completed' ? 'done' : 'running' }
@@ -330,7 +333,7 @@ export function reduceWorkbenchOutput(
     if (previous?.sequence !== undefined && event.sequence !== undefined && previous.sequence >= event.sequence) return current
     const item: WorkbenchTimelineItem = {
       id: previous?.id ?? `notice:${event.turnId ?? event.runId ?? event.sessionId}:${notice.key}`,
-      kind: event.kind as 'warning' | 'retry', content, time: event.time, runId: event.runId ?? event.sessionId,
+      kind: event.kind as 'warning' | 'retry', content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId,
       turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, status: 'warning', terminal: false, recoverable: true,
       notice: { ...notice, occurrences: notice.occurrences ?? previous?.notice?.occurrences }
     }
@@ -361,7 +364,7 @@ export function reduceWorkbenchOutput(
       return orderTimeline(next)
     }
     const id = uniqueTimelineId(current, `stream:${event.turnId ?? event.runId ?? event.sessionId ?? 'legacy'}:${streamId}:${eventIdentity(event)}`)
-    return orderTimeline([...current, { id, kind: 'response', content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'running' }])
+    return orderTimeline([...current, { id, kind: 'response', content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'running' }])
   }
   if (content.startsWith('__CODE_DIFF__')) {
     try {
@@ -380,7 +383,7 @@ export function reduceWorkbenchOutput(
       if (current[streamIndex].kind === 'answer' && event.kind === 'response') return current
       if (event.sequence !== undefined && current[streamIndex].sequence !== undefined && event.sequence < current[streamIndex].sequence!) return current
       const next = [...current]
-      next[streamIndex] = { ...next[streamIndex], kind: event.kind, content: content || next[streamIndex].content,
+      next[streamIndex] = { ...next[streamIndex], kind: event.kind, content: content || next[streamIndex].content, timing: mergeRunTiming(next[streamIndex].timing, event.timing),
         status: 'done', sequence: event.sequence ?? next[streamIndex].sequence, eventId: event.eventId,
         ...(event.kind === 'answer' ? { terminal: true } : {}), ...(event.usage ? { usage: event.usage } : {}) }
       return orderTimeline(next)
@@ -398,7 +401,7 @@ export function reduceWorkbenchOutput(
         && item.content.trim() === content.trim())
       if (responseIndex >= 0) {
         const next = [...current]
-        next[responseIndex] = { ...next[responseIndex], kind: 'answer', content: content || next[responseIndex].content, time: event.time, sequence: event.sequence ?? next[responseIndex].sequence, eventId: event.eventId, status: 'done', terminal: true, ...(event.usage ? { usage: event.usage } : {}) }
+        next[responseIndex] = { ...next[responseIndex], kind: 'answer', content: content || next[responseIndex].content, timing: mergeRunTiming(next[responseIndex].timing, event.timing), time: event.time, sequence: event.sequence ?? next[responseIndex].sequence, eventId: event.eventId, status: 'done', terminal: true, ...(event.usage ? { usage: event.usage } : {}) }
         return orderTimeline(next)
       }
       const legacyResponse = findLastMatchingIndex(current, (item) => item.kind === 'response' && item.status === 'running' && !event.turnId && !item.turnId && item.runId === event.runId && item.content.trim() === content.trim())
@@ -410,7 +413,7 @@ export function reduceWorkbenchOutput(
     }
     const id = `${event.kind}:${event.turnId ?? event.runId ?? event.sessionId ?? 'legacy'}:${streamId}:${identity}`
     if (current.some((item) => item.id === id)) return current
-    return orderTimeline([...current, { id, kind: event.kind, content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) }])
+    return orderTimeline([...current, { id, kind: event.kind, content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) }])
   }
   if (event.kind === 'start' || event.kind === 'retry') {
     const settled = event.kind === 'retry'
@@ -418,14 +421,14 @@ export function reduceWorkbenchOutput(
       : current
     if (event.kind === 'start' && (event.turnId || event.runId || event.sessionId)
       && settled.some(item => item.kind === 'start' && sameOutputTurn(item, event) && item.content === content)) return settled
-    return orderTimeline([...settled, { id: `${event.kind}:${identity}`, kind: event.kind, content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, status: event.kind === 'retry' ? 'warning' : 'done', ...(event.kind === 'retry' ? { terminal: false, recoverable: true } : {}) }])
+    return orderTimeline([...settled, { id: `${event.kind}:${identity}`, kind: event.kind, content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, status: event.kind === 'retry' ? 'warning' : 'done', ...(event.kind === 'retry' ? { terminal: false, recoverable: true } : {}) }])
   }
   const kind: WorkbenchTimelineItem['kind'] = event.kind === 'tool' ? 'tool' : event.kind === 'warning' ? 'warning' : event.kind === 'error' ? 'error' : 'status'
   const errorLike = event.kind === 'error' || event.kind === 'warning'
   const terminal = errorLike ? event.terminal === true : event.terminal
   const recoverable = errorLike ? event.recoverable ?? !terminal : event.recoverable
   return orderTimeline([...current, {
-    id: `${kind}:${identity}`, kind, content, notice: event.notice, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, stage: event.kind,
+    id: `${kind}:${identity}`, kind, content, notice: event.notice, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, stage: event.kind,
     status: event.kind === 'error' ? 'error' : event.kind === 'warning' ? 'warning' : 'done',
     ...(terminal !== undefined ? { terminal } : {}), ...(recoverable !== undefined ? { recoverable } : {})
   }])
@@ -452,6 +455,7 @@ export function reduceWorkbenchProgress(
     kind,
     content,
     time: event.time,
+    timing: event.timing,
     runId: event.runId ?? event.sessionId,
     turnId: event.turnId,
     sequence: event.sequence,
@@ -480,13 +484,13 @@ export function reduceWorkbenchProgress(
       && candidate.stage === item.stage && status !== 'running')
     if (lifecycleIndex >= 0) {
       const next = [...currentItems]
-      next[lifecycleIndex] = item
+      next[lifecycleIndex] = { ...item, timing: mergeRunTiming(liveItems[lifecycleIndex].timing, item.timing) }
       return orderTimeline(next)
     }
     return orderTimeline(bounded([...currentItems, item]))
   }
   const next = [...currentItems]
-  next[index] = item
+  next[index] = { ...item, timing: mergeRunTiming(items[index].timing, item.timing) }
   return orderTimeline(next)
 }
 
@@ -774,7 +778,7 @@ class WorkbenchReplayProjection {
       const base = `stream:${turn ?? 'legacy'}:${streamId}:${identity}`
       let id = base
       for (let suffix = 2; this.get('id', [id]); suffix++) id = `${base}:${suffix}`
-      this.add({ id, kind: 'response', content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'running' })
+      this.add({ id, kind: 'response', content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'running' })
       return
     }
     if (content.startsWith('__CODE_DIFF__')) {
@@ -792,32 +796,32 @@ class WorkbenchReplayProjection {
         this.flushText(stream)
         if (stream.item.kind === 'answer' && event.kind === 'response') return
         if (event.sequence !== undefined && stream.item.sequence !== undefined && event.sequence < stream.item.sequence) return
-        this.replace(stream, { ...stream.item, kind: event.kind, content: content || stream.item.content, status: 'done', sequence: event.sequence ?? stream.item.sequence, eventId: event.eventId, ...(event.kind === 'answer' ? { terminal: true } : {}), ...(event.usage ? { usage: event.usage } : {}) })
+        this.replace(stream, { ...stream.item, kind: event.kind, content: content || stream.item.content, timing: mergeRunTiming(stream.item.timing, event.timing), status: 'done', sequence: event.sequence ?? stream.item.sequence, eventId: event.eventId, ...(event.kind === 'answer' ? { terminal: true } : {}), ...(event.usage ? { usage: event.usage } : {}) })
         return
       }
       if (event.kind === 'answer') {
         if (this.get('answerText', [turn ?? event.time, content.trim()])) return
         const response = this.get('responseText', [turn, content.trim()], true)
         if (response) {
-          this.replace(response, { ...response.item, kind: 'answer', content: content || response.item.content, time: event.time, sequence: event.sequence ?? response.item.sequence, eventId: event.eventId, status: 'done', terminal: true, ...(event.usage ? { usage: event.usage } : {}) })
+          this.replace(response, { ...response.item, kind: 'answer', content: content || response.item.content, timing: mergeRunTiming(response.item.timing, event.timing), time: event.time, sequence: event.sequence ?? response.item.sequence, eventId: event.eventId, status: 'done', terminal: true, ...(event.usage ? { usage: event.usage } : {}) })
           return
         }
       }
       const id = `${event.kind}:${turn ?? 'legacy'}:${streamId}:${identity}`
-      if (!this.get('id', [id])) this.add({ id, kind: event.kind, content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) })
+      if (!this.get('id', [id])) this.add({ id, kind: event.kind, content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, itemId: event.itemId, streamId, sequence: event.sequence, eventId: event.eventId, status: 'done', ...(event.usage ? { usage: event.usage } : {}) })
       return
     }
     if (event.kind === 'start' || event.kind === 'retry') {
       if (event.kind === 'retry') this.settle(false, { key: turn })
       if (event.kind === 'start' && turn && this.get('start', [turn, content])) return
-      this.add({ id: `${event.kind}:${identity}`, kind: event.kind, content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, status: event.kind === 'retry' ? 'warning' : 'done', ...(event.kind === 'retry' ? { terminal: false, recoverable: true } : {}) })
+      this.add({ id: `${event.kind}:${identity}`, kind: event.kind, content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, status: event.kind === 'retry' ? 'warning' : 'done', ...(event.kind === 'retry' ? { terminal: false, recoverable: true } : {}) })
       return
     }
     const kind: WorkbenchTimelineItem['kind'] = event.kind === 'tool' ? 'tool' : event.kind === 'warning' ? 'warning' : event.kind === 'error' ? 'error' : 'status'
     const errorLike = event.kind === 'error' || event.kind === 'warning'
     const terminal = errorLike ? event.terminal === true : event.terminal
     const recoverable = errorLike ? event.recoverable ?? !terminal : event.recoverable
-    this.add({ id: `${kind}:${identity}`, kind, content, notice: event.notice, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, stage: event.kind,
+    this.add({ id: `${kind}:${identity}`, kind, content, notice: event.notice, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, stage: event.kind,
       status: event.kind === 'error' ? 'error' : event.kind === 'warning' ? 'warning' : 'done', ...(terminal !== undefined ? { terminal } : {}), ...(recoverable !== undefined ? { recoverable } : {}) })
   }
 
@@ -828,7 +832,7 @@ class WorkbenchReplayProjection {
     const content = [normalize(event.title), normalize(event.detail)].filter(Boolean).join('\n')
     const status = event.status === 'running' ? 'running' : event.status === 'error' ? 'error' : event.status === 'warning' ? 'warning' : 'done'
     const kind: WorkbenchTimelineItem['kind'] = event.status === 'error' ? 'error' : event.status === 'warning' ? 'warning' : event.status === 'running' ? 'thinking' : 'tool'
-    const item: WorkbenchTimelineItem = { id, kind, content, time: event.time, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, connectionActivity: connectionActivity({ kind, content: event.title }), stage: event.stage,
+    const item: WorkbenchTimelineItem = { id, kind, content, time: event.time, timing: event.timing, runId: event.runId ?? event.sessionId, turnId: event.turnId, sequence: event.sequence, eventId: event.eventId, connectionActivity: connectionActivity({ kind, content: event.title }), stage: event.stage,
       ...(event.changedFiles ? { changedFiles: event.changedFiles } : {}), status, ...(event.terminal !== undefined ? { terminal: event.terminal } : {}), ...(event.recoverable !== undefined ? { recoverable: event.recoverable } : {}) }
     const connection = connectionActivityIdentity(item)
     const connectionRow = connection ? this.get('connection', [connection]) : undefined
@@ -837,11 +841,21 @@ class WorkbenchReplayProjection {
     const lifecycle = !idRow && status !== 'running' ? this.get('lifecycle', [item.runId, item.turnId, item.stage]) : undefined
     this.settle(true)
     if (connectionRow) this.replace(connectionRow, mergeConnectionActivity(connectionRow.item, item))
-    else if (idRow || lifecycle) this.replace((idRow || lifecycle)!, item)
+    else if (idRow || lifecycle) {
+      const previous = (idRow ?? lifecycle)!
+      this.replace(previous, { ...item, timing: mergeRunTiming(previous.item.timing, item.timing) })
+    }
     else this.add(item)
   }
 }
 
+
+function projectMoveRow(record: ConversationEventRecord): WorkbenchTimelineItem | undefined {
+  const payload = record.payload as { type?: string; message?: string } | null
+  if (record.kind === 'system' && payload?.type === 'projectMove' && typeof payload.message === 'string') {
+    return { id: record.eventId, kind: 'history', content: payload.message, time: record.time, sequence: record.sequence, turnId: record.turnId, status: 'done' }
+  }
+}
 
 function* replayWorkbenchLegacySteps(
   view: WorkbenchTimelineItem[],
@@ -855,15 +869,25 @@ function* replayWorkbenchLegacySteps(
   // Forks and migrated conversations can have older turns only in the saved view.
   let result = view.filter((item) => item.kind === 'user' ? !isWorkbenchInternalPrompt(item.content)
     : !replayedTurns.has(item.turnId ?? `turn-${item.runId}`)).map((item) => ({ ...item }))
-  const knownUsers = new Map(result.filter((item) => item.kind === 'user' && item.turnId).map((item) => [item.turnId!, item]))
+  const knownUsers = new Map(result.filter((item) => item.kind === 'user' && item.turnId && !item.id.startsWith('steer:')).map((item) => [item.turnId!, item]))
   const seenEvents = new Set<string>()
   for (const record of [...events].sort((left, right) => left.sequence - right.sequence)) {
     yield
     if (seenEvents.has(record.eventId)) continue
     seenEvents.add(record.eventId)
+    if (record.kind === 'system') {
+      const row = projectMoveRow(record)
+      if (row && !result.some(item => item.id === row.id)) result.push(row)
+      continue
+    }
     if (record.kind === 'user') {
       const payload = record.payload && typeof record.payload === 'object' ? record.payload as { prompt?: unknown } : undefined
       if (typeof payload?.prompt === 'string' && isWorkbenchInternalPrompt(payload.prompt)) continue
+      if ((record.payload as { steerId?: string })?.steerId) {
+        const id = 'steer:' + record.eventId
+        if (!result.some(row => row.id === id)) result.push({ id, kind: 'user', replay: normalizeAiTurnReplay(record.payload), content: String(payload?.prompt ?? ''), turnId: record.turnId, runId: record.runId, time: record.time, sequence: record.sequence, status: 'done' })
+        continue
+      }
       const existing = knownUsers.get(record.turnId)
       if (existing) {
         existing.sequence = record.sequence
@@ -920,22 +944,36 @@ function* replayWorkbenchSteps(
   }
   const projection = new WorkbenchReplayProjection()
   const knownUsers = new Map<string, ReplayRow>()
+  const steers = new Set<string>()
   for (const item of view) {
     yield
     if (!Number.isFinite(Date.parse(item.time))) return yield* replayWorkbenchLegacySteps(view, events, normalizeActivity, normalizeOutput, preserveRunning)
     if (item.kind === 'user' ? isWorkbenchInternalPrompt(item.content) : !incremental && turns.has(item.turnId ?? `turn-${item.runId}`)) continue
     const continues = incremental && item.kind === 'response' && events.some(record => record.kind === 'output' && record.turnId === item.turnId && (record.payload as AiOutputEvent)?.kind === 'delta' && ((record.payload as AiOutputEvent)?.streamId ?? (record.payload as AiOutputEvent)?.itemId) === (item.streamId ?? item.itemId) && record.sequence > (item.sequence ?? 0))
     const row = projection.add({ ...item, ...(continues ? { status: 'running' as const } : {}) })
-    if (item.kind === 'user' && item.turnId) knownUsers.set(item.turnId, row)
+    if (item.id.startsWith('steer:')) steers.add(item.id)
+    else if (item.kind === 'user' && item.turnId) knownUsers.set(item.turnId, row)
   }
   const seen = new Set<string>()
   for (const record of [...events].sort((a, b) => a.sequence - b.sequence)) {
     yield
     if (seen.has(record.eventId)) continue
     seen.add(record.eventId)
+    if (record.kind === 'system') {
+      const row = projectMoveRow(record)
+      if (row && !view.some(item => item.id === row.id)) projection.add(row)
+      continue
+    }
     if (record.kind === 'user') {
       const prompt = (record.payload as { prompt?: unknown } | undefined)?.prompt
       if (typeof prompt === 'string' && isWorkbenchInternalPrompt(prompt)) continue
+      if ((record.payload as { steerId?: string })?.steerId) {
+        const id = 'steer:' + record.eventId
+        if (steers.has(id)) continue
+        steers.add(id)
+        projection.add({ id, kind: 'user', replay: normalizeAiTurnReplay(record.payload), content: String(prompt ?? ''), turnId: record.turnId, runId: record.runId, time: record.time, sequence: record.sequence, status: 'done' })
+        continue
+      }
       const previous = knownUsers.get(record.turnId)
       if (previous) projection.replace(previous, { ...previous.item, sequence: record.sequence })
       else knownUsers.set(record.turnId, projection.add({ id: `user:${record.eventId}`, kind: 'user', content: typeof prompt === 'string' ? prompt : '', time: record.time, runId: record.runId, turnId: record.turnId, sequence: record.sequence, status: 'done' }))
@@ -968,6 +1006,9 @@ export function normalizeStoredWorkbenchTimeline(item: WorkbenchTimelineItem): W
   if (item.kind === 'warning' || item.kind === 'error') item = { ...item, content: presentLegacyAiNotice(item.content, item.kind === 'warning') }
   const replay = normalizeAiTurnReplay(item.replay)
   const normalized = replay ? { ...item, replay } : item.replay ? { ...item, replay: undefined } : item
+  if ((normalized.kind === 'warning' || normalized.kind === 'error') && (normalized.content === CODEX_THREAD_BUSY_MESSAGE || normalized.content === CODEX_USAGE_LIMIT_MESSAGE)) {
+    return { ...normalized, kind: 'warning', status: 'warning', terminal: true, recoverable: true, notice: aiNoticeDetails('warning', normalized.content) }
+  }
   if (normalized.kind === 'warning' || normalized.kind === 'retry') return { ...normalized, status: 'warning', terminal: false, recoverable: true }
   if (normalized.kind !== 'error') return normalized
   // Earlier builds guessed terminal=true from error text and persisted that

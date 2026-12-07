@@ -129,14 +129,14 @@ describe('Chat Completions compatibility adapter', () => {
       const adapter = new ChatCompletionsAdapter(); adapters.push(adapter)
       const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`
       const routes = new Set<string>()
-      for (const effort of ['ultra', 'none', null] as const) {
+      for (const effort of ['ultra', 'none', 'medium'] as const) {
         const base = await adapter.baseUrl(origin, 'same-key', undefined, 'selected', 'selected', effort)
         routes.add(base)
-        const response = await fetch(`${base}/responses`, { method: 'POST', body: JSON.stringify({ model: 'old-model', input: 'continue', reasoning: { effort: 'medium' } }) })
+        const response = await fetch(`${base}/responses`, { method: 'POST', body: JSON.stringify({ model: 'old-model', input: 'continue', reasoning: { effort: 'high' } }) })
         await response.text(); expect(response.ok).toBe(true)
         const sent = received.at(-1)!
         expect(sent.model).toBe('selected')
-        expect(protocol === 'responses' ? sent.reasoning?.effort : sent.reasoning_effort).toBe(effort ?? undefined)
+        expect(protocol === 'responses' ? sent.reasoning?.effort : sent.reasoning_effort).toBe(effort)
       }
       expect(routes.size).toBe(3)
       const base = await adapter.baseUrl(origin, 'same-key', undefined, 'selected', 'selected', 'ultra')

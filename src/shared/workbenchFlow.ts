@@ -1,4 +1,4 @@
-import type { AiCreateCodeOptions, CodingBackend, ProjectInfo } from './types'
+import type { AiCreateCodeOptions, ProjectInfo } from './types'
 import { draftProjectContext } from './draftProject'
 import { DISCUSSION_CHOICES_INSTRUCTION } from './discussionChoices'
 
@@ -21,11 +21,6 @@ export function usesInspirationWorkflow(options: AiCreateCodeOptions): boolean {
 
 export function workbenchFlowOptions(discussion: boolean): Pick<AiCreateCodeOptions, 'surface' | 'workbenchPhase'> {
   return { surface: 'workspace', ...(discussion ? { workbenchPhase: 'discussion' as const } : {}) }
-}
-
-/** The product has one UI surface; the handoff decision alone picks the engine. */
-export function workbenchFlowBackend(configured: CodingBackend, engineeringHandoff: boolean): CodingBackend {
-  return engineeringHandoff ? 'quota' : configured
 }
 
 export function discussionPrompt(request: string, context: string, project: Pick<ProjectInfo, 'name' | 'loader' | 'minecraftVersion' | 'draft'>, autoStartDraft = false): string {

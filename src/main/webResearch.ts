@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { load } from 'cheerio'
+import { load } from './htmlParser'
 import { Agent, request } from 'undici'
 import { proxyDispatcher } from './networkRequest'
 import { awaitWithAbort } from './asyncControl'

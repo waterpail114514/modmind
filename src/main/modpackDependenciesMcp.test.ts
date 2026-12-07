@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
+import http from 'node:http'
 import path from 'node:path'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { expect, it } from 'vitest'
@@ -13,7 +14,7 @@ import * as networkRequest from './networkRequest'
 import * as curseForgePackMetadata from './curseForgePackMetadata'
 import * as downloadActivityService from './downloadActivityService'
 import * as projectMutation from './projectMutation'
-import type { ModFile, ModProviderRegistry } from './modProviderService'
+import { ModProviderRegistry, type ModFile } from './modProviderService'
 import type { ProjectInfo } from '../shared/types'
 import { normalizeInspirationFeatures } from '../shared/inspirationFeatures'
 
@@ -150,6 +151,62 @@ it('checks and fills installed-JAR dependencies through the packaged feature and
     const changedDuringDownload = await rpc(child, ++id, 'tools/call', { name: apply, arguments: { plan: { catalogPlanId: racingPlan.catalogPlanId } } })
     expect(changedDuringDownload.result.isError).toBe(true)
     expect(await fs.readFile(path.join(root, 'mods/racing.jar'))).toEqual(original)
+    const batch = 'modmind_modpack_download_batch'
+    expect(tools.find((tool: any) => tool.name === batch).inputSchema.properties.versions.maxItems).toBe(200)
+    const callBatch = async (args: object) => {
+      const reply = await rpc(child, ++id, 'tools/call', { name: batch, arguments: args })
+      expect(reply.result.isError, JSON.stringify(reply.result)).not.toBe(true)
+      return JSON.parse(reply.result.content[0].text)
+    }
+    const versions = ['a', 'b', 'c', 'd', 'e'].map(projectId => ({ ...selected, projectId }))
+    expect((await rpc(reader, ++id, 'tools/list')).result.tools.some((tool: any) => tool.name === batch)).toBe(false)
+    expect((await rpc(reader, ++id, 'tools/call', { name: batch, arguments: { versions } })).result.isError).toBe(true)
+    expect((await rpc(child, ++id, 'tools/call', { name: batch, arguments: { versions: [] } })).result.isError).toBe(true)
+    await expect(plugins.invoke('modpack-mods', 'modpack_download_batch', { versions }, { surface: 'workbench', projectPath: path.join(root, 'other') })).rejects.toThrow('PROJECT_MISMATCH')
+    let active = 0, peak = 0, requests = 0, corrupt = true
+    const server = http.createServer((req, res) => {
+      requests++; peak = Math.max(peak, ++active)
+      res.once('close', () => { active-- })
+      if (req.url !== '/slow.jar') setTimeout(() => res.end(req.url === '/bad.jar' && corrupt ? original : dependency), 100)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as { port: number }).port
+      Object.assign(registry, { versions: async (_provider: string, id: string) => [{
+        ...file(id), sources: [{ id: 'fixture', label: 'fixture', url: 'http://127.0.0.1:' + port + '/' + id + '.jar' }],
+        dependencies: ['a','b'].includes(id) ? [{ provider: 'modrinth', projectId: 'base', kind: 'required' }] : []
+      }], install: ModProviderRegistry.prototype.install })
+      const started = await callBatch({ versions: [...versions, versions[0]] })
+      expect(started).toMatchObject({ status: 'resolving', requested: 5 })
+      expect((await callBatch({ versions })).taskId).toBe(started.taskId)
+      const collect = (taskId: string) => callBatch({ operation: 'state', taskId, waitSeconds: 8 })
+      const done = await collect(started.taskId)
+      expect(done).toMatchObject({ status: 'completed', ready: 6, total: 6, audit: { success: true }, installed: ['a.jar','b.jar','c.jar','d.jar','e.jar','base.jar'] })
+      expect(peak).toBe(4)
+      expect(requests).toBe(6)
+      expect(await fs.readFile(path.join(root, 'mods/base.jar'))).toEqual(dependency)
+      expect(await modpackService.readModpackManifest(project)).toMatchObject({ mods: expect.arrayContaining([expect.objectContaining({ fileName: 'base.jar' })]) })
+      const repeated = await collect((await callBatch({ versions })).taskId)
+      expect(repeated).toMatchObject({ status: 'completed', installed: [], skipped: done.installed })
+      expect(requests).toBe(6)
+      const blocked = await collect((await callBatch({ versions: [versions[0], { ...selected, versionId: 'missing' }] })).taskId)
+      expect(blocked).toMatchObject({ status: 'failed', issues: [expect.stringContaining('missing')] })
+      const pending = await callBatch({ versions: [{ ...selected, projectId: 'slow' }] })
+      for (let wait = 0; requests === 6 && wait < 100; wait++) await new Promise(resolve => setTimeout(resolve, 10))
+      expect(requests).toBe(7)
+      expect(await callBatch({ operation: 'cancel', taskId: pending.taskId, waitSeconds: 8 })).toMatchObject({ status: 'cancelled' })
+      await expect(fs.access(path.join(root, 'mods/slow.jar'))).rejects.toThrow()
+      const retryVersions = ['good','bad'].map(projectId => ({ ...selected, projectId }))
+      const lockPath = path.join(root, 'modmind.modpack.lock.json')
+      const originalLock = await fs.readFile(lockPath)
+      const failed = await collect((await callBatch({ versions: retryVersions })).taskId)
+      expect(failed).toMatchObject({ status: 'failed', error: expect.stringContaining('bad.jar') })
+      expect(await fs.readFile(lockPath)).toEqual(originalLock)
+      for (const { projectId } of retryVersions) await expect(fs.access(path.join(root, 'mods', projectId + '.jar'))).rejects.toThrow()
+      corrupt = false
+      const retry = await collect((await callBatch({ versions: retryVersions })).taskId)
+      expect(retry).toMatchObject({ status: 'completed', installed: ['good.jar','bad.jar'], audit: { success: true } })
+    } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
   } finally {
     for (const child of children) if (child.exitCode === null) { const closed = new Promise<void>(resolve => child.once('close', () => resolve())); child.kill(); await closed }
     for (const bridge of bridges) await bridge.stop()

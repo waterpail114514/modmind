@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { requireFullHistoryHeadroom } from './conversationMemory'
+import { needsConversationTitle, titleQuestion } from './conversationTitle'
+import { journalEvent } from './conversationJournalIndex'
 import type {
   AiOutputEvent,
   CodingBackend,
@@ -8,11 +11,13 @@ import type {
   ConversationEventsPage,
   ConversationForkInput,
   ConversationSummary,
-  PipelineEvent
+  PipelineEvent, ProjectInfo
 } from '../shared/types'
+import { recentReplyRate } from './recentReplyRate'
+import type { RecentReplyRate } from '../shared/types'
 import { WorkbenchDataStore } from './workbenchDataStore'
-import { ConversationProjectionPages } from './conversationProjectionPages'
-import type { ConversationHistoryPage, ConversationHistoryPageInput } from '../shared/types'
+import { ConversationProjectionPages, isBeyondConversationSequence } from './conversationProjectionPages'
+import type { ConversationHistoryPage, ConversationHistoryPageInput, ConversationTurnAnchor, ConversationTurnPreview } from '../shared/types'
 
 const INDEX_KEY = '.modmind/conversations-v2/index.json'
 const INDEX_CHECKPOINT_KEY = '.modmind/conversations-index-v1.json'
@@ -51,7 +56,7 @@ function normalizeSummary(value: unknown): ConversationSummary | null {
     updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date(0).toISOString(),
     generation: Number.isSafeInteger(entry.generation) && Number(entry.generation) >= 0 ? Number(entry.generation) : 0,
     ...(entry.pinned === true ? { pinned: true } : {}),
-    ...(entry.titleSource === 'ai' || entry.titleSource === 'manual' ? { titleSource: entry.titleSource } : {}),
+    ...(entry.titleSource === 'ai' || entry.titleSource === 'manual' || entry.titleSource === 'local' ? { titleSource: entry.titleSource } : {}),
     ...(entry.archived ? { archived: true } : {}),
     ...(entry.archiving ? { archiving: true } : {}),
     ...(entry.parent && typeof entry.parent === 'object' ? { parent: entry.parent } : {})
@@ -70,31 +75,22 @@ function normalizeDocument(value: unknown): ConversationDocument | null {
   const lastSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), Math.max(0, Number.isSafeInteger(entry.lastSequence) ? Number(entry.lastSequence) : 0))
   const native = entry.native && typeof entry.native === 'object' ? entry.native : {}
   const nativeTurns = entry.nativeTurns && typeof entry.nativeTurns === 'object' ? entry.nativeTurns : {}
-  const view = entry.view && typeof entry.view === 'object' ? entry.view : {}
+  const storedView = entry.view && typeof entry.view === 'object' ? entry.view : {}
+  const view = summary.parent && summary.surface === 'workspace' && Array.isArray(storedView.timeline)
+    ? { ...storedView, timeline: storedView.timeline.filter(item => !isBeyondConversationSequence((item as { sequence?: unknown } | null)?.sequence, lastSequence)) }
+    : storedView
   const checkpointSequence = Number.isSafeInteger(entry.checkpointSequence) && Number(entry.checkpointSequence) >= 0 ? Number(entry.checkpointSequence) : 0
-  return { ...summary, schemaVersion: 2, lastSequence, checkpointSequence, events, view, native, nativeTurns, ...(entry.nativeTurnStarts ? { nativeTurnStarts: entry.nativeTurnStarts } : {}), ...(entry.nativeForkPending ? { nativeForkPending: true } : {}) }
-}
-
-function parseJournalLines(lines: string[], conversationId: string, generation: number): ConversationEventRecord[] {
-  const records = new Map<string, ConversationEventRecord>()
-  for (const line of lines) {
-    try {
-      const value = JSON.parse(line) as Partial<ConversationEventRecord>
-      if (typeof value.eventId !== 'string' || typeof value.conversationId !== 'string'
-        || value.conversationId !== conversationId || value.generation !== generation
-        || typeof value.turnId !== 'string' || !Number.isSafeInteger(value.sequence)
-        || (value.kind !== 'user' && value.kind !== 'progress' && value.kind !== 'output' && value.kind !== 'system')
-        || typeof value.time !== 'string') continue
-      const prior = records.get(value.eventId)
-      if (!prior || Number(value.sequence) >= prior.sequence) records.set(value.eventId, value as ConversationEventRecord)
-    } catch { /* A torn final line is ignored; the other replica remains readable. */ }
-  }
-  return [...records.values()].sort((left, right) => left.sequence - right.sequence || left.eventId.localeCompare(right.eventId))
+  return { ...summary, schemaVersion: 2, lastSequence, checkpointSequence, events, view, native, nativeTurns, ...(entry.projectMove ? { projectMove: entry.projectMove } : {}), ...(entry.outgoingMove ? { outgoingMove: entry.outgoingMove } : {}), ...(entry.nativeTurnStarts ? { nativeTurnStarts: entry.nativeTurnStarts } : {}), ...(entry.nativeForkPending ? { nativeForkPending: true } : {}) }
 }
 
 function storedDocument(document: ConversationDocument): ConversationDocument { return { ...document, events: [] } }
 
+function requireEditable(document: ConversationDocument): void {
+  if (document.outgoingMove) throw new Error('请先在侧栏完成移动到 ' + document.outgoingMove.target)
+}
+
 function checkpointView(document: ConversationDocument, generation: number, view: ConversationDocument['view'], title?: string): ConversationDocument {
+  requireEditable(document)
   if (document.generation !== generation) throw new Error('对话已产生新分支，已拒绝旧页面覆盖')
   const checkpointSequence = Math.max(document.checkpointSequence, Math.min(document.lastSequence, viewSequence(view)))
   // A renderer projection never replaces the original event truth.
@@ -145,6 +141,15 @@ export class ConversationStore {
   private readonly projectionPages: ConversationProjectionPages
   constructor(private readonly data: WorkbenchDataStore) { this.projectionPages = new ConversationProjectionPages(data, data.conversationProjectionCacheDirectory()) }
 
+  releaseReadCaches(): void {
+    this.documents.clear()
+    this.documentBytes = 0
+    this.checkpoints.clear()
+    this.checkpointBytes = 0
+    this.replyRates.clear()
+    this.data.releaseReadCaches()
+  }
+
   /** Native resume only needs metadata; it must not allocate the saved view/journal. */
   async readContext(projectPath: string, conversationId: string): Promise<ConversationDocument | null> {
     if (!validId(conversationId)) throw new Error('对话标识无效')
@@ -154,17 +159,95 @@ export class ConversationStore {
     })
   }
 
+  async readSummary(projectPath: string, id: string): Promise<ConversationSummary | null> {
+    const document = await this.readContext(projectPath, id)
+    return document ? summaryOf(document) : null
+  }
+
+  /** Include live steer messages that have reached the journal but not the saved chat view. */
+  recentUserRequests(projectPath: string, id: string, generation: number): Promise<string[]> {
+    return this.enqueue(projectPath, id, async () => {
+      let snapshot = await this.projectionPages.snapshot(projectPath, id)
+      if (snapshot?.embeddedEvents) {
+        await this.readProjectionUnlocked(projectPath, id)
+        snapshot = await this.projectionPages.snapshot(projectPath, id)
+      }
+      if (!snapshot || snapshot.document.generation !== generation) throw new Error('当前对话已变更，请重新读取需求')
+      const messages: string[] = []
+      const append = (text: unknown) => {
+        if (typeof text !== 'string' || !text.trim() || messages.at(-1) === text) return
+        messages.push(text)
+        if (messages.length > 8) messages.shift()
+      }
+      for (const anchor of snapshot.turns.slice(-8)) {
+        const page = await this.projectionPages.page(snapshot, anchor.offset + 1, 1)
+        const row = page.items[0] as { content?: string; replay?: { prompt?: string } }
+        append(row.replay?.prompt ?? row.content)
+      }
+      let after = snapshot.document.checkpointSequence
+      for (;;) {
+        const events = await this.data.conversationJournalPage(projectPath, journalKey(id), id, generation, after, 200)
+        if (!events.length) break
+        for (const event of events) if (event.kind === 'user') append((event.payload as { prompt?: string })?.prompt)
+        after = events[events.length - 1].sequence
+      }
+      return messages
+    })
+  }
+
+  async firstTitleQuestion(projectPath: string, id: string, generation: number, triggerTurnId?: string): Promise<string> {
+    if (!validId(id)) throw new Error('对话标识无效')
+    const candidate = await this.enqueue(projectPath, id, async () => {
+      const snapshot = await this.projectionPages.snapshot(projectPath, id)
+      if (!snapshot || snapshot.document.generation !== generation || !needsConversationTitle(snapshot.document)) return null
+      let earliest = snapshot.firstEmbeddedQuestion
+      for await (const { item } of this.projectionPages.items(snapshot)) {
+        if (item?.kind !== 'user' && item?.role !== 'user') continue
+        const text = titleQuestion(item)
+        if (!text) continue
+        // Imported and inherited turns can predate this generation's journal.
+        // A just-submitted optimistic row must yield to earlier durable turns.
+        const sequence = typeof item.sequence === 'number' && item.sequence > 0 ? item.sequence
+          : triggerTurnId && item.turnId === triggerTurnId ? Infinity : 0
+        if (!earliest || sequence <= earliest.sequence) earliest = { sequence, text }
+        break
+      }
+      return earliest ?? { sequence: Infinity, text: '' }
+    })
+    if (!candidate || candidate.sequence <= 1) return candidate?.text ?? ''
+    let after = 0
+    while (after < candidate.sequence) {
+      const events = await this.data.conversationJournalPage(projectPath, journalKey(id), id, generation, after, 16)
+      if (!events.length) break
+      for (const event of events) {
+        if (event.sequence >= candidate.sequence) return candidate.text
+        if (event.kind === 'user') {
+          const text = titleQuestion(event.payload)
+          if (text) return text
+        }
+      }
+      after = events[events.length - 1].sequence
+    }
+    return candidate.text
+  }
+
   hasUserTurn(projectPath: string, id: string, generation: number, turnId: string): Promise<boolean> {
+    return this.hasTurn(projectPath, id, generation, turnId, true)
+  }
+
+  private hasTurn(projectPath: string, id: string, generation: number, turnId: string, userOnly = false): Promise<boolean> {
     return this.enqueue(projectPath, id, async () => {
       let snapshot = await this.projectionPages.snapshot(projectPath, id)
       if (snapshot?.embeddedEvents) { await this.readProjectionUnlocked(projectPath, id); snapshot = await this.projectionPages.snapshot(projectPath, id) }
       if (!snapshot || snapshot.document.generation !== generation) return false
       // An optimistic renderer row has no event sequence yet and still needs its journal boundary.
-      for await (const { item } of this.projectionPages.items(snapshot)) if (item.kind === 'user' && item.turnId === turnId && Number.isSafeInteger(item.sequence)) return true
+      for await (const { item } of this.projectionPages.items(snapshot)) {
+        if (item.turnId === turnId && (!userOnly || (item.kind === 'user' && Number.isSafeInteger(item.sequence)))) return true
+      }
       let after = 0
       while (true) {
         const events = await this.data.conversationJournalPage(projectPath, journalKey(id), id, generation, after, 100)
-        if (events.some(event => event.kind === 'user' && event.turnId === turnId)) return true
+        if (events.some(event => event.turnId === turnId && (!userOnly || event.kind === 'user'))) return true
         if (!events.length || events.at(-1)!.sequence <= after) return false
         after = events.at(-1)!.sequence
       }
@@ -179,13 +262,25 @@ export class ConversationStore {
       const field = snapshot.document.surface === 'workspace' ? 'timeline' : 'messages'
       const state = await this.data.conversationJournalState(projectPath, journalKey(conversationId), conversationId, generation)
       const current = { ...snapshot.document, lastSequence: Math.max(state.lastSequence, snapshot.document.lastSequence) }
-      const document = checkpointView(current, generation, { [field]: items })
+      const view = { [field]: items }
+      if (field === 'timeline' && current.parent && viewSequence(view) > current.lastSequence) throw new Error('消息序号超出当前对话范围，请重新载入')
+      const document = checkpointView(current, generation, view)
       const writeResult = await this.projectionPages.write(projectPath, conversationId, snapshot, document, { start, items })
       this.forgetDocument(this.laneKey(projectPath, conversationId))
       await this.writeIndexChange(projectPath, conversationId, summaryOf(document))
       const updated = await this.projectionPages.snapshot(projectPath, conversationId)
       if (!updated) throw new Error('对话保存后无法回读')
       return { document: updated.document, items: [], start, end: updated.rows.length, total: updated.rows.length, token: updated.token, nextBefore: start > 0 ? start : null, writeResult, dialoguePrefix: await this.projectionPages.dialoguePrefix(updated, start) }
+    })
+  }
+
+  async turnPreviews(projectPath: string, id: string, generation: number, anchors: ConversationTurnAnchor[]): Promise<ConversationTurnPreview[]> {
+    if (!validId(id) || !Number.isSafeInteger(generation) || !Array.isArray(anchors) || anchors.length > 64
+      || !anchors.every(a => a && typeof a.id === 'string' && Number.isSafeInteger(a.offset) && a.offset >= 0)) throw new Error('对话定位参数无效')
+    return this.enqueue(projectPath, id, async () => {
+      const snapshot = await this.projectionPages.snapshot(projectPath, id)
+      if (!snapshot || snapshot.document.generation !== generation) return []
+      return this.projectionPages.turnPreviews(snapshot, anchors)
     })
   }
 
@@ -207,6 +302,7 @@ export class ConversationStore {
       const state = await this.data.conversationJournalState(projectPath, journalKey(conversationId), conversationId, snapshot.document.generation)
       return { document: { ...snapshot.document, lastSequence: Math.max(snapshot.document.lastSequence, state.lastSequence) },
         items: page.items, start: page.start, end: page.end, total: snapshot.rows.length, token: snapshot.token, nextBefore: page.start > 0 ? page.start : null,
+        ...(input.includeTurnOutline ? { turnOutline: snapshot.turns.filter(turn => turn.offset < page.start) } : {}),
         ...(input.before === undefined && input.after === undefined ? { dialoguePrefix: await this.projectionPages.dialoguePrefix(snapshot, page.start) } : {}) }
     })
   }
@@ -231,16 +327,16 @@ export class ConversationStore {
     if (!Array.isArray(parsed)) throw new Error('对话索引格式无效')
     const entries = new Map(parsed.map(normalizeSummary).filter((entry): entry is ConversationSummary => Boolean(entry)).map(entry => [entry.id, entry]))
     const changes = new Map<string, { order: string; summary: ConversationSummary | null }>()
-    for (const line of await this.data.readJournal(projectPath, INDEX_UPDATES_KEY, true)) {
+    await this.data.visitJournal(projectPath, INDEX_UPDATES_KEY, line => {
       try {
         const value = JSON.parse(line) as { id?: string; order?: string; summary?: unknown; deleted?: boolean }
-        if (!value.id || !validId(value.id) || typeof value.order !== 'string') continue
-        if (checkpoint && value.order <= checkpoint.throughOrder) continue
+        if (!value.id || !validId(value.id) || typeof value.order !== 'string') return
+        if (checkpoint && value.order <= checkpoint.throughOrder) return
         const summary = value.deleted ? null : normalizeSummary(value.summary)
-        if (!value.deleted && (!summary || summary.id !== value.id)) continue
+        if (!value.deleted && (!summary || summary.id !== value.id)) return
         if (!changes.has(value.id) || changes.get(value.id)!.order < value.order) changes.set(value.id, { order: value.order, summary })
       } catch { /* Recover valid records from the other replicas after a torn write. */ }
-    }
+    }, true)
     for (const [id, value] of changes) { if (value.summary) entries.set(id, value.summary); else entries.delete(id) }
     return [...entries.values()]
   }
@@ -294,16 +390,19 @@ export class ConversationStore {
     return this.enqueue(projectPath, id, async () => {
       const existing = await (full ? this.readUnlocked(projectPath, id) : this.readProjectionUnlocked(projectPath, id))
       if (existing) {
+        requireEditable(existing)
         if (input.agentMode === 'beginner' && existing.surface === 'workspace' && !existing.agentMode) {
           existing.agentMode = 'beginner'
           await this.writeDocumentUnlocked(projectPath, existing)
         }
         return existing
       }
+      if (input.id && await this.moveDestination(projectPath, id)) throw new Error('这条对话已移到其他项目，请从目标项目打开')
       const now = new Date().toISOString()
       const document: ConversationDocument = {
         schemaVersion: 2, id, surface: input.surface,
         ...(input.surface === 'workspace' && input.agentMode === 'beginner' ? { agentMode: 'beginner' as const } : {}),
+        ...(input.title?.trim() && (input.titleSource === 'manual' || input.titleSource === 'ai' || input.titleSource === 'local') ? { titleSource: input.titleSource } : {}),
         title: input.title?.trim() || '新的对话', createdAt: now, updatedAt: now,
         generation: 0, lastSequence: 0, checkpointSequence: 0, events: [], view: input.view ?? {}, native: {}, nativeTurns: {}
       }
@@ -322,9 +421,10 @@ export class ConversationStore {
 
   replaceView(projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view']): Promise<ConversationDocument> {
     return this.enqueue(projectPath, conversationId, async () => {
-      const document = await this.readUnlocked(projectPath, conversationId)
+      const document = (await this.projectionPages.snapshot(projectPath, conversationId))?.document
       if (!document) throw new Error('对话不存在')
       if (document.generation !== generation) throw new Error('对话已更新，请重新载入后再删除')
+      requireEditable(document)
       const next: ConversationDocument = {
         ...document, generation: generation + 1, updatedAt: new Date().toISOString(),
         view: resetViewSequences(view), events: [], lastSequence: 0, checkpointSequence: 0,
@@ -345,6 +445,23 @@ export class ConversationStore {
   appendProgress(projectPath: string, event: PipelineEvent): Promise<PipelineEvent> { return this.appendRouted(projectPath, 'progress', event) as Promise<PipelineEvent> }
   appendOutput(projectPath: string, event: AiOutputEvent): Promise<AiOutputEvent> { return this.appendRouted(projectPath, 'output', event) as Promise<AiOutputEvent> }
 
+  private readonly replyRates = new Map<string, Promise<RecentReplyRate>>()
+
+  async recentReplyRate(projectPath: string, id: string): Promise<RecentReplyRate> {
+    const document = await this.readContext(projectPath, id)
+    if (!document) return { count: 0, tps: null }
+    const { generation } = document
+    const journal = journalKey(id)
+    const tail = await this.data.conversationJournalTail(projectPath, journal, id, generation)
+    const key = JSON.stringify([projectPath, id, generation, tail])
+    const cached = this.replyRates.get(key)
+    if (cached) return cached
+    const pending = recentReplyRate(tail, (after, limit) => this.data.conversationJournalPage(projectPath, journal, id, generation, after, limit))
+    if (this.replyRates.size >= 24) this.replyRates.delete(this.replyRates.keys().next().value!)
+    this.replyRates.set(key, pending)
+    try { return await pending } catch (error) { this.replyRates.delete(key); throw error }
+  }
+
   eventsSince(projectPath: string, conversationId: string, generation: number, afterSequence = 0, limit = PAGE_LIMIT): Promise<ConversationEventsPage> {
     return this.enqueue(projectPath, conversationId, async () => {
       let snapshot = await this.projectionPages.snapshot(projectPath, conversationId)
@@ -353,8 +470,9 @@ export class ConversationStore {
       if (!document) return { conversationId, generation, checkpointSequence: 0, events: [], nextSequence: null }
       if (document.generation !== generation) throw new Error('对话已更新，请重新载入历史')
       const bounded = Math.min(10_000, Math.max(1, Math.floor(limit)))
-      const remaining = await this.data.conversationJournalPage(projectPath, journalKey(conversationId), conversationId, generation, afterSequence, bounded)
-      const events = remaining.slice(0, bounded)
+      let effectiveLimit = bounded
+      const remaining = await this.data.conversationJournalPage(projectPath, journalKey(conversationId), conversationId, generation, afterSequence, bounded, count => { effectiveLimit = count })
+      const events = remaining.slice(0, effectiveLimit)
       return { conversationId, generation, checkpointSequence: document.checkpointSequence, events, nextSequence: remaining.length > events.length ? events.at(-1)!.sequence : null }
     })
   }
@@ -369,6 +487,7 @@ export class ConversationStore {
     return this.enqueue(projectPath, id, async () => {
       const snapshot = await this.projectionPages.snapshot(projectPath, id)
       if (!snapshot || snapshot.document.generation !== generation) throw new Error('对话已更新，请重新载入后再删除')
+      requireEditable(snapshot.document)
       const state = await this.data.conversationJournalState(projectPath, journalKey(id), id, generation)
       if (state.lastSequence > snapshot.document.checkpointSequence || snapshot.embeddedEvents) throw new Error('最新消息尚未保存，请重新载入后再删除')
       let start = -1, end = -1, lastUser = -1, found = false
@@ -398,6 +517,7 @@ export class ConversationStore {
     return this.enqueue(projectPath, '$conversation-lifecycle', () => this.enqueue(projectPath, input.sourceConversationId, async () => {
       const snapshot = await this.projectionPages.snapshot(projectPath, input.sourceConversationId)
       if (!snapshot || snapshot.document.surface !== 'workspace') throw new Error('原对话不存在')
+      requireEditable(snapshot.document)
       const source = snapshot.document, id = input.id?.trim() || newId(source.surface)
       if (!validId(id) || await this.projectionPages.snapshot(projectPath, id)) throw new Error('分支对话标识无效或已存在')
       const retained = new Set<string>(); let end = -1, selected: Record<string, unknown> | undefined
@@ -410,7 +530,7 @@ export class ConversationStore {
       const before = selected.kind === 'user', native = input.backend ? source.native[input.backend] : undefined
       const nativeTurn = input.backend && turnId ? (before ? source.nativeTurnStarts?.[turnId]?.[input.backend] : undefined) ?? source.nativeTurns[turnId]?.[input.backend] : undefined
       const nativeMode = native?.sessionId && nativeTurn ? 'native' : 'visible-history-rebuild'
-      const document: ConversationDocument = { schemaVersion: 2, id, surface: source.surface, ...(source.agentMode ? { agentMode: source.agentMode } : {}), title: input.title?.trim() || `${source.title}（分支）`, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), generation: source.generation + 1, lastSequence: 0, checkpointSequence: 0, events: [], view: {},
+      const document: ConversationDocument = { schemaVersion: 2, id, surface: source.surface, ...(source.agentMode ? { agentMode: source.agentMode } : {}), ...(input.title?.trim() ? { titleSource: 'manual' as const } : {}), title: input.title?.trim() || `${source.title}（分支）`, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), generation: source.generation + 1, lastSequence: 0, checkpointSequence: 0, events: [], view: {},
         native: nativeMode === 'native' && input.backend ? { [input.backend]: { ...native!, lastTurnId: nativeTurn } } : {},
         nativeTurns: nativeMode === 'native' ? Object.fromEntries(Object.entries(source.nativeTurns).filter(([turn]) => retained.has(turn))) : {},
         nativeTurnStarts: nativeMode === 'native' ? Object.fromEntries(Object.entries(source.nativeTurnStarts ?? {}).filter(([turn]) => retained.has(turn))) : {},
@@ -423,25 +543,23 @@ export class ConversationStore {
   }
 
   private async forkUnlocked(projectPath: string, input: ConversationForkInput): Promise<ConversationDocument> {
-    const source = await this.read(projectPath, input.sourceConversationId)
+    const source = await this.readContext(projectPath, input.sourceConversationId)
     if (!source) throw new Error('要分支的原对话不存在')
+    requireEditable(source)
     const id = input.id?.trim() || newId(source.surface)
     if (!validId(id)) throw new Error('分支对话标识无效')
     if (input.beforeTurnId && input.throughTurnId) throw new Error('分支只能指定一个 turn 边界')
     const sequence = Number.isSafeInteger(input.throughSequence) ? Number(input.throughSequence) : undefined
     const retainedTurnIds = viewTurnIds(input.view)
-    const knownTurnIds = new Set([
-      ...viewTurnIds(source.view),
-      ...source.events.map((event) => event.turnId),
-      ...Object.keys(source.nativeTurns),
-      ...Object.values(source.native).flatMap((state) => state?.lastModmindTurnId ? [state.lastModmindTurnId] : [])
-    ])
-    if (input.throughTurnId && !knownTurnIds.has(input.throughTurnId)) throw new Error('分支终点不在原对话中')
-    if (input.beforeTurnId && !knownTurnIds.has(input.beforeTurnId)) throw new Error('分支边界不在原对话中')
+    const branchTurnId = input.beforeTurnId ?? input.throughTurnId
+    if (branchTurnId && !Object.hasOwn(source.nativeTurns, branchTurnId)
+      && !Object.values(source.native).some(state => state?.lastModmindTurnId === branchTurnId)
+      && !await this.hasTurn(projectPath, source.id, source.generation, branchTurnId)) {
+      throw new Error(input.beforeTurnId ? '分支边界不在原对话中' : '分支终点不在原对话中')
+    }
     const forkView = resetViewSequences(input.view)
     const now = new Date().toISOString()
     const sourceNative = input.backend ? source.native[input.backend] : undefined
-    const branchTurnId = input.beforeTurnId ?? input.throughTurnId
     const mappedNativeTurn = branchTurnId && input.backend
       ? (input.beforeTurnId ? source.nativeTurnStarts?.[branchTurnId]?.[input.backend] : undefined) ?? source.nativeTurns[branchTurnId]?.[input.backend]
       : sourceNative?.lastTurnId
@@ -452,7 +570,7 @@ export class ConversationStore {
     const document: ConversationDocument = {
       schemaVersion: 2, id, surface: source.surface,
       ...(source.agentMode ? { agentMode: source.agentMode } : {}),
-      title: input.title?.trim() || `${source.title}（分支）`, createdAt: now, updatedAt: now,
+      ...(input.title?.trim() ? { titleSource: 'manual' as const } : {}), title: input.title?.trim() || `${source.title}（分支）`, createdAt: now, updatedAt: now,
       generation: source.generation + 1, lastSequence: 0, checkpointSequence: 0, events: [],
       view: forkView,
       native: sourceNative && nativeMode === 'native' && input.backend ? { [input.backend]: { ...sourceNative, ...(mappedNativeTurn ? { lastTurnId: mappedNativeTurn } : {}) } } : {},
@@ -483,17 +601,22 @@ export class ConversationStore {
   pin(projectPath: string, conversationId: string, pinned: boolean): Promise<ConversationDocument> {
     return this.update(projectPath, conversationId, (document) => ({ ...document, pinned }))
   }
-  setGeneratedTitle(projectPath: string, conversationId: string, title: string): Promise<ConversationDocument> {
+  async setGeneratedTitle(projectPath: string, conversationId: string, title: string, generation?: number, source: 'ai' | 'local' = 'ai'): Promise<ConversationSummary> {
     const clean = title.replaceAll(/\s+/gu, ' ').trim().slice(0, 60)
     if (!clean) throw new Error('AI 未返回有效对话名称')
-    return this.update(projectPath, conversationId, (document) => document.titleSource
-      ? document : { ...document, title: clean, titleSource: 'ai' })
+    const updated = await this.updateContext(projectPath, conversationId, document => !needsConversationTitle(document) || (generation !== undefined && document.generation !== generation)
+      || (document.titleSource === source && document.title === clean)
+      ? document : { ...document, title: clean, titleSource: source })
+    return summaryOf(updated)
   }
   async delete(projectPath: string, conversationId: string, deleteNative?: (sessions: ConversationDocument['native']) => Promise<void>): Promise<void> {
     // A branch must not borrow a native session after it has been selected for
     // deletion. Keep the ownership check, external deletion, and document
     // removal in the same project lane used by the complete fork operation.
     await this.enqueue(projectPath, '$conversation-lifecycle', async () => {
+      const current = await this.readContext(projectPath, conversationId)
+      if (current) requireEditable(current)
+      else if (await this.moveDestination(projectPath, conversationId)) throw new Error('这条对话已移到其他项目')
       if (deleteNative) await deleteNative(await this.nativeSessionsForDeletion(projectPath, conversationId))
       await this.enqueue(projectPath, conversationId, async () => {
         await this.data.delete(projectPath, documentKey(conversationId))
@@ -503,17 +626,88 @@ export class ConversationStore {
       })
     })
   }
-  async nativeSessionsForDeletion(projectPath: string, conversationId: string): Promise<ConversationDocument['native']> {
-    const document = await this.read(projectPath, conversationId)
-    // An unmaterialized branch borrows its parent's native session.
-    if (!document || document.nativeForkPending) return {}
-    const others = await Promise.all((await this.list(projectPath, undefined, true))
-      .filter(entry => entry.id !== conversationId).map(entry => this.read(projectPath, entry.id)))
-    return Object.fromEntries(Object.entries(document.native).filter(([, state]) => state?.sessionId
-      && !others.some(other => Object.values(other?.native ?? {}).some(candidate => candidate?.sessionId === state.sessionId
-        && candidate.sessionHome === state.sessionHome))))
+  private async moveDestination(project: string, id: string): Promise<string | undefined> {
+    const record = await this.data.read(project, documentKey(id))
+    return record.content ? JSON.parse(record.content)?.movedTo : undefined
   }
-  setNativeState(projectPath: string, conversationId: string, generation: number, backend: CodingBackend, sessionId: string, lastTurnId?: string, modmindTurnId?: string, sessionHome?: string): Promise<ConversationDocument> {
+
+  async move(source: ProjectInfo, target: ProjectInfo, id: string,
+    prepare: (document: ConversationDocument, beginNativeMove: () => Promise<void>) => Promise<ConversationDocument['native']>): Promise<ConversationSummary> {
+    if (!validId(id) || this.laneKey(source.path, id) === this.laneKey(target.path, id)) throw new Error('请选择另一个项目')
+    const [first, second] = [source.path, target.path].sort((a, b) => this.laneKey(a, id) < this.laneKey(b, id) ? -1 : 1)
+    await this.flushEventBatch(this.laneKey(source.path, id))
+    return this.enqueue(first, '$conversation-lifecycle', () => this.enqueue(second, '$conversation-lifecycle', () =>
+      this.enqueue(first, id, () => this.enqueue(second, id, async () => {
+        const sourceDoc = await this.readUnlocked(source.path, id)
+        const destination = await this.readMetadataUnlocked(target.path, id)
+        const finish = async (moved: ConversationDocument) => {
+          await this.writeIndexChange(target.path, id, summaryOf(moved))
+          await this.data.write(source.path, documentKey(id), JSON.stringify({ id, movedTo: target.path }))
+          this.forgetDocument(this.laneKey(source.path, id))
+          await this.writeIndexChange(source.path, id, null)
+          await this.data.deleteJournal(source.path, journalKey(id))
+          return summaryOf(moved)
+        }
+        if (!sourceDoc) {
+          if (destination && await this.moveDestination(source.path, id) === target.path) return finish(destination)
+          throw new Error('原对话不存在')
+        }
+        if (sourceDoc.outgoingMove && sourceDoc.outgoingMove.target !== target.path) throw new Error('请先完成上一次移动到 ' + sourceDoc.outgoingMove.target)
+        if (destination) {
+          if (sourceDoc.outgoingMove && destination.projectMove?.id === sourceDoc.outgoingMove.id) return finish(destination)
+          throw new Error('目标项目已存在同一标识的对话')
+        }
+        if (sourceDoc.archiving) throw new Error('请等对话归档完成后再移动')
+        const operation = sourceDoc.outgoingMove ?? { id: randomUUID(), target: target.path }
+        // Source remains readable until the complete destination and its native identity are durable.
+        let marked = Boolean(sourceDoc.outgoingMove)
+        const mark = async () => {
+          if (marked) return
+          await this.writeDocumentUnlocked(source.path, { ...sourceDoc, outgoingMove: operation }, false)
+          marked = true
+        }
+        const native = await prepare(sourceDoc, mark)
+        await mark()
+        const time = new Date().toISOString()
+        const message = '这条对话已从「' + source.name + '」移动到「' + target.name + '」。'
+        const priorNotices: Partial<Record<CodingBackend, string[]>> = {}
+        const previous = sourceDoc.projectMove
+        for (const lane of ['quota', 'codex'] as const) {
+          if (previous && !previous.delivered?.[lane]) priorNotices[lane] = [...previous.priorNotices?.[lane] ?? [], previous.message]
+        }
+        const notice: ConversationEventRecord = { conversationId: id, generation: sourceDoc.generation, eventId: operation.id, sequence: sourceDoc.lastSequence + 1,
+          turnId: 'move-' + operation.id, time, kind: 'system', payload: { type: 'projectMove', message } }
+        const moved: ConversationDocument = { ...sourceDoc, outgoingMove: undefined, native, updatedAt: time, lastSequence: notice.sequence,
+          projectMove: { id: operation.id, from: source.path, to: target.path, message, priorNotices } }
+        await this.data.deleteJournal(target.path, journalKey(id))
+        let chunk = '', bytes = 0
+        for (const event of [...sourceDoc.events, notice]) {
+          const line = JSON.stringify(event) + '\n', size = Buffer.byteLength(line)
+          if (chunk && bytes + size > 512 * 1024) { await this.data.appendJournal(target.path, journalKey(id), chunk); chunk = ''; bytes = 0 }
+          chunk += line; bytes += size
+        }
+        if (chunk) await this.data.appendJournal(target.path, journalKey(id), chunk)
+        await this.writeDocumentUnlocked(target.path, moved, false)
+        return finish(moved)
+      }))))
+  }
+
+  async nativeSessionsForDeletion(projectPath: string, conversationId: string): Promise<ConversationDocument['native']> {
+    const document = await this.readContext(projectPath, conversationId)
+    if (!document || document.nativeForkPending) return {}
+    const sessions = { ...document.native }
+    for (const entry of await this.list(projectPath, undefined, true)) {
+      if (!Object.keys(sessions).length) break
+      if (entry.id === conversationId) continue
+      const other = await this.readContext(projectPath, entry.id)
+      for (const backend of ['quota', 'codex'] as const) {
+        const state = sessions[backend]
+        if (state && Object.values(other?.native ?? {}).some(candidate => candidate?.sessionId === state.sessionId && candidate.sessionHome === state.sessionHome)) delete sessions[backend]
+      }
+    }
+    return sessions
+  }
+  setNativeState(projectPath: string, conversationId: string, generation: number, backend: CodingBackend, sessionId: string, lastTurnId?: string, modmindTurnId?: string, sessionHome?: string, acceptedMove?: string): Promise<ConversationDocument> {
     return this.updateContext(projectPath, conversationId, (document) => {
       if (document.generation !== generation) return document
       const prior = document.native[backend]
@@ -527,6 +721,7 @@ export class ConversationStore {
       const retained = changedThread ? undefined : prior
       return {
         ...document, nativeForkPending: false, updatedAt: new Date().toISOString(),
+        ...(acceptedMove && lastTurnId && document.projectMove?.id === acceptedMove ? { projectMove: { ...document.projectMove, delivered: { ...document.projectMove.delivered, [backend]: true } } } : {}),
         native: { ...document.native, [backend]: {
           sessionId,
           ...(sessionHome || retained?.sessionHome ? { sessionHome: sessionHome ?? retained?.sessionHome } : {}),
@@ -544,6 +739,7 @@ export class ConversationStore {
     return this.enqueue(projectPath, id, async () => {
       const snapshot = await this.projectionPages.snapshot(projectPath, id)
       if (!snapshot) throw new Error('对话不存在')
+      requireEditable(snapshot.document)
       if (snapshot.embeddedEvents) {
         const document = await this.readProjectionUnlocked(projectPath, id)
         if (!document) throw new Error('对话不存在')
@@ -601,6 +797,7 @@ export class ConversationStore {
         const snapshot = await this.projectionPages.snapshot(batch.projectPath, batch.conversationId)
         const document = snapshot?.embeddedEvents ? await this.readProjectionUnlocked(batch.projectPath, batch.conversationId) : snapshot?.document
         if (!document) throw new Error('对话不存在')
+        requireEditable(document)
         if (document.generation !== batch.generation) throw new Error('事件属于旧对话分支，已拒绝写入')
         let sequence = Math.max(0, document.lastSequence, await this.data.conversationJournalTail(batch.projectPath, journalKey(batch.conversationId), batch.conversationId, batch.generation))
         for (const item of batch.items) {
@@ -608,16 +805,17 @@ export class ConversationStore {
           const record: ConversationEventRecord = { eventId: randomUUID(), conversationId: batch.conversationId, generation: batch.generation, turnId: item.turnId, ...(item.runId ? { runId: item.runId } : {}), sequence, kind: item.kind, time: new Date().toISOString(), payload: item.payload }
           appended.push(record)
         }
-        const serialized = appended.map(record => `${JSON.stringify(record)}\n`)
-        const sizes = serialized.map(line => Buffer.byteLength(line, 'utf8'))
-        if (sizes.some(bytes => bytes > 8 * 1024 * 1024)) throw new Error('Conversation journal record exceeds 8 MB')
+        const encode = (record: ConversationEventRecord): string => JSON.stringify(record) + '\n'
+        // Validate the entire batch before committing its first part.
+        const sizes = appended.map(record => Buffer.byteLength(encode(record)))
+        if (sizes.some(size => size > 8 * 1024 * 1024)) throw new Error('Conversation journal record exceeds 8 MB')
         let chunk: string[] = [], bytes = 0
-        for (let index = 0; index < serialized.length; index += 1) {
+        for (const [index, record] of appended.entries()) {
           if (bytes && bytes + sizes[index] > 4 * 1024 * 1024) {
             await this.data.appendJournal(batch.projectPath, journalKey(batch.conversationId), chunk.join(''))
             chunk = []; bytes = 0
           }
-          chunk.push(serialized[index]); bytes += sizes[index]
+          chunk.push(encode(record)); bytes += sizes[index]
         }
         if (chunk.length) await this.data.appendJournal(batch.projectPath, journalKey(batch.conversationId), chunk.join(''))
         if (batch.updateIndex) await this.writeIndexChange(batch.projectPath, document.id, summaryOf({ ...document, lastSequence: sequence, updatedAt: appended.at(-1)?.time ?? document.updatedAt }))
@@ -631,6 +829,7 @@ export class ConversationStore {
     return this.enqueue(projectPath, conversationId, async () => {
       const document = await (full ? this.readUnlocked(projectPath, conversationId) : this.readProjectionUnlocked(projectPath, conversationId))
       if (!document) throw new Error('对话不存在')
+      requireEditable(document)
       const next = await update(document)
       if (next !== document) await this.writeDocumentUnlocked(projectPath, next, updateIndex)
       return next
@@ -660,6 +859,7 @@ export class ConversationStore {
     this.forgetDocument(key)
     let parsed: unknown
     try { parsed = JSON.parse(stored.content ?? 'null') } catch { throw new Error('对话数据格式无效') }
+    if ((parsed as { id?: string; movedTo?: string } | null)?.id === conversationId && typeof (parsed as { movedTo?: string }).movedTo === 'string') return null
     const document = normalizeDocument(parsed)
     if (!document) throw new Error('对话数据无法通过完整性校验')
     const bytes = Buffer.byteLength(stored.content ?? '', 'utf8') * 4 + 1024
@@ -685,8 +885,32 @@ export class ConversationStore {
   private async readUnlocked(projectPath: string, conversationId: string): Promise<ConversationDocument | null> {
     const document = await this.readMetadataUnlocked(projectPath, conversationId)
     if (!document) return null
-    const journal = parseJournalLines(await this.data.readJournal(projectPath, journalKey(conversationId)), conversationId, document.generation)
-    const merged = new Map(journal.map((event) => [event.eventId, event]))
+    const merged = new Map<string, ConversationEventRecord>()
+    // Only equal-sequence conflicts need the individual payload fingerprints.
+    const fingerprints = new Map<string, string | Set<string>>()
+    let retained = 0, nextCheck = 0
+    await this.data.visitJournal(projectPath, journalKey(conversationId), line => {
+      const event = journalEvent(line)
+      if (!event || event.conversationId !== conversationId || event.generation !== document.generation) return
+      const prior = merged.get(event.eventId)
+      if (prior && prior.sequence > event.sequence) return
+      const digest = createHash('sha256').update(line).digest('base64')
+      const old = fingerprints.get(event.eventId)
+      if (prior?.sequence === event.sequence && old) {
+        if (typeof old === 'string' ? old === digest : old.has(digest)) return
+        const seen = typeof old === 'string' ? new Set([old]) : old
+        seen.add(digest)
+        fingerprints.set(event.eventId, seen)
+      } else {
+        fingerprints.set(event.eventId, digest)
+      }
+      merged.set(event.eventId, event)
+      retained += line.length * 2 + 256
+      if (retained >= nextCheck) {
+        nextCheck = retained + 1024 * 1024
+        requireFullHistoryHeadroom()
+      }
+    })
     for (const event of document.events) if (!merged.has(event.eventId)) {
       merged.set(event.eventId, event)
       await this.data.appendJournal(projectPath, journalKey(conversationId), `${JSON.stringify(event)}\n`)

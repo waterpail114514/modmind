@@ -26,7 +26,7 @@ export function disabledWorkbenchFeature(features: WorkbenchFeatures | undefined
   if (!features) return undefined
   if (action === 'test_rendered' && !features.renderedTesting) return 'renderedTesting'
   if ((action.startsWith('blockbench_') || action.startsWith('asset_')) && !features.modeling) return 'modeling'
-  if (['image_generate', 'image_perfect_pixel', 'image_remove_background'].includes(action) && !features.imageGeneration) return 'imageGeneration'
+  if (['image_generate', 'image_select_connection', 'image_perfect_pixel', 'image_remove_background'].includes(action) && !features.imageGeneration) return 'imageGeneration'
   if (action === 'test_session' && ['stop', 'state', 'capabilities', 'pause', 'takeover'].includes(String(input.operation))) return undefined
   if (action === 'test_action' && ['release', 'cancel'].includes(String(input.operation))) return undefined
   if (action === 'test_session' && ['start', 'resume'].includes(String(input.operation))) {
@@ -45,7 +45,7 @@ export function hiddenWorkbenchToolPrefixes(features?: WorkbenchFeatures): strin
   if (!features) return []
   return [
     ...(!features.modeling ? ['modmind_blockbench_', 'modmind_asset_'] : []),
-    ...(!features.imageGeneration ? ['modmind_image_generate', 'modmind_image_perfect_pixel', 'modmind_image_remove_background'] : []),
+    ...(!features.imageGeneration ? ['modmind_image_generate', 'modmind_image_select_connection', 'modmind_image_perfect_pixel', 'modmind_image_remove_background'] : []),
     ...(!features.headlessTesting ? ['modmind_test_minecraft', 'modmind_modpack_verify_server_join', 'modmind_modpack_run_server_scenario'] : []),
     ...(!features.renderedTesting ? ['modmind_test_capture', 'modmind_test_rendered'] : []),
     ...(!features.renderedTesting && !features.headlessTesting ? ['modmind_test_session', 'modmind_test_observe', 'modmind_test_action', 'modmind_test_scenario'] : [])

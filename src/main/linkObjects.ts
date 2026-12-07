@@ -28,6 +28,7 @@ interface ObjectGrant {
   url: string
   headers?: Record<string, string>
   method?: string
+  expiresAt?: string
 }
 
 export function linkEntity<T>(value: unknown, key: string): T {
@@ -100,6 +101,7 @@ function signedGrant(value: unknown, method: 'GET' | 'PUT', origin: string): { u
   const dev = url.origin === origin && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if ((url.protocol !== 'https:' && !(dev && url.protocol === 'http:')) || url.username || url.password || url.hash ||
       (grant.method && grant.method !== method)) throw new LinkError('INVALID_GRANT', '对象短期授权地址无效')
+  if (grant.expiresAt !== undefined && !(Date.parse(grant.expiresAt) > Date.now())) throw new LinkError('GRANT_EXPIRED', '对象授权已过期，请重试', true)
   const headers = new Headers(grant.headers)
   if (headers.has('authorization') || headers.has('cookie') || headers.has('proxy-authorization')) throw new LinkError('INVALID_GRANT', '对象授权返回了额外凭据')
   return { url, headers }
@@ -114,7 +116,10 @@ export class LinkObjects {
       if (error.code !== 'ENOENT') throw error
       return undefined
     })
-    if (prior) return JSON.parse(prior)
+    // Storage retries declare the bytes that will actually be uploaded. A stale
+    // JSON descriptor must never become part of a version creation request.
+    const reuseStorageBlocks = prior !== undefined && limit === STORAGE_LIMIT
+    if (prior && !reuseStorageBlocks) return JSON.parse(prior)
     const input = await fs.open(payload, 'r')
     try {
       const info = await input.stat()
@@ -128,7 +133,7 @@ export class LinkObjects {
       }
       await fs.mkdir(directory, { recursive: true, mode: 0o700 })
       const space = await fs.statfs(directory)
-      if (space.bavail * space.bsize < size + count * OVERHEAD + 8 * 1024 ** 2) throw new LinkError('DISK_FULL', '没有足够空间准备加密文件')
+      if (!reuseStorageBlocks && space.bavail * space.bsize < size + count * OVERHEAD + 8 * 1024 ** 2) throw new LinkError('DISK_FULL', '没有足够空间准备加密文件')
       const manifest: LinkObject[] = []
       for (let index = 0; index < count; index++) {
         signal.throwIfAborted()
@@ -138,11 +143,20 @@ export class LinkObjects {
         const length = plain.length - prefixBytes
         const { bytesRead } = await input.read(plain, prefixBytes, length, offset + position + prefixBytes - prefix.length)
         if (bytesRead !== length) throw new LinkError('PROJECT_CHANGED', '正在准备的文件发生变化')
-        const bytes = encryptLinkObject(key, index, count, plain)
-        await writeLinkFile(path.join(directory, 'object-' + index), bytes)
+        const block = path.join(directory, 'object-' + index)
+        let bytes: Buffer
+        if (reuseStorageBlocks) {
+          if ((await fs.stat(block)).size !== plain.length + OVERHEAD) throw new LinkError('INVALID_BLOCK', '暂存块大小已变化，请重新准备备份')
+          bytes = await fs.readFile(block)
+          if (!decryptLinkObject(key, index, count, bytes).equals(plain)) throw new LinkError('INVALID_BLOCK', '暂存块与工程包不一致，请重新准备备份')
+        } else {
+          bytes = encryptLinkObject(key, index, count, plain)
+          await writeLinkFile(block, bytes)
+        }
         manifest.push({ sizeBytes: bytes.length, sha256: objectHash(bytes) })
       }
-      await writeLinkFile(path.join(directory, 'blocks.json'), JSON.stringify(manifest))
+      const serialized = JSON.stringify(manifest)
+      if (prior !== serialized) await writeLinkFile(path.join(directory, 'blocks.json'), serialized)
       return manifest
     } finally { await input.close() }
   }
@@ -175,7 +189,7 @@ export class LinkObjects {
           const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
           let result: Response | undefined
           try {
-            result = await this.http(grant.url, { method: 'PUT', headers: grant.headers, body: new Uint8Array(data), redirect: 'error', signal: requestSignal })
+            result = await this.http(grant.url, { method: 'PUT', headers: grant.headers, body: new Uint8Array(data), credentials: 'omit', redirect: 'error', signal: requestSignal })
             await result.body?.cancel()
           } catch { signal.throwIfAborted() }
           if (result && !result.ok && result.status !== 412 && result.status < 500) throw new LinkError('UPLOAD_FAILED', '对象上传失败，请重试', true)
@@ -214,7 +228,7 @@ export class LinkObjects {
             key: reuseGrants ? 'batch-get-' + sha256(id + ':' + Math.floor(Date.now() / 30_000)) : undefined
           })
           const grant = signedGrant(response, 'GET', this.api.origin)
-          data = await this.downloadBlock(grant, object, signal)
+          data = await this.downloadBlock(grant, object, signal, offset => progress(done + offset, total))
           await writeLinkFile(objectFile, data)
         }
         await output.writeFile(decryptLinkObject(key, index, ordered.length, data))
@@ -230,7 +244,7 @@ export class LinkObjects {
     }
   }
 
-  private async downloadBlock(grant: { url: URL; headers: Headers }, object: RemoteObject, signal: AbortSignal): Promise<Buffer> {
+  private async downloadBlock(grant: { url: URL; headers: Headers }, object: RemoteObject, signal: AbortSignal, progress: (bytes: number) => void): Promise<Buffer> {
     let response: Response
     try { response = await this.http(grant.url, { headers: grant.headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]) }) }
     catch { signal.throwIfAborted(); throw new LinkError('DOWNLOAD_FAILED', '对象下载中断，可重新尝试', true) }
@@ -246,6 +260,7 @@ export class LinkObjects {
         if (offset + value.length > data.length) throw new LinkError('INVALID_BLOCK', '对象下载超出申报大小')
         data.set(value, offset)
         offset += value.length
+        progress(offset)
       }
     } catch (error) {
       signal.throwIfAborted()

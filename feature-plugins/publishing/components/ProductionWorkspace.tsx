@@ -4,6 +4,7 @@ import type { ReleasePreflightResult, ReleasePublishResult, ReleaseSettings } fr
 import type { ProjectInfo } from '../../../src/shared/types'
 import { reportClientFailure as errorMessage } from '../../../src/renderer/src/lib/clientFailure'
 import { useConfirmDialog } from '../../../src/renderer/src/components/InteractionDialogs'
+import { ModMindStarInvite, useProjectStarInvite } from '../../../src/renderer/src/components/ModMindStar'
 import { defaultRelease, RELEASE_SETTINGS_CHANGED } from '../../../src/renderer/src/components/releaseSettings'
 import { useReleaseDraft } from '../../../src/renderer/src/components/useReleaseDraft'
 import { CommunityProjectPublish } from '../../../src/renderer/src/components/CommunityPublishDialog'
@@ -144,13 +145,14 @@ function ReleasePane({ project, active, onOpenSettings }: { project: ProjectInfo
   </div>
 }
 
-function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.Element {
+function ModpackDeliveryPane({ project, active }: { project: ProjectInfo; active: boolean }): React.JSX.Element {
   const [busy, setBusy] = useState<'' | 'summary' | 'pack' | 'server'>('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [settings, setSettings] = useState<ReleaseSettings>(() => defaultRelease(project))
+  const { showStarInvite, offerAfterExport, dismissStarInvite } = useProjectStarInvite(active ? project.path : undefined)
   const disabled = loading || Boolean(loadError) || Boolean(busy)
 
   useEffect(() => {
@@ -167,6 +169,7 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
 
   const suggestSummary = async (): Promise<void> => {
     if (disabled) return
+    dismissStarInvite()
     setBusy('summary')
     setNotice('')
     try {
@@ -182,6 +185,7 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
 
   const exportPack = async (): Promise<void> => {
     if (disabled) return
+    dismissStarInvite()
     setBusy('pack')
     setNotice(settings.modpackExportMode === 'download' ? '正在导出下载包…' : '正在打包模组、资源和配置…')
     try {
@@ -190,6 +194,7 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
       if (target) {
         setSettings(await window.modmind.production.release.getSettings())
         setNotice(`整合包已导出到 ${target}`)
+        offerAfterExport()
       } else setNotice('')
     } catch (error) {
       setNotice(`导出失败：${errorMessage(error)}`)
@@ -200,11 +205,15 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
 
   const exportServerPack = async (): Promise<void> => {
     if (disabled) return
+    dismissStarInvite()
     setBusy('server')
     setNotice('')
     try {
-      const target = await window.modmind.modpack.exportServerPack()
-      if (target) setNotice(`服务端包已导出：${target}`)
+      const target = await window.modmind.featurePlugins.invoke('publishing', 'exportServerPack', {}, project.path) as string | null
+      if (target) {
+        setNotice(`服务端包已导出：${target}`)
+        offerAfterExport()
+      }
     } catch (error) {
       setNotice(`服务端包导出失败：${errorMessage(error)}`)
     } finally {
@@ -235,10 +244,11 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
           <div className="publishing-submit">
             <CommunityProjectPublish projectPath={project.path} beforePrepare={() => window.modmind.production.release.saveSettings(settings)} disabled={disabled} />
             <button className="secondary-button" disabled={disabled} onClick={() => void exportServerPack()}>{busy === 'server' ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}导出服务端包</button>
-            <button className="primary-button" disabled={disabled} onClick={() => void exportPack()}>{busy === 'pack' ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}导出 .mrpack</button>
+            <button className="primary-button" disabled={disabled} onClick={() => void exportPack()}>{busy === 'pack' ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}导出整合包</button>
             {loading ? <span className="publishing-status" role="status"><LoaderCircle className="spin" size={15} />正在读取配置…</span> : null}
             {loadError ? <div className="publishing-feedback error" role="alert"><CircleAlert size={15} /><span>{loadError}</span><button className="publishing-text-button" type="button" onClick={() => setLoadAttempt(value => value + 1)}>重新读取</button></div> : null}
             {notice ? <div className="publishing-feedback" role="status"><CircleAlert size={15} /><span>{notice}</span></div> : null}
+            {showStarInvite ? <ModMindStarInvite onDismiss={dismissStarInvite} /> : null}
           </div>
         </aside>
       </div>
@@ -247,6 +257,6 @@ function ModpackDeliveryPane({ project }: { project: ProjectInfo }): React.JSX.E
 }
 
 export default function ProductionWorkspace({ project, active = true, onOpenSettings }: { project: ProjectInfo; active?: boolean; onOpenSettings: () => void }): React.JSX.Element {
-  if (project.kind === 'modpack') return <ModpackDeliveryPane project={project} />
+  if (project.kind === 'modpack') return <ModpackDeliveryPane project={project} active={active} />
   return <div className="production-page publishing-page"><ReleasePane project={project} active={active} onOpenSettings={onOpenSettings} /></div>
 }

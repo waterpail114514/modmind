@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectInfo } from '../shared/types'
 import { ftbIconDescriptor, ftbIconKey } from '../shared/ftbIcon'
-import { inspectFtbQuestIcon, refreshFtbQuestResources, resolveFtbQuestIcon } from '../../feature-plugins/ftb-quests/src/main/ftbquesticonservice'
+import { inspectFtbQuestIcon, inspectProjectItemAppearance, refreshFtbQuestResources, resolveFtbQuestIcon } from '../../feature-plugins/ftb-quests/src/main/ftbquesticonservice'
 import { httpTransport } from './networkRequest'
 
 const roots: string[] = []
@@ -26,6 +26,31 @@ async function fixture() {
 async function pixels(url: string) { return sharp(Buffer.from(url.split(',')[1], 'base64')).ensureAlpha().raw().toBuffer() }
 
 describe('FTB resource/model rendering', () => {
+  it('previews current mod sources offline, following parent and texture references across resource roots', async () => {
+    const f = await fixture()
+    const project = { ...f.project, kind: 'mod' as const, namespace: 'test' }
+    const request = vi.spyOn(httpTransport, 'request')
+    await f.write('assets/test/models/item/handcuffs.json', { parent: 'test:item/base' }, 'src/main/resources')
+    await f.write('assets/test/models/item/base.json', { parent: 'item/generated', textures: { layer0: 'test:item/metals/dark' } }, 'src/generated/resources')
+    const texture = 'assets/test/textures/item/metals/dark.png'
+    const missing = await inspectProjectItemAppearance(project, 'test:handcuffs')
+    expect(missing.reason).toContain(texture)
+    await f.write(texture, await f.png('#002244'), 'src/main/resources')
+    const result = await inspectProjectItemAppearance(project, 'test:handcuffs')
+    expect([...(await pixels(result.icon!.url)).subarray(0, 3)]).toEqual([0, 34, 68])
+    expect(request).not.toHaveBeenCalled()
+    await expect(inspectProjectItemAppearance(project, 'other:item')).rejects.toThrow()
+  })
+  it('resolves modern item definitions pointing at a differently named block model', async () => {
+    const f = await fixture()
+    const project = { ...f.project, minecraftVersion: '26.3', namespace: 'test' }
+    await f.write('assets/minecraft/items/stone.json', { model: { type: 'minecraft:model', model: 'minecraft:block/stone' } })
+    await f.write('assets/minecraft/models/block/stone.json', { textures: { all: 'block/stone' }, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { up: { texture: '#all' } } }] })
+    await f.write('assets/minecraft/textures/block/stone.png', await f.png('#888888'))
+    const result = await inspectProjectItemAppearance(project, 'minecraft:stone')
+    expect(result.icon?.modelPreview?.elements).toHaveLength(1)
+    expect(result.sources[0]).toContain('assets/minecraft/items/stone.json')
+  })
   it.each([false, true])('loads remote icon assets and automatically recovers from CDN failure: %s', async failCdn => {
     const f = await fixture()
     const image = await f.png('#00ff00')

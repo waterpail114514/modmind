@@ -20,13 +20,34 @@ try{
  await page.getByTestId('open-canvas-import').setInputFiles({name:'packaged-canvas.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(graph))})
  await page.locator('.react-flow__node').first().waitFor()
  await page.locator('.react-flow__node').first().click()
+ await page.evaluate(() => {
+   const api = window.modmind.imageStudio
+   const generate = api.generate.bind(api)
+   window.canvasQa.cancellations = []
+   api.cancelGeneration = async id => { window.canvasQa.cancellations.push(id) }
+   api.generate = async request => {
+     await new Promise(resolve => { window.canvasQa.finishGeneration = resolve })
+     return generate(request)
+   }
+ })
  await page.getByRole('button',{name:'生成',exact:true}).click()
+ await page.waitForFunction(() => typeof window.canvasQa.finishGeneration === 'function')
+ const switchPage = page.getByRole('button',{name:'切换页面',exact:true})
+ await switchPage.click()
+ await switchPage.click()
+ await page.locator('.oc-queue[data-active="true"]').waitFor()
+ await switchPage.click()
+ await page.evaluate(() => window.canvasQa.finishGeneration())
+ await page.waitForFunction(() => document.querySelector('.oc-queue')?.dataset.active === 'false')
+ await switchPage.click()
  await page.getByRole('button',{name:'送去处理',exact:true}).first().waitFor()
+ const background = await page.evaluate(() => ({ canceled: window.canvasQa.cancellations.length, submitted: window.canvasQa.requests.length }))
+ if(background.canceled !== 0 || background.submitted !== 1) throw new Error('切页中断或重复提交了生图任务：'+JSON.stringify(background))
  const request=await page.evaluate(()=>window.canvasQa.requests[0])
  if(request.count!==2||new URL(page.url()).protocol!=='file:'||errors.length)throw new Error(JSON.stringify({request,errors,url:page.url()}))
  await page.getByRole('button',{name:'送去处理',exact:true}).first().click()
  await page.getByRole('button',{name:'PerfectPixel',exact:true}).click()
- await page.getByRole('tab',{name:'生成',exact:true}).click()
+ await page.getByRole('button',{name:'返回画布',exact:true}).click()
  await page.reload()
  await page.locator('.react-flow__node').first().waitFor()
  await fs.writeFile(path.join(output,'packaged-verification.json'),JSON.stringify({success:true,origin:'file://',externalNetwork:'blocked',errors,checks:['left-button-pan','right-button-box-selection','right-click-menu','left-button-node-drag','selection-blur-recovery','double-click-node-menu','create-image-node','wheel-zoom-in-out','pointer-centered-zoom','prompt-editing-boundaries','packaged-renderer','local-runtime-routes','batch-2','process-handoff','offline-reload'],fixtureOnly:true},null,2))

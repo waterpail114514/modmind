@@ -1,3 +1,5 @@
+import { selectServerPackEngine } from '../../src/shared/serverPackEngine'
+import { serverPackFiles } from './src/main/serverPackFiles'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { app,dialog } from 'electron'
@@ -27,13 +29,15 @@ import { LocalServerManager } from "./src/main/localServerService"
 import { LocalTestService } from "./src/main/localTestService"
 import { MinecraftRuntimeManager } from "./src/main/minecraftRuntime"
 import { nativeMcpFor } from "./src/main/nativeMinecraftMcp"
-import { copyNativeTestInstance, NativeMinecraftTestService } from "./src/main/nativeMinecraftTestService"
+import { copyNativeTestInstance } from "./src/main/testInstanceCopy"
+import { NativeMinecraftTestService } from "./src/main/nativeMinecraftTestService"
 import { PlayerTestService } from "./src/main/playerTestService"
 import { BackgroundMinecraftTestService } from './src/main/backgroundMinecraftTestService'
+import { DualClientTest } from './src/main/dualClientTest'
 import { runRenderedMinecraftTest } from "./src/main/renderedMinecraftTest"
 import { readServerProfile, saveServerProfile, serverCoreVersions, serverCoreBuilds, importLocalServerCore, serverTestClientProject } from "./src/main/serverCoreService"
 import { SERVER_PACK_CREATOR_MIN_JAVA } from "./src/main/serverPackCreatorService"
-import { addServerPackMods,buildServerPack,createServerPackArchive,readExistingServerPack,readServerPackManifest,removeServerPackMod,serverRuntimeDownloadDescription } from "./src/main/serverPackService"
+import { buildServerPack,readExistingServerPack,serverRuntimeDownloadDescription } from "./src/main/serverPackService"
 import type { buildAndJoinServer,runServerScenario,ServerJoinVerificationResult } from "./src/main/serverVerificationService"
 import type { ServerCore, ServerProfile } from '../../src/shared/serverPlugin'
 export function activate(options: { host: NativeFeatureHost; pluginDirectory: string }) {
@@ -140,7 +144,7 @@ playerTestService = new PlayerTestService({ server: () => {
         currentProject: () => host.currentProject,
         withResources: (operation, signal) => host.withMinecraftResourceLock(operation, signal),
         build: (project, signal) => host.aiProjectContext.run(project, () => host.buildProjectWithLock(signal)),
-        modpackInstanceDirectory: project => requireMinecraftRuntime().instanceRoot(project),
+        instanceRoot: project => requireMinecraftRuntime().instanceRoot(project),
         server: () => localServerManager!,
         createRuntime: async (project, directory, vanilla) => {
             const clientProject = await serverTestClientProject(project);
@@ -152,6 +156,7 @@ playerTestService = new PlayerTestService({ server: () => {
         }
     }),
     native: new NativeMinecraftTestService({
+        instanceRoot: project => requireMinecraftRuntime().instanceRoot(project),
         currentProject: () => host.currentProject,
         build: (project, signal) => host.aiProjectContext.run(project, () => host.buildProjectWithLock(signal)),
         createRuntime: (project, directory, port) => new MinecraftRuntimeManager({
@@ -161,6 +166,7 @@ playerTestService = new PlayerTestService({ server: () => {
         })
     })
 });
+const dualClientTest = new DualClientTest(localServerManager, playerTestService)
 function syncCurrentKubeJsServerScripts(): ReturnType<MinecraftRuntimeManager['syncKubeJsServerScripts']> {
     const project = host.requireProject();
     if (project.kind !== 'modpack')
@@ -427,6 +433,7 @@ async function localServerAgentOperation(project: ProjectInfo, input: Record<str
         if (input.operation === 'state')
             result = manager.getState();
         else if (input.operation === 'stop') {
+            await dualClientTest.stop();
             await playerTestService?.stop();
             assertLocalTestOwner(project);
             await localTestService?.stop();
@@ -545,6 +552,7 @@ diagnosticHandle('minecraft:openHeadlessMcLogin', async () => {
     return requireHeadlessMc().openLoginConsole(javaPath);
 });
 diagnosticHandle('minecraft:stop', async () => {
+    await dualClientTest.stop();
     await playerTestService?.stop();
     await headlessMcService?.stop();
     const projectPath = requireMinecraftRuntime().getState().projectPath ?? host.currentProject?.path;
@@ -583,7 +591,10 @@ diagnosticHandle('modpack:buildServerPack', async (_event, input: unknown) => {
     const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
     const outputDirectory = typeof value.outputDirectory === 'string' && value.outputDirectory.trim() ? value.outputDirectory : path.join(project.path, host.projectDataDirectory(project), 'server-pack');
     const manifest = project.kind === 'modpack' ? await readModpackManifest(project) : null;
-    const engine = value.engine === 'internal' || !manifest?.mods.length ? 'internal' as const : 'serverpackcreator' as const;
+    if (manifest?.mods.length && value.engine === 'serverpackcreator' && !host.featurePluginService.enabled('server-pack-runtime') && host.requestOptionalComponent) {
+        if (!await host.requestOptionalComponent('server-pack-runtime', project.path)) return null
+    }
+    const engine = selectServerPackEngine(value.engine, manifest?.mods.length ?? 0, host.featurePluginService.enabled('server-pack-runtime'))
     const log = (message: string, level: 'info' | 'warning' | 'error' = 'info', logPath?: string): void => localServerManager?.recordOperation(message, level, logPath);
     const progress = (message: string, fraction?: number, downloaded?: number, total?: number): void => localServerManager?.setOperationProgress({ message, fraction, downloaded, total });
     log(`开始同步服务端包：${engine === 'serverpackcreator' ? 'ServerPackCreator' : 'ModMind 内置引擎'}`);
@@ -680,41 +691,11 @@ diagnosticHandle('modpack:installServerRuntime', async (_event, input: unknown) 
         localServerManager?.clearOperationProgress();
     }
 });
-diagnosticHandle('modpack:getServerPackManifest', () => readServerPackManifest(host.requireProject()));
-diagnosticHandle('modpack:addServerPackMods', async () => {
-    const project = host.requireProject();
-    if (!isModpackProject(project))
-        throw new Error('current project is not a modpack');
-    const selected = await dialog.showOpenDialog(host.mainWindow!, {
-        title: '添加服务端 Mod',
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Minecraft Mod JAR', extensions: ['jar'] }]
-    });
-    if (selected.canceled || !selected.filePaths.length)
-        return null;
-    return addServerPackMods(project, selected.filePaths);
-});
-diagnosticHandle('modpack:removeServerPackMod', async (_event, fileName: unknown) => {
-    const project = host.requireProject();
-    if (!isModpackProject(project))
-        throw new Error('current project is not a modpack');
-    return removeServerPackMod(project, typeof fileName === 'string' ? fileName : '');
-});
-diagnosticHandle('modpack:exportServerPack', async () => {
-    const project = host.requireProject();
-    if (!isModpackProject(project))
-        throw new Error('current project is not a modpack');
-    const selected = await dialog.showSaveDialog(host.mainWindow!, {
-        title: '导出服务端包',
-        defaultPath: path.join(app.getPath('downloads'), `${project.namespace}-server-${project.minecraftVersion}.zip`),
-        filters: [{ name: 'Server Pack ZIP', extensions: ['zip'] }]
-    });
-    if (selected.canceled || !selected.filePath)
-        return null;
-    const archive = await createServerPackArchive(project);
-    await fs.writeFile(selected.filePath, archive);
-    return selected.filePath;
-});
+const packFiles = serverPackFiles(host)
+diagnosticHandle('modpack:getServerPackManifest', packFiles.manifest)
+diagnosticHandle('modpack:addServerPackMods', packFiles.add)
+diagnosticHandle('modpack:removeServerPackMod', (_event, fileName: string) => packFiles.remove(fileName))
+diagnosticHandle('modpack:exportServerPack', packFiles.exportArchive)
 diagnosticHandle('modpack:verifyServerJoin', async (_event, input: unknown) => {
     if (localServerManager?.isBusy())
         throw new Error('请先停止现有服务端再运行隔离联机验证');
@@ -885,6 +866,18 @@ diagnosticHandle('server-plugin:importCore', async (_, root) => {
     return importLocalServerCore(testingProject(root, true), result.filePaths[0])
   })
 actions.local_server = (input, context) => localServerAgentOperation(host.requireProject(), input, context.signal)
+actions.dual_client = input => {
+  const project = host.requireProject()
+  if ((project.kind ?? 'mod') !== 'mod' || !isJavaLoader(project.loader) || project.loaderDistribution === 'ornithe-gen2') {
+    throw new Error('当前项目不支持本机双人联测')
+  }
+  assertLocalTestOwner(project)
+  if (input.operation === 'state') return dualClientTest.refresh()
+  if (input.operation === 'stop') return dualClientTest.stop()
+  if (input.operation !== 'start') throw new Error('不支持的双开操作')
+  if (minecraftRuntime?.isBusy() || localTestService?.isBusy() || headlessMcService?.isBusy()) throw new Error('请先停止当前的客户端测试')
+  return host.aiProjectContext.run(project, () => dualClientTest.start(project, input))
+}
 actions.runtime_state = async () => {
   const project = host.requireProject()
   return { ...await requireMinecraftRuntime().refresh(), ...(isModpackProject(project) ? { modpackImport: await readModpackImportStatus(project) } : {}) }
@@ -905,7 +898,7 @@ actions.modpack_build_server = async input => {
   const project = host.requireProject()
   if (!isModpackProject(project)) throw new Error('current project is not a modpack')
   const outputDirectory = host.publicMcpOutputDirectory(project, input, path.join(project.path, '.modmind', 'server-pack'))
-  const engine = (await readModpackManifest(project)).mods.length ? 'serverpackcreator' : 'internal'
+  const engine = selectServerPackEngine(input.engine, (await readModpackManifest(project)).mods.length, host.featurePluginService.enabled('server-pack-runtime'))
   const javaPath = engine === 'serverpackcreator' ? await requireMinecraftRuntime().ensureJavaRuntime(undefined, SERVER_PACK_CREATOR_MIN_JAVA) : undefined
   return host.withMinecraftResourceLock(() => buildServerPack(project, { outputDirectory, port: typeof input.port === 'number' ? input.port : undefined, acceptEula: input.acceptEula !== false, includeUnknownSideMods: false, onlineMode: input.onlineMode !== false, engine, ...(javaPath ? { javaPath, cacheDirectory: path.join(app.getPath('userData'), 'server-pack-creator') } : {}) }))
 }
@@ -931,9 +924,9 @@ actions.modpack_run_server_scenario = async (input, context) => {
   const outputDirectory = host.publicMcpOutputDirectory(project, input, path.join(project.path, '.modmind', 'server-scenario'))
   return host.withMinecraftResourceLock(() => managedServerScenario({ project, outputDirectory, port: typeof input.port === 'number' ? input.port : 25565, acceptEula: input.acceptEula !== false, onlineMode: input.onlineMode === true, javaPath, steps, onEvent: host.forwardMinecraftRuntimeEvent }))
 }
-const blocksProjectNavigation = () => Boolean(minecraftRuntime?.isBusy() || playerTestService?.isBusy() || headlessMcService?.isBusy())
+const blocksProjectNavigation = () => Boolean(minecraftRuntime?.hasActiveTestSession() || dualClientTest.isActive() || playerTestService?.isBusy() || headlessMcService?.isBusy())
 const isProjectInUse = (projectPath: string) => isolatedServerScenarios.isBusy(projectPath) ||
-    Boolean(playerTestService?.isBusy() || headlessMcService?.isBusy()) ||
+    Boolean(dualClientTest.isActive() || playerTestService?.isBusy() || headlessMcService?.isBusy()) ||
     [localTestService, localServerManager, minecraftRuntime].some(instance => {
         const owner = instance?.getState().projectPath
         return instance?.isBusy() && (!owner || sameProjectPath(owner, projectPath))
@@ -941,11 +934,12 @@ const isProjectInUse = (projectPath: string) => isolatedServerScenarios.isBusy(p
 return { actions, isolatedServerScenarioOperation, isolatedServerScenarios, buildServerPack, minecraftRuntime: minecraftRuntime!, localServerManager: localServerManager!, playerTestService: playerTestService!, localTestService: localTestService!, headlessMcService: headlessMcService!, syncCurrentKubeJsServerScripts, requireHeadlessMc, runHeadlessMinecraftSmoke, runManagedRenderedTest, runProjectTestMatrix, localServerAgentOperation, managedServerJoin, managedServerScenario, blocksProjectNavigation, isProjectInUse,
 isBusy: () => Boolean(blocksProjectNavigation() || isolatedServerScenarios.isBusy() || localTestService?.isBusy() || localServerManager?.isBusy()),
 async dispose() {
+  await dualClientTest.stop()
   const results = await Promise.allSettled([isolatedServerScenarios.stop(), playerTestService?.stop(), localTestService?.stop(), headlessMcService?.stop(), localServerManager?.destroy(), minecraftRuntime?.stop()])
   minecraftRuntime?.destroy()
   const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failed) throw failed.reason
 },
-async projectChanged(projectPath: string | null) { await playerTestService?.projectChanged(projectPath ?? undefined); serverEvidenceCursors.clear() }
+async projectChanged(projectPath: string | null) { await dualClientTest.stop(); await playerTestService?.projectChanged(projectPath ?? undefined); serverEvidenceCursors.clear() }
 }
 }

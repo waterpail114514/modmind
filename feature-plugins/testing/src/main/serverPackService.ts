@@ -401,7 +401,7 @@ export async function buildServerPack(project: ProjectInfo, options: ServerPackO
     const properties = ['server-ip=127.0.0.1', `server-port=${port}`, `online-mode=${options.onlineMode !== false}`, 'enable-command-block=true', ' motd=ModMind Server'.replace(/^ /, '')].join('\n') + '\n'
     await fs.writeFile(path.join(staging, 'server.properties'), properties, 'utf8')
     await fs.writeFile(path.join(staging, 'eula.txt'), `eula=${options.acceptEula ? 'true' : 'false'}\n`, 'utf8')
-    const packManifest = { version: 1, name: manifest.name, minecraftVersion: manifest.minecraftVersion, loader: manifest.loader, loaderVersion: project.loaderVersion ?? '', port, onlineMode: options.onlineMode !== false, eulaAccepted: options.acceptEula, mods: copiedMods, skippedClientMods, directMods, overrides, generatedAt: new Date().toISOString() }
+    const packManifest = { version: 1, engine: 'internal', name: manifest.name, minecraftVersion: manifest.minecraftVersion, loader: manifest.loader, loaderVersion: project.loaderVersion ?? '', port, onlineMode: options.onlineMode !== false, eulaAccepted: options.acceptEula, mods: copiedMods, skippedClientMods, directMods, overrides, generatedAt: new Date().toISOString() }
     const manifestPath = path.join(staging, 'modmind.server.json')
     await fs.writeFile(manifestPath, `${JSON.stringify(packManifest, null, 2)}\n`, 'utf8')
     if (options.preserveExistingFiles && await fs.stat(output).then((stat) => stat.isDirectory()).catch(() => false)) {
@@ -412,7 +412,7 @@ export async function buildServerPack(project: ProjectInfo, options: ServerPackO
       }
     }
     await commitDirectory(staging, output)
-    return { root: output, copiedMods, skippedClientMods, directMods, warnings, manifestPath: path.join(output, 'modmind.server.json') }
+    return { root: output, engine: 'internal', copiedMods, skippedClientMods, directMods, warnings, manifestPath: path.join(output, 'modmind.server.json') }
   } finally {
     await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
   }

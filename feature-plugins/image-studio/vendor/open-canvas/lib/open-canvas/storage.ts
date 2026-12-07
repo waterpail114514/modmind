@@ -16,8 +16,23 @@ export class CanvasRevisionConflict extends Error {
   constructor() { super("revision_conflict"); }
 }
 
+type CanvasStore = "canvases" | "runs" | "templates";
+
+export function isMissingRecordFile(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "NotReadableError"
+    && error.message.startsWith("Data lost due to missing file");
+}
+
+function readRequest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 export class CanvasDatabase {
   private connection: Promise<IDBDatabase>;
+  readonly incompleteStores = new Set<CanvasStore>();
 
   constructor(readonly userId: string) {
     this.connection = new Promise((resolve, reject) => {
@@ -27,8 +42,8 @@ export class CanvasDatabase {
         request.result.createObjectStore("runs", { keyPath: "id" });
         request.result.createObjectStore("templates", { keyPath: "id" });
       };
-      request.onerror = () => reject(new Error("无法打开本地画布存储，请允许此网站使用浏览器存储"));
-      request.onblocked = () => reject(new Error("画布存储正在升级，请先关闭其他画布标签页"));
+      request.onerror = () => reject(new Error("无法打开本机画布存储，请检查磁盘空间和软件的数据目录权限"));
+      request.onblocked = () => reject(new Error("画布存储正在升级，请先关闭其他打开画布的窗口"));
       request.onsuccess = () => {
         request.result.onversionchange = () => request.result.close();
         resolve(request.result);
@@ -38,22 +53,35 @@ export class CanvasDatabase {
 
   async close() { (await this.connection).close(); }
 
-  async get<T>(store: "canvases" | "runs" | "templates", id: string): Promise<T | undefined> {
+  async get<T>(store: CanvasStore, id: IDBValidKey): Promise<T | undefined> {
     const db = await this.connection;
-    return new Promise((resolve, reject) => {
-      const request = db.transaction(store, "readonly").objectStore(store).get(id);
-      request.onsuccess = () => resolve(request.result as T | undefined);
-      request.onerror = () => reject(request.error);
-    });
+    return readRequest(db.transaction(store).objectStore(store).get(id));
   }
 
-  async list<T>(store: "canvases" | "runs" | "templates"): Promise<T[]> {
+  async list<T>(store: CanvasStore): Promise<T[]> {
     const db = await this.connection;
-    return new Promise((resolve, reject) => {
-      const request = db.transaction(store, "readonly").objectStore(store).getAll();
-      request.onsuccess = () => resolve(request.result as T[]);
-      request.onerror = () => reject(request.error);
-    });
+    if (!this.incompleteStores.has(store)) {
+      try { return await readRequest(db.transaction(store).objectStore(store).getAll()); }
+      catch (error) { if (!isMissingRecordFile(error)) throw error; }
+    }
+
+    // Chromium can still read the keys, but a missing backing file aborts its transaction.
+    // Use a separate read-only transaction per value so later records stay accessible.
+    const keys = await readRequest(db.transaction(store).objectStore(store).getAllKeys());
+    const records: T[] = [];
+    let skipped = false;
+    for (const key of keys) {
+      try {
+        const record = await this.get<T>(store, key);
+        if (record !== undefined) records.push(record);
+      } catch (error) {
+        if (!isMissingRecordFile(error)) throw error;
+        skipped = true;
+      }
+    }
+    if (skipped) this.incompleteStores.add(store);
+    else this.incompleteStores.delete(store);
+    return records;
   }
 
   async put(store: "canvases" | "runs" | "templates", value: object): Promise<void> {
@@ -62,7 +90,7 @@ export class CanvasDatabase {
       const transaction = db.transaction(store, "readwrite");
       transaction.objectStore(store).put(value);
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(new Error("本地保存失败，可能是浏览器存储空间不足。请导出画布备份"));
+      transaction.onerror = () => reject(new Error("本地保存失败，可能是本机存储空间不足。请导出画布备份"));
       transaction.onabort = () => reject(transaction.error ?? new Error("本地保存已中断"));
     });
   }
@@ -141,6 +169,9 @@ export class CanvasDatabase {
       const transaction = db.transaction(["canvases", "runs"], "readwrite");
       const canvases = transaction.objectStore("canvases");
       const request = canvases.get(run.canvasId);
+      request.onerror = () => {
+        if (isMissingRecordFile(request.error)) reject(request.error);
+      };
       request.onsuccess = () => {
         try {
           const canvas = request.result as CanvasDocumentRecord | undefined;
@@ -150,7 +181,7 @@ export class CanvasDatabase {
         } catch { transaction.abort(); }
       };
       transaction.oncomplete = () => resolve();
-      transaction.onerror = transaction.onabort = () => reject(new Error("生成结果未能保存到浏览器，可能是存储空间不足。请先下载图片或导出画布，暂勿刷新页面"));
+      transaction.onerror = transaction.onabort = () => reject(new Error("生成结果未能保存到本机，可能是存储空间不足。请先下载图片或导出画布，暂勿刷新页面"));
     });
   }
 

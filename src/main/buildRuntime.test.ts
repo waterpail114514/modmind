@@ -79,3 +79,26 @@ it('builds a real modpack artifact and records evidence without a testing plugin
   expect((await manager.refresh()).stage).toBe('idle')
   await manager.stop()
 })
+
+it('does not treat a background build as an active test session blocking project navigation', async () => {
+  const { MinecraftRuntimeManager } = await import('../../feature-plugins/testing/src/main/minecraftRuntime')
+  const runtime = new MinecraftRuntimeManager({ getProject: () => null, onState: () => undefined, onEvent: () => undefined }) as any
+  expect(runtime.isBusy()).toBe(false)
+  expect(runtime.hasActiveTestSession()).toBe(false)
+
+  runtime.buildPromise = Promise.resolve()
+  expect(runtime.isBusy()).toBe(true)
+  expect(runtime.hasActiveTestSession()).toBe(false)
+
+  runtime.buildPromise = null
+  runtime.preparePromise = Promise.resolve()
+  expect(runtime.hasActiveTestSession()).toBe(true)
+  runtime.preparePromise = null
+  runtime.process = {}
+  expect(runtime.hasActiveTestSession()).toBe(true)
+  runtime.process = null
+  runtime.verificationProcess = {}
+  expect(runtime.hasActiveTestSession()).toBe(true)
+  runtime.verificationProcess = null
+  expect(runtime.hasActiveTestSession()).toBe(false)
+})

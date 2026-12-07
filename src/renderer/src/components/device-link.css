@@ -20,8 +20,6 @@
 .device-link-object small { color: var(--theme-muted); }
 .device-link-list .device-link-actions { flex-shrink: 0; }
 .device-link-files-scroll { max-height: min(400px, 55vh); padding-right: 4px; }
-.device-link-files-dialog[open] { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: auto; }
-.device-link-files-dialog::backdrop { background: color-mix(in srgb, var(--theme-scrim) 45%, transparent); }
 .phone-transfer-notice[open] { width: min(420px, calc(100vw - 32px)); margin: auto; color: var(--theme-text); background: var(--theme-surface); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
 .phone-transfer-notice::backdrop { background: color-mix(in srgb, var(--theme-scrim) 26%, transparent); }
 .phone-transfer-notice h2 { margin: 0; font-size: 17px; }

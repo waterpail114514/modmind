@@ -1,12 +1,17 @@
+import { createInterface } from 'node:readline'
+import { conversationMemoryTight } from './conversationMemory'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import type { Stats } from 'node:fs'
 import type { ConversationEventRecord } from '../shared/types'
+import { expandJournalLine } from './conversationJournalCodec'
 import { isMissingFileError } from './fileLockRetry'
 
 // Derived data only. The JSONL files remain the source of truth, including events
 // before a view checkpoint. A fingerprint change rebuilds this index by streaming.
 const BLOCK_LINES = 256
+const BLOCK_BYTES = 1024 * 1024
+const RANGE_BYTES = 4 * 1024 * 1024
 const MAX_CACHE_BYTES = 64 * 1024 * 1024
 const MAX_SIDECAR_BYTES = 8 * 1024 * 1024
 type Block = { start: number; end: number; lines: number; min: number; max: number; generation: number | null; conversationId: string | null }
@@ -70,6 +75,32 @@ async function versionTable(entries: Iterable<[string, number]>): Promise<Buffer
   return buffer
 }
 
+async function mergeVersionTable(base: Buffer, overlay: Map<string, number>): Promise<Buffer> {
+  const changes = await versionTable(overlay)
+  const result = Buffer.allocUnsafe(base.length + changes.length)
+  let left = 0, right = 0, dest = 0
+  while (left < base.length && right < changes.length) {
+    const order = base.compare(changes, right, right + 32, left, left + 32)
+    if (order === 0) {
+      base.copy(result, dest, left, left + VERSION_BYTES)
+      result.writeDoubleBE(Math.max(base.readDoubleBE(left + 32), changes.readDoubleBE(right + 32)), dest + 32)
+      left += VERSION_BYTES
+      right += VERSION_BYTES
+    } else if (order < 0) {
+      base.copy(result, dest, left, left + VERSION_BYTES)
+      left += VERSION_BYTES
+    } else {
+      changes.copy(result, dest, right, right + VERSION_BYTES)
+      right += VERSION_BYTES
+    }
+    dest += VERSION_BYTES
+    if (dest % (4096 * VERSION_BYTES) === 0) await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  dest += base.copy(result, dest, left)
+  dest += changes.copy(result, dest, right)
+  return result.subarray(0, dest)
+}
+
 function lookupVersionKey(entry: Entry, key: string, buffered: Buffer, includeTable = true): number {
   let maximum = entry.overlay.get(key) ?? 0, low = 0, high = entry.versions.length / VERSION_BYTES - 1
   if (!includeTable) return maximum
@@ -82,7 +113,18 @@ function lookupVersionKey(entry: Entry, key: string, buffered: Buffer, includeTa
   return maximum
 }
 
+export interface DiskJournalVersions {
+  add(hash: string, sequence: number): void
+  table(): Promise<Buffer>
+  close(): void
+}
+
 export class ConversationJournalIndex {
+  constructor(
+    private readonly rebuildExternally?: (target: string) => Promise<void>,
+    private readonly createDiskVersions?: () => DiskJournalVersions
+  ) {}
+
   private readonly entries = new Map<string, Entry>()
   private readonly offsets = new Map<string, Offsets>()
   private readonly versionBuffers = new Map<string, { buffer: Buffer; references: number }>()
@@ -150,7 +192,24 @@ export class ConversationJournalIndex {
   }
 
   private async persist(target: string, entry: Offsets): Promise<void> {
-    const payload = JSON.stringify({ schemaVersion: 4, signature: entry.signature, size: entry.size, contentChecksum: entry.contentChecksum, blocks: entry.blocks, tails: entry.tails, recencies: entry.recencies, versionChecksum: entry.versionChecksum, overlay: [...entry.overlay] })
+    const { signature, size, contentChecksum, tails, recencies, versionChecksum } = entry
+    const metadata = { schemaVersion: 4, signature, size, contentChecksum, tails, recencies, versionChecksum, overlay: [...entry.overlay] }
+    let blocks = entry.blocks
+    let payload = JSON.stringify({ ...metadata, blocks })
+    // Keep very dense histories reopenable through the same bounded sidecar.
+    // Coarser ranges trade extra scanning for a smaller persisted index.
+    while (Buffer.byteLength(payload) > MAX_SIDECAR_BYTES && blocks.length > 1) {
+      const paired: Block[] = []
+      for (let i = 0; i < blocks.length; i += 2) {
+        const first = blocks[i], second = blocks[i + 1]
+        paired.push(second ? { start: first.start, end: second.end, lines: first.lines + second.lines,
+          min: Math.min(first.min, second.min), max: Math.max(first.max, second.max),
+          generation: first.generation === second.generation ? first.generation : null,
+          conversationId: first.conversationId === second.conversationId ? first.conversationId : null } : first)
+      }
+      blocks = paired
+      payload = JSON.stringify({ ...metadata, blocks })
+    }
     if (Buffer.byteLength(payload) > MAX_SIDECAR_BYTES) return
     const temporary = `${target}.offsets.${process.pid}.${randomUUID()}.tmp`
     try {
@@ -218,7 +277,7 @@ export class ConversationJournalIndex {
             && parsed.blocks.every(block => {
               const valid = Number.isSafeInteger(block.start) && block.start === end && Number.isSafeInteger(block.end)
                 && block.end > block.start && block.end <= stat.size
-                && Number.isSafeInteger(block.lines) && block.lines > 0 && block.lines <= BLOCK_LINES
+                && Number.isSafeInteger(block.lines) && block.lines > 0 && block.lines <= (block.end - block.start) * 128 * 32
                 && Number.isSafeInteger(block.min) && Number.isSafeInteger(block.max) && block.min >= 0 && block.max >= block.min
                 && (block.generation === null || Number.isSafeInteger(block.generation))
                 && (block.conversationId === null || typeof block.conversationId === 'string')
@@ -269,22 +328,40 @@ export class ConversationJournalIndex {
         }
       }
     }
-    const build = this.build(target, stat, signature)
+    const build = this.rebuildExternally && stat.size >= 32 * 1024 * 1024
+      ? this.readExternalBuild(target, stat)
+      : this.build(target, stat, signature)
     this.coldBuilds.set(stat.size, build)
     try { return await build }
     finally { if (this.coldBuilds.get(stat.size) === build) this.coldBuilds.delete(stat.size) }
   }
 
+  private async readExternalBuild(target: string, stat: Stats): Promise<Entry> {
+    await this.rebuildExternally!(target)
+    if (journalSignature(await fs.stat(target)) !== journalSignature(stat)) throw new Error('历史日志已变化，请重试')
+    const offsets = await this.readOffsets(target, stat)
+    const versions = offsets && await this.readVersions(target, offsets)
+    if (!offsets || !versions) throw new Error('历史索引未能完整保存，请检查磁盘空间并重试')
+    return this.remember(target, offsets, versions)
+  }
+
   private async build(target: string, stat: Stats, signature: string): Promise<Entry> {
+    const disk = this.createDiskVersions?.()
+    try { return await this.buildIndex(target, stat, signature, disk) }
+    finally { disk?.close() }
+  }
+
+  private async buildIndex(target: string, stat: Stats, signature: string, disk?: DiskJournalVersions): Promise<Entry> {
     const blocks: Block[] = [], tails: Record<string, number> = Object.create(null), recencies: Record<string, Recency> = Object.create(null), seen = new Map<string, number>()
     const contentHash = createHash('sha256')
     let start = 0, position = 0, lines = 0, block: Block | undefined
-    let pending: Buffer = Buffer.alloc(0)
+    let fragments: Buffer[] = [], fragmentBytes = 0
     const consume = (raw: Buffer, end: number): void => {
-      const event = journalEvent(raw.toString('utf8'))
-      if (!block) block = { start, end, lines: 0, min: Number.MAX_SAFE_INTEGER, max: 0, generation: event?.generation ?? null, conversationId: event?.conversationId ?? null }
-      block.end = end; block.lines += 1
-      if (event) {
+      const events = expandJournalLine(raw.toString('utf8')).map(journalEvent)
+      if (!events.length) events.push(null)
+      if (!block) block = { start, end, lines: 0, min: Number.MAX_SAFE_INTEGER, max: 0, generation: events[0]?.generation ?? null, conversationId: events[0]?.conversationId ?? null }
+      block.end = end; block.lines += events.length
+      for (const event of events) if (event) {
         block.min = Math.min(block.min, event.sequence); block.max = Math.max(block.max, event.sequence)
         if (block.generation !== event.generation) block.generation = null
         if (block.conversationId !== event.conversationId) block.conversationId = null
@@ -292,33 +369,46 @@ export class ConversationJournalIndex {
         tails[key] = Math.max(tails[key] ?? 0, event.sequence)
         if (isRecency(event) && event.sequence >= (recencies[key]?.sequence ?? 0)) recencies[key] = { sequence: event.sequence, time: event.time }
         const hash = eventKey(event.eventId, event.conversationId, event.generation)
-        seen.set(hash, Math.max(seen.get(hash) ?? 0, event.sequence))
+        if (disk) disk.add(hash, event.sequence)
+        else seen.set(hash, Math.max(seen.get(hash) ?? 0, event.sequence))
       }
-      if (++lines >= BLOCK_LINES) {
+      lines += events.length
+      if (lines >= BLOCK_LINES || end - start >= BLOCK_BYTES) {
         // Invalid-only blocks must still cover the file, but never match a query.
         if (block.min === Number.MAX_SAFE_INTEGER) block.min = block.max = 0
         blocks.push(block); start = end; lines = 0; block = undefined
       }
     }
+    const finishLine = (last: Buffer, newlineBytes: number): void => {
+      const length = fragmentBytes + last.length
+      const raw = fragments.length ? Buffer.concat([...fragments, last], length) : last
+      position += length + newlineBytes
+      consume(raw, position)
+      fragments = []
+      fragmentBytes = 0
+    }
     for await (const chunk of createReadStream(target)) {
-      contentHash.update(chunk as Buffer)
-      const buffer = pending.length ? Buffer.concat([pending, chunk as Buffer]) : chunk as Buffer
+      const buffer = chunk as Buffer
+      contentHash.update(buffer)
       let offset = 0, newline: number
       while ((newline = buffer.indexOf(10, offset)) >= 0) {
-        const consumed = newline + 1 - offset
-        position += consumed; consume(buffer.subarray(offset, newline), position); offset = newline + 1
+        finishLine(buffer.subarray(offset, newline), 1)
+        offset = newline + 1
       }
-      pending = buffer.subarray(offset)
+      if (offset < buffer.length) {
+        const fragment = buffer.subarray(offset)
+        fragments.push(fragment)
+        fragmentBytes += fragment.length
+      }
     }
-    // readJournal has always allowed a valid last line without a final newline.
-    if (pending.length) { position += pending.length; consume(pending, position) }
+    if (fragmentBytes) finishLine(Buffer.alloc(0), 0)
     if (block) { if (block.min === Number.MAX_SAFE_INTEGER) block.min = block.max = 0; blocks.push(block) }
     const contentChecksum = contentHash.digest('hex'), priorChecksum = this.contentVersions.get(contentChecksum)
     const shared = priorChecksum ? this.versionBuffers.get(priorChecksum) : undefined
     let build = this.tableBuilds.get(contentChecksum)
     const ownsBuild = !build && !shared
     if (!build && !shared) {
-      build = versionTable(seen).then(versions => ({ versions, versionChecksum: createHash('sha256').update(versions).digest('hex') }))
+      build = (disk ? disk.table() : versionTable(seen)).then(versions => ({ versions, versionChecksum: createHash('sha256').update(versions).digest('hex') }))
       this.tableBuilds.set(contentChecksum, build)
     }
     const { versions, versionChecksum } = shared ? { versions: shared.buffer, versionChecksum: priorChecksum! } : await build!
@@ -360,7 +450,7 @@ export class ConversationJournalIndex {
     const blocks = [...entry.blocks], tails = { ...entry.tails }, recencies = { ...entry.recencies }, overlay = new Map(entry.overlay)
     let buffer = Buffer.from(content, 'utf8'), baseOffset = before.size
     const tail = blocks.at(-1)
-    if (tail && tail.lines < BLOCK_LINES) {
+    if (tail && tail.lines < BLOCK_LINES && before.size - tail.start < BLOCK_BYTES) {
       blocks.pop(); baseOffset = tail.start
       const prefix = Buffer.allocUnsafe(before.size - baseOffset), handle = await fs.open(target, 'r')
       try { await handle.read(prefix, 0, prefix.length, baseOffset) } finally { await handle.close() }
@@ -369,10 +459,11 @@ export class ConversationJournalIndex {
     let start = baseOffset, offset = 0, count = 0, block: Block | undefined
     while (offset < buffer.length) {
       const newline = buffer.indexOf(10, offset), end = newline < 0 ? buffer.length : newline + 1
-      const event = journalEvent(buffer.subarray(offset, newline < 0 ? end : newline).toString('utf8'))
-      if (!block) block = { start, end: baseOffset + end, lines: 0, min: Number.MAX_SAFE_INTEGER, max: 0, generation: event?.generation ?? null, conversationId: event?.conversationId ?? null }
-      block.end = baseOffset + end; block.lines += 1
-      if (event) {
+      const events = expandJournalLine(buffer.subarray(offset, newline < 0 ? end : newline).toString('utf8')).map(journalEvent)
+      if (!events.length) events.push(null)
+      if (!block) block = { start, end: baseOffset + end, lines: 0, min: Number.MAX_SAFE_INTEGER, max: 0, generation: events[0]?.generation ?? null, conversationId: events[0]?.conversationId ?? null }
+      block.end = baseOffset + end; block.lines += events.length
+      for (const event of events) if (event) {
         block.min = Math.min(block.min, event.sequence); block.max = Math.max(block.max, event.sequence)
         if (block.generation !== event.generation) block.generation = null
         if (block.conversationId !== event.conversationId) block.conversationId = null
@@ -383,7 +474,8 @@ export class ConversationJournalIndex {
         overlay.set(hash, Math.max(overlay.get(hash) ?? 0, event.sequence))
       }
       offset = end
-      if (++count >= BLOCK_LINES) {
+      count += events.length
+      if (count >= BLOCK_LINES || block.end - start >= BLOCK_BYTES) {
         if (block.min === Number.MAX_SAFE_INTEGER) block.min = block.max = 0
         blocks.push(block); start = block.end; count = 0; block = undefined
       }
@@ -394,12 +486,8 @@ export class ConversationJournalIndex {
     if (overlay.size >= 2_048) {
       versions ??= await this.readVersions(target, entry) ?? undefined
       if (!versions) { this.clear(target); return }
-      for (let offset = 0; offset < versions.length; offset += VERSION_BYTES) {
-        const hash = versions.subarray(offset, offset + 32).toString('hex')
-        overlay.set(hash, Math.max(overlay.get(hash) ?? 0, versions.readDoubleBE(offset + 32)))
-        if (offset % (4096 * VERSION_BYTES) === 0) await new Promise<void>(resolve => setImmediate(resolve))
-      }
-      versions = await versionTable(overlay); overlay.clear()
+      versions = await mergeVersionTable(versions, overlay)
+      overlay.clear()
       versionChecksum = createHash('sha256').update(versions).digest('hex')
       const temporary = `${target}.offsets.${process.pid}.${randomUUID()}.tmp`
       try { await fs.writeFile(temporary, versions); await fs.rename(temporary, `${target}.offsets.bin`) }
@@ -415,7 +503,7 @@ export class ConversationJournalIndex {
     await this.persist(target, next)
   }
 
-  async page(target: string, conversationId: string, generation: number, afterSequence: number, limit: number, latest?: (eventId: string) => number): Promise<ConversationEventRecord[]> {
+  async page(target: string, conversationId: string, generation: number, afterSequence: number, limit: number, latest?: (eventId: string) => number, onLimit?: (count: number) => void): Promise<ConversationEventRecord[]> {
     const versions = latest ? null : await this.get(target)
     const entry = latest ? await this.getOffsets(target) : versions
     if (!entry) return []
@@ -428,6 +516,32 @@ export class ConversationJournalIndex {
       && (block.conversationId === null || block.conversationId === conversationId))
       .sort((a, b) => a.min - b.min || a.start - b.start)
     const records = new Map<string, ConversationEventRecord>()
+    // All replicas must use the smallest effective count when merging this page.
+    const budget = conversationMemoryTight() ? BLOCK_BYTES : 8 * BLOCK_BYTES
+    const sizes = new Map<string, number>()
+    let retained = 0
+    const accept = (raw: string): void => {
+      for (const line of expandJournalLine(raw)) {
+        const event = journalEvent(line)
+        if (!event || event.conversationId !== conversationId || event.generation !== generation || event.sequence <= afterSequence) continue
+        if (event.sequence < latestVersion(event.eventId)) continue
+        const prior = records.get(event.eventId)
+        if (prior && event.sequence < prior.sequence) continue
+        const bytes = 256 + line.length * 2
+        retained += bytes - (sizes.get(event.eventId) ?? 0)
+        records.set(event.eventId, event)
+        sizes.set(event.eventId, bytes)
+        if (retained <= budget || records.size < 2) continue
+        const ordered = [...records.values()].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId))
+        while (retained > budget && ordered.length > 2) {
+          const tail = ordered.pop()!
+          retained -= sizes.get(tail.eventId)!
+          sizes.delete(tail.eventId)
+          records.delete(tail.eventId)
+        }
+        limit = Math.min(limit, ordered.length - 1)
+      }
+    }
     const handle = await fs.open(target, 'r')
     try {
       let threshold = Number.POSITIVE_INFINITY
@@ -435,26 +549,30 @@ export class ConversationJournalIndex {
         const block = blocks[index++]
         if (records.size > limit && block.min > threshold) break
         let end = block.end, lines = block.lines
-        while (index < blocks.length && blocks[index].start === end && blocks[index].end - block.start <= 4 * 1024 * 1024 && lines + blocks[index].lines <= limit + BLOCK_LINES) {
+        while (index < blocks.length && blocks[index].start === end && blocks[index].end - block.start <= RANGE_BYTES && lines + blocks[index].lines <= limit + BLOCK_LINES) {
           lines += blocks[index].lines; end = blocks[index++].end
         }
-        const buffer = Buffer.allocUnsafe(end - block.start)
-        let offset = 0
-        while (offset < buffer.length) {
-          const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, block.start + offset)
-          if (!bytesRead) throw new Error('Conversation journal changed during a page read')
-          offset += bytesRead
-        }
-        for (const line of buffer.toString('utf8').split('\n')) {
-          const event = journalEvent(line)
-          if (!event || event.conversationId !== conversationId || event.generation !== generation || event.sequence <= afterSequence) continue
-          if (event.sequence < latestVersion(event.eventId)) continue
-          const prior = records.get(event.eventId)
-          if (!prior || event.sequence >= prior.sequence) records.set(event.eventId, event)
+        if (end - block.start > RANGE_BYTES) {
+          // Old sidecars can describe hundreds of MiB as a single block.
+          const stream = createReadStream(target, { start: block.start, end: end - 1, encoding: 'utf8' })
+          const reader = createInterface({ input: stream, crlfDelay: Infinity })
+          try { for await (const line of reader) accept(line) }
+          finally { reader.close(); stream.destroy() }
+          if (stream.bytesRead !== end - block.start) throw new Error('Conversation journal changed during a page read')
+        } else {
+          const buffer = Buffer.allocUnsafe(end - block.start)
+          let offset = 0
+          while (offset < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, block.start + offset)
+            if (!bytesRead) throw new Error('Conversation journal changed during a page read')
+            offset += bytesRead
+          }
+          for (const line of buffer.toString('utf8').split('\n')) accept(line)
         }
         if (records.size > limit) threshold = [...records.values()].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId))[limit].sequence
       }
     } finally { await handle.close() }
+    onLimit?.(limit)
     return [...records.values()].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId)).slice(0, limit + 1)
   }
 }

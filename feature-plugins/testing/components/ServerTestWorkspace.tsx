@@ -24,6 +24,7 @@ export default function ServerTestWorkspace({ project }: { project: ProjectInfo 
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [serverNoticeTone, setServerNoticeTone] = useState<'success' | 'error'>('success')
+  const [packEngine, setPackEngine] = useState('auto')
   const [port, setPort] = useState(25565)
   const [testState, setTestState] = useState<LocalTestState>({ stage: 'idle', active: false, message: '尚未开始测试', recentLogs: [] })
   const [testUsername, setTestUsername] = useState(() => localStorage.getItem('modmind.minecraft.username') || 'ModMindDev')
@@ -125,12 +126,13 @@ export default function ServerTestWorkspace({ project }: { project: ProjectInfo 
           <h2 className="server-side-heading">运维与验证</h2>
           <div className="modpack-tool-actions"><button className="secondary-button" disabled={!startable || testState.active || Boolean(busy)} onClick={() => runServerAction('start', () => window.modmind.modpack.startServer(serverInput), '本机服务端已启动')}><Server size={15} />单独启动服务端</button><button className="secondary-button" disabled={serverBusy || testState.active || !serverState.running} onClick={() => runServerAction('restart', () => window.modmind.modpack.restartServer(serverInput), '本机服务端已重启')}><RotateCw size={15} />重启服务端</button></div>
 
-          {project.kind === 'modpack' ? <><div className="server-operation-list">
+          {project.kind === 'modpack' ? <><label className="server-setting-row"><span>打包引擎</span><select value={packEngine} onChange={event => setPackEngine(event.target.value)} disabled={serverBusy || serverState.running}><option value="auto">自动选择</option><option value="internal">ModMind 内置</option><option value="serverpackcreator">ServerPackCreator</option></select></label><div className="server-operation-list">
             <button className="server-operation" disabled={serverBusy || serverState.running} onClick={() => runServerAction('pack', async () => {
-              const result = await window.modmind.modpack.buildServerPack({ ...serverInput, engine: 'serverpackcreator', includeUnknownSideMods: false })
+              const result = await window.modmind.modpack.buildServerPack({ ...serverInput, engine: packEngine, includeUnknownSideMods: false })
+              if (result === null) return null
               setServerPackManifest(await window.modmind.modpack.getServerPackManifest())
               return result
-            }, '服务端包已更新')}><FileCheck2 size={17} /><span><strong>同步服务端包</strong></span></button>
+            }, result => result === null ? '' : '服务端包已更新')}><FileCheck2 size={17} /><span><strong>同步服务端包</strong></span></button>
             <button className="server-operation" disabled={serverBusy || !runtimeReadyToCheck} title={runtimeReadyToCheck ? undefined : '请先同步服务端包'} onClick={() => runServerAction('runtime', () => window.modmind.modpack.installServerRuntime(serverInput), '服务端运行时已就绪')}><Server size={17} /><span><strong>检查运行时</strong></span></button>
             <button className="server-operation" disabled={serverBusy || !runtimeReadyToCheck} title={runtimeReadyToCheck ? undefined : '请先同步服务端包'} onClick={() => runServerAction('verify', () => window.modmind.modpack.verifyServerJoin(serverInput), '本机联机验证已完成')}><ShieldCheck size={17} /><span><strong>启动并验证</strong></span></button>
           </div>

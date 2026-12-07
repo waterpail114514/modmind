@@ -1,0 +1,746 @@
+{
+  "schemaVersion": 1,
+  "routingVersion": 2,
+  "models": [
+    {
+      "id": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "description": "旗舰推理模型，擅长高难度开发、复杂排错和长程任务。",
+      "recommended": true,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "description": "兼顾推理深度和响应速度，适合多步开发、代码排错和项目分析。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "description": "全能推理主力，适合软件开发、项目分析和多模态知识工作。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "description": "高速编程主力，适合日常开发、快速迭代和连续执行任务。",
+      "recommended": true,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "description": "上一代高速多模态主力，适合写代码、分析项目和连续执行任务。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "name": "Gemini 3.5 Flash-Lite",
+      "description": "轻量高速模型，适合简单修改、内容整理和批量任务。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "name": "Gemini 3.7 Flash",
+      "description": "较早的高速编程模型，适合多步骤开发和已有工作流。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "name": "Gemini 3.6 Flash",
+      "description": "较早的多模态 Flash，适合日常问答、看图和常规开发。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "name": "Gemini 3.5 Flash",
+      "description": "较早的 Flash，适合常规任务和批量处理。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "name": "Gemini 3.1 Pro Preview",
+      "description": "上一代 Pro 预览模型，擅长长文推理、多模态分析和方案梳理。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash-Lite",
+      "description": "较早的轻量多模态模型，适合高频问答和简单任务。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "name": "Gemini 3 Flash Preview",
+      "description": "较早的 Flash 预览模型，适合通用问答和常规编程。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-3-pro-preview",
+      "name": "Gemini 3 Pro Preview",
+      "description": "较早的 Pro 预览模型，面向推理与多模态分析。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "name": "Gemini 2.5 Pro",
+      "description": "旧版推理与编程模型，适合保留既有项目的使用习惯。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "name": "Gemini 2.5 Flash",
+      "description": "旧版快速多模态模型，适合常规问答和批量处理。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-2.5-flash-lite",
+      "name": "Gemini 2.5 Flash-Lite",
+      "description": "旧版轻量模型，适合低延迟问答和简单文本任务。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-2.0-flash",
+      "name": "Gemini 2.0 Flash",
+      "description": "早期多模态 Flash，供已有线路与工作流继续选用。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "gemini-2.0-flash-lite",
+      "name": "Gemini 2.0 Flash-Lite",
+      "description": "早期轻量 Flash，面向简单文本和低延迟任务。",
+      "recommended": false,
+      "family": "Gemini"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "name": "GLM 5.3 Flash",
+      "family": "GLM",
+      "description": "低成本多模态编程模型，适合日常开发、看图和长任务。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-5.5",
+      "name": "GPT-5.5",
+      "family": "GPT",
+      "description": "较早的通用模型，日常开发建议优先使用 GPT-6.2 Sol。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "name": "GPT-5.6 Luna",
+      "family": "GPT",
+      "description": "低成本轻量模型，省额度建议优先使用 GPT-6 Luna。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "name": "GPT-5.6 Sol",
+      "family": "GPT",
+      "description": "较早的编程主力，日常开发建议优先使用 GPT-6.2 Sol。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "name": "GPT-5.6 Terra",
+      "family": "GPT",
+      "description": "上一代均衡型编程模型，建议优先使用 GPT-6.1 Terra。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "GPT-6 Astra",
+      "family": "GPT",
+      "description": "上一代旗舰推理模型，复杂任务建议优先使用 GPT-6.2 Astra。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "family": "GPT",
+      "description": "省额度的高速模型，适合明确的小任务、代码修改和讨论。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-6-sol",
+      "name": "GPT-6 Sol",
+      "family": "GPT",
+      "description": "较早的编程主力，适合维护已有项目，新项目可选 GPT-6.2 Sol。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "GPT-6.1 Sol",
+      "family": "GPT",
+      "description": "上一代全能主力，日常开发建议优先使用 GPT-6.2 Sol。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "family": "GPT",
+      "description": "均衡型多模态模型，适合看图分析和日常代码修改。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6.1-luna",
+      "name": "GPT-6.1 Luna",
+      "family": "GPT",
+      "description": "轻量通用模型，适合快速问答和简单的代码修改。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "family": "GPT",
+      "description": "全能编程主力，适合日常开发、代码修改和排错。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "family": "GPT",
+      "description": "旗舰模型，擅长复杂推理、代码重构和精细建模。",
+      "recommended": true
+    },
+    {
+      "id": "gpt-5.4",
+      "name": "GPT-5.4",
+      "family": "GPT",
+      "description": "较早的通用编程模型，适合维护已有代码和延续旧项目。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-5.6",
+      "name": "GPT-5.6",
+      "family": "GPT",
+      "description": "较早的通用模型，适合常规问答、代码修改和已有工作流。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6",
+      "name": "GPT-6",
+      "family": "GPT",
+      "description": "GPT-6 系列的通用入口，适合开发讨论、代码分析和排错。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-6-chat-thinking",
+      "name": "GPT-6 Chat Thinking",
+      "family": "GPT",
+      "description": "面向推理对话，适合拆解问题、比较方案和梳理修改思路。",
+      "recommended": false
+    },
+    {
+      "id": "gpt-reserve",
+      "name": "GPT Reserve",
+      "family": "GPT",
+      "description": "线路提供的备用入口，需要指定 GPT 版本时可选具名型号。",
+      "recommended": false
+    },
+    {
+      "id": "grok-4.5",
+      "name": "Grok 4.5",
+      "family": "Grok",
+      "description": "较早的编程模型，复杂任务建议优先使用 Grok 4.7。",
+      "recommended": false
+    },
+    {
+      "id": "grok-4.6",
+      "name": "Grok 4.6",
+      "family": "Grok",
+      "description": "上一版编程主力，复杂任务建议优先使用 Grok 4.7。",
+      "recommended": false
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7",
+      "family": "Grok",
+      "description": "擅长持续编程与问题分析，适合复杂开发、排错和方案执行。",
+      "recommended": true
+    },
+    {
+      "id": "grok-4.5-latest",
+      "name": "Grok 4.5 Latest",
+      "family": "Grok",
+      "description": "跟随线路的 Grok 4.5 版本，适合延续已有编程工作流。",
+      "recommended": false
+    },
+    {
+      "id": "grok-4.6-latest",
+      "name": "Grok 4.6 Latest",
+      "family": "Grok",
+      "description": "跟随线路的 Grok 4.6 版本，适合日常开发和代码排错。",
+      "recommended": false
+    },
+    {
+      "id": "grok-4.7-build-fast",
+      "name": "Grok 4.7 Build Fast",
+      "family": "Grok",
+      "description": "面向快速编程迭代，适合修改代码、验证思路和连续排错。",
+      "recommended": false
+    },
+    {
+      "id": "grok-latest",
+      "name": "Grok Latest",
+      "family": "Grok",
+      "description": "跟随线路当前的 Grok 版本，适合日常问答和编程讨论。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k3",
+      "name": "Kimi K3",
+      "family": "Kimi",
+      "description": "擅长长程编程与知识工作，适合大型项目分析和复杂任务。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k2.6",
+      "name": "Kimi K2.6",
+      "family": "Kimi",
+      "description": "较早的 Kimi 主力，适合分析长文档、梳理代码和维护已有项目。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "name": "Kimi K2.7 Code",
+      "family": "Kimi",
+      "description": "面向编程的模型，适合阅读代码、修改功能和排查问题。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "name": "Kimi K2.7 Code Highspeed",
+      "family": "Kimi",
+      "description": "K2.7 Code 高速版，适合交互式排错和连续小步修改。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "family": "Kimi",
+      "description": "长程编程与知识工作主力，适合跨文件修改、项目分析和复杂任务。",
+      "recommended": false
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "name": "Kimi K3.1 Pro Highspeed",
+      "family": "Kimi",
+      "description": "K3.1 Pro 高速版，适合需要快速反馈的多步开发和代码排错。",
+      "recommended": false
+    },
+    {
+      "id": "deepseek-v4-pro-0813",
+      "name": "DeepSeek V4 Pro",
+      "family": "DeepSeek",
+      "description": "较早的推理模型，建议优先使用 DeepSeek V4.1 Flash。",
+      "recommended": false
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "family": "DeepSeek",
+      "description": "高性价比的主力模型，适合复杂开发、代码分析和排错。",
+      "recommended": true
+    },
+    {
+      "id": "deepseek-flash",
+      "name": "DeepSeek Flash",
+      "family": "DeepSeek",
+      "description": "线路提供的 Flash 入口，适合日常问答、写代码和快速修改。",
+      "recommended": false
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "family": "DeepSeek",
+      "description": "推理型编程模型，适合分析复杂问题、审查代码和多步排错。",
+      "recommended": false
+    },
+    {
+      "id": "glm-5.4",
+      "name": "GLM 5.4",
+      "family": "GLM",
+      "description": "多模态编程旗舰，适合对照截图改界面、跨文件重构和多步排错。",
+      "recommended": false
+    },
+    {
+      "id": "glm-5.3",
+      "name": "GLM 5.3",
+      "family": "GLM",
+      "description": "复杂编程与推理主力，适合大型代码修改和长程任务。",
+      "recommended": false
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "name": "GLM 5.3 FlashX",
+      "family": "GLM",
+      "description": "高速多模态模型，适合看图排错、分析文档和日常开发。",
+      "recommended": false
+    },
+    {
+      "id": "glm-5.3-flashx-legal",
+      "name": "GLM 5.3 FlashX Legal",
+      "family": "GLM",
+      "description": "面向法律文本，适合梳理合同条款、比对协议和起草文书。",
+      "recommended": false
+    },
+    {
+      "id": "glm-5.3-prime",
+      "name": "GLM 5.3 Prime",
+      "family": "GLM",
+      "description": "GLM 5.3 系列的推理模型，适合梳理项目、拆解需求和修改代码。",
+      "recommended": false
+    },
+    {
+      "id": "qwen3.8-flash",
+      "name": "Qwen 3.8 Flash",
+      "family": "Qwen",
+      "description": "高性价比多模态模型，适合写代码、分析文档和看图。",
+      "recommended": false
+    },
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "family": "Claude",
+      "description": "旗舰编程与推理主力，擅长长程开发、复杂重构和高难度排错。",
+      "recommended": true
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "family": "Claude",
+      "description": "兼顾速度与能力的全能主力，适合日常开发、功能编写和常规排错。",
+      "recommended": true
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "family": "Claude",
+      "description": "高阶深度推理旗舰，适合极高难度的跨文件工程、深度分析与攻关任务。",
+      "recommended": false
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "family": "Claude",
+      "description": "轻量高速模型，适合省额度、快速问答、小改动和高频批量任务。",
+      "recommended": false
+    },
+    {
+      "id": "claude-opus-5",
+      "name": "Claude Opus 5",
+      "family": "Claude",
+      "description": "上一代旗舰编程模型，复杂任务建议优先使用 Claude Opus 5.5。",
+      "recommended": false
+    },
+    {
+      "id": "claude-sonnet-5",
+      "name": "Claude Sonnet 5",
+      "family": "Claude",
+      "description": "上一代全能主力，日常开发建议优先使用 Claude Sonnet 5.5。",
+      "recommended": false
+    },
+    {
+      "id": "claude-fable-5-1",
+      "name": "Claude Fable 5.1",
+      "family": "Claude",
+      "description": "上一代高阶推理模型，复杂攻关建议优先使用 Claude Fable 5.2。",
+      "recommended": false
+    }
+  ],
+  "familyOrder": [
+    "GPT",
+    "Claude",
+    "Kimi",
+    "GLM",
+    "Gemini",
+    "Grok",
+    "DeepSeek",
+    "Qwen",
+    "MiniMax"
+  ],
+  "modelOrder": [
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-luna",
+    "deepseek-v4.1-flash",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5-2",
+    "claude-haiku-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-fable-5-1"
+  ],
+  "geminiPrimary": [
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite"
+  ],
+  "geminiAliases": {
+    "gemini-3-flash": "gemini-3-flash-preview",
+    "gemini-3.1-pro": "gemini-3.1-pro-preview"
+  },
+  "recommendations": [
+    {
+      "ids": [
+        "gpt-6.2-astra"
+      ]
+    },
+    {
+      "ids": [
+        "gemini-4-hydrogen",
+        "gemini-4-carbon"
+      ],
+      "matchGeminiAliases": true
+    },
+    {
+      "ids": [
+        "gpt-6.2-sol"
+      ]
+    },
+    {
+      "ids": [
+        "deepseek-v4.1-flash"
+      ],
+      "billing": "free"
+    }
+  ],
+  "onboarding": {
+    "sol": {
+      "name": "ModMind-GPT-均衡",
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.1-sol",
+        "gpt-6.2-astra",
+        "gpt-6-sol",
+        "gpt-6.1-terra",
+        "gpt-6-astra"
+      ]
+    },
+    "deepseek": {
+      "name": "DeepSeek V4.1 Flash",
+      "models": [
+        "deepseek-v4.1-flash"
+      ]
+    }
+  },
+  "levels": {
+    "quick": [
+      {
+        "models": [
+          "gpt-6.1-terra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "low",
+        "fallbackEffort": "medium"
+      },
+      {
+        "models": [
+          "gpt-6.1-terra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "medium",
+        "fallbackEffort": "low"
+      },
+      {
+        "models": [
+          "gpt-6.1-terra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "effort": "xhigh",
+        "fallbackEffort": "high"
+      }
+    ],
+    "balanced": [
+      {
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "effort": "low",
+        "fallbackEffort": "medium"
+      },
+      {
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "effort": "medium",
+        "fallbackEffort": "low"
+      },
+      {
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "xhigh",
+        "fallbackEffort": "high"
+      }
+    ],
+    "craft": [
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "low",
+        "fallbackEffort": "medium"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "medium",
+        "fallbackEffort": "low"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "xhigh",
+        "fallbackEffort": "high"
+      },
+      {
+        "models": [
+          "gpt-6.2-astra",
+          "gpt-6.2-sol"
+        ],
+        "effort": "max",
+        "fallbackEffort": "xhigh"
+      }
+    ],
+    "gemini": [
+      {
+        "models": [
+          "gemini-4-hydrogen",
+          "gemini-4-neon"
+        ],
+        "effort": "medium",
+        "fallbackEffort": "high"
+      },
+      {
+        "models": [
+          "gemini-4-hydrogen",
+          "gemini-4-neon",
+          "gemini-4-argon",
+          "gemini-4-carbon"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gemini-4-neon",
+          "gemini-4-argon",
+          "gemini-4-carbon",
+          "gemini-4-hydrogen"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gemini-4-argon",
+          "gemini-4-carbon",
+          "gemini-4-neon",
+          "gemini-4-hydrogen"
+        ],
+        "effort": "high"
+      },
+      {
+        "models": [
+          "gemini-4-carbon",
+          "gemini-4-argon",
+          "gemini-4-neon",
+          "gemini-4-hydrogen"
+        ],
+        "effort": "high",
+        "preferAdvertisedXhigh": true
+      }
+    ]
+  },
+  "managedRoutes": {
+    "quick": { "preferred": [{ "account": "ls" }], "allowOtherRoutes": true, "preferCurrent": true },
+    "balanced": { "preferred": [{ "account": "ls" }], "allowOtherRoutes": true, "preferCurrent": true },
+    "craft": { "preferred": [{ "account": "ls" }], "allowOtherRoutes": true, "preferCurrent": true }
+  },
+  "geminiRoute": {
+    "account": "ls",
+    "groupIds": [],
+    "familyLabels": [
+      "gemini",
+      "vertex"
+    ],
+    "relayLabels": [
+      "官转",
+      "官方中转",
+      "官方转发",
+      "officialrelay",
+      "officialproxy"
+    ]
+  },
+  "escalation": {
+    "from": "gpt-6.2-sol",
+    "to": "gpt-6.2-astra"
+  },
+  "defaultModel": "gpt-6.2-sol",
+  "replacementOrder": [
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol"
+  ]
+}

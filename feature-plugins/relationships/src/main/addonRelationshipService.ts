@@ -50,8 +50,8 @@ interface ServiceOptions {
   getProject: () => ProjectInfo
   registry: () => ModProviderRegistry
   cacheRoot: string
-  importRuntime: (filePath: string) => Promise<unknown>
-  removeRuntime: (fileName: string) => Promise<unknown>
+  importRuntime: (filePath: string, project: ProjectInfo) => Promise<unknown>
+  removeRuntime: (fileName: string, project: ProjectInfo) => Promise<unknown>
   readProject: (projectPath: string) => Promise<ProjectInfo | null>
   mcmod?: McmodService
 }
@@ -635,10 +635,10 @@ export class AddonRelationshipService {
       await applyManagedDependencies(project, nextDependencies)
       await syncAddonDescriptor(project, nextRelationships, previousManifest.relationships)
       const written = await writeManifest(project, nextRelationships)
-      for (const relationship of nextRelationships) await this.options.importRuntime(path.join(project.path, ...relationship.relativePath.split('/')))
+      for (const relationship of nextRelationships) await this.options.importRuntime(path.join(project.path, ...relationship.relativePath.split('/')), project)
       for (const old of previousManifest.relationships) {
         if (retained.has(old.fileName.toLowerCase())) continue
-        await this.options.removeRuntime(old.fileName).catch(() => undefined)
+        await this.options.removeRuntime(old.fileName, project).catch(() => undefined)
       }
       return written
     } catch (error) {
@@ -652,8 +652,8 @@ export class AddonRelationshipService {
       if (descriptorBytes) await fs.writeFile(descriptor, descriptorBytes).catch(() => undefined)
       if (manifestBytes) await fs.writeFile(manifestPath(project), manifestBytes).catch(() => undefined)
       else await fs.rm(manifestPath(project), { force: true }).catch(() => undefined)
-      for (const relationship of nextRelationships) await this.options.removeRuntime(relationship.fileName).catch(() => undefined)
-      for (const relationship of previousManifest.relationships) await this.options.importRuntime(path.join(project.path, ...relationship.relativePath.split('/'))).catch(() => undefined)
+      for (const relationship of nextRelationships) await this.options.removeRuntime(relationship.fileName, project).catch(() => undefined)
+      for (const relationship of previousManifest.relationships) await this.options.importRuntime(path.join(project.path, ...relationship.relativePath.split('/')), project).catch(() => undefined)
       throw error
     } finally {
       await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
@@ -974,10 +974,10 @@ export class AddonRelationshipService {
       await applyManagedDependencies(project, dependencies)
       await syncAddonDescriptor(project, relationships, current.relationships)
       const manifest = await writeManifest(project, relationships)
-      for (const staged of stagedRelationships) await this.options.importRuntime(path.join(project.path, ...staged.relationship.relativePath.split('/')))
+      for (const staged of stagedRelationships) await this.options.importRuntime(path.join(project.path, ...staged.relationship.relativePath.split('/')), project)
       for (const old of ownedBefore) {
         if (retainedFiles.has(old.fileName.toLowerCase())) continue
-        await this.options.removeRuntime(old.fileName).catch(() => undefined)
+        await this.options.removeRuntime(old.fileName, project).catch(() => undefined)
       }
       return manifest
     } catch (error) {
@@ -991,8 +991,8 @@ export class AddonRelationshipService {
       if (descriptorBytes) await fs.writeFile(descriptorTarget, descriptorBytes).catch(() => undefined)
       if (previousManifestBytes) await fs.writeFile(manifestPath(project), previousManifestBytes).catch(() => undefined)
       else await fs.rm(manifestPath(project), { force: true }).catch(() => undefined)
-      for (const staged of stagedRelationships) await this.options.removeRuntime(staged.relationship.fileName).catch(() => undefined)
-      for (const old of ownedBefore) await this.options.importRuntime(path.join(project.path, ...old.relativePath.split('/'))).catch(() => undefined)
+      for (const staged of stagedRelationships) await this.options.removeRuntime(staged.relationship.fileName, project).catch(() => undefined)
+      for (const old of ownedBefore) await this.options.importRuntime(path.join(project.path, ...old.relativePath.split('/')), project).catch(() => undefined)
       throw error
     } finally {
       await fs.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined)
@@ -1102,14 +1102,14 @@ export class AddonRelationshipService {
       await applyManagedDependencies(project, dependencies)
       await syncAddonDescriptor(project, relationships, current.relationships)
       const manifest = await writeManifest(project, relationships)
-      for (const entry of removed) await this.options.removeRuntime(entry.fileName).catch(() => undefined)
+      for (const entry of removed) await this.options.removeRuntime(entry.fileName, project).catch(() => undefined)
       return manifest
     } catch (error) {
       for (const entry of moved) await fs.rename(entry.backup, entry.source).catch(() => undefined)
       await applyManagedDependencies(project, previousDependencies).catch(() => undefined)
       await fs.writeFile(descriptorTarget, descriptorBytes).catch(() => undefined)
       if (manifestBytes) await fs.writeFile(manifestPath(project), manifestBytes).catch(() => undefined)
-      for (const entry of removed) await this.options.importRuntime(path.join(project.path, ...entry.relativePath.split('/'))).catch(() => undefined)
+      for (const entry of removed) await this.options.importRuntime(path.join(project.path, ...entry.relativePath.split('/')), project).catch(() => undefined)
       throw error
     } finally {
       await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)

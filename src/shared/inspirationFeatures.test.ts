@@ -12,8 +12,13 @@ describe('inspiration selections and handoff', () => {
     expect(prompt).toContain('即使用户提及记住或保存，也不得绕过')
     expect(prompt).toContain('已启用工具的连接故障不得归因于用户禁用')
   })
-  it('defaults all capabilities on, preserves deselection and fails closed for malformed saved choices', () => {
-    expect(Object.values(readInspirationFeatures(null)).every(Boolean)).toBe(true)
+  it('enables multi-role review by default and fails closed for malformed saved choices', () => {
+    const defaults = readInspirationFeatures(null)
+    expect(defaults.multiRoleReview).toBe(true)
+    expect(Object.values(defaults).every(Boolean)).toBe(true)
+    expect(readInspirationFeatures('{"deepAnalysis":true}').multiRoleReview).toBe(true)
+    expect(readInspirationFeatures('{"multiRoleReview":false}').multiRoleReview).toBe(false)
+    expect(readInspirationFeatures('{"multiRoleReview":true}').multiRoleReview).toBe(true)
     expect(Object.values(readInspirationFeatures('{bad')).every(value => !value)).toBe(true)
     expect(Object.values(readInspirationFeatures('null')).every(value => !value)).toBe(true)
     expect(readInspirationFeatures('{"projectKnowledge":false}')).toMatchObject({ projectKnowledge: false, autoSaveKnowledge: true })

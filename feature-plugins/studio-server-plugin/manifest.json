@@ -4,6 +4,7 @@
   "hostVersion": "1.5.0-plugintest",
   "version": "1.5.0",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "assets": {

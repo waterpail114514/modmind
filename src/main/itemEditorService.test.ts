@@ -53,7 +53,7 @@ describe('managed item editor', () => {
   it('rejects stale saves and hand-edited generated files', async () => {
     const project = await fixture('1.20.1')
     await saveManagedItem(project, { revision: 0, item })
-    await expect(saveManagedItem(project, { revision: 0, item })).rejects.toThrow('已更新')
+    await expect(saveManagedItem(project, { revision: 0, item })).rejects.toThrow('物品列表刚被其他操作改过')
     const javaPath = path.join(project.path, 'src/main/java/dev/modmind/sample/generated/ModMindItems.java')
     expect(await fs.readFile(javaPath, 'utf8')).toContain('new ResourceLocation(MOD_ID, id)')
     await fs.appendFile(javaPath, '// hand edit\n')
@@ -76,7 +76,7 @@ describe('managed item editor', () => {
     expect(updated.sourceItems?.[0]).toMatchObject({ name: '铜币', stackSize: 16 })
     expect(updated.items).toEqual([])
     expect(await fs.readFile(file, 'utf8')).toBe(java.replace('Properties()', 'Properties().stacksTo(16)'))
-    await expect(saveManagedItem(project, { revision: updated.revision, item: definition, source })).rejects.toThrow('已变更')
+    await expect(saveManagedItem(project, { revision: updated.revision, item: definition, source })).rejects.toThrow('这条物品的源码在编辑期间被改动')
   })
 
   it('resolves literal mod ID constants and excludes registrations in other namespaces', async () => {

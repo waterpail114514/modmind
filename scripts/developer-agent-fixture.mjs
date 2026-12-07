@@ -3,7 +3,7 @@ import path from 'node:path'
 
 // Deterministic app-server fixture: no model service or credentials. All MCP
 // discovery, edits, builds, debug calls, screenshots and exports use the real host.
-export async function createDeveloperAgent(directory, { conversationProbe = false } = {}) {
+export async function createDeveloperAgent(directory, { conversationProbe = false, editMarkers = [] } = {}) {
   await fs.mkdir(directory, { recursive: true })
   const runner = path.join(directory, 'agent.mjs')
   const audit = path.join(directory, 'calls.jsonl')
@@ -34,7 +34,14 @@ createInterface({input:process.stdin}).on('line',line=>{void(async()=>{
   send({id:r.id,result:{turn:{id:'developer-fixture-turn'}}});
   await call('modmind_mcp_probe');
   if (${JSON.stringify(conversationProbe)}) {
-    const marker=JSON.stringify(r.params.input).match(/CONCURRENCY_[A-Z0-9]+/g)?.at(-1) ?? 'CONCURRENCY_REPLY';
+    const userInput=JSON.stringify(r.params.input).split('WORKBENCH TASK SYNC /')[0];
+    const marker=userInput.match(/CONCURRENCY_[A-Z0-9]+/g)?.at(-1) ?? 'CONCURRENCY_REPLY';
+    const name=marker.slice('CONCURRENCY_'.length);
+    if(${JSON.stringify(editMarkers)}.includes(name)){
+      const file='src/main/resources/qa-'+name+'.txt';
+      fs.writeFileSync(file,name);
+      send({method:'item/completed',params:{threadId:'developer-fixture-thread',turnId:'developer-fixture-turn',item:{id:'write-'+name,type:'fileChange',status:'completed',changes:[{path:file,kind:{type:'add'},diff:'+'+name}]}}});
+    }
     fs.appendFileSync(audit,JSON.stringify({marker,phase:'started'})+'\\n');
     for(let i=0;i<1500 && !fs.existsSync(${JSON.stringify(directory)}+'/'+marker+'.release');i++)await new Promise(resolve=>setTimeout(resolve,100));
     send({method:'item/completed',params:{threadId:'developer-fixture-thread',turnId:'developer-fixture-turn',item:{id:'answer',type:'agentMessage',phase:'final_answer',text:'完成 '+marker}}});

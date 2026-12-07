@@ -1,3 +1,5 @@
+export const approvalModeLocation = '工作台输入栏 → 执行审批'
+
 export type AgentApprovalMode = 'auto-review' | 'manual' | 'yolo'
 
 export type AgentApprovalDecision = 'allow' | 'allow-session' | 'deny'

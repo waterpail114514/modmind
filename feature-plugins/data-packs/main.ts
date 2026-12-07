@@ -4,8 +4,8 @@ import type { NativeFeatureHost } from '../../src/main/index'
 import type { FeaturePluginInvocationContext } from '../../src/shared/featurePlugins'
 import type { DataPackKind } from '../../src/shared/dataPack'
 import { bundledVanillaItems } from '../item-editor/src/main/itemCatalogBundled'
-import { captureCatalog, captureIcons } from '../mc-pull/src/main/captureCatalogService'
-import { activate as createResourceSources } from '../mc-pull/main'
+import { captureCatalog, captureIcons } from '../mc-game-assets/src/main/captureCatalogService'
+import { activate as createResourceSources } from '../mc-game-assets/main'
 import * as packs from './src/main/dataPackService'
 
 export function activate({ host }: { host: NativeFeatureHost }) {

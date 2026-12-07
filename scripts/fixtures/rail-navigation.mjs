@@ -1,7 +1,7 @@
 export async function openRailTools(page) {
   const menu = page.getByRole('dialog', { name: '更多工具', exact: true })
   if (!await menu.isVisible()) {
-    await page.locator('.tool-rail').getByRole('button', { name: '功能', exact: true }).press('Enter')
+    await page.locator('.tool-rail').getByRole('button', { name: '功能', exact: true }).press('ArrowDown')
     await menu.waitFor()
   }
   return menu
@@ -20,7 +20,7 @@ export async function navigateRail(page, label) {
   }
   if (label === '设置') {
     const menu = page.getByRole('dialog', { name: '账户菜单', exact: true })
-    if (!await menu.isVisible()) await rail.getByRole('button', { name: '账户', exact: true }).press('Enter')
+    if (!await menu.isVisible()) await rail.getByRole('button', { name: '账户', exact: true }).press('ArrowDown')
     await menu.getByRole('button', { name: '设置', exact: true }).click()
     return
   }

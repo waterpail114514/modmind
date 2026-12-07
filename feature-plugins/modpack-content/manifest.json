@@ -4,8 +4,9 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "modpack-content",
   "name": "文件清单",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [

@@ -11,7 +11,8 @@ describe('independent surface AI choices', () => {
     expect(settings).toEqual(original)
     expect(settingsForAiSelection(settings, 'codex')).toBe(settings)
     expect(defaultAiSelection('codex', { model: 'quota', reasoningLevel: 'low', fastMode: false }, settings.externalAgents)).toEqual({ backend: 'codex', model: 'default-codex', reasoningLevel: 'high' })
-    expect(settingsForAiSelection(settings, 'codex', { model: 'other', reasoningLevel: 'auto' }).externalAgents?.codex?.reasoningEffort).toBeUndefined()
+    const legacy = normalizeAiModelSelection({ model: 'other', reasoningLevel: 'auto' })
+    expect(settingsForAiSelection(settings, 'codex', legacy).externalAgents?.codex?.reasoningEffort).toBe('medium')
   })
 
   it('validates per-run choices and safely ignores invalid local preferences', () => {
@@ -22,7 +23,7 @@ describe('independent surface AI choices', () => {
   })
   it('preserves native LS bindings and rejects unknown or mismatched account types', () => {
     const selection = { backend: 'quota', account: 'ls', group: '25', billing: 'quota', model: 'upstream-model', reasoningLevel: 'auto' }
-    expect(readSurfaceAiSelection(JSON.stringify(selection))).toEqual(selection)
+    expect(readSurfaceAiSelection(JSON.stringify(selection))).toEqual({ ...selection, reasoningLevel: 'medium' })
     for (const route of [{ account: 'ls', billing: 'free' }, { account: 'trial:valid', billing: 'quota' }, { account: 'unknown', billing: 'quota' }]) {
       expect(() => normalizeAiModelSelection({ model: 'upstream-model', reasoningLevel: 'auto', ...route })).toThrow()
     }

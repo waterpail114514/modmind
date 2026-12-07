@@ -38,10 +38,10 @@ export function StudioControls({ onAdd, onUpload, preferences: p, onPreferences:
       <button aria-label="缩放画布" aria-expanded={popover?.kind === "zoom"} onClick={event => toggle("zoom", event)}>{zoom}%</button>
     </div>
     <div className="oc-dock nodrag nopan" role="toolbar" aria-label="画布工具栏">
-      <button className="oc-dock-add" aria-label="添加节点" title="添加节点" disabled={disabled} onClick={onAdd}><Plus size={18} /><span>添加</span></button>
+      <button className="oc-dock-add" aria-label="添加节点" title="添加节点" disabled={disabled} onClick={onAdd}><Plus size={21} /></button>
       <button aria-label={p.tool === "hand" ? "抓手工具" : "移动"} aria-haspopup="menu" aria-expanded={popover?.kind === "tool"} title={p.tool === "hand" ? "抓手工具 · H" : "移动 · V"} onClick={event => toggle("tool", event)}>{p.tool === "hand" ? <Hand size={17} /> : <MousePointer2 size={17} />}</button>
       <i /><button aria-label="上传素材" title="上传素材" disabled={disabled} onClick={onUpload}><Upload size={17} /></button>
-      <button className="oc-dock-library" aria-label="打开素材库" title={`素材库 · ${assetCount} 项`} onClick={() => library("assets")}><FolderOpen size={17} /><span>素材库</span><span className="oc-asset-count">{assetCount}</span></button><i />
+      <button aria-label="打开素材库" title={`素材库 · ${assetCount} 项`} onClick={() => library("assets")}><FolderOpen size={17} /></button><i />
       <button aria-label="画布外观" title="画布外观" aria-expanded={popover?.kind === "appearance"} onClick={event => toggle("appearance", event)}><Palette size={17} /></button>
       <button aria-label="生成历史" title="生成历史" onClick={() => library("history")}><Clock3 size={17} /></button>
       <button aria-label="搜索节点" title={`搜索节点 · ${canvasModifier()}F`} onClick={onSearch}><Search size={16} /></button><i />

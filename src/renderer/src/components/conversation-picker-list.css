@@ -22,10 +22,6 @@
 .agent-history-skeleton-answer i:nth-child(3) { width: 87%; }
 .agent-history-skeleton-answer i:last-child { width: 52%; }
 .agent-history-skeleton-answer.short { width: 64%; }
-.agent-history-skeleton.inspiration { opacity: 1; mask-image: none; }
-.agent-history-skeleton.inspiration i { background: color-mix(in srgb, var(--theme-subtle) 38%, var(--theme-line)); }
-.agent-history-skeleton.inspiration .agent-history-skeleton-user { width: 36%; background: var(--theme-inset); }
-.agent-history-skeleton.inspiration .agent-history-skeleton-answer { width: 92%; }
 .agent-history-status { display: flex; align-items: center; gap: 12px; min-height: 52px; color: var(--agent-text-2); }
 .agent-history-status-icon { width: 24px; flex: 0 0 24px; display: grid; place-items: center; color: var(--agent-text-3); }
 .agent-history-status-copy { display: grid; gap: 5px; min-width: 0; flex: 1; }

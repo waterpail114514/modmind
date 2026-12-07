@@ -29,6 +29,8 @@ describe('workbench feature selection', () => {
       expect(disabledWorkbenchFeature(features, action, input)).toBe('headlessTesting')
     }
     expect(disabledWorkbenchFeature(features, 'test_rendered')).toBe('renderedTesting')
+    expect(disabledWorkbenchFeature(features, 'image_select_connection')).toBe('imageGeneration')
+    expect(disabledWorkbenchFeature(features, 'image_studio_info')).toBeUndefined()
     expect(disabledWorkbenchFeature(undefined, 'test_minecraft')).toBeUndefined()
   })
 })

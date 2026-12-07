@@ -1,11 +1,25 @@
 import { latestContextUsage } from '../../shared/contextUsage'
+import { describeAiFailureForUser } from '../../shared/aiFailure'
+import { CODEX_THREAD_BUSY_MESSAGE, presentLegacyAiNotice } from '../../shared/aiNotice'
+import { INSPIRATION_REVIEW_ACTIVITY } from '../../shared/inspirationFeatures'
 import { normalizeStoredInspirationMessages } from './inspirationStorage'
+import { describeIdeaRow } from './chatPresentation'
 import { describe, expect, it } from 'vitest'
 import type { ConversationEventRecord, InspirationChatMessage } from '../../shared/types'
 import { INSPIRATION_OPEN, INSPIRATION_CLOSE, inspirationPromptHandoff, type InspirationWorkflow } from '../../shared/inspirationWorkflow'
 import { applyInspirationArtifact, buildInspirationRows, deleteInspirationTimelineItem, finalInspirationReply, inspirationConversationHandoff, inspirationNativeProposalContext, inspirationStepStatus, replayInspirationEvents, rewindInspirationTimelineTo, settleInspirationCancellation, settleInspirationFailure, shouldResumeInspirationSession } from './inspirationOutput'
 
 describe('inspiration output settlement', () => {
+  it('shows the original conversation lock guidance after an IPC failure or history replay', () => {
+    const content = describeAiFailureForUser(new Error(`Error invoking remote method 'ai:createCode': Error: ${CODEX_THREAD_BUSY_MESSAGE}`))
+    expect(content).toBe(CODEX_THREAD_BUSY_MESSAGE)
+    expect(presentLegacyAiNotice('thread held-thread already has an active writer')).toBe(content)
+    const result = settleInspirationFailure([
+      { role: 'assistant', content: '', status: 'streaming', isFinal: false, sessionId: 'held-run' }
+    ], 'held-run', content)
+    expect(result).toContainEqual(expect.objectContaining({ content, status: 'warning', isFinal: true,
+      notice: expect.objectContaining({ key: 'codex-thread-busy' }) }))
+  })
   it('keeps a quota protection pause as an actionable warning through IPC rejection settlement', () => {
     const content = '检测到异常扣费：十分钟内至少三次扣费各超过 ◈30，且占该时段扣费的 70% 以上，当前任务已暂停。'
     const result = settleInspirationFailure([
@@ -47,6 +61,24 @@ describe('inspiration output settlement', () => {
     const restored = replayInspirationEvents(view, events)
     expect(restored.map(message => message.content)).toEqual(['相同提问', '相同提问', '已编辑的回答'])
     expect(restored.at(-1)?.promptEdit).toBe('已编辑提示词')
+    expect(replayInspirationEvents(restored, events)).toEqual(restored)
+  })
+
+  it('restores role reports ahead of a saved host answer and keeps one row per role', () => {
+    const turn = 'panel'
+    const view: InspirationChatMessage[] = [{ role: 'assistant', turnId: turn, sequence: 6, content: '主持定稿', status: 'completed', isFinal: true }]
+    const base = { kind: 'tool', content: '技术可行性', time: 'T', itemId: 'technical' }
+    const activity = { kind: 'tool', tool: INSPIRATION_REVIEW_ACTIVITY, title: '技术可行性', startedAt: 'T' }
+    const events = [
+      journal(1, turn, 'user', { prompt: '评审钩爪' }),
+      journal(2, turn, 'output', { ...base, activity: { ...activity, status: 'running' } }),
+      journal(4, turn, 'output', { ...base, activity: { ...activity, status: 'completed', completedAt: 'T2', output: '联机状态需实测' } }),
+      journal(6, turn, 'output', { kind: 'answer', content: '主持定稿', time: 'T3' })
+    ]
+    const restored = replayInspirationEvents(view, events)
+    expect(restored.map(message => message.content)).toEqual(['评审钩爪', '技术可行性', '主持定稿'])
+    expect(restored[1].activity).toMatchObject({ status: 'completed', output: '联机状态需实测' })
+    expect(describeIdeaRow(buildInspirationRows(restored)[1])).toEqual({ kind: 'other' })
     expect(replayInspirationEvents(restored, events)).toEqual(restored)
   })
 
@@ -291,4 +323,15 @@ it('persists MCP artifacts through live completion, replay and interrupted draft
   })))
   expect(replay).toHaveLength(1)
   expect(replay[0]).toMatchObject({ content: '已整理要求', status: 'completed', inspirationArtifact: { workflow, finalized: true } })
+})
+
+
+it('keeps host confirmation when the final text has a newer sequence or a draft arrives late', () => {
+  const workflow = { version: 1 as const, reply: '', prompt: { state: 'ready' as const, text: '制作冒险整合包', blockingQuestionIds: [] }, questions: [], suggestions: [], knowledgeCandidates: [] }
+  const draft = { role: 'assistant' as const, status: 'completed' as const, isFinal: true, phase: 'final_answer' as const,
+    content: '已整理设计', turnId: 't', sessionId: 's', sequence: 266, inspirationArtifact: { workflow, finalized: false } }
+  const event = { kind: 'tool' as const, sessionId: 's', turnId: 't', time: 'T', sequence: 265, content: '', inspirationArtifact: { workflow, finalized: true } }
+  const confirmed = applyInspirationArtifact([draft], event)
+  expect(confirmed[0]).toMatchObject({ sequence: 266, content: draft.content, inspirationArtifact: { finalized: true } })
+  expect(applyInspirationArtifact(confirmed, { ...event, sequence: undefined, inspirationArtifact: draft.inspirationArtifact })).toEqual(confirmed)
 })

@@ -81,8 +81,8 @@ try {
     assert.equal(analysis.inferred.loader, sample.loader)
     if (sample.loaders) assert.deepEqual(analysis.loaders, sample.loaders)
     if (sample.versions) assert.deepEqual(analysis.minecraftVersions, sample.versions)
-    if (!await page.getByRole('button', { name: /^接管现有项目/ }).isVisible()) await home.click()
-    await page.getByRole('button', { name: /^接管现有项目/ }).click()
+    if (!await page.getByRole('button', { name: /^导入项目或恢复备份/ }).isVisible()) await home.click()
+    await page.getByRole('button', { name: /^导入项目或恢复备份/ }).click()
     await page.getByRole('button', { name: sample.sourceType === 'zip' ? /^压缩包/ : /^项目文件夹/ }).click()
     const dialog = page.locator('.adopt-dialog')
     await dialog.waitFor()
@@ -95,9 +95,9 @@ try {
     const loaderField = dialog.locator('[data-onboarding-bind="loader"]')
     if (sample.unknown || sample.loaders) {
       assert.equal(await loaderField.locator('[aria-pressed="true"]').count(), 0)
-      assert.ok(await dialog.getByRole('button', { name: /^(接管此项目|接管此整合包)$/ }).isDisabled())
+      assert.ok(await dialog.getByRole('button', { name: /^(导入此项目|导入此整合包)$/ }).isDisabled())
     }
-    if (sample.blocked) assert.ok(await dialog.getByRole('button', { name: '接管此整合包', exact: true }).isDisabled())
+    if (sample.blocked) assert.ok(await dialog.getByRole('button', { name: '导入此整合包', exact: true }).isDisabled())
     const overflow = await dialog.evaluate(element => ({ horizontal: element.scrollWidth - element.clientWidth, width: element.getBoundingClientRect().width, right: element.getBoundingClientRect().right }))
     assert.ok(overflow.horizontal <= 2 && overflow.right <= 1080, JSON.stringify(overflow))
     await page.waitForTimeout(400)
@@ -105,7 +105,7 @@ try {
     if (sample.adoptPack) {
       assert.equal(analysis.modpack.modCount, 1)
       const original = createHash('sha256').update(await readFile(path.join(sample.source, 'mods/mezz-original.jar'))).digest('hex')
-      await dialog.getByRole('button', { name: '接管此整合包', exact: true }).click()
+      await dialog.getByRole('button', { name: '导入此整合包', exact: true }).click()
       await dialog.waitFor({ state: 'hidden', timeout: 90_000 })
       const manifest = await page.evaluate(() => window.modmind.modpack.get())
       assert.equal(manifest.source.format, 'packwiz'); assert.equal(manifest.mods.length, 1)
@@ -115,7 +115,7 @@ try {
       await page.evaluate(p => window.modmind.project.openRecent(p), projectRoot)
     } else if (sample.adopt) {
       const original = await readFile(path.join(sample.source, 'gradle.properties'))
-      await dialog.getByRole('button', { name: '接管此项目', exact: true }).click()
+      await dialog.getByRole('button', { name: '导入此项目', exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
       const adopted = await page.evaluate(() => window.modmind.project.current())
       assert.equal(adopted.minecraftVersion, '1.7.10'); assert.equal(adopted.loaderVersion, '10.13.4.1614')

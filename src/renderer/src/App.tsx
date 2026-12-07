@@ -1,5 +1,13 @@
+import { useModelPolicy } from './useModelPolicy'
+import { ComposerTextarea } from './components/ComposerTextarea'
+import { Maximize, Minimize } from 'lucide-react'
+import ComposerApproval from './components/ComposerApproval'
+import AttachmentImages from './components/AttachmentImages'
+import { RunElapsed } from './components/ActivityElapsed'
+import { describeIdeaRow, describeWorkRow, presentChat, type TurnMark } from './chatPresentation'
+import type { AdoptionProgress } from '../../shared/types'
 import type { AiSurface, ConversationSummary } from '../../shared/types'
-import { ConversationRail } from './components/ConversationRail'
+import { ConversationRail, isPinnableRailTool } from './components/ConversationRail'
 import ConversationHistoryPreview, { type HistoryPreviewTarget } from './components/ConversationHistoryPreview'
 import DeviceLinkPanel from './components/DeviceLinkPanel'
 import { AccountAvatar } from './components/AccountAvatar'
@@ -19,9 +27,10 @@ import WorkbenchQuestions from './components/WorkbenchQuestions'
 import ContextUsage from './components/ContextUsage'
 import { latestContextUsage, mergeContextUsage } from '../../shared/contextUsage'
 import { normalizeAgentApprovalMode } from '../../shared/agentApproval'
+import { CODEX_THREAD_BUSY_MESSAGE } from '../../shared/aiNotice'
 import { agentSettingsPatch, mergeAgentSettingsPatch, type AgentSettingsPatch } from '../../shared/agentSettingsPatch'
 import { sameApiBaseUrl } from '../../shared/apiConnection'
-import { formatQuotaCredits } from '../../shared/quotaCredits'
+import { ACCOUNT_BALANCE_REFRESH_MS, accountQuotaBalance, formatQuotaCredits, groupQuotaCredits } from '../../shared/quotaCredits'
 import InspirationEvidenceDialog from './components/InspirationEvidenceDialog'
 import './components/inspiration-research.css'
 import InspirationFeatureControls from './components/InspirationFeatureControls'
@@ -31,11 +40,12 @@ import { isMokoFirstExchange } from '../../shared/mokoInspiration'
 import { isInspirationProtocol } from '../../shared/inspirationWorkflow'
 import ProjectKnowledgeButton from './components/ProjectKnowledgeButton'
 import ProjectKnowledgePage, { type KnowledgeProvider } from './components/ProjectKnowledgePage'
-import { readInspirationFeatures, type InspirationFeatures } from '../../shared/inspirationFeatures'
+import { readInspirationFeatures } from '../../shared/inspirationFeatures'
 import { useAiAttachments } from './useAiAttachments'
-import { readWorkbenchFeatureSelection, type WorkbenchFeatures } from '../../shared/workbenchFeatures'
+import { readWorkbenchFeatureSelection } from '../../shared/workbenchFeatures'
 import { reportClientFailure } from './lib/clientFailure'
-import { useAppLoading, waitForAppLoadingCover } from './useAppLoading'
+import { setAppLoading, useAppLoading, waitForAppLoadingCover } from './useAppLoading'
+import { ProjectFileTreeState } from './projectFileTreeState'
 import { BudgetedCache, RebuildableStateCache } from './lib/budgetedCache'
 import { cloneDiagnosticDom } from './lib/diagnosticDom'
 import { readConversationHistory, readWorkbenchHistoryWindow } from './conversationHistory'
@@ -50,35 +60,45 @@ import ConversationTimeline from './components/WorkbenchConversation'
 import PagedSteps from './components/PagedSteps'
 import ChatWelcome from './components/ChatWelcome'
 import InspirationConversationPicker from './components/InspirationConversationPicker'
-import { onboardingGoals, resumeOnboarding, useOnboardingSession } from './onboarding'
-import { discussionPrompt, engineeringHandoffPrompt, isWorkbenchDiscussion, workbenchFlowBackend, workbenchFlowOptions } from '../../shared/workbenchFlow'
+import { ConversationPageTitle, ConversationRailToggle, type ConversationRailControl } from './components/ConversationPageHeader'
+import { onboardingGoals, onboardingTaskFor, resumeOnboarding, useOnboardingSession, type OnboardingModelChoice } from './onboarding'
+import { discussionPrompt, engineeringHandoffPrompt, isWorkbenchDiscussion, workbenchFlowOptions } from '../../shared/workbenchFlow'
 import { draftTargetFromMessage, missingDraftDetails } from '../../shared/draftProject'
 import { splitDiscussionChoices } from '../../shared/discussionChoices'
-import SettingsSections from './components/SettingsSections'
+const SettingsSections = lazy(() => import('./components/SettingsSections'))
 import { buildNavigationDefinitions } from './navigationDefinitions'
-import AppMaintenanceSettings from './components/AppMaintenanceSettings'
+const AppMaintenanceSettings = lazy(() => import('./components/AppMaintenanceSettings'))
 import ContributionSettings from './components/ContributionSettings'
 import AppChangelogDialog from './components/AppChangelogDialog'
-import type { AppChangelogSnapshot, AppChangelogTarget } from '../../shared/appChangelog'
+import AppChangelogTour from './components/AppChangelogTour'
+import { buildChangelogTourSteps, changelogTourTrack, isMajorRelease20, supportsChangelogTour, type ChangelogTourStep } from './changelogTour'
+import Release20Showcase from './components/Release20Showcase'
+import { APP_CHANGELOG, type AppChangelogSnapshot, type AppChangelogTarget } from '../../shared/appChangelog'
 import { appChangelogSettingsTargets } from './settingsDefinitions'
 import AboutAuthors from './components/AboutAuthors'
+import { ModMindStarInvite, ModMindStarLink, useProjectStarInvite } from './components/ModMindStar'
+import { CollaborationInvitation } from './components/CollaborationInvitation'
+import { claimProjectStarInvite, recordProjectUse } from './projectStarInvite'
 import ModelContextSetting from './components/ModelContextSetting'
 import ReasoningControl from './components/ReasoningControl'
 import ReasoningEffortSettings from './components/ReasoningEffortSettings'
 import QuotaModelPicker from './components/QuotaModelPicker'
-import { DEFAULT_CODEX_REASONING_EFFORTS, selectedReasoningEfforts } from '../../shared/modelReasoning'
-import type { WorkbenchTier } from '../../shared/smartWorkflow'
+import { DEFAULT_REASONING_EFFORT, DEFAULT_CODEX_REASONING_EFFORTS, selectedReasoningEfforts } from '../../shared/modelReasoning'
+import { visibleWorkbenchTiers, type WorkbenchTier } from '../../shared/smartWorkflow'
+import type { WorkbenchModelChoices } from './components/workbenchModelChoices'
 import ComposerAiControl from './components/ComposerAiControl'
 import { deviceModelCatalogKey } from '../../shared/deviceModelCatalog'
 import { loadQuotaModelCatalog } from './loadQuotaModelCatalog'
 import { modelCatalogCurrent, modelCatalogFailure, type CatalogProvider } from './components/ModelCatalogRows'
 import { useLiveAiSelection } from './useLiveAiSelection'
-import { useSurfaceAiSelection, resetSurfaceAiSelections } from './useSurfaceAiSelection'
-import type { QuotaModelSelection, QuotaModelSwitchResult } from '../../shared/quotaModels'
-import { defaultAiSelection } from '../../shared/aiSelection'
+import { useConversationFeatures } from './useConversationFeatures'
+import { applyConversationEffort, useSurfaceAiSelection, resetSurfaceAiSelections } from './useSurfaceAiSelection'
+import type { QuotaModelCatalog, QuotaModelSelection, QuotaModelSwitchResult } from '../../shared/quotaModels'
+import { ComposerConnections, composerConnections } from './useComposerConnections'
+import { LOCAL_CODEX_ACCOUNT, codexProfileReasoningOptions, defaultAiSelection, type ComposerModelRoute, type SurfaceAiSelection } from '../../shared/aiSelection'
 import MoreActions from './components/MoreActions'
 import { normalizeAppearance } from '../../shared/appTheme'
-import AppearanceSettings from './components/AppearanceSettings'
+const AppearanceSettings = lazy(() => import('./components/AppearanceSettings'))
 import ProjectStorageSettings from './components/ProjectStorageSettings'
 import { applyAppearance } from './theme'
 import { verifySettingsSave } from './settingsSaveResult'
@@ -155,7 +175,6 @@ import type {
   AiRecoveryInfo,
   AgentSettings,
   AppUpdateState,
-  AppVersionCheckResult,
   ExternalAgentStatus,
   LocalCodexScan,
   ExternalAgentConfiguration,
@@ -190,7 +209,7 @@ import type {
 } from '../../shared/types'
 import type { GiteeBuildResult, GiteeBuildSettings, GiteeBuildValidation } from '../../shared/production'
 import { AI_CONTINUATION_PROMPT, aiPromptFingerprint, isRepeatedAiPrompt } from '../../shared/aiPrompt'
-import { describeAiFailureForUser } from '../../shared/aiFailure'
+import { CODEX_USAGE_LIMIT_MESSAGE, describeAiFailureForUser } from '../../shared/aiFailure'
 import { noticeHeadline } from './workbenchNotices'
 import { AiNoticeDetails } from './components/AiNoticeDetails'
 import { appendMinecraftRuntimeEvent, type MinecraftRuntimeEvent } from '../../shared/minecraft'
@@ -201,6 +220,7 @@ import { FeaturePluginInstallGate } from './components/FeaturePluginInstallDialo
 import AiAttachmentPicker, { formatAiAttachmentContext } from './components/AiAttachmentPicker'
 import { useConfirmDialog, usePromptDialog } from './components/InteractionDialogs'
 import AppDialog from './components/AppDialog'
+import { ProjectListRow } from './components/ProjectListRow'
 import { CloseWindowDialog } from './components/CloseWindowDialog'
 import BuildDeliverySettings from './components/BuildDeliverySettings'
 import { RELEASE_SETTINGS_CHANGED } from './components/releaseSettings'
@@ -217,7 +237,6 @@ import SpecialistSession from './components/SpecialistSession'
 const loadDeveloperWorkbench = () => import('./components/developer/DeveloperWorkbench')
 const DeveloperWorkbench = lazy(loadDeveloperWorkbench)
 import { PluginPanelHost } from './components/PluginPanelHost'
-import { PluginsManager } from './components/PluginsManager'
 import { PluginOverlayLayer } from './components/PluginOverlayLayer'
 import type { PluginSnapshot } from '../../shared/plugins'
 import { appendUserTurn, appendWorkbenchFailure, parseStoredWorkbenchTimeline, normalizeWorkbenchTimeline, reduceWorkbenchOutput, reduceWorkbenchProgress, replayLiveWorkbenchEvents, replayWorkbenchEventsAsync, settleWorkbenchActivity, workbenchDeleteTimelineItem, workbenchDialogueToText, workbenchFinalDialogue, workbenchRewindTimelineTo, type WorkbenchTimelineItem } from './workbenchTimeline'
@@ -246,7 +265,8 @@ import appLogoDark from './assets/logo-wordmark-dark.svg'
 
 const MonacoCodeEditor = lazy(() => import('./components/MonacoCodeEditor'))
 const OnboardingGuide = lazy(() => import('./components/OnboardingGuide'))
-const CloudStorage = lazy(() => import('./components/CloudStorage'))
+const AccountPage = lazy(() => import('./components/AccountPage'))
+const ProjectBackupPanel = lazy(() => import('./components/CloudPages').then(module => ({ default: module.ProjectBackupPanel })))
 
 type ViewId = SidebarViewId
 type KnowledgeOrigin = 'workspace' | 'inspiration'
@@ -275,6 +295,15 @@ function normalizeProjectPath(value: string): string {
   return window.modmind.app.getPlatformInfo().os === 'windows' ? normalized.toLowerCase() : normalized
 }
 
+function projectChatSurfaceKey(projectPath: string): string {
+  return 'modmind-last-chat-surface:' + normalizeProjectPath(projectPath)
+}
+
+function readProjectChatSurface(projectPath: string): AiSurface {
+  try { return localStorage.getItem(projectChatSurfaceKey(projectPath)) === 'inspiration' ? 'inspiration' : 'workspace' }
+  catch { return 'workspace' }
+}
+
 const initialDetachedView = detachedWindowView()
 const isDetachedWindow = initialDetachedView !== null
 
@@ -286,9 +315,7 @@ type WorkbenchUiState = {
   plan: AiPlan | null
   todo: Array<{ id: string; title: string; status: 'pending' | 'in_progress' | 'completed' }>
   planning: boolean
-  processingStartedAt?: string
   taskState: BeginnerTaskState
-  timeline: AiTimelineItem[]
   outputStatus: 'idle' | 'running' | 'success' | 'error'
   recovery: AiRecoveryInfo | null
 }
@@ -301,9 +328,7 @@ const initialWorkbenchUiState: WorkbenchUiState = {
   plan: null,
   todo: [],
   planning: false,
-  processingStartedAt: undefined,
   taskState: 'idle',
-  timeline: [],
   outputStatus: 'idle',
   recovery: null
 }
@@ -323,13 +348,10 @@ type ProjectWorkbenchState = {
   aiPlan: AiPlan | null
   aiTodo: Array<{ id: string; title: string; status: 'pending' | 'in_progress' | 'completed' }>
   planning: boolean
-  processingStartedAt?: string
   runningBackend?: CodingBackend
-  switchingBackend?: CodingBackend | null
   workspaceSession: string
   conversations: WorkbenchConversation[]
   activeConversationId: string
-  aiTimeline: AiTimelineItem[]
   aiOutputStatus: 'idle' | 'running' | 'success' | 'error'
   aiRecovery: AiRecoveryInfo | null
   beginnerTaskState: BeginnerTaskState
@@ -344,22 +366,12 @@ type ProjectWorkbenchState = {
   minecraftEvents: MinecraftRuntimeEvent[]
 }
 
-type PendingBackendSwitch = {
-  project: string
-  conversation: string
-  acceptSelection: () => void
-  generation: number
-  backend: CodingBackend
-  previousBackend: CodingBackend
-  accepted: boolean
-}
-
 type WorkbenchPersistenceState = 'loading' | 'ready' | 'saving' | 'saved' | 'degraded' | 'error'
 
 function emptyProjectWorkbenchState(): ProjectWorkbenchState {
   return {
-    prompt: '', attachments: [], events: [], aiPlan: null, aiTodo: [], planning: false, processingStartedAt: undefined,
-    workspaceSession: '', conversations: [], activeConversationId: '', aiTimeline: [], aiOutputStatus: 'idle', runningBackend: undefined, switchingBackend: null,
+    prompt: '', attachments: [], events: [], aiPlan: null, aiTodo: [], planning: false,
+    workspaceSession: '', conversations: [], activeConversationId: '', aiOutputStatus: 'idle', runningBackend: undefined,
     aiRecovery: null, beginnerTaskState: 'idle', files: [], selectedFile: '', editorContent: '', editorDirty: false,
     buildResult: null, buildError: '', building: false, exportArtifactAvailable: false, minecraftEvents: []
   }
@@ -367,7 +379,6 @@ function emptyProjectWorkbenchState(): ProjectWorkbenchState {
 
 function workbenchCacheBytes(state: ProjectWorkbenchState): number {
   let bytes = (state.prompt.length + state.editorContent.length + state.buildError.length) * 2 + 4096
-  for (const item of state.aiTimeline) bytes += item.content.length * 2 + 512
   for (const item of state.events) bytes += (item.title.length + item.detail.length) * 2 + 256
   for (const item of state.conversations) bytes += item.title.length * 2 + 256
   return bytes + state.files.length * 512 + state.attachments.length * 2048
@@ -378,8 +389,8 @@ function preserveWorkbenchDraft(state: ProjectWorkbenchState): ProjectWorkbenchS
   // Journals, file trees and backup lists are rebuildable; pending user work is not.
   return { ...emptyProjectWorkbenchState(), prompt: state.prompt, attachments: state.attachments,
     editorContent: state.editorDirty ? state.editorContent : '', editorDirty: state.editorDirty, selectedFile: state.selectedFile,
-    planning: state.planning, building: state.building, processingStartedAt: state.processingStartedAt,
-    runningBackend: state.runningBackend, switchingBackend: state.switchingBackend, workspaceSession: state.workspaceSession,
+    planning: state.planning, building: state.building,
+    runningBackend: state.runningBackend, workspaceSession: state.workspaceSession,
     activeConversationId: state.activeConversationId, aiPlan: state.aiPlan, aiTodo: state.aiTodo,
     aiOutputStatus: state.aiOutputStatus, aiRecovery: state.aiRecovery, beginnerTaskState: state.beginnerTaskState }
 }
@@ -487,6 +498,7 @@ function externalAgentIcon(kind: ExternalAgentKind, size = 13): React.JSX.Elemen
 
 type ProductionSettingsPanelProps = {
   hideModel?: boolean
+  sourceActive: boolean
   aiSettings: BeginnerAiPreferences
   deviceState: DeviceConnectionState
   availableModels: AiModelInfo[]
@@ -501,6 +513,7 @@ type ProductionSettingsPanelProps = {
 
 function ProductionSettingsPanel({
   hideModel = false,
+  sourceActive,
   aiSettings,
   deviceState,
   availableModels,
@@ -525,7 +538,7 @@ function ProductionSettingsPanel({
         const select = modelSelectRef.current
         if (!select || select.disabled) return
         try { select.showPicker() } catch { select.focus() }
-      }}>模型</span><div><select ref={modelSelectRef} value={aiSettings.model} disabled={savingAiPreferences} onChange={(event) => onModelChange(event.target.value)}>{modelOptions.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}</select><button className="icon-button" type="button" title="刷新模型列表" disabled={scanningModels || savingAiPreferences || deviceState.status !== 'connected'} onClick={onScanModels}>{scanningModels ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}</button></div><small>{modelScanMessage}</small></label>}
+      }}>模型</span><div><select ref={modelSelectRef} value={sourceActive ? aiSettings.model : ''} disabled={savingAiPreferences} onChange={(event) => onModelChange(event.target.value)}>{!sourceActive && <option value="" disabled>选择要使用的模型</option>}{modelOptions.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}</select><button className="icon-button" type="button" title="刷新模型列表" disabled={scanningModels || savingAiPreferences || deviceState.status !== 'connected'} onClick={onScanModels}>{scanningModels ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}</button></div><small>{modelScanMessage}</small></label>}
       <div className="beginner-reasoning-control"><span>思考强度</span><ReasoningControl value={aiSettings.reasoningLevel} capabilities={modelCatalogCurrent(availableModels, aiSettings.model, aiSettings.account, aiSettings.group)?.reasoning} allowedEfforts={selectedReasoningEfforts(aiSettings.model, aiSettings.reasoningEffortOptions)} disabled={savingAiPreferences} onChange={onReasoningLevelChange} /></div>
       <div className="beginner-fast-control"><span>Fast 模式</span><label className="switch-control"><input aria-label="Fast 模式" type="checkbox" checked={fastUnavailable ? false : aiSettings.fastMode} disabled={savingAiPreferences || fastUnavailable} onChange={(event) => onFastModeChange(event.target.checked)} /><span aria-hidden="true" /></label><InfoTooltip><span>{(aiSettings.account ?? deviceState.account) === 'ls' ? 'LS 暂不支持 Fast 模式，原设置保留' : (aiSettings.billing ?? deviceState.billing) === 'free' ? '免费套餐不使用 Fast 模式，付费设置保留' : '同步 ModMind 账号的 Fast 服务设置'}</span></InfoTooltip></div>
     </section>
@@ -581,29 +594,51 @@ function FileTree({
   nodes,
   selectedPath,
   onSelect,
-  depth = 0
+  depth = 0,
+  projectPath,
+  treeState,
+  relative = '',
+  revision = 0
 }: {
   nodes: FileNode[]
   selectedPath: string
   onSelect: (node: FileNode) => void
   depth?: number
+  projectPath?: string
+  treeState: ProjectFileTreeState
+  relative?: string
+  revision?: number
 }): React.JSX.Element {
-  const [openFolders, setOpenFolders] = useState<Set<string>>(() => new Set(['src', 'src/main', 'src/main/java', 'docs']))
+  const [, redraw] = useReducer((value: number) => value + 1, 0)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [children, setChildren] = useState<FileNode[]>(() => treeState.cached(relative, revision) ?? [])
+  useLayoutEffect(() => {
+    if (!depth && rootRef.current) rootRef.current.scrollTop = treeState.scrollTop
+  }, [depth, treeState])
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!projectPath) return
+    let active = true
+    setError('')
+    void treeState.load(relative, revision, () => window.modmind.project.listChildren(projectPath, relative)).then(next => {
+      if (active) setChildren(next)
+    }).catch(reason => { if (active) setError(errorMessage(reason)) })
+    return () => { active = false }
+  }, [projectPath, relative, revision, retry, treeState])
 
   const toggle = (node: FileNode): void => {
     if (node.type === 'file') return onSelect(node)
-    setOpenFolders((current) => {
-      const next = new Set(current)
-      if (next.has(node.path)) next.delete(node.path)
-      else next.add(node.path)
-      return next
-    })
+    if (treeState.expanded.has(node.path)) treeState.expanded.delete(node.path)
+    else treeState.expanded.add(node.path)
+    redraw()
   }
 
   return (
-    <div className="file-tree">
-      {nodes.map((node) => {
-        const isOpen = openFolders.has(node.path)
+    <div className="file-tree" ref={rootRef} onScroll={depth ? undefined : event => { treeState.scrollTop = event.currentTarget.scrollTop }}>
+      {error && <div role="alert">{error} <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button></div>}
+      {(projectPath ? children : nodes).map((node) => {
+        const isOpen = treeState.expanded.has(node.path)
         return (
           <div key={node.path}>
             <button
@@ -625,8 +660,8 @@ function FileTree({
               )}
               <span>{node.name}</span>
             </button>
-            {node.type === 'directory' && isOpen && node.children ? (
-              <FileTree nodes={node.children} selectedPath={selectedPath} onSelect={onSelect} depth={depth + 1} />
+            {node.type === 'directory' && isOpen && (projectPath || node.children) ? (
+              <FileTree treeState={treeState} nodes={node.children ?? []} selectedPath={selectedPath} onSelect={onSelect} depth={depth + 1} projectPath={projectPath} relative={node.path} revision={revision} />
             ) : null}
           </div>
         )
@@ -664,6 +699,7 @@ function ProjectLauncher({
   onManageStudios,
   onDeveloper,
   featureActions,
+  featureContext,
   featureAccountKey,
   uiMode,
   onFeatureAction,
@@ -678,11 +714,12 @@ function ProjectLauncher({
   editorDirty: boolean
   importFeedback: { message: string; error?: boolean } | null
   onCreate: () => void
-  onOpen: () => void
+  onOpen: () => Promise<void>
   onAdopt: () => void
   onManageStudios: () => void
   onDeveloper: () => void
   featureActions: ReactNode
+  featureContext: Omit<FeaturePageContext, 'visible'>
   featureAccountKey: string
   uiMode: UiMode
   onFeatureAction: (project: ProjectInfo, action: FeatureProjectMenuAction) => Promise<void>
@@ -692,14 +729,27 @@ function ProjectLauncher({
   onRename: (project: ProjectInfo) => void
   onRefresh: () => Promise<void>
 }): React.JSX.Element {
-  const [menu, setMenu] = useState<{ entry: RecentProjectEntry; x: number; y: number; trigger: HTMLButtonElement | null } | null>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const [libraryTab, setLibraryTab] = useState<string>('recent')
+  const [cloudVisited, setCloudVisited] = useState(false)
+  const [cloudRefresh, setCloudRefresh] = useState(0)
+  const [uploadingPath, setUploadingPath] = useState('')
   const [projectQuery, setProjectQuery] = useState('')
   const [library, setLibrary] = useState<RecentProjectEntry[] | null>(null)
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState('')
   const [locationCheck, setLocationCheck] = useState<(ProjectLocationCheck & { name: string }) | null>(null)
   const features = useFeaturePlugins()
+  const [counts, setCounts] = useState<{ account: string; sizes: Record<string, number> }>({ account: '', sizes: {} })
+  const reportCount = useCallback((id: string, count: number) => setCounts(previous => {
+    const sizes = previous.account === featureAccountKey ? previous.sizes : {}
+    return sizes[id] === count ? previous : { account: featureAccountKey, sizes: { ...sizes, [id]: count } }
+  }), [featureAccountKey])
+  const libraries = Object.entries(features.modules).flatMap(([id, mod]) => mod.launcherLibrary ? [{ id, ...mod.launcherLibrary }] : [])
+  const visibleLibraries = libraries.filter(library => counts.account === featureAccountKey && counts.sizes[library.id] > 0)
+  const tabs = ['recent', 'cloud', ...visibleLibraries.map(lib => lib.id)]
+  useEffect(() => {
+    if (!tabs.includes(libraryTab)) setLibraryTab('recent')
+  }, [libraryTab, tabs.join('|')])
   const [featureStatuses, setFeatureStatuses] = useState<{ accountKey: string; values: FeatureRecentProjectStatuses }>()
   const statusPlugins = useMemo(() => features.catalog.filter(entry => entry.available && entry.manifest?.recentProjectStatus), [features.catalog])
   useEffect(() => {
@@ -743,34 +793,8 @@ function ProjectLauncher({
     return () => { current = false; window.removeEventListener('focus', refresh) }
   }, [projects])
 
-  useEffect(() => {
-    if (!menu) return
-    const close = (): void => setMenu(null)
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('resize', close)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('resize', close)
-    }
-  }, [menu])
-
-  useLayoutEffect(() => {
-    const panel = menuRef.current
-    if (!menu || !panel) return
-    panel.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - panel.offsetWidth - 8))}px`
-    panel.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - panel.offsetHeight - 8))}px`
-    panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-  }, [menu])
-
-  const closeMenu = (): void => {
-    menu?.trigger?.focus()
-    setMenu(null)
-  }
   const actions = window.modmind.project
   const run = async (label: string, operation: () => Promise<string | void>): Promise<void> => {
-    closeMenu()
     if (busy) return
     setBusy(label)
     setFeedback(null)
@@ -797,14 +821,61 @@ function ProjectLauncher({
     if (!entry.project) changeLocation(entry, 'relink', '重新定位')
     else void run('打开项目', () => onSelect(entry.project!))
   }
-  const entry = menu?.entry
-  const selected = entry?.project
+  const renderProjectMenu = (entry: RecentProjectEntry) => {
+    const selected = entry.project
+    return <>
+      {selected ? <>
+        <button type="button" role="menuitem" disabled={!features.ready || !projectStudioRequirement(records, selected).available} onClick={() => openEntry(entry)}><FolderOpen size={14} />打开项目</button>
+        {!selected.draft ? <button type="button" role="menuitem" disabled={Boolean(uploadingPath)} onClick={() => void run('上传到云端', async () => {
+          if (editorDirty && activeProject && normalizeProjectPath(activeProject.path) === normalizeProjectPath(entry.path)) throw new Error('请先保存当前项目的修改')
+          setUploadingPath(entry.path)
+          try {
+            const result = await window.modmind.remote.cloud.uploadProject(entry.path)
+            setCloudRefresh(value => value + 1)
+            return result.state === 'current' ? '云端已是最新版本' : '已上传到云端项目'
+          } finally { setUploadingPath('') }
+        })}><CloudUpload size={14} />上传到云端</button> : null}
+        <button type="button" role="menuitem" onClick={() => void run('查找目录', () => actions.reveal(undefined, entry.path))}><Folder size={14} />在文件管理器中显示</button>
+        <button type="button" role="menuitem" onClick={() => void run('打开编辑器', () => actions.openIde(entry.path))}><Code2 size={14} />用 VS Code 打开</button>
+      </> : <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relink', '重新定位')}><Search size={14} />重新定位项目…</button>}
+      <button type="button" role="menuitem" onClick={() => void run('复制路径', async () => { await navigator.clipboard.writeText(entry.path); return '已复制项目路径' })}><Copy size={14} />{selected ? '复制项目路径' : '复制旧路径'}</button>
+      {selected ? <>
+        <div className="project-menu-separator" role="separator" />
+        <button type="button" role="menuitem" onClick={() => void run('更新置顶', async () => { await actions.pinRecent(entry.path, !entry.pinned); await onRefresh() })}>{entry.pinned ? <PinOff size={14} /> : <Pin size={14} />}{entry.pinned ? '取消置顶' : '置顶项目'}</button>
+        <button type="button" role="menuitem" onClick={() => onRename(selected)}><Pencil size={14} />重命名项目…</button>
+        <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'duplicate', '复制项目')}><FolderPlus size={14} />复制为新项目…</button>
+        <div className="project-menu-separator" role="separator" />
+        <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relink', '重新定位')}><Search size={14} />重新定位项目…</button>
+        <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relocateTo', '迁移项目')}><ExternalLink size={14} />迁移项目到…</button>
+        <button type="button" role="menuitem" onClick={() => void run('检查项目', async () => { setLocationCheck({ name: entry.name, ...await actions.checkLocation(entry.path) }) })}><ListChecks size={14} />检查项目…</button>
+        <div className="project-menu-separator" role="separator" />
+        <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'exportBackup', '导出备份')}><Archive size={14} />导出项目备份…</button>
+      </> : null}
+      <div className="project-menu-separator" role="separator" />
+      {selected ? Object.entries(features.modules).flatMap(([id, module]) => {
+        if (!featurePageApplies(module, selected, uiMode)) return []
+        try {
+          return (module.recentProjectActions?.(selected, statuses?.[id]?.[entry.path]?.data) ?? []).map(action =>
+            <button key={id + ':' + action.id} type="button" role="menuitem" onClick={() => void run(action.label, () => onFeatureAction(selected, action))}>
+              {action.icon ? <action.icon size={14} /> : null}{action.label}
+            </button>)
+        } catch { return [] }
+      }) : null}
+      <button type="button" role="menuitem" onClick={() => void run('解除关联', () => onUnlink(entry))}><X size={14} />解除关联（保留文件）</button>
+      {selected ? <button className="project-menu-delete" type="button" role="menuitem" onClick={() => void run('删除项目', () => onDelete(selected))}><Trash2 size={14} />删除本地项目…</button> : null}
+    </>
+  }
   const status = busy ? { message: `${busy}…` } : feedback ?? importFeedback
+  const selectLibraryTab = (tab: typeof libraryTab): void => {
+    setLibraryTab(tab)
+    if (tab === 'cloud') setCloudVisited(true)
+  }
 
   return (
     <main className="project-launcher">
       <div className="project-launcher-header">
-        <div><h1>项目</h1></div>
+        <h1>项目</h1>
+        <button className="text-button" type="button" onClick={onDeveloper}><Code2 size={16} />ModMind开发者工作台</button>
       </div>
       <div className="project-launcher-list">
         <button className="project-launcher-action" type="button" onClick={onCreate}>
@@ -812,38 +883,46 @@ function ProjectLauncher({
           <span><strong>新建项目</strong></span>
           <ChevronRight size={17} />
         </button>
-        <button className="project-launcher-action" type="button" onClick={onOpen}>
+        <button className="project-launcher-action" type="button" aria-disabled={Boolean(busy)} onClick={() => void run('打开项目', onOpen)}>
           <span className="project-launcher-icon open"><FolderOpen size={19} /></span>
-          <span><strong>打开已有项目</strong></span>
+          <span><strong>打开 ModMind 项目</strong><small>选择已有项目文件夹，在原位置继续工作</small></span>
           <ChevronRight size={17} />
         </button>
         <button className="project-launcher-action" type="button" onClick={() => { setFeedback(null); onAdopt() }}>
           <span className="project-launcher-icon adopt"><PackageOpen size={19} /></span>
-          <span><strong>接管现有项目</strong><small>文件夹、ZIP、MRPack、ModMind 备份</small></span>
+          <span><strong>导入项目或恢复备份</strong><small>外部工程、ZIP、MRPack 或本地备份</small></span>
           <ChevronRight size={17} />
         </button>
-        <button className="project-launcher-action" type="button" onClick={onDeveloper}><span className="project-launcher-icon open"><Code2 size={19} /></span><span><strong>ModMind开发者工作台</strong></span><ChevronRight size={17} /></button>
         {featureActions}
       </div>
         <section className="recent-projects">
           <div className="recent-projects-toolbar">
-            <h2>最近项目 <span>{entries.length}</span></h2>
-            {entries.length > 0 ? <label className="project-search"><Search size={15} aria-hidden="true" /><input aria-label="搜索最近项目" placeholder="搜索名称、路径或版本" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />{projectQuery ? <button type="button" aria-label="清除项目搜索" onClick={() => setProjectQuery('')}><X size={13} /></button> : null}</label> : null}
+            <div className="project-library-tabs" role="tablist" aria-label="项目列表" onKeyDown={event => {
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+              event.preventDefault()
+              const step = event.key === 'ArrowLeft' ? -1 : 1
+              const tab = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(tabs.indexOf(libraryTab) + tabs.length + step) % tabs.length]
+              selectLibraryTab(tab)
+              event.currentTarget.querySelector<HTMLButtonElement>(`#project-library-${tab}-tab`)?.focus()
+            }}>
+              <button id="project-library-recent-tab" type="button" role="tab" aria-selected={libraryTab === 'recent'} aria-controls="project-library-recent" tabIndex={libraryTab === 'recent' ? 0 : -1} onClick={() => selectLibraryTab('recent')}>
+                最近项目 <span aria-hidden="true">{entries.length}</span>
+              </button>
+              <button id="project-library-cloud-tab" type="button" role="tab" aria-selected={libraryTab === 'cloud'} aria-controls="project-library-cloud" tabIndex={libraryTab === 'cloud' ? 0 : -1} onClick={() => selectLibraryTab('cloud')}>云端项目</button>
+              {visibleLibraries.map(lib => <button key={lib.id} id={`project-library-${lib.id}-tab`} type="button" role="tab" aria-selected={libraryTab === lib.id} aria-controls={`project-library-${lib.id}`} tabIndex={libraryTab === lib.id ? 0 : -1} onClick={() => selectLibraryTab(lib.id)}>{lib.label} <span aria-hidden="true">{counts.sizes[lib.id]}</span></button>)}
+            </div>
+            {libraryTab === 'recent' && entries.length > 0 ? <label className="project-search"><Search size={15} aria-hidden="true" /><input aria-label="搜索最近项目" placeholder="搜索名称、路径或版本" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />{projectQuery ? <button type="button" aria-label="清除项目搜索" onClick={() => setProjectQuery('')}><X size={13} /></button> : null}</label> : null}
           </div>
+          <div id="project-library-recent" role="tabpanel" aria-labelledby="project-library-recent-tab" tabIndex={0} hidden={libraryTab !== 'recent'}>
           <div className="recent-project-list">
-            {filteredProjects.map((recent) => {
+            {libraryTab === 'recent' && filteredProjects.map((recent) => {
               const required = recent.project ? projectStudioRequirement(records, recent.project) : null
               const studioMissing = Boolean(required && features.ready && !required.available)
-              return <div className={`recent-project-row${studioMissing ? ' studio-missing' : ''}`} key={recent.path} onContextMenu={(event) => {
-                event.preventDefault()
-                if (busy) return
-                const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.recent-project-more')
-                const bounds = trigger?.getBoundingClientRect()
-                setMenu({ entry: recent, x: event.clientX || bounds?.left || 8, y: event.clientY || bounds?.bottom || 8, trigger })
-              }}>
+              return <ProjectListRow name={recent.name} key={recent.path} className={studioMissing ? 'studio-missing' : ''} disabled={Boolean(busy)} renderMenu={() => renderProjectMenu(recent)}>
                 <button className="recent-project-main" type="button" disabled={Boolean(busy || (recent.project && (!features.ready || studioMissing)))} title={studioMissing ? `需要下载${required?.name}` : undefined} onClick={() => openEntry(recent)}>
                   <span className="project-launcher-icon project"><Box size={18} /></span>
                   <span><strong>{recent.pinned ? <Pin size={12} aria-label="已置顶" /> : null}{recent.name}
+                    {uploadingPath === recent.path ? <span className="recent-project-feature-status" role="status">正在上传…</span> : null}
                     {statusPlugins.flatMap(plugin => {
                       const status = statuses?.[plugin.id]?.[recent.path]
                       return status?.label ? [<span key={plugin.id} className="recent-project-feature-status" data-attention={status.attention || undefined}>{status.label}</span>] : []
@@ -851,56 +930,21 @@ function ProjectLauncher({
                   <span className={`recent-project-meta${recent.project ? '' : ' project-path-unavailable'}`}>{recent.project ? `${platformLabel(recent.project.loader)} · ${recent.project.minecraftVersion}` : '路径不可用'}</span>
                 </button>
                 {studioMissing ? <button className="recent-project-remove" type="button" title={`下载或启用${required?.name}`} aria-label={`下载或启用${required?.name}`} onClick={onManageStudios}><Download size={15} /></button> : null}
-                <button className="recent-project-remove recent-project-more" type="button" disabled={Boolean(busy)} title="更多项目操作" aria-label={`更多项目操作 ${recent.name}`} aria-haspopup="menu" aria-expanded={entry?.path === recent.path} onPointerDown={event => event.stopPropagation()} onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  setMenu(entry?.path === recent.path ? null : { entry: recent, x: rect.right - 218, y: rect.bottom + 4, trigger: event.currentTarget })
-                }}><MoreHorizontal size={16} /></button>
-              </div>
+              </ProjectListRow>
             })}
             {!filteredProjects.length ? <div className="recent-project-empty"><FolderOpen size={24} strokeWidth={1.4} aria-hidden="true" /><strong>{entries.length ? '没有找到匹配的项目' : '你的项目会出现在这里'}</strong><p>{entries.length ? '试试其他名称、路径或目标版本。' : '新建一个项目，或打开已有作品，继续你的创作。'}</p></div> : null}
           </div>
+          </div>
+          <div id="project-library-cloud" className="project-library-cloud" role="tabpanel" aria-labelledby="project-library-cloud-tab" tabIndex={0} hidden={libraryTab !== 'cloud'}>
+            {cloudVisited ? <Suspense fallback={<p role="status">正在读取云端项目…</p>}>
+              <ProjectBackupPanel onOpen={onSelect} active={libraryTab === 'cloud'} refreshToken={cloudRefresh} />
+            </Suspense> : null}
+          </div>
+          {libraries.map(({ id, component: Library }) => <div key={featureAccountKey + id} role="tabpanel" id={`project-library-${id}`} aria-labelledby={`project-library-${id}-tab`} hidden={libraryTab !== id}>
+            <Library {...featureContext} visible={libraryTab === id} reportCount={reportCount} />
+          </div>)}
           <div className="project-launcher-status" role={status?.error ? 'alert' : 'status'} title={status?.message}>{status?.message}</div>
         </section>
-      {entry ? <div ref={menuRef} className="project-context-menu" role="menu" aria-label={`${entry.name} 项目操作`} onPointerDown={event => event.stopPropagation()} onKeyDown={event => {
-        if (!['Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-        if (event.key !== 'Tab') event.preventDefault()
-        if (event.key === 'Escape' || event.key === 'Tab') { closeMenu(); return }
-        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
-        const index = items.indexOf(document.activeElement as HTMLButtonElement)
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-        items[next]?.focus()
-      }}>
-        {selected ? <>
-          <button type="button" role="menuitem" disabled={!features.ready || !projectStudioRequirement(records, selected).available} onClick={() => openEntry(entry)}><FolderOpen size={14} />打开项目</button>
-          <button type="button" role="menuitem" onClick={() => void run('查找目录', () => actions.reveal(undefined, entry.path))}><Folder size={14} />在文件管理器中显示</button>
-          <button type="button" role="menuitem" onClick={() => void run('打开编辑器', () => actions.openIde(entry.path))}><Code2 size={14} />用 VS Code 打开</button>
-        </> : <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relink', '重新定位')}><Search size={14} />重新定位项目…</button>}
-        <button type="button" role="menuitem" onClick={() => void run('复制路径', async () => { await navigator.clipboard.writeText(entry.path); return '已复制项目路径' })}><Copy size={14} />{selected ? '复制项目路径' : '复制旧路径'}</button>
-        {selected ? <>
-          <div className="project-menu-separator" role="separator" />
-          <button type="button" role="menuitem" onClick={() => void run('更新置顶', async () => { await actions.pinRecent(entry.path, !entry.pinned); await onRefresh() })}>{entry.pinned ? <PinOff size={14} /> : <Pin size={14} />}{entry.pinned ? '取消置顶' : '置顶项目'}</button>
-          <button type="button" role="menuitem" onClick={() => { closeMenu(); onRename(selected) }}><Pencil size={14} />重命名项目…</button>
-          <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'duplicate', '复制项目')}><FolderPlus size={14} />复制为新项目…</button>
-          <div className="project-menu-separator" role="separator" />
-          <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relink', '重新定位')}><Search size={14} />重新定位项目…</button>
-          <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'relocateTo', '迁移项目')}><ExternalLink size={14} />迁移项目到…</button>
-          <button type="button" role="menuitem" onClick={() => void run('检查项目', async () => { setLocationCheck({ name: entry.name, ...await actions.checkLocation(entry.path) }) })}><ListChecks size={14} />检查项目…</button>
-          <div className="project-menu-separator" role="separator" />
-          <button type="button" role="menuitem" onClick={() => changeLocation(entry, 'exportBackup', '导出备份')}><Archive size={14} />导出项目备份…</button>
-        </> : null}
-        <div className="project-menu-separator" role="separator" />
-        {selected ? Object.entries(features.modules).flatMap(([id, module]) => {
-          if (!featurePageApplies(module, selected, uiMode)) return []
-          try {
-            return (module.recentProjectActions?.(selected, statuses?.[id]?.[entry.path]?.data) ?? []).map(action =>
-              <button key={id + ':' + action.id} type="button" role="menuitem" onClick={() => void run(action.label, () => onFeatureAction(selected, action))}>
-                {action.icon ? <action.icon size={14} /> : null}{action.label}
-              </button>)
-          } catch { return [] }
-        }) : null}
-        <button type="button" role="menuitem" onClick={() => void run('解除关联', () => onUnlink(entry))}><X size={14} />解除关联（保留文件）</button>
-        {selected ? <button className="project-menu-delete" type="button" role="menuitem" onClick={() => void run('删除项目', () => onDelete(selected))}><Trash2 size={14} />删除本地项目…</button> : null}
-      </div> : null}
       {locationCheck ? <div className="modal-backdrop" role="presentation" onMouseDown={() => setLocationCheck(null)}><div className="dialog interaction-dialog project-check-dialog" role="dialog" aria-modal="true" aria-label="项目检查结果" onMouseDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') setLocationCheck(null) }}>
         <div className="dialog-header"><div><h2>{locationCheck.success ? '项目检查通过' : '项目有待处理的问题'}</h2><p>{locationCheck.name} · 本地文件与配置检查</p></div></div>
         {locationCheck.issues.length ? <ul>{locationCheck.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul> : null}
@@ -949,6 +993,20 @@ function AdoptProjectDialog({
   onAdopted: (project: ProjectInfo) => void
 }): React.JSX.Element {
   const [form, setForm] = useState({ sourcePath: analysis.sourcePath, ...analysis.inferred })
+  const request = useRef<string>()
+  const [progress, setProgress] = useState<AdoptionProgress>()
+  const [cancelling, setCancelling] = useState(false)
+  useEffect(() => {
+    if (analysis.copyPreview) return window.modmind.project.onAdoptionProgress(event => {
+      if (request.current === event.id) setProgress(event)
+    })
+  }, [analysis])
+  const cancelCopy = async () => {
+    if (!request.current) return
+    setCancelling(true)
+    try { await window.modmind.project.cancelAdoption(request.current) }
+    catch (reason) { setError(errorMessage(reason)); setCancelling(false) }
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const features = useFeaturePlugins()
@@ -973,24 +1031,29 @@ function AdoptProjectDialog({
         : 'API 文档'
 
   const adopt = async (): Promise<void> => {
+    if (request.current) return
     if (!adoptionInput.loader) { setError('请先确认目标加载器'); return }
     setBusy(true)
     setError('')
     try {
-      const project = await window.modmind.project.adoptExisting({ ...adoptionInput, loader: adoptionInput.loader })
+      const adoptionId = analysis.copyPreview ? crypto.randomUUID() : undefined
+      request.current = adoptionId
+      setCancelling(false)
+      setProgress(adoptionId ? { id: adoptionId, phase: 'checking' } : undefined)
+      const project = await window.modmind.project.adoptExisting({ ...adoptionInput, loader: adoptionInput.loader, adoptionId })
       if (project) onAdopted(project)
       else setBusy(false)
     } catch (reason) {
       setError(errorMessage(reason))
       setBusy(false)
-    }
+    } finally { request.current = undefined; setProgress(undefined) }
   }
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={busy ? undefined : onClose}>
       <div className="dialog adopt-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="dialog-header">
-          <div><h2>接管现有项目</h2><p>{analysis.sourcePath}</p></div>
+          <div><h2>导入外部项目</h2><p>{analysis.sourcePath}</p></div>
           <button className="icon-button" title="关闭" disabled={busy} onClick={onClose}><X size={17} /></button>
         </div>
         <div className="adopt-dialog-content">
@@ -1009,9 +1072,10 @@ function AdoptProjectDialog({
         {error ? <div className="inline-error"><CircleAlert size={15} />{error}</div> : null}
         </div>
         <div className="dialog-footer">
-          <button className="secondary-button" disabled={busy} onClick={onClose}>取消</button>
+          {busy && progress && <span role="status">{progress.phase === 'copying' ? '正在复制 ' + progress.files + '/' + progress.totalFiles : progress.phase === 'finishing' ? '正在完成导入' : '正在检查项目'}</span>}
+          <button className="secondary-button" disabled={busy && (!request.current || cancelling || progress?.phase === 'finishing')} onClick={busy ? () => void cancelCopy() : onClose}>{cancelling && busy ? '正在取消…' : '取消'}</button>
           <button className="primary-button" disabled={busy || !ready || !adoptionInput.loader || !adoptionInput.name?.trim() || !form.namespace.trim() || analysis.minecraftVersions !== undefined && !adoptionInput.minecraftVersion?.trim()} onClick={() => void adopt()}>
-            {busy ? <LoaderCircle className="spin" size={16} /> : <PackageOpen size={16} />}{analysis.kind === 'complete' ? '接管此项目' : analysis.kind === 'modpack' ? '接管此整合包' : '创建项目并导入'}
+            {busy ? <LoaderCircle className="spin" size={16} /> : <PackageOpen size={16} />}{analysis.kind === 'complete' ? '导入此项目' : analysis.kind === 'modpack' ? '导入此整合包' : '创建项目并导入'}
           </button>
         </div>
       </div>
@@ -1025,7 +1089,7 @@ function ExistingImportPicker({ onClose, onSelect }: { onClose: () => void; onSe
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <div className="dialog import-picker-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="dialog-header">
-          <div><h2>接管现有项目</h2></div>
+          <div><h2>导入项目或恢复备份</h2></div>
           <button className="icon-button" title="关闭" onClick={onClose}><X size={17} /></button>
         </div>
         <div className="import-picker-options">
@@ -1057,7 +1121,7 @@ function ProjectInspectionDialog({ kind, progress, error, onClose, onRetry }: {
   onClose?: () => void
   onRetry?: () => void
 }): React.JSX.Element {
-  const title = kind === 'mod' ? '接管模组或插件' : '接管现有项目'
+  const title = kind === 'mod' ? '接管模组或插件' : '导入外部项目'
   const phase = progress?.phase === 'extracting' ? '正在解压项目' : '正在识别项目'
   const detail = progress?.sourceName ?? (kind === 'mod' ? '正在读取 JAR 描述文件、识别模组或插件平台' : '正在读取项目')
   const percent = progress?.phase === 'extracting' ? progress.percent : undefined
@@ -1152,32 +1216,58 @@ function saveConversationProjection(...args: Parameters<ModMindApi['conversation
 
 const EMPTY_INSPIRATION_MODELS: AiModelInfo[] = []
 
-export function InspirationWorkspace({ project, visible, deviceState, codingBackend, aiDefaults, externalAgents, defaultModels = EMPTY_INSPIRATION_MODELS, defaultProviders, sidebarRequest, sidebarChange, onSelected, onBusyChange, onConnectionRequired, onSendToCoding, onOpenProjectKnowledge, composerActions, mokoIntro }: {
+export function InspirationWorkspace({ project, visible, deviceState, codingBackend, aiDefaults, externalAgents, activeProfileId, codexProfiles, defaultModels = EMPTY_INSPIRATION_MODELS, defaultProviders, catalogLoading, managedModel, sidebarRequest, sidebarChange, conversationRail, onSelected, onBusyChange, onConnectionRequired, onSendToCoding, onOpenProjectKnowledge, composerActions, mokoIntro }: {
   project: ProjectInfo
   visible: boolean
   deviceState: DeviceConnectionState
   codingBackend: AgentSettings['codingBackend']
   aiDefaults?: BeginnerAiPreferences
+  activeProfileId?: string
+  codexProfiles?: AgentSettings['codexProfiles']
   externalAgents?: AgentSettings['externalAgents']
   defaultModels?: AiModelInfo[]
+  catalogLoading?: boolean
   defaultProviders?: CatalogProvider[]
+  managedModel?: Omit<WorkbenchModelChoices, 'onTierChange'>
   onSelected?: (selection: {path:string; id:string}) => void
   sidebarRequest?: { project: string; id?: string }
   sidebarChange?: import('../../shared/types').ConversationSummary
+  conversationRail?: ConversationRailControl
   onBusyChange: (busy: boolean) => void
   onConnectionRequired: () => void
-  onSendToCoding: (prompt: string) => void
+  onSendToCoding: (prompt: string) => Promise<void>
   onOpenProjectKnowledge: (content?: string) => void
   composerActions?: ReactNode
-  mokoIntro?: { conversationId: string; active: boolean; onPrepared: () => void; onComplete: () => void }
+  mokoIntro?: {
+    conversationId: string
+    active: boolean
+    goalName?: string
+    taskName?: string
+    starters?: readonly string[]
+    aiReady: boolean
+    handoffTipPending?: boolean
+    onDismissHandoffTip: () => void
+    onOpenAccount: () => void
+    onOpenCustomApi: () => void
+    onPrepared: () => void
+    onComplete: () => void
+  }
 }): React.JSX.Element {
   const { confirm: confirmMessageAction, dialog: messageActionDialog } = useConfirmDialog()
   const { prompt: promptConversationName, dialog: conversationNameDialog } = usePromptDialog()
   const [conversations, setConversations] = useState<InspirationConversation[]>([])
   const [historyPreview, setHistoryPreview] = useState<HistoryPreviewTarget>()
-  const [historyBusy, setHistoryBusy] = useState(false)
-  const historyMutationRef = useRef(false)
   const [activeConversationId, setActiveConversationId] = useState('')
+  const activeInspirationConversationIdRef = useRef(activeConversationId)
+  activeInspirationConversationIdRef.current = activeConversationId
+  const historyMutations = useRef(new Set<string>())
+  const [, refreshPending] = useState(0)
+  const historyBusy = historyMutations.current.has(activeConversationId)
+  const setHistoryBusy = (busy: boolean, id = activeConversationId): void => {
+    if (busy) historyMutations.current.add(id)
+    else historyMutations.current.delete(id)
+    refreshPending(value => value + 1)
+  }
   const [mokoInputConversation, setMokoInputConversation] = useState('')
   const [hydrated, setHydrated] = useState(false)
   const [historyLoadError, setHistoryLoadError] = useState('')
@@ -1188,8 +1278,9 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   const [draft, setDraft] = useState('')
   const [promptDrafts, setPromptDrafts] = useState(() => new Map<string, Map<string, string>>())
   const [attachments, setAttachments] = useState<AiAttachment[]>([])
-  const localRuns = useRef(new Map<string, { sessionId: string; started: number; stopping: boolean; answered: boolean }>())
+  const localRuns = useRef(new Map<string, { sessionId: string; stopping: boolean; answered: boolean }>())
   const [, updateRuns] = useState(0)
+  const steeringInspiration = useRef(false)
   const currentRun = localRuns.current.get(activeConversationId)
   const busy = Boolean(currentRun)
   const composerDrafts = useRef(new Map<string, { text: string; attachments: AiAttachment[] }>())
@@ -1201,67 +1292,86 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   }
   const inspirationCacheScopeRef = useRef({ visible, busy, activeConversationId })
   inspirationCacheScopeRef.current = { visible, busy, activeConversationId }
-  const [aiOverride, setAiOverride] = useSurfaceAiSelection('inspiration', project.path, activeConversationId)
-  const defaultBackend = codingBackend
-  const activeAiOverride = aiOverride?.backend === defaultBackend ? aiOverride : undefined
-  const aiSelection = activeAiOverride ?? defaultAiSelection(defaultBackend, aiDefaults ?? { model: '', reasoningLevel: 'auto', fastMode: false }, externalAgents)
-  const aiAllowedEfforts = aiSelection.backend === 'quota' ? selectedReasoningEfforts(aiSelection.model, aiDefaults?.reasoningEffortOptions)
-    : aiSelection.backend === 'codex' ? selectedReasoningEfforts(aiSelection.model, externalAgents?.codex?.reasoningEffortOptions) : undefined
+  const [aiOverride, setAiOverride, effort, chooseEffort, hasPinnedAiSelection] = useSurfaceAiSelection('inspiration', project.path, activeConversationId)
+  const managedTier = hasPinnedAiSelection ? aiOverride?.managedTier : managedModel?.tier
+  const managedTierRef = useRef(managedTier)
+  managedTierRef.current = managedTier
+  const defaultBackend = managedTier ? 'quota' : codingBackend
+  const activeAiOverride = hasPinnedAiSelection || (!managedTier && aiOverride?.backend === defaultBackend) ? aiOverride : undefined
+  const managedInspirationModel = managedModel && { ...managedModel, tier: managedTier, onTierChange: async (tier: WorkbenchTier) => {
+    modelSwitches.current.delete(activeConversationId)
+    setAiOverride({ backend: 'quota', managedTier: tier, model: tier, reasoningLevel: DEFAULT_REASONING_EFFORT })
+    managedTierRef.current = tier
+    setAiScanMessage('')
+    return true
+  } }
+  const baseSelection = activeAiOverride ?? defaultAiSelection(defaultBackend, aiDefaults ?? { model: '', reasoningLevel: DEFAULT_REASONING_EFFORT, fastMode: false }, externalAgents)
+  const effortOptions = baseSelection.backend === 'quota' ? aiDefaults?.reasoningEffortOptions
+    : codexProfileReasoningOptions(baseSelection.codexProfileId, activeProfileId, externalAgents, codexProfiles)
+  const aiSelection = applyConversationEffort(baseSelection.backend === 'codex' && !baseSelection.codexProfileId && activeProfileId ? { ...baseSelection, codexProfileId: activeProfileId } : baseSelection, effort, effortOptions)
+  const aiAllowedEfforts = selectedReasoningEfforts(aiSelection.model, effortOptions)
   const [independentModels, setIndependentModels] = useState<{ backend: string; models: AiModelInfo[]; providers?: CatalogProvider[] }>({ backend: '', models: [] })
-  const aiModels = independentModels.backend === aiSelection.backend ? independentModels.models : aiSelection.backend === 'quota' ? defaultModels : []
-  const aiProviders = independentModels.backend === aiSelection.backend ? independentModels.providers : aiSelection.backend === 'quota' ? defaultProviders : undefined
+  const aiModels = independentModels.backend === 'quota' ? independentModels.models : defaultModels
+  const aiProviders = independentModels.backend === 'quota' ? independentModels.providers : defaultProviders
   const [aiScanMessage, setAiScanMessage] = useState('')
-  useLiveAiSelection(aiSelection, project.path, 'inspiration', activeConversationId, setAiScanMessage)
+  useEffect(() => setAiScanMessage(''), [activeConversationId])
+  useLiveAiSelection(aiSelection, project.path, 'inspiration', activeConversationId, setAiScanMessage, !managedTier)
   useEffect(() => {
     const reset = (): void => setAiScanMessage('')
     window.addEventListener('modmind-ai-defaults-applied', reset)
     return () => window.removeEventListener('modmind-ai-defaults-applied', reset)
   }, [])
-  const [aiModelSwitching, setAiModelSwitching] = useState(false)
   const [aiModelScanning, setAiModelScanning] = useState(false)
   const inspirationDiscoveryRef = useRef(false)
-  const inspirationSwitchRef = useRef<Promise<boolean> | null>(null)
-  const inspirationSwitchTailRef = useRef<Promise<void>>(Promise.resolve())
-  const inspirationSwitchRequestRef = useRef(0)
-  const inspirationWaitingRef = useRef(false)
-  const inspirationWaitToken = useRef(0)
-  const inspirationSelectionRef = useRef(aiSelection)
-  inspirationSelectionRef.current = aiSelection
-  const selectInspirationModel = async (model: string, option?: QuotaModelSelection): Promise<boolean> => {
+  const [pendingCatalogReads, setPendingCatalogReads] = useState(0)
+  const modelSwitches = useRef(new Map<string, { ready: Promise<typeof aiSelection | undefined>; waiting?: symbol }>())
+  const aiModelSwitching = modelSwitches.current.has(activeConversationId)
+  const selectInspirationModel = async (model: string, option?: QuotaModelSelection & ComposerModelRoute): Promise<boolean> => {
     if (historyBusy) return false
-    if (aiSelection.backend !== 'quota') { setAiOverride({ ...aiSelection, model, reasoningLevel: 'auto' }); return true }
-    // Clicks during a running switch queue instead of being dropped; the last one wins.
-    const mine = ++inspirationSwitchRequestRef.current
-    const run = inspirationSwitchTailRef.current.then(async (): Promise<boolean> => {
-      if (mine !== inspirationSwitchRequestRef.current) return false
-      setAiModelSwitching(true)
+    if (option?.codexProfileId) {
+      modelSwitches.current.delete(activeConversationId)
+      managedTierRef.current = undefined
+      setAiOverride({ backend: 'codex', codexProfileId: option.codexProfileId, model, reasoningLevel: DEFAULT_REASONING_EFFORT })
+      setAiScanMessage('')
+      return true
+    }
+    const id = activeConversationId
+    const previous = modelSwitches.current.get(id)
+    const change = { ready: Promise.resolve<typeof aiSelection | undefined>(undefined) }
+    modelSwitches.current.set(id, change)
+    refreshPending(value => value + 1)
+    change.ready = Promise.resolve(previous?.ready).then(async () => {
+      if (modelSwitches.current.get(id) !== change) return
       try {
-        let result = await window.modmind.device.selectModel(model, { ...option, scope: 'inspiration' }, { projectPath: project.path, conversationId: activeConversationId })
+        const select = () => window.modmind.device.selectModel(model, { ...option, scope: 'inspiration' }, { projectPath: project.path, conversationId: id })
+        let result = await select()
         if (result.status !== 'ok' && /另一个界面正在切换模型|正在切换模型/.test(result.message)) {
           await new Promise(resolve => setTimeout(resolve, 1200))
-          result = await window.modmind.device.selectModel(model, { ...option, scope: 'inspiration' }, { projectPath: project.path, conversationId: activeConversationId })
+          result = await select()
         }
         if (result.status !== 'ok') throw new Error(result.message)
+        if (modelSwitches.current.get(id) !== change) return
         setIndependentModels({ backend: 'quota', models: result.catalog.models, providers: result.catalog.providers })
-        const next = { backend: aiSelection.backend, ...(result.selection ?? { model, reasoningLevel: 'auto' as const, account: option?.account, billing: option?.billing, group: option?.group }) }
-        inspirationSelectionRef.current = next; setAiOverride(next); setAiScanMessage('')
-        return true
+        const next = { backend: 'quota' as const, ...(result.selection ?? { model, reasoningLevel: DEFAULT_REASONING_EFFORT, account: option?.account, billing: option?.billing, group: option?.group }) }
+        managedTierRef.current = undefined
+        setAiOverride(next)
+        if (activeInspirationConversationIdRef.current === id) setAiScanMessage('')
+        return next
       } catch (error) {
-        setAiScanMessage(modelCatalogFailure(aiFailureMessage(error)))
-        void window.modmind.device.getModelCatalog().then(catalog => setIndependentModels({ backend: 'quota', models: catalog.models, providers: catalog.providers })).catch(() => undefined)
-        return false
-      } finally {
-        if (mine === inspirationSwitchRequestRef.current) setAiModelSwitching(false)
+        if (activeInspirationConversationIdRef.current === id) setAiScanMessage(modelCatalogFailure(aiFailureMessage(error)))
       }
+    }).finally(() => {
+      if (modelSwitches.current.get(id) === change) modelSwitches.current.delete(id)
+      refreshPending(value => value + 1)
     })
-    inspirationSwitchTailRef.current = run.then(() => undefined, () => undefined)
-    inspirationSwitchRef.current = run
-    return await run
+    return Boolean(await change.ready)
   }
   const scanInspirationAi = async (refresh = false): Promise<void> => {
     if (!window.modmind.inspiration?.listModels || inspirationDiscoveryRef.current) return
     if (refresh) { inspirationDiscoveryRef.current = true; setAiModelScanning(true); setAiScanMessage('正在读取模型列表…') }
-    const backend = aiSelection.backend
+    const backend = 'quota'
+    if (deviceState.status !== 'connected') { inspirationDiscoveryRef.current = false; setAiModelScanning(false); setAiScanMessage(''); return }
+    setPendingCatalogReads(count => count + 1)
     try {
       const catalog = backend === 'quota' && deviceState.provider !== 'custom' ? await loadQuotaModelCatalog(saved => {
         setIndependentModels({ backend, models: saved.models, providers: saved.providers })
@@ -1270,42 +1380,28 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
       setIndependentModels({ backend, models, providers: catalog?.providers }); setAiScanMessage('')
     }
     catch (error) { setAiScanMessage(aiFailureMessage(error)) }
-    finally { if (refresh) { inspirationDiscoveryRef.current = false; setAiModelScanning(false) } }
+    finally {
+      setPendingCatalogReads(count => count - 1)
+      if (refresh) { inspirationDiscoveryRef.current = false; setAiModelScanning(false) }
+    }
   }
-  useEffect(() => { if (visible) void scanInspirationAi() }, [visible, aiSelection.backend, defaultModels, defaultProviders])
-  const attachmentInput = useAiAttachments({ attachments, onChange: setAttachments, projectPath: project.path, conversationId: activeConversationId, disabled: busy || historyBusy || !visible || !hydrated })
-  const [thinkingSeconds, setThinkingSeconds] = useState(0)
+  useEffect(() => { if (visible) void scanInspirationAi() }, [visible, deviceState.status, defaultModels, defaultProviders])
+  const attachmentInput = useAiAttachments({ attachments, onChange: setAttachments, projectPath: project.path, conversationId: activeConversationId, disabled: historyBusy || !visible || !hydrated })
   const [persistenceWarning, setPersistenceWarning] = useState('')
   const [attachmentReplayWarning, setAttachmentReplayWarning] = useState('')
   const sendTokenRef = useRef(0)
 
   const initialInspirationSavesRef = useRef(new Map<string, Promise<void>>())
   const inspirationAttachmentRestoreTokenRef = useRef(0)
-  const activeInspirationConversationIdRef = useRef('')
   const sessionResetConversationIdsRef = useRef(new Set<string>())
   const conversationGenerationRef = useRef(new Map<string, number>())
-  const inspirationSessionRef = useRef('')
   const remoteInspirationSequenceRef = useRef<{ conversationId: string; generation: number; sequence: number } | null>(null)
-  const inspirationConversationRef = useRef('')
-  const finalAnswerSessionRef = useRef('')
-  const ignoredInspirationSessionRef = useRef('')
 
 
   const storageKey = `modmind-inspiration:${project.path}`
-  const [features, setFeatures] = useState<InspirationFeatures>(() => {
-    try { return readInspirationFeatures(localStorage.getItem(`modmind-inspiration-features:${project.path}`)) }
-    catch { return readInspirationFeatures(null) }
-  })
+  const [features, changeFeatures] = useConversationFeatures('modmind-inspiration-features:' + project.path, project.path, activeConversationId, readInspirationFeatures)
   const [evidenceHref, setEvidenceHref] = useState('')
-  useEffect(() => {
-    setEvidenceHref('')
-    try { setFeatures(readInspirationFeatures(localStorage.getItem(`modmind-inspiration-features:${project.path}`))) } catch { setFeatures(readInspirationFeatures(null)) }
-  }, [project.path])
-  const changeFeatures = (next: InspirationFeatures): void => {
-    setFeatures(next)
-    try { localStorage.setItem(`modmind-inspiration-features:${project.path}`, JSON.stringify(next)) }
-    catch { setPersistenceWarning('分析功能选择暂时无法保存；本轮选择仍然生效') }
-  }
+  useEffect(() => setEvidenceHref(''), [project.path, activeConversationId])
 
   const activeInspirationConversation = conversations.find((conversation) => conversation.id === activeConversationId)
   const messages = activeInspirationConversation?.messages ?? []
@@ -1318,10 +1414,6 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     }
     return -1
   }, [messages])
-
-  useEffect(() => {
-    activeInspirationConversationIdRef.current = activeConversationId
-  }, [activeConversationId])
 
   const updateConversationMessages = (conversationId: string, updater: (messages: InspirationChatMessage[]) => InspirationChatMessage[]): void => {
     if (!conversationId) return
@@ -1359,8 +1451,8 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
 
   const [pendingEditTarget, setPendingEditTarget] = useState<{ conversationId: string; messageIndex: number } | null>(null)
   const editInspirationMessage = async (messageIndex: number, content: string): Promise<void> => {
-    if (historyMutationRef.current) return
-    let conversationId = activeConversationId
+    if (historyMutations.current.has(activeConversationId)) return
+    const conversationId = activeConversationId
     const restoreToken = ++inspirationAttachmentRestoreTokenRef.current
     const replay = messages[messageIndex]?.replay
     setDraft(replay?.prompt ?? content)
@@ -1381,20 +1473,12 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
       setAttachmentReplayWarning(`附件恢复失败：${errorMessage(error)}；仍可按已保存的文字上下文发送`)
     }
   }
-  const mutateInspirationHistory = async (action: () => Promise<void>): Promise<void> => {
-    if (busy || !hydrated || historyMutationRef.current) return
-    historyMutationRef.current = true
-    setHistoryBusy(true)
+  const mutateInspirationHistory = async (action: () => Promise<void>, id = activeConversationId): Promise<void> => {
+    if (localRuns.current.has(id) || !hydrated || historyMutations.current.has(id)) return
+    setHistoryBusy(true, id)
     try { await action() }
     catch (error) { setPersistenceWarning(`未能完成删除，请重试：${errorMessage(error)}`) }
-    finally { historyMutationRef.current = false; setHistoryBusy(false) }
-  }
-
-  const persistHistoryMutation = (next: InspirationConversation[], activeId: string): void => {
-    const result = persistInspirationHistory(window.localStorage, storageKey, { activeId, conversations: next })
-    setPersistenceWarning(result.status === 'unavailable' ? '对话已更新，但本地兼容历史暂时无法同步' : '')
-    setConversations(next)
-    setActiveConversationId(activeId)
+    finally { setHistoryBusy(false, id) }
   }
 
   const replaceInspirationMessages = async (nextMessages: InspirationChatMessage[]): Promise<void> => {
@@ -1404,11 +1488,9 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     clearPromptDrafts(activeConversationId, buildInspirationRows(nextMessages).map(row => row.id))
     conversationGenerationRef.current.set(document.id, document.generation)
     sessionResetConversationIdsRef.current.add(document.id)
-    ignoredInspirationSessionRef.current = inspirationSessionRef.current
-    inspirationSessionRef.current = ''
-    finalAnswerSessionRef.current = ''
-    persistHistoryMutation(conversations.map(entry => entry.id === document.id
-      ? { ...entry, updatedAt: document.updatedAt, messages: document.view.messages ?? [] } : entry), activeConversationId)
+    setConversations(current => current.map(entry => entry.id === document.id
+      ? { ...entry, updatedAt: document.updatedAt, messages: document.view.messages ?? [] } : entry))
+    if (activeInspirationConversationIdRef.current !== document.id) return
     inspirationAttachmentRestoreTokenRef.current += 1
     setPendingEditTarget(null)
     setDraft('')
@@ -1440,48 +1522,52 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     await replaceInspirationMessages(rewindInspirationTimelineTo(messages, messageIndex))
   })
 
+  const deletingInspirationIds = useRef(new Set<string>())
+  const latestInspirationList = useRef(conversations)
+  latestInspirationList.current = conversations
   const deleteInspirationConversation = (conversationId: string): Promise<void> => mutateInspirationHistory(async () => {
     const selected = conversations.find(entry => entry.id === conversationId)
     if (!selected || !await confirmMessageAction({
       title: '删除历史对话？', message: `“${selected.title}”中的全部提问、分析步骤和回答会被删除，此操作无法撤销。`,
       confirmLabel: '删除对话', cancelLabel: '保留对话', tone: 'danger', actionIcon: 'delete'
     })) return
-    const remaining = conversations.filter(entry => entry.id !== conversationId)
-    let blankId: string | undefined
-    if (!remaining.length) {
-      // Keep an authoritative empty conversation before deleting the last one,
-      // so a crash cannot re-import stale browser history on the next launch.
-      const blank = await ensureConversationProjection(project.path, { surface: 'inspiration', title: '新想法 1', view: { messages: [] } })
-      blankId = blank.id
-      conversationGenerationRef.current.set(blank.id, blank.generation)
-      remaining.push({ id: blank.id, title: blank.title, updatedAt: blank.updatedAt, messages: [] })
-    }
-    try { await window.modmind.conversations.delete(project.path, conversationId) }
-    catch (error) {
-      if (blankId) {
-        await window.modmind.conversations.delete(project.path, blankId).catch(() => undefined)
-        conversationGenerationRef.current.delete(blankId)
+    deletingInspirationIds.current.add(conversationId)
+    try {
+      const remaining = latestInspirationList.current.filter(entry => !deletingInspirationIds.current.has(entry.id))
+      let blankId: string | undefined
+      if (!remaining.length) {
+        // Keep an authoritative empty conversation before deleting the last one,
+        // so a crash cannot re-import stale browser history on the next launch.
+        const blank = await ensureConversationProjection(project.path, { surface: 'inspiration', title: '新想法 1', view: { messages: [] } })
+        blankId = blank.id
+        conversationGenerationRef.current.set(blank.id, blank.generation)
+        remaining.push({ id: blank.id, title: blank.title, updatedAt: blank.updatedAt, messages: [] })
       }
-      throw error
-    }
-    conversationGenerationRef.current.delete(conversationId)
-    clearPromptDrafts(conversationId)
-    sessionResetConversationIdsRef.current.delete(conversationId)
-    const activeId = activeConversationId === conversationId ? remaining[0].id : activeConversationId
-    persistHistoryMutation(remaining, activeId)
-    if (activeConversationId === conversationId) {
-      inspirationAttachmentRestoreTokenRef.current += 1
-      activeInspirationConversationIdRef.current = activeId
-      inspirationConversationRef.current = activeId
-      ignoredInspirationSessionRef.current = inspirationSessionRef.current
-      inspirationSessionRef.current = ''
-      finalAnswerSessionRef.current = ''
-      setPendingEditTarget(null)
-      setDraft('')
-      setAttachments([])
-      setAttachmentReplayWarning('')
-    }
-  })
+      try { await window.modmind.conversations.delete(project.path, conversationId) }
+      catch (error) {
+        if (blankId) {
+          await window.modmind.conversations.delete(project.path, blankId).catch(() => undefined)
+          conversationGenerationRef.current.delete(blankId)
+        }
+        throw error
+      }
+      conversationGenerationRef.current.delete(conversationId)
+      clearPromptDrafts(conversationId)
+      sessionResetConversationIdsRef.current.delete(conversationId)
+      const blank = remaining.find(entry => entry.id === blankId)
+      setConversations(current => [...current.filter(entry => entry.id !== conversationId && entry.id !== blankId), ...(blank ? [blank] : [])])
+      if (activeInspirationConversationIdRef.current === conversationId) {
+        const activeId = remaining[0].id
+        setActiveConversationId(activeId)
+        inspirationAttachmentRestoreTokenRef.current += 1
+        activeInspirationConversationIdRef.current = activeId
+        setPendingEditTarget(null)
+        setDraft('')
+        setAttachments([])
+        setAttachmentReplayWarning('')
+      }
+    } finally { deletingInspirationIds.current.delete(conversationId) }
+  }, conversationId)
 
   const renameInspirationConversation = async (conversationId: string): Promise<void> => {
     const selected = conversations.find(entry => entry.id === conversationId)
@@ -1489,7 +1575,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     const title = await promptConversationName({ title: '重命名对话', inputLabel: '对话名称', value: selected.title, confirmLabel: '保存名称' })
     if (title === null) return
     try {
-      const document = await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: selected.title, view: { messages: selected.messages } })
+      const document = await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: selected.title, titleSource: selected.titleSource, view: { messages: selected.messages } })
       conversationGenerationRef.current.set(conversationId, document.generation)
       const renamed = await window.modmind.conversations.rename(project.path, conversationId, title)
       setConversations(current => current.map(entry => entry.id === conversationId ? { ...entry, title: renamed.title, titleSource: 'manual' } : entry))
@@ -1500,7 +1586,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     const selected = conversations.find(entry => entry.id === conversationId)
     if (!selected) return
     try {
-      await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: selected.title, view: { messages: selected.messages } })
+      await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: selected.title, titleSource: selected.titleSource, view: { messages: selected.messages } })
       const updated = await window.modmind.conversations.pin(project.path, conversationId, !selected.pinned)
       setConversations(current => sortInspirationConversations(current.map(entry => entry.id === conversationId ? { ...entry, pinned: updated.pinned } : entry)))
     } catch (error) { setPersistenceWarning(`置顶状态保存失败：${errorMessage(error)}`) }
@@ -1533,6 +1619,12 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   useEffect(() => window.modmind.conversations.onRemoteUser?.(({ projectPath, surface, record }) => {
     if (surface !== 'inspiration' || normalizeProjectPath(projectPath) !== normalizeProjectPath(project.path)) return
     receiveRemoteInspirationRecord(record)
+  }), [project.path])
+
+  useEffect(() => window.modmind.conversations.onTitleUpdated?.(({ projectPath, conversationId, surface, title, titleSource }) => {
+    if (surface === 'workspace' || normalizeProjectPath(projectPath) !== normalizeProjectPath(project.path)) return
+    setConversations(current => current.map(entry => entry.id === conversationId && entry.titleSource !== 'manual'
+      ? { ...entry, title, titleSource } : entry))
   }), [project.path])
 
   useEffect(() => {
@@ -1600,7 +1692,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
       }
       const step = (content: string, status: 'completed' | 'warning' | 'error' = 'completed'): InspirationChatMessage => ({
         role: 'assistant', kind: 'tool', id: event.eventId ?? `inspiration-step-${Date.now()}-${crypto.randomUUID()}`,
-        turnId: event.turnId, sequence: event.sequence, content, time: event.time, status, isFinal: false, sessionId
+        turnId: event.turnId, sequence: event.sequence, content, timing: event.timing, time: event.time, status, isFinal: false, sessionId
       })
       const appendUniqueStep = (items: InspirationChatMessage[], item: InspirationChatMessage): InspirationChatMessage[] => {
         const previous = items.at(-1)
@@ -1666,7 +1758,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
         const list = valid.length ? valid : [fallback]
         for (const entry of list) {
           if (cancelled) return
-          const document = await ensureConversationProjection(project.path, { id: entry.id, surface: 'inspiration', title: entry.title, view: { messages: entry.messages } })
+          const document = await ensureConversationProjection(project.path, { id: entry.id, surface: 'inspiration', title: entry.title, titleSource: entry.titleSource, view: { messages: entry.messages } })
           if (cancelled) return
           conversationGenerationRef.current.set(entry.id, document.generation)
           durableMessagesRef.current.add(entry.messages)
@@ -1777,55 +1869,64 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     return () => window.clearTimeout(timer)
   }, [conversations, activeConversationId, hydrated, project.path, busy, visible])
 
-  useEffect(() => {
-    if (!currentRun) return
-    const updateElapsed = (): void => setThinkingSeconds(Math.max(0, Math.floor((Date.now() - currentRun.started) / 1_000)))
-    updateElapsed()
-    const timer = window.setInterval(updateElapsed, 1_000)
-    return () => window.clearInterval(timer)
-  }, [busy, currentRun])
-
   const send = async (value = draft): Promise<void> => {
     if (mokoIntro?.active && mokoInputConversation !== activeConversationId) return
-    if (inspirationSwitchRef.current) {
-      if (inspirationWaitingRef.current) return
-      inspirationWaitingRef.current = true
-      const token = ++inspirationWaitToken.current
-      setAiScanMessage('等待模型就绪…')
-      const ready = await inspirationSwitchRef.current
-      inspirationWaitingRef.current = false
-      if (!ready || token !== inspirationWaitToken.current || activeInspirationConversationIdRef.current !== activeConversationId) return
-      setAiScanMessage('')
+    if (currentRun) {
+      const generation = conversationGenerationRef.current.get(activeConversationId)
+      if (generation === undefined || steeringInspiration.current || currentRun.stopping || historyBusy || attachmentInput.isBusy() || !(value.trim() || attachments.length)) return
+      steeringInspiration.current = true
+      try {
+        const { historyWarning } = await window.modmind.ai.steer(project.path, activeConversationId, generation, {
+          expectedTurnId: 'turn-' + currentRun.sessionId, text: value.trim(), attachments
+        })
+        if (historyWarning) setPersistenceWarning(historyWarning)
+        if (activeInspirationConversationIdRef.current === activeConversationId) {
+          setDraft(current => current === value ? '' : current)
+          setAttachments(current => current.filter(file => !attachments.some(sent => sent.id === file.id)))
+        }
+      } catch (error) { setPersistenceWarning(errorMessage(error)) }
+      finally { steeringInspiration.current = false }
+      return
     }
-    const requestAiSelection = inspirationSelectionRef.current
+    const inSource = () => activeInspirationConversationIdRef.current === activeConversationId
+    let requestAiSelection = aiSelection
+    const switching = modelSwitches.current.get(activeConversationId)
+    if (switching) {
+      if (switching.waiting) return
+      const token = Symbol()
+      switching.waiting = token
+      setAiScanMessage('等待模型就绪…')
+      const ready = await switching.ready
+      if (!ready || switching.waiting !== token) return
+      requestAiSelection = ready
+      if (inSource()) setAiScanMessage('')
+    }
     const requestedContent = value.trim()
-    if ((!requestedContent && !attachments.length) || localRuns.current.has(activeConversationId) || !hydrated || activeInspirationConversation?.messagesLoaded === false || historyMutationRef.current || attachmentInput.isBusy()) return
+    if ((!requestedContent && !attachments.length) || localRuns.current.has(activeConversationId) || !hydrated || activeInspirationConversation?.messagesLoaded === false || historyMutations.current.has(activeConversationId) || attachmentInput.isBusy()) return
     // The first explicit send ends the spotlight, including recoverable login errors.
     if (mokoIntro?.active) mokoIntro.onComplete()
     const content = requestedContent || '请分析我上传的附件'
-    setAttachmentReplayWarning('')
+    if (inSource()) setAttachmentReplayWarning('')
     const attachmentContext = formatAiAttachmentContext(features.logAnalysis ? attachments : attachments.map(attachment => ({ ...attachment, diagnosticSummary: undefined })))
-    const selectedBackend = requestAiSelection.backend
+    const useManagedModel = Boolean(managedTierRef.current)
+    const selectedBackend = useManagedModel ? 'quota' : requestAiSelection.backend
     const usesQuota = selectedBackend === 'quota'
     if (usesQuota && deviceState.status !== 'connected') {
       onConnectionRequired()
       return
     }
     let preparedPaidRoute: import('../../shared/aiSelection').PaidTaskRoute | undefined
-    if (usesQuota && deviceState.provider !== 'custom') {
-      if (historyMutationRef.current) return
-      historyMutationRef.current = true
+    if (usesQuota && !useManagedModel && deviceState.provider !== 'custom') {
       setHistoryBusy(true)
       try {
         preparedPaidRoute = await window.modmind.device.prepareModelForSend(requestAiSelection)
-        if (activeInspirationConversationIdRef.current !== activeConversationId || JSON.stringify(inspirationSelectionRef.current) !== JSON.stringify(requestAiSelection)) return
-        setAiScanMessage('')
+        if (inSource()) setAiScanMessage('')
       } catch (error) {
         if (activeInspirationConversationIdRef.current === activeConversationId) setAiScanMessage(modelCatalogFailure(error))
         return
-      } finally { historyMutationRef.current = false; setHistoryBusy(false) }
+      } finally { setHistoryBusy(false) }
     }
-    inspirationAttachmentRestoreTokenRef.current += 1
+    if (inSource()) inspirationAttachmentRestoreTokenRef.current += 1
     let conversationId = activeConversationId
     const editIndex = pendingEditTarget?.conversationId === conversationId
       && pendingEditTarget.messageIndex >= 0
@@ -1848,33 +1949,27 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
     const dedupeKey = aiPromptFingerprint(content, attachmentKeys)
     if (editIndex !== null) {
       const selected = messages[editIndex]
-      historyMutationRef.current = true
       setHistoryBusy(true)
       try {
         const fork = await window.modmind.conversations.fork(project.path, { sourceConversationId: conversationId, ...(selected?.turnId ? { beforeTurnId: selected.turnId } : { throughSequence: Math.max(0, editIndex - 1) }), view: { messages: baseMessages }, backend: selectedBackend === 'quota' ? 'codex' : selectedBackend })
         conversationId = fork.id
         setConversations((current) => [...current, { id: fork.id, title: fork.title, updatedAt: fork.updatedAt, messages: baseMessages }])
-        setActiveConversationId(fork.id)
+        if (inSource()) setActiveConversationId(fork.id)
         if (fork.parent?.nativeMode === 'native') inspirationPrompt = `Answer the user's latest inspiration question in Simplified Chinese. Do not modify files.\n\n${nativeProposal ? nativeProposal + '\n\n' : ''}LATEST QUESTION\n${content}${attachmentContext}`
       } catch (error) {
         setPersistenceWarning(`无法安全创建编辑分支，消息未发送：${errorMessage(error)}`)
         return
       } finally {
-        historyMutationRef.current = false
         setHistoryBusy(false)
       }
     }
-    setPendingEditTarget(null)
+    if (inSource()) setPendingEditTarget(null)
     sessionResetConversationIdsRef.current.delete(conversationId)
     const sendToken = ++sendTokenRef.current
     const sessionId = `inspiration-${conversationId}-${Date.now()}-${sendToken}-${crypto.randomUUID()}`
-    const run = { sessionId, started: Date.now(), stopping: false, answered: false }
+    const run = { sessionId, stopping: false, answered: false }
     localRuns.current.set(conversationId, run)
     const stillRunning = (): boolean => localRuns.current.get(conversationId) === run && !run.stopping
-    inspirationConversationRef.current = conversationId
-    inspirationSessionRef.current = sessionId
-    finalAnswerSessionRef.current = ''
-    ignoredInspirationSessionRef.current = ''
     const pendingMessages: InspirationChatMessage[] = [
       ...baseMessages,
       {
@@ -1886,17 +1981,22 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
       { role: 'assistant', inspirationFeatures: { ...features }, id: `turn-${sessionId}:assistant`, turnId: `turn-${sessionId}`, content: '', status: 'streaming', isFinal: false, sessionId }
     ]
     updateConversationMessages(conversationId, () => pendingMessages)
-    setDraft('')
-    setAttachments([])
-    setThinkingSeconds(0)
+    if (inSource()) {
+      setDraft('')
+      setAttachments([])
+    } else {
+      const saved = composerDrafts.current.get(activeConversationId)
+      if (saved?.text === draft && saved.attachments === attachments) composerDrafts.current.delete(activeConversationId)
+    }
     updateRuns(value => value + 1)
     onBusyChange(true)
     try {
       let conversationGeneration: number | undefined
       const saving = Promise.resolve(initialInspirationSavesRef.current.get(conversationId)).then(async () => {
         if (!stillRunning()) return
-        const conversationTitle = inspirationConversationTitle(conversations.find((entry) => entry.id === conversationId)?.title, pendingMessages)
-        const conversationDocument = await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: conversationTitle, view: { messages: pendingMessages } })
+        const summary = conversations.find(entry => entry.id === conversationId)
+        const conversationTitle = summary?.titleSource ? summary.title : inspirationConversationTitle(summary?.title, pendingMessages)
+        const conversationDocument = await ensureConversationProjection(project.path, { id: conversationId, surface: 'inspiration', title: conversationTitle, titleSource: summary?.titleSource, view: { messages: pendingMessages } })
         conversationGeneration = conversationDocument.generation
         conversationGenerationRef.current.set(conversationId, conversationGeneration)
         await saveConversationProjection(project.path, conversationId, conversationGeneration, { messages: pendingMessages }, conversationTitle)
@@ -1913,22 +2013,21 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
         sessionId,
         selectedBackend,
         usesQuota ? 'beginner-unlimited' : 'standard',
-        { surface: 'inspiration', requestId: sessionId, displayPrompt: content, preparedPaidRoute, ...(isMokoFirstExchange(baseMessages, content) ? { onboarding: 'moko-inspiration' as const } : {}), modelSelection: requestAiSelection, inspirationFeatures: features, sessionScope: `inspiration/${conversationId}${conversationGeneration ? `/generation-${conversationGeneration}` : ''}`, resumeSession, inspirationQuestion: content, projectPath: project.path, fallbackPrompt: fallbackInspirationPrompt, conversationId, ...(conversationGeneration !== undefined ? { generation: conversationGeneration } : {}), turnId: `turn-${sessionId}` }
+        { managedTier: requestAiSelection.managedTier, surface: 'inspiration', requestId: sessionId, displayPrompt: content, preparedPaidRoute, ...(isMokoFirstExchange(baseMessages, content) ? { onboarding: 'moko-inspiration' as const, ...(mokoIntro?.goalName || mokoIntro?.taskName ? { onboardingContext: { goalName: mokoIntro.goalName, taskName: mokoIntro.taskName } } : {}) } : {}), modelSelection: useManagedModel ? undefined : requestAiSelection, inspirationFeatures: features, sessionScope: `inspiration/${conversationId}${conversationGeneration ? `/generation-${conversationGeneration}` : ''}`, resumeSession, inspirationQuestion: content, projectPath: project.path, fallbackPrompt: fallbackInspirationPrompt, conversationId, ...(conversationGeneration !== undefined ? { generation: conversationGeneration } : {}), turnId: `turn-${sessionId}` }
       )
       if (!stillRunning()) return
       const reply = finalInspirationReply(result)
       if (reply && !run.answered) {
         run.answered = true
         updateConversationMessages(conversationId, (current) => settleInspirationReply(current, sessionId, reply, ''))
-      } else if (!reply && !run.answered) {
+      } else if (!reply && !run.answered && !result.inspirationArtifact?.finalized) {
         updateConversationMessages(conversationId, (current) => settleInspirationReply(current, sessionId, '', '上游模型完成了请求，但没有返回可显示的回答。灵感台没有把状态信息当作答案，请重试。'))
       }
-      if (reply && baseMessages.every(message => message.role !== 'user')) {
-        void window.modmind.conversations.generateTitle(project.path, conversationId, content, reply, selectedBackend, activeAiOverride).then(document => {
-          setConversations(current => current.map(entry => entry.id === conversationId && entry.titleSource !== 'manual'
-            ? { ...entry, title: document.title, titleSource: document.titleSource } : entry))
-        }).catch(() => undefined)
-      }
+      // The IPC result can arrive before the journal publishes its final artifact event.
+      if (result.inspirationArtifact) updateConversationMessages(conversationId, current => applyInspirationArtifact(current, {
+        kind: 'tool', content: '', time: new Date().toISOString(), turnId: `turn-${sessionId}`, sessionId,
+        generation: conversationGeneration, inspirationArtifact: result.inspirationArtifact
+      }))
     } catch (error) {
       if (!stillRunning()) return
       const failure = aiFailureMessage(error)
@@ -1975,30 +2074,22 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   }
 
   const startNewConversation = (): void => {
-    if (historyMutationRef.current) return
     const conversation: InspirationConversation = { id: `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, title: `新想法 ${conversations.length + 1}`, updatedAt: new Date().toISOString(), messages: [] }
     void ensureConversationProjection(project.path, { id: conversation.id, title: conversation.title, surface: 'inspiration', view: { messages: [] } }).catch(error => setPersistenceWarning(errorMessage(error)))
     setConversations((current) => [conversation, ...current])
+    activeInspirationConversationIdRef.current = conversation.id
     setActiveConversationId(conversation.id)
     setHydrated(true)
     setHistoryLoadError('')
-    inspirationConversationRef.current = conversation.id
-    inspirationSessionRef.current = ''
-    finalAnswerSessionRef.current = ''
     setPendingEditTarget(null)
     switchComposer(conversation.id)
   }
 
   const selectConversation = (conversation: InspirationConversation): void => {
-    if (historyMutationRef.current) return
+    activeInspirationConversationIdRef.current = conversation.id
     setActiveConversationId(conversation.id)
     setHydrated(conversation.messagesLoaded !== false)
     setHistoryLoadError('')
-    if (!busy) {
-      inspirationConversationRef.current = conversation.id
-      inspirationSessionRef.current = ''
-      finalAnswerSessionRef.current = ''
-    }
     setPendingEditTarget(null)
     switchComposer(conversation.id)
   }
@@ -2008,13 +2099,13 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   }, [visible,activeConversationId,project.path,onSelected])
   const handledSidebarRequest = useRef<typeof sidebarRequest>(undefined)
   useEffect(() => {
-    if (!visible || !hydrated || historyBusy || !sidebarRequest || sidebarRequest.project !== project.path || handledSidebarRequest.current === sidebarRequest) return
+    if (!visible || !hydrated || !sidebarRequest || sidebarRequest.project !== project.path || handledSidebarRequest.current === sidebarRequest) return
     const target = conversations.find(row => row.id === sidebarRequest.id)
     if (sidebarRequest.id && !target) return
     handledSidebarRequest.current = sidebarRequest
     if (target) selectConversation(target)
     else startNewConversation()
-  }, [visible, hydrated, historyBusy, sidebarRequest, conversations])
+  }, [visible, hydrated, sidebarRequest, conversations])
   useEffect(() => {
     if (sidebarChange?.surface !== 'inspiration') return
     const target = sidebarChange
@@ -2031,21 +2122,23 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
   const readingHistory = !hydrated && !historyLoadError
   return <>
     <div className="inspiration-page inspiration-minimal" hidden={!visible}>
-      <header className="inspiration-heading">
-        <div className="inspiration-heading-title"><h1 title={project.path}>{project.name}</h1></div>
-        <div className="inspiration-heading-actions">
-          <InspirationConversationPicker conversations={conversations} activeId={activeConversationId} disabled={historyBusy || !conversations.length} readOnly={false} visible={visible} onSelect={(id) => { const conversation = conversations.find(item => item.id === id); if (!conversation) return; selectConversation(conversation) }} onNew={startNewConversation} onDelete={id => void deleteInspirationConversation(id)} onRename={id => void renameInspirationConversation(id)} onTogglePin={id => void toggleInspirationPin(id)} />
-          <button type="button" disabled={historyBusy || !hydrated} onClick={startNewConversation} aria-label="新建灵感对话"><Plus size={15} /><span>新对话</span></button>
+      <header className="conversation-page-header">
+        <ConversationPageTitle title={activeInspirationConversation?.title || '灵感台'} />
+        <div className="agent-workbench-actions">
+          {!conversationRail ? <InspirationConversationPicker conversations={conversations} activeId={activeConversationId} disabled={!conversations.length} readOnly={false} visible={visible} onSelect={(id) => { const conversation = conversations.find(item => item.id === id); if (!conversation) return; selectConversation(conversation) }} onNew={startNewConversation} onDelete={id => void deleteInspirationConversation(id)} onRename={id => void renameInspirationConversation(id)} onTogglePin={id => void toggleInspirationPin(id)} /> : null}
+          <button type="button" className="agent-icon-button" disabled={!hydrated} title="新建灵感对话" aria-label="新建灵感对话" onClick={startNewConversation}><Plus size={15} /></button>
+          {conversationRail ? <ConversationRailToggle {...conversationRail} /> : null}
         </div>
       </header>
       <div className="inspiration-layout">
         <section className="inspiration-chat">
           {historyLoadError ? <div className="inspiration-history-status" role="alert">{historyLoadError}<button type="button" onClick={() => setHistoryLoadRetry(value => value + 1)}>重新加载</button></div> : null}
           {readingHistory && <span className="visually-hidden" role="status">正在读取对话</span>}
-          {visibleInspirationRows.length ? <ConversationTimeline key={`${project.path}:${activeConversationId}`} surface="inspiration" projectPath={project.path} rows={visibleInspirationRows} isUserRow={row => row.kind === 'message' && row.message.role === 'user'} footer={busy ? <div className="inspiration-thinking-status" role="status"><span>灵感台处理中</span><time>{thinkingSeconds}s</time></div> : null} renderRow={(row) => {
+          {visibleInspirationRows.length ? <ConversationTimeline describe={describeIdeaRow} conversationId={activeConversationId} key={`${project.path}:${activeConversationId}`} surface="inspiration" projectPath={project.path} rows={visibleInspirationRows} isUserRow={row => row.kind === 'message' && row.message.role === 'user'} footer={busy ? <div className="inspiration-thinking-status" role="status"><span>灵感台处理中</span><RunElapsed sessionId={currentRun?.sessionId} /></div> : null} renderRow={(row) => {
               if (row.kind === 'tool-group') return <AgentActivityList items={inspirationActivityRows(row.items)} key={row.id} />
-              if (row.kind === 'reasoning') return <AgentReasoning reasoning={row.message.reasoning} running={busy && row.message.sessionId === currentRun?.sessionId && row.message.status === 'streaming'} startedAt={row.message.time} expandWhileRunning />
+              if (row.kind === 'reasoning') return <AgentReasoning reasoning={row.message.reasoning} running={busy && row.message.sessionId === currentRun?.sessionId && row.message.status === 'streaming'} timing={row.message.timing} expandWhileRunning />
               const { message, retryPrompt } = row
+              if (message.projectMoveNotice) return <div key={row.id} className="agent-event-muted">{message.content}</div>
               if (message.onboarding) return <MokoInspirationMessage key={row.id} message={message} active={mokoIntro?.active && row.index === messages.length - 1} />
               return <AgentMessage key={row.id} role={message.role} content={message.content} time={message.time}
                 onEdit={!busy && message.role === 'user' ? () => void editInspirationMessage(row.index, message.content) : undefined}
@@ -2056,15 +2149,17 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
                   generation={conversationGenerationRef.current.get(activeConversationId) ?? 0}
                   latest={row.index === latestInspirationMessageIndex} busy={busy}
                   getAttachmentPaths={row.getAttachmentPaths}
-                  onSend={text => void send(text)} onHandoff={onSendToCoding} onSource={setEvidenceHref}
+                  onSend={send} onHandoff={onSendToCoding} onSource={setEvidenceHref}
                   onCollect={onOpenProjectKnowledge}
+                  showHandoffTip={Boolean(mokoIntro?.handoffTipPending)}
+                  onDismissHandoffTip={mokoIntro?.onDismissHandoffTip}
                   promptDraft={promptDrafts.get(activeConversationId)?.get(row.id)}
                   onPromptDraftChange={text => changePromptDraft(row.id, text)}
                   onEdit={promptEdit => updateConversationMessages(activeConversationId, current => current.map((m, i) => i === row.index ? { ...m, promptEdit } : m))}
                 /><AiNoticeDetails notice={message.notice} />
                 {message.isFinal && retryPrompt && !busy ? <button className="message-action" type="button" onClick={() => void send(retryPrompt)}><RotateCcw size={13} />重试</button> : null}
               </AgentMessage>
-            }} /> : hydrated ? <ChatWelcome key={`${project.path}:${activeConversationId}`} mode="inspiration" project={project} disabled={busy} onSelect={(prompt) => { setDraft(prompt); document.querySelector<HTMLTextAreaElement>('.inspiration-page:not([hidden]) textarea')?.focus() }} /> : <div className="inspiration-loading">{!historyLoadError && <HistorySkeleton surface="inspiration" />}</div>}
+            }} /> : hydrated ? <ChatWelcome key={`${project.path}:${activeConversationId}`} mode="inspiration" project={project} disabled={busy} onSelect={(prompt) => { setDraft(prompt); document.querySelector<HTMLTextAreaElement>('.inspiration-page:not([hidden]) textarea')?.focus() }} /> : <div className="agent-history-state loading">{readingHistory && <HistorySkeleton />}</div>}
           <div className="inspiration-compose-area">
           <div className="inspiration-research-shortcuts" aria-label="分析快捷入口">
             {([{ id: 'jarAnalysis', label: '分析 JAR', prompt: '请分析附件中的模组或插件，先检查元数据，再按需反编译相关实现。' },
@@ -2076,8 +2171,9 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
           {features.autoQuestions ? <WorkbenchQuestions key={`${project.path}:${activeConversationId}:questions`} projectPath={project.path} conversationId={activeConversationId} surface="inspiration" onDraft={text => setDraft(current => [current, text].filter(Boolean).join('\n\n'))} /> : null}
           <div className={`inspiration-composer ai-attachment-dropzone${attachmentInput.dragging ? ' is-dragging' : ''}`} {...attachmentInput.handlers}>
             {attachmentInput.dragging ? <div className="ai-attachment-drop-hint" role="status">松开即可添加文件、图片或文件夹</div> : null}
-            <textarea value={draft} disabled={busy || historyBusy || !hydrated} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' && !(event.shiftKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); void send() } }} aria-label="灵感提问" placeholder="一个念头、一个问题，都可以从这里开始…" />
-             <div className="inspiration-composer-actions"><InspirationFeatureControls value={features} disabled={busy || historyBusy || !hydrated || !visible} onChange={changeFeatures} /><ProjectKnowledgeButton onOpen={() => onOpenProjectKnowledge()} disabled={attachmentInput.busy} />{composerActions}<AiAttachmentPicker attachments={attachments} onChange={setAttachments} disabled={busy || historyBusy || !hydrated} controller={attachmentInput} /><div className="inspiration-ai-actions"><ComposerAiControl routeChoiceScope="inspiration" model={aiSelection.model} account={aiSelection.account} group={aiSelection.group} effort={aiSelection.reasoningLevel} models={aiModels} connectedProviders={aiProviders} scanning={aiModelScanning} allowedEfforts={aiAllowedEfforts} switching={aiModelSwitching} message={aiScanMessage} onCancelWaiting={() => { inspirationWaitToken.current++; setAiScanMessage('') }} disabled={historyBusy} onReset={() => { setAiOverride(undefined) }} onModelChange={(model, option) => selectInspirationModel(model, option)} onEffortChange={reasoningLevel => setAiOverride({ ...aiSelection, reasoningLevel })} onRefresh={() => void scanInspirationAi(true)} /><ContextUsage usage={inspirationUsage} />
+            <AttachmentImages attachments={attachments} projectPath={project.path} disabled={historyBusy || !hydrated} onRemove={id => setAttachments(files => files.filter(f => f.id !== id))} />
+            <ComposerTextarea value={draft} disabled={historyBusy || !hydrated} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' && !(event.shiftKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); void send() } }} aria-label="灵感提问" placeholder="一个念头、一个问题，都可以从这里开始…" />
+             <div className="inspiration-composer-actions"><InspirationFeatureControls value={features} disabled={busy || historyBusy || !hydrated || !visible} onChange={changeFeatures} /><ProjectKnowledgeButton onOpen={() => onOpenProjectKnowledge()} disabled={attachmentInput.busy} />{composerActions}<AiAttachmentPicker attachments={attachments} onChange={setAttachments} disabled={historyBusy || !hydrated} controller={attachmentInput} /><div className="inspiration-ai-actions"><ComposerAiControl routeChoiceScope="inspiration" codexProfileId={aiSelection.backend === 'codex' ? aiSelection.codexProfileId ?? activeProfileId : undefined} managedModel={managedInspirationModel} model={aiSelection.model} account={aiSelection.account} group={aiSelection.group} effort={aiSelection.reasoningLevel} models={aiModels} connectedProviders={aiProviders} scanning={aiModelScanning} catalogLoading={catalogLoading || pendingCatalogReads > 0} allowedEfforts={aiAllowedEfforts} switching={aiModelSwitching} message={aiScanMessage} onCancelWaiting={() => { const pending = modelSwitches.current.get(activeConversationId); if (pending) delete pending.waiting; setAiScanMessage('') }} disabled={historyBusy} onReset={() => { setAiOverride(undefined) }} onModelChange={(model, option) => selectInspirationModel(model, option)} onEffortChange={reasoningLevel => chooseEffort(aiSelection, reasoningLevel)} onRefresh={() => void scanInspirationAi(true)} />{busy && (draft.trim() || attachments.length > 0) && <button className="agent-mode-pill" onClick={() => void send()}>发送补充</button>}<ContextUsage usage={inspirationUsage} projectPath={project.path} conversationId={activeConversationId} busy={busy}>
               <button
                 type="button"
                 className={`agent-send-button${busy ? ' stop' : ''}`}
@@ -2087,7 +2183,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
                 onClick={() => { if (busy) cancelInspiration(); else void send() }}
               >
                 {busy ? <Square size={14} fill="currentColor" /> : <ArrowUp size={17} strokeWidth={2.7} />}
-              </button>
+              </button></ContextUsage>
             </div></div>
           </div>
           </div>
@@ -2095,7 +2191,7 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
         </section>
       </div>
     </div>
-    {visible && mokoIntro?.active ? <MokoInspirationIntro ready={hydrated && activeConversationId === mokoIntro.conversationId} error={historyLoadError} model={aiSelection.model} messages={messages} onMessages={updater => updateConversationMessages(mokoIntro.conversationId, updater)} onPrepared={mokoIntro.onPrepared} onInputReady={() => setMokoInputConversation(mokoIntro.conversationId)} onComplete={mokoIntro.onComplete} onRetry={() => setHistoryLoadRetry(value => value + 1)} /> : null}
+    {visible && mokoIntro?.active ? <MokoInspirationIntro ready={hydrated && activeConversationId === mokoIntro.conversationId} error={historyLoadError} model={aiSelection.model} context={{ goalName: mokoIntro.goalName, taskName: mokoIntro.taskName, aiReady: mokoIntro.aiReady }} starters={mokoIntro.starters} messages={messages} onMessages={updater => updateConversationMessages(mokoIntro.conversationId, updater)} onPrepared={mokoIntro.onPrepared} onInputReady={() => setMokoInputConversation(mokoIntro.conversationId)} onFillStarter={text => setDraft(text)} onOpenAccount={mokoIntro.onOpenAccount} onOpenCustomApi={mokoIntro.onOpenCustomApi} onComplete={mokoIntro.onComplete} onRetry={() => setHistoryLoadRetry(value => value + 1)} /> : null}
     {visible && historyPreview ? <ConversationHistoryPreview key={`${project.path}:${historyPreview.id}`} projectPath={project.path} surface="inspiration" target={historyPreview} onClose={() => setHistoryPreview(undefined)} /> : null}
     {messageActionDialog}
     {conversationNameDialog}
@@ -2104,51 +2200,12 @@ export function InspirationWorkspace({ project, visible, deviceState, codingBack
 }
 
 
-type DeviceAccountDialogProps = {
-  state: DeviceConnectionState
-  profile: AccountProfile | null
-  busy: boolean
-  onClose: () => void
-  onAuthorize: () => void
-  onCancel: () => void
-  onDisconnect: () => void
-  onRefresh: () => void
-  onOpenSite: () => void
-}
-
-function DeviceAccountDialog({ state, profile, busy, onClose, onAuthorize, onCancel, onDisconnect, onRefresh, onOpenSite }: DeviceAccountDialogProps): React.JSX.Element {
-  const balance = formatBalanceCents(state.balanceCents)
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div className="dialog hosted-account-dialog" role="dialog" aria-modal="true" aria-labelledby="device-account-title" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="dialog-header"><h2 id="device-account-title">ModMind 设备连接</h2><button className="icon-button" type="button" title="关闭" onClick={onClose}><X size={17} /></button></div>
-        {state.status !== 'connected' && profile ? <div className="hosted-dialog-profile"><AccountAvatar profile={profile} name={profile.username} /><div><strong>{profile.username}</strong><small>云服务已连接</small></div></div> : null}
-        {state.status === 'connected' ? (
-          <>
-            <div className="hosted-dialog-profile"><AccountAvatar profile={profile ?? state} name={profile?.username ?? state.username} /><div><strong>{profile?.username ?? state.username ?? '已连接账号'}</strong><small>{state.provider === 'custom' ? '自定义 API 已连接' : state.keyStatus === 'FROZEN' ? (state.frozenReason ?? 'Key 已冻结') : '设备已安全连接'}</small></div><button className="text-button" type="button" disabled={busy} onClick={onDisconnect}>断开设备</button></div>
-            {state.provider === 'custom' ? <div className="hosted-dialog-balance custom-provider-summary"><span>当前供应商</span><div><strong title={state.providerId}>{state.providerId}</strong><small title={state.model}>{state.model}</small></div></div> : <div className="hosted-dialog-balance"><span>站内余额</span><div><strong>{balance}</strong></div></div>}
-            <div className="dialog-footer">{state.provider !== 'custom' ? <button className="secondary-button" type="button" disabled={busy} onClick={onRefresh}><RotateCcw size={15} />刷新用量</button> : null}<button className="primary-button" type="button" disabled={busy} onClick={onOpenSite}><ExternalLink size={15} />前往网站</button></div>
-          </>
-        ) : state.status === 'authorizing' ? (
-          <>
-            <p className="recovery-copy">{state.message ?? '请在浏览器中完成授权'}</p>
-            <div className="dialog-footer"><button className="secondary-button" type="button" disabled={busy} onClick={onCancel}><X size={15} />取消授权</button></div>
-          </>
-        ) : (
-          <div className="dialog-footer"><button className="secondary-button" type="button" disabled={busy || !state.configured} onClick={onOpenSite}><ExternalLink size={15} />前往网站</button><button className="primary-button" type="button" disabled={busy || !state.configured} onClick={onAuthorize}>{busy ? <LoaderCircle className="spin" size={15} /> : <UserRound size={15} />}{profile ? '连接模型服务' : '打开浏览器连接'}</button></div>
-        )}
-        {state.message ? <p className="hosted-dialog-message">{state.message}</p> : null}
-        <DeviceLinkPanel />
-      </div>
-    </div>
-  )
-}
-
 function InfoTooltip({ children, className = '' }: { children: React.ReactNode; className?: string }): React.JSX.Element {
   return <span className={`info-tooltip ${className}`} tabIndex={0} aria-label="信息"><Info size={13} aria-hidden="true" /><span className="info-tooltip-content" role="tooltip">{children}</span></span>
 }
 
 export default function App(): React.JSX.Element {
+  const [treeRevision, setTreeRevision] = useState(0)
   const { confirm: requestConfirm, dialog: confirmDialog } = useConfirmDialog()
   const { prompt: requestPrompt, dialog: promptDialog } = usePromptDialog()
   const [appDialogRequest, setAppDialogRequest] = useState<AppDialogRequest | null>(null)
@@ -2172,6 +2229,14 @@ export default function App(): React.JSX.Element {
   const [settingsNavigationKey, setSettingsNavigationKey] = useState(0)
   const onboarding = useOnboardingSession()
   const [view, setView] = useState<ViewId>(initialDetachedView ?? 'workspace')
+  const [openMyExtensions, setOpenMyExtensions] = useState(false)
+  const [featureNoticeRequest, setFeatureNoticeRequest] = useState(0)
+  useLayoutEffect(() => {
+    if (view === 'plugins') {
+      setOpenMyExtensions(true)
+      setView('features')
+    } else if (view !== 'features') setOpenMyExtensions(false)
+  }, [view])
   const [knowledgeRoute, setKnowledgeRoute] = useState<KnowledgeRoute | null>(null)
   /** A specialist opens above the workbench; leaving it returns to the same conversation. */
   const [specialistRoute, setSpecialistRoute] = useState<{ projectPath: string; taskId: string; title: string } | null>(null)
@@ -2193,10 +2258,35 @@ export default function App(): React.JSX.Element {
   // because the feature-plugin host still receives it as a stable field.
   const uiMode: UiMode = 'advanced'
   const [project, setProjectState] = useState<ProjectInfo | null>(null)
+  const fileTreeState = useMemo(() => new ProjectFileTreeState(), [project?.path])
+  const starProjectPath = project && !project.draft ? project.path : undefined
+  const [starExportMessage, setStarExportMessage] = useState('')
+  const [workbenchStarDelivery, setWorkbenchStarDelivery] = useState<PipelineEvent>()
+  const consideredWorkbenchStarDelivery = useRef<string>()
+  const offerWorkbenchStar = useCallback((delivery: PipelineEvent): boolean => {
+    const deliveryId = delivery.eventId ?? delivery.id
+    if (consideredWorkbenchStarDelivery.current === deliveryId) return false
+    consideredWorkbenchStarDelivery.current = deliveryId
+    return claimProjectStarInvite()
+  }, [])
+  useEffect(() => {
+    if (!starProjectPath || isDetachedWindow) return
+    const record = (): void => {
+      if (document.visibilityState === 'visible') recordProjectUse()
+    }
+    record()
+    window.addEventListener('focus', record)
+    document.addEventListener('visibilitychange', record)
+    return () => {
+      window.removeEventListener('focus', record)
+      document.removeEventListener('visibilitychange', record)
+    }
+  }, [starProjectPath])
   const [bootstrapping, setBootstrapping] = useState(true)
   const bootstrappingRef = useRef(bootstrapping)
   bootstrappingRef.current = bootstrapping
   const [openingProject, setOpeningProject] = useState(false)
+  const openingLocalProject = useRef(false)
   const [projectTransitionPending, setProjectTransitionPending] = useState(false)
   const [onboardingTransitionPending, setOnboardingTransitionPending] = useState(false)
   const projectTransitionRef = useRef(0)
@@ -2238,6 +2328,7 @@ export default function App(): React.JSX.Element {
     setNotice('')
   }
   const [developerOpen, setDeveloperOpen] = useState(false)
+  const leaveDeveloperWorkbench = useRef<((afterLeave: () => void) => void) | null>(null)
   const [developerTransitionPending, setDeveloperTransitionPending] = useState(false)
   const openDeveloperWorkbench = async (): Promise<void> => {
     setDeveloperTransitionPending(true)
@@ -2258,17 +2349,20 @@ export default function App(): React.JSX.Element {
   }
   const [recentProjects, setRecentProjects] = useState<ProjectInfo[]>([])
   const [railPins, setRailPins] = useState<string[]>(() => {
-    try { const stored = JSON.parse(localStorage.getItem('modmind-rail-pins:v1') ?? 'null'); if (Array.isArray(stored)) return stored.filter((id): id is string => typeof id === 'string') } catch { /* Use the initial code shortcut. */ }
+    try { const stored = JSON.parse(localStorage.getItem('modmind-rail-pins:v1') ?? 'null'); if (Array.isArray(stored)) return stored.filter((id): id is string => typeof id === 'string' && isPinnableRailTool(id)) } catch { /* Use the initial code shortcut. */ }
     return ['code', 'item-editor', 'modpack-mod-list', 'minecraft']
   })
   const saveRailPins = (change: (ids: string[]) => string[]): void => {
     setRailPins(previous => {
-      const next = change(previous)
+      const next = change(previous).filter(isPinnableRailTool)
       try { localStorage.setItem('modmind-rail-pins:v1', JSON.stringify(next)) } catch { /* Keep this window's preference. */ }
       return next
     })
   }
-  const toggleRailPin = (id: string): void => saveRailPins(ids => ids.includes(id) ? ids.filter(x => x !== id) : [...ids,id])
+  const toggleRailPin = (id: string): void => {
+    if (!isPinnableRailTool(id)) return
+    saveRailPins(ids => ids.includes(id) ? ids.filter(x => x !== id) : [...ids,id])
+  }
   const reorderRailPins = (source: string, target: string, after: boolean): void => saveRailPins(ids => {
     if (source === target || !ids.includes(source) || !ids.includes(target)) return ids
     const next = ids.filter(id => id !== source)
@@ -2277,22 +2371,20 @@ export default function App(): React.JSX.Element {
   })
   const [featureActions, setFeatureActions] = useState<{ id: ViewId; label: string; x: number; y: number }>()
   const [railPanel, setRailPanel] = useState<'chats' | null>('chats')
+  const [expandedChatProjects, setExpandedChatProjects] = useState<Set<string> | null>(null)
   const [lastSidebarSurface, setLastSidebarSurface] = useState<AiSurface>('workspace')
-  const sidebarSurface: AiSurface = view === 'inspiration' || view === 'workspace' ? view : lastSidebarSurface
   const [inspirationSelection, setInspirationSelection] = useState<{path:string; id:string}>()
-  const sidebarIntent = useRef(0)
+  const navigationIntent = useRef(0)
   const latestThreadIntent = useRef(0)
-  const sidebarNavigation = useRef(Promise.resolve())
+  const projectNavigation = useRef<Promise<unknown>>(Promise.resolve())
   const openingFromSidebar = useRef('')
   const wantedThread = useRef<{project:string; id:string; discussion?:boolean}>()
   const activeMainProject = useRef('')
   const [sidebarRequest, setSidebarRequest] = useState<{ project: string; id?: string }>()
   const [sidebarChange, setSidebarChange] = useState<{ project: string; row: import('../../shared/types').ConversationSummary }>()
   const [projectLauncherOpen, setProjectLauncherOpen] = useState(() => !isDetachedWindow)
-  // The cover protects the project transition, not background history/file reads.
-  useAppLoading(!appDialogRequest && (bootstrapping || openingProject || projectTransitionPending || developerTransitionPending || onboardingTransitionPending))
-  const draftPreparingRef = useRef(false)
-  const [draftPreparing, setDraftPreparing] = useState(false)
+  const preparingConversations = useRef(new Set<string>())
+  const [, refreshPreparing] = useState(0)
   const [existingAnalysis, setExistingAnalysis] = useState<ExistingProjectAnalysis | null>(null)
   const [existingImportPicker, setExistingImportPicker] = useState(false)
   const [projectBackupRestore, setProjectBackupRestore] = useState<{ message: string; error?: boolean } | null>(null)
@@ -2310,6 +2402,7 @@ export default function App(): React.JSX.Element {
   const [editorError, setEditorError] = useState('')
   const editorRequestRef = useRef(0)
   const editorSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const [navigationNotice,setNavigationNotice] = useState<{path:string;view:string;label:string}>()
   const editorSnapshotRef = useRef({ projectPath: '', path: '', content: '', dirty: false })
   editorSnapshotRef.current = { projectPath: project?.path ?? '', path: selectedFile, content: editorContent, dirty: editorDirty }
   useEffect(() => { editorRequestRef.current += 1; setEditorError('') }, [project?.path])
@@ -2320,9 +2413,7 @@ export default function App(): React.JSX.Element {
     plan: aiPlan,
     todo: aiTodo,
     planning,
-    processingStartedAt,
     taskState: beginnerTaskState,
-    timeline: aiTimeline,
     outputStatus: aiOutputStatus,
     recovery: aiRecovery
   } = workbenchUi
@@ -2333,13 +2424,10 @@ export default function App(): React.JSX.Element {
   const setAiAttachments = (value: SetStateAction<AiAttachment[]>): void => setWorkbenchValue('attachments', value)
   const setAiPlan = (value: SetStateAction<AiPlan | null>): void => setWorkbenchValue('plan', value)
   const setAiTodo = (value: SetStateAction<WorkbenchUiState['todo']>): void => setWorkbenchValue('todo', value)
-  const setProcessingStartedAt = (value: SetStateAction<string | undefined>): void => setWorkbenchValue('processingStartedAt', value)
   const setPlanning = (value: SetStateAction<boolean>): void => {
     setWorkbenchValue('planning', value)
-    if (typeof value === 'boolean') setProcessingStartedAt(value ? (current) => current ?? new Date().toISOString() : undefined)
   }
   const setBeginnerTaskState = (value: SetStateAction<BeginnerTaskState>): void => setWorkbenchValue('taskState', value)
-  const setAiTimeline = (value: SetStateAction<AiTimelineItem[]>): void => setWorkbenchValue('timeline', value)
   const setAiOutputStatus = (value: SetStateAction<WorkbenchUiState['outputStatus']>): void => setWorkbenchValue('outputStatus', value)
   const setAiRecovery = (value: SetStateAction<AiRecoveryInfo | null>): void => setWorkbenchValue('recovery', value)
   const [pendingWorkbenchEdit, setPendingWorkbenchEdit] = useState<{ conversationId: string; itemId: string; item?: AiTimelineItem } | null>(null)
@@ -2383,7 +2471,7 @@ export default function App(): React.JSX.Element {
     const conversationId = activeWorkbenchConversationIdRef.current
     const projectPath = projectPathRef.current
     const selected = workbenchHistoryBrowse?.timeline.find(item => item.id === id) ?? aiTimelineRef.current.find((item) => item.id === id)
-    const generation = conversationGenerationRef.current.get(conversationId)
+    const generation = conversationGenerationRef.current.get(panelsKey(projectPath, conversationId))
     if (!conversationId || !projectPath || !selected) return
     if (generation === undefined) {
       setNotice('对话尚未加载完成，请稍后重试删除')
@@ -2398,12 +2486,13 @@ export default function App(): React.JSX.Element {
       tone: 'danger',
       actionIcon: 'delete'
     })) return
+    if (activeWorkbenchConversationIdRef.current !== conversationId || projectPathRef.current !== projectPath) return
     try {
       if (workbenchHistoryPageRef.current && window.modmind.conversations.deleteHistoryItem) {
         await persistPagedWorkbenchWindow(projectPath, conversationId, aiTimelineRef.current)
         const updated = await window.modmind.conversations.deleteHistoryItem(projectPath, conversationId, generation, id)
         if (activeWorkbenchConversationIdRef.current !== conversationId || projectPathRef.current !== projectPath) return
-        conversationGenerationRef.current.set(conversationId, updated.generation)
+        conversationGenerationRef.current.set(panelsKey(projectPath, conversationId), updated.generation)
         sessionResetConversationIdsRef.current.add(conversationId)
         setWorkbenchHistoryRetry(value => value + 1); setPendingWorkbenchEdit(null)
         setNotice('这轮对话已删除；项目文件保持当前状态')
@@ -2412,7 +2501,7 @@ export default function App(): React.JSX.Element {
       const timeline = workbenchDeleteTimelineItem(aiTimelineRef.current, id)
       const updated = await window.modmind.conversations.replaceView(projectPath, conversationId, generation, { timeline })
       if (activeWorkbenchConversationIdRef.current !== conversationId || projectPathRef.current !== projectPath) return
-      conversationGenerationRef.current.set(conversationId, updated.generation)
+      conversationGenerationRef.current.set(panelsKey(projectPath, conversationId), updated.generation)
       sessionResetConversationIdsRef.current.add(conversationId)
       setAiTimeline(timeline)
       setNotice('这轮对话已删除；项目文件保持当前状态')
@@ -2422,6 +2511,7 @@ export default function App(): React.JSX.Element {
     setPendingWorkbenchEdit(null)
   }
   const handleRewindTimelineTo = async (id: string): Promise<void> => {
+    const projectPath = projectPathRef.current
     const conversationId = activeWorkbenchConversationIdRef.current
     const selected = workbenchHistoryBrowse?.timeline.find(item => item.id === id) ?? aiTimelineRef.current.find((item) => item.id === id)
     if (!conversationId || !selected || !await requestConfirm({
@@ -2433,16 +2523,20 @@ export default function App(): React.JSX.Element {
       tone: 'danger',
       actionIcon: 'restore'
     })) return
+    if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
     try {
-      if (workbenchHistoryPageRef.current) await persistPagedWorkbenchWindow(projectPathRef.current, conversationId, aiTimelineRef.current)
+      const paged = Boolean(workbenchHistoryPageRef.current)
+      if (paged) await persistPagedWorkbenchWindow(projectPath, conversationId, aiTimelineRef.current)
+      if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
       const view = workbenchRewindTimelineTo(aiTimelineRef.current, id)
-      const fork = await window.modmind.conversations.fork(projectPathRef.current, { sourceConversationId: conversationId, ...(workbenchHistoryPageRef.current ? { historyItemId: id } : {}), ...(selected.turnId ? selected.kind === 'user' ? { beforeTurnId: selected.turnId } : { throughTurnId: selected.turnId } : { throughSequence: aiTimelineRef.current.findIndex((item) => item.id === id) }), view: { timeline: view }, backend: settingsRef.current.codingBackend })
+      const fork = await window.modmind.conversations.fork(projectPath, { sourceConversationId: conversationId, ...(paged ? { historyItemId: id } : {}), ...(selected.turnId ? selected.kind === 'user' ? { beforeTurnId: selected.turnId } : { throughTurnId: selected.turnId } : { throughSequence: aiTimelineRef.current.findIndex((item) => item.id === id) }), view: { timeline: view }, backend: workbenchSelectionRef.current.backend })
+      if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
       setWorkbenchConversations((current) => [...current, { id: fork.id, title: fork.title, createdAt: fork.createdAt, updatedAt: fork.updatedAt, sessionScope: workbenchSessionScope(fork.id) }])
-      setActiveWorkbenchConversationId(fork.id)
+      activateWorkbenchConversation(fork.id)
       if (fork.parent?.nativeMode !== 'native') sessionResetConversationIdsRef.current.add(fork.id)
-      setAiTimeline((fork.view.timeline as AiTimelineItem[] | undefined) ?? view)
       setNotice('已从此处创建新的对话分支；原对话仍保留')
     } catch (error) {
+      if (projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== conversationId) return
       if (workbenchHistoryPageRef.current) { setNotice(`分支保存失败，原对话已保留：${errorMessage(error)}`); return }
       setAiTimeline((current) => workbenchRewindTimelineTo(current, id))
       sessionResetConversationIdsRef.current.add(conversationId)
@@ -2461,14 +2555,6 @@ export default function App(): React.JSX.Element {
   const [creatingSnapshot, setCreatingSnapshot] = useState(false)
   const [settings, setSettings] = useState<AgentSettings>(initialSettings)
   const [changelogSettingsReady, setChangelogSettingsReady] = useState(false)
-  const [workbenchFeatures, setWorkbenchFeatures] = useState<WorkbenchFeatures>(() => {
-    try { return readWorkbenchFeatureSelection(localStorage.getItem('modmind.workbenchFeatures')) }
-    catch { return readWorkbenchFeatureSelection(null) }
-  })
-  const changeWorkbenchFeatures = (value: WorkbenchFeatures): void => {
-    setWorkbenchFeatures(value)
-    try { localStorage.setItem('modmind.workbenchFeatures', JSON.stringify(value)) } catch { /* Keep the current selection even when storage is unavailable. */ }
-  }
   useLayoutEffect(() => { applyAppearance(normalizeAppearance(settings)) }, [settings.darkMode, settings.themePreset, settings.fontScale, settings.customThemeColors, settings.background])
   useEffect(() => window.modmind.settings.onAppearanceChanged(appearance => {
     if (settingsSavePendingRef.current > 0) return
@@ -2491,14 +2577,7 @@ export default function App(): React.JSX.Element {
     if (!networkProxyDirtyRef.current) setNetworkProxyDraft(settings.networkProxyUrl ?? '')
   }, [settings.networkProxyUrl])
   const [runningBackend, setRunningBackend] = useState<CodingBackend | undefined>(undefined)
-  const [switchingBackend, setSwitchingBackend] = useState<CodingBackend | null>(null)
-  const backendSwitchCounterRef = useRef(0)
-  const backendSwitchGenerationRef = useRef(0)
-  const switchingBackendRef = useRef<CodingBackend | null>(null)
-  const pendingBackendSwitchRef = useRef<PendingBackendSwitch | null>(null)
-  const backendSwitchRequestsRef = useRef(new Map<number, PendingBackendSwitch>())
   const cancellations = useRef(new Map<string, Promise<void>>())
-  switchingBackendRef.current = switchingBackend
   const [detectedJavaHomes, setDetectedJavaHomes] = useState<DetectedJavaHome[]>([])
   const [javaScanState, setJavaScanState] = useState<'idle' | 'scanning' | 'done' | 'failed'>('idle')
   const javaScanRequestedRef = useRef(false)
@@ -2510,7 +2589,7 @@ export default function App(): React.JSX.Element {
   const installedPages = useMemo(() => featurePages(featurePlugins.modules), [featurePlugins.modules])
   const installedSettings = useMemo(() => featureSettings(featurePlugins.modules).filter(section => featurePageApplies(section, project, uiMode)), [featurePlugins.modules, project, uiMode])
   useEffect(() => {
-    const coreViews = new Set(['workspace', 'inspiration', 'project-knowledge', 'build', 'code', 'settings', 'plugins', 'features'])
+    const coreViews = new Set(['workspace', 'inspiration', 'project-knowledge', 'build', 'code', 'settings', 'plugins', 'features', 'account'])
     if (!featurePlugins.ready || coreViews.has(view) || view.startsWith('plugin:')) return
     if (!installedPages.some(page => page.id === view && (!page.supports || page.supports(project, uiMode)))) {
       setView('features')
@@ -2519,6 +2598,18 @@ export default function App(): React.JSX.Element {
   }, [featurePlugins.ready, installedPages, view, project, uiMode])
   const [detachedAlwaysOnTop, setDetachedAlwaysOnTop] = useState(false)
   const [titlebarMenuOpen, setTitlebarMenuOpen] = useState(false)
+  const [fullScreen, setFullScreen] = useState(false)
+  useEffect(() => {
+    if (isDetachedWindow || !window.modmind.app.onFullScreenChanged) return
+    let current = true
+    const unsubscribe = window.modmind.app.onFullScreenChanged(value => {
+      current = false
+      setFullScreen(value)
+      setTitlebarMenuOpen(false)
+    })
+    void window.modmind.app.getFullScreen().then(value => { if (current) setFullScreen(value) }).catch(() => {})
+    return () => { current = false; unsubscribe() }
+  }, [])
   const titlebarMenuRef = useRef<HTMLDivElement | null>(null)
   const mainContentRef = useRef<HTMLElement | null>(null)
   const viewScrollPositionsRef = useRef<Record<string, number>>({})
@@ -2574,7 +2665,7 @@ export default function App(): React.JSX.Element {
       capturedAt: new Date().toISOString(),
       html: `<!doctype html>\n${root.outerHTML}`,
       state: { projectPath: project?.path, selectedFile, editorDirty, editorChars: editorContent.length, uiMode,
-        workbench: { conversationId: activeWorkbenchConversationId, generation: conversationGenerationRef.current.get(activeWorkbenchConversationId), timelineEntries: aiTimeline.length, planning, backend: runningBackend },
+        workbench: { conversationId: activeWorkbenchConversationId, generation: conversationGenerationRef.current.get(workbenchTimelineKey), timelineEntries: aiTimeline.length, planning, backend: runningBackend },
         viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio },
         appearance: { darkMode: settings.darkMode, themePreset: settings.themePreset },
         media: Array.from(document.querySelectorAll<HTMLMediaElement>('audio,video')).slice(0, 20).map(element => ({ currentTime: element.currentTime, duration: Number.isFinite(element.duration) ? element.duration : null, paused: element.paused, readyState: element.readyState, error: element.error?.code })) }
@@ -2658,27 +2749,45 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     if (!specialistRoute) return
-    const onKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape') setSpecialistRoute(null) }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    const onKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && !event.defaultPrevented) setSpecialistRoute(null) }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [specialistRoute])
 
   const aiRunTokensRef = useRef<Map<string, number>>(new Map())
-  const nextAiRunToken = (projectPath: string): number => {
-    const key = JSON.stringify([normalizeProjectPath(projectPath), activeWorkbenchConversationId])
+  const nextAiRunToken = (projectPath: string, owner = activeWorkbenchConversationId): number => {
+    const key = JSON.stringify([normalizeProjectPath(projectPath), owner])
     const token = (aiRunTokensRef.current.get(key) ?? 0) + 1
     aiRunTokensRef.current.set(key, token)
     return token
   }
-  const isCurrentAiRunToken = (projectPath: string, token: number): boolean => aiRunTokensRef.current.get(JSON.stringify([normalizeProjectPath(projectPath), activeWorkbenchConversationId])) === token
-    && activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId && isForegroundProject(projectPath)
+  const isCurrentAiRunToken = (projectPath: string, token: number, owner = activeWorkbenchConversationId): boolean => aiRunTokensRef.current.get(JSON.stringify([normalizeProjectPath(projectPath), owner])) === token
+    && activeWorkbenchConversationIdRef.current === owner && isForegroundProject(projectPath)
   const selectedRunIdentity = useRef<{ conversationId: string; sessionId?: string; runId: string } | undefined>(undefined)
   const workspaceSessionRef = useRef('')
   const [workbenchConversations, setWorkbenchConversations] = useState<WorkbenchConversation[]>([])
-  const [activeWorkbenchConversationId, setActiveWorkbenchConversationId] = useState('')
+  const [activeWorkbenchConversationId, setActiveWorkbenchConversationState] = useState('')
   const [workbenchHistoryPreview, setWorkbenchHistoryPreview] = useState<(HistoryPreviewTarget & { projectPath: string; surface?: 'workspace' | 'inspiration' })>()
   const activeWorkbenchConversationIdRef = useRef('')
-  activeWorkbenchConversationIdRef.current = activeWorkbenchConversationId
+  const setActiveWorkbenchConversationId = (id: string): void => {
+    activeWorkbenchConversationIdRef.current = id
+    setActiveWorkbenchConversationState(id)
+  }
+  const panelsKey = (path: string, id: string): string => JSON.stringify([normalizeProjectPath(path), id])
+  const emptyTimeline = useRef<AiTimelineItem[]>([]).current
+  const [workbenchTimeline, setWorkbenchTimeline] = useState({ key: '', items: emptyTimeline })
+  const workbenchTimelineKey = panelsKey(project?.path ?? '', activeWorkbenchConversationId)
+  const aiTimeline = workbenchTimeline.key === workbenchTimelineKey ? workbenchTimeline.items : emptyTimeline
+  const setAiTimeline = (value: SetStateAction<AiTimelineItem[]>): void => {
+    const key = panelsKey(projectPathRef.current, activeWorkbenchConversationIdRef.current)
+    setWorkbenchTimeline(current => {
+      const items = typeof value === 'function' ? value(current.key === key ? current.items : emptyTimeline) : value
+      return current.key === key && items === current.items ? current : { key, items }
+    })
+  }
+  const preparationKey = JSON.stringify([project?.path, activeWorkbenchConversationId])
+  const draftPreparing = preparingConversations.current.has(preparationKey)
+  const [workbenchFeatures, changeWorkbenchFeatures] = useConversationFeatures('modmind.workbenchFeatures', project?.path, activeWorkbenchConversationId, readWorkbenchFeatureSelection)
   // Events that arrive while the conversation index is still loading belong to
   // the running task but cannot be placed yet. Dropping them made a live task
   // look frozen (no rows at all) until a reload re-read them from the journal.
@@ -2688,6 +2797,7 @@ export default function App(): React.JSX.Element {
   const droppedWorkbenchEventStatsRef = useRef<Map<string, number>>(new Map())
   const flushPendingWorkbenchEventsRef = useRef<() => void>(() => {})
   const workbenchConversationsLoadedRef = useRef(false)
+  const workbenchIndexProjectRef = useRef('')
   const aiTimelineRef = useRef<AiTimelineItem[]>([])
   aiTimelineRef.current = aiTimeline
   const persistedWorkbenchIndexRef = useRef(new BudgetedCache<string, string>(8 * 1024 * 1024, 16, value => value.length * 2))
@@ -2709,26 +2819,27 @@ export default function App(): React.JSX.Element {
     workspaceSessionRef.current = ''
     if (!activeWorkbenchConversationId) return
     let request = 0
+    const ownerKey = JSON.stringify([normalizeProjectPath(projectPath), activeWorkbenchConversationId])
     const refresh = (): void => {
       const sequence = ++request
+      const token = aiRunTokensRef.current.get(ownerKey)
       void Promise.all([
         window.modmind.ai.getProjectTaskState(projectPath, activeWorkbenchConversationId),
         window.modmind.ai.getRecovery(projectPath, activeWorkbenchConversationId)
       ]).then(([state, recovery]) => {
-        if (disposed || sequence !== request || projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId) return
+        if (disposed || sequence !== request || token !== aiRunTokensRef.current.get(ownerKey) || projectPathRef.current !== projectPath || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId) return
         const active = state.runs?.find(run => run.conversationId === activeWorkbenchConversationId && run.surface === 'workspace')
         selectedRunIdentity.current = active && { conversationId: activeWorkbenchConversationId, runId: active.runId, sessionId: active.sessionId }
         workspaceSessionRef.current = state.codingSessionId ?? recovery.sessionId ?? ''
         if (!state.startedAt && state.externalTodo?.length) setAiTodo(current => current.length ? current : state.externalTodo!)
         setRunningBackend(state.backend ?? recovery.backend)
         setPlanning(Boolean(state.startedAt))
-        setProcessingStartedAt(state.startedAt)
         setAiOutputStatus(state.startedAt ? 'running' : 'idle')
         setAiRecovery(recovery.pending ? recovery : null)
       }).catch(() => undefined)
     }
-    const remove = window.modmind.ai.onTaskStateChanged?.(changed => {
-      if (normalizeProjectPath(changed) === normalizeProjectPath(projectPath)) refresh()
+    const remove = window.modmind.ai.onTaskStateChanged?.((changed, _revision, owner) => {
+      if ((!owner || owner === activeWorkbenchConversationId) && normalizeProjectPath(changed) === normalizeProjectPath(projectPath)) refresh()
     })
     refresh()
     return () => { disposed = true; remove?.() }
@@ -2742,6 +2853,7 @@ export default function App(): React.JSX.Element {
     // Pausing keeps the project checkpoint and Codex session for a later
     // natural-language "继续" or explicit recovery.
     const stopToken = nextAiRunToken(taskProjectPath)
+    setAiRecovery(null)
     const isCurrentStop = (): boolean => normalizeProjectPath(projectPathRef.current) === normalizeProjectPath(taskProjectPath)
       && isCurrentAiRunToken(taskProjectPath, stopToken)
     const finishStopping = (): void => {
@@ -2789,9 +2901,18 @@ export default function App(): React.JSX.Element {
     cancellations.current.set(cancelKey, cancellation)
     void cancellation
   }
+  type ConversationPanels = Pick<ProjectWorkbenchState, 'events' | 'aiPlan' | 'aiTodo' | 'beginnerTaskState'>
+  const conversationPanels = useRef(new BudgetedCache<string, ConversationPanels>(16 * 1024 * 1024, 64,
+    state => JSON.stringify(state).length * 2))
+  const readPanels = (path: string, id: string): ConversationPanels => conversationPanels.current.get(panelsKey(path, id))
+    ?? { events: [], aiPlan: null, aiTodo: [], beginnerTaskState: 'idle' }
   const conversationDrafts = useRef(new Map<string, { text: string; files: AiAttachment[] }>())
   const activateWorkbenchConversation = (conversationId: string): void => {
     workbenchHistoryCancelRef.current()
+    conversationPanels.current.set(panelsKey(projectPathRef.current, activeWorkbenchConversationId), { events, aiPlan, aiTodo, beginnerTaskState })
+    const panels = readPanels(projectPathRef.current, conversationId)
+    setEvents(panels.events)
+    setBeginnerTaskState(panels.beginnerTaskState)
     const from = JSON.stringify([projectPathRef.current, activeWorkbenchConversationId])
     if (prompt || aiAttachments.length) conversationDrafts.current.set(from, { text: prompt, files: aiAttachments })
     else conversationDrafts.current.delete(from)
@@ -2806,25 +2927,21 @@ export default function App(): React.JSX.Element {
     // conversation's own file; the plan/todo panel resets with it.
     setAiHistoryLoadedKey('')
     setAiTimeline([])
-    setAiPlan(null)
-    setAiTodo([])
+    setAiPlan(panels.aiPlan)
+    setAiTodo(panels.aiTodo)
     workspaceSessionRef.current = ''
+    selectedRunIdentity.current = undefined
     setPlanning(false)
-    pendingBackendSwitchRef.current = null
-    switchingBackendRef.current = null
-    setSwitchingBackend(null)
     setAiRecovery(null)
-    setProcessingStartedAt(undefined)
     setAiOutputStatus('idle')
   }
   const selectWorkbenchConversation = (conversationId: string): void => {
-    if (draftPreparingRef.current || conversationId === activeWorkbenchConversationId) return
+    if (conversationId === activeWorkbenchConversationId) return
     if (!workbenchConversations.some((item) => item.id === conversationId)) return
     setSpecialistRoute(null)
     activateWorkbenchConversation(conversationId)
   }
   const startWorkbenchConversation = async (purpose?: 'discussion'): Promise<void> => {
-    if (draftPreparingRef.current) return
     if (!workbenchConversationsLoadedRef.current) { setNotice('请先重试读取对话列表，再新建对话'); return }
     const created = createWorkbenchConversation(workbenchConversations, new Date())
     if (purpose) created.conversation.purpose = purpose
@@ -2832,8 +2949,9 @@ export default function App(): React.JSX.Element {
     if (!projectPath) return
     try {
       await requireRedundantWorkbenchWrite(() => persistWorkbenchIndexNow(projectPath, created.conversations), '新对话索引')
-      await ensureConversationProjection(projectPath, { id: created.conversation.id, title: created.conversation.title, surface: 'workspace', view: { timeline: [] } })
-      setWorkbenchConversations(created.conversations)
+      await ensureConversationProjection(projectPath, { id: created.conversation.id, title: created.conversation.title, titleSource: created.conversation.titleSource, surface: 'workspace', view: { timeline: [] } })
+      if (projectPathRef.current !== projectPath || workbenchIndexProjectRef.current !== projectPath) return
+      setWorkbenchConversations(current => [...current, created.conversation])
       // The new id is not present in this render's conversation array yet, so it
       // must bypass selectWorkbenchConversation's stale-array membership guard.
       activateWorkbenchConversation(created.conversation.id)
@@ -2842,7 +2960,7 @@ export default function App(): React.JSX.Element {
     }
   }
   const deleteWorkbenchConversation = async (conversationId: string): Promise<void> => {
-    if (planning || draftPreparingRef.current) return
+    if (preparingConversations.current.has(JSON.stringify([project?.path, conversationId]))) return
     const target = workbenchConversations.find((item) => item.id === conversationId)
     if (!target) return
     const remaining = removeWorkbenchConversation(workbenchConversations, conversationId)
@@ -2855,24 +2973,10 @@ export default function App(): React.JSX.Element {
       setNotice(`删除对话已取消：无法安全保存索引（${errorMessage(error)}）`)
       return
     }
-    setWorkbenchConversations(remaining)
+    if (projectPathRef.current === projectPath) setWorkbenchConversations(current => removeWorkbenchConversation(current, conversationId))
     sessionResetConversationIdsRef.current.delete(conversationId)
     if (pendingWorkbenchEdit?.conversationId === conversationId) setPendingWorkbenchEdit(null)
-    if (conversationId === activeWorkbenchConversationId) {
-      setActiveWorkbenchConversationId('')
-      setAiHistoryLoadedKey('')
-      setAiTimeline([])
-      setAiPlan(null)
-      setAiTodo([])
-      workspaceSessionRef.current = ''
-      window.setTimeout(() => {
-        setActiveWorkbenchConversationId(remaining[0].id)
-        void window.modmind.ai.getProjectTaskState(projectPathRef.current || undefined).then((state) => {
-          if (state.activeConversationId && state.activeConversationId !== remaining[0].id) return
-          if (state.codingSessionId) workspaceSessionRef.current = state.codingSessionId
-        }).catch(() => undefined)
-      }, 0)
-    }
+    if (projectPathRef.current === projectPath && conversationId === activeWorkbenchConversationIdRef.current) activateWorkbenchConversation(remaining[0].id)
     if (projectPath) {
       await window.modmind.conversations.delete(projectPath, conversationId).catch((error) => setNotice(`原生会话清理未完全成功：${errorMessage(error)}`))
       void window.modmind.project.deleteWorkbenchData(`.modmind/workbench-timeline-${conversationId}.json`, projectPath).catch(() => undefined)
@@ -2897,7 +3001,7 @@ export default function App(): React.JSX.Element {
     const title = await requestPrompt({ title: '重命名对话', inputLabel: '对话名称', value: selected.title, confirmLabel: '保存名称' })
     if (title === null) return
     try {
-      await ensureConversationProjection(projectPath, { id: conversationId, surface: 'workspace', title: selected.title })
+      await ensureConversationProjection(projectPath, { id: conversationId, surface: 'workspace', title: selected.title, titleSource: selected.titleSource })
       const renamed = await window.modmind.conversations.rename(projectPath, conversationId, title)
       const next = workbenchConversations.map(entry => entry.id === conversationId ? { ...entry, title: renamed.title, titleSource: 'manual' as const } : entry)
       await requireRedundantWorkbenchWrite(() => persistWorkbenchIndexNow(projectPath, next), '重命名后的对话索引')
@@ -2909,7 +3013,7 @@ export default function App(): React.JSX.Element {
     const projectPath = projectPathRef.current
     if (!selected || !projectPath) return
     try {
-      await ensureConversationProjection(projectPath, { id: conversationId, surface: 'workspace', title: selected.title })
+      await ensureConversationProjection(projectPath, { id: conversationId, surface: 'workspace', title: selected.title, titleSource: selected.titleSource })
       const updated = await window.modmind.conversations.pin(projectPath, conversationId, !selected.pinned)
       const next = sortWorkbenchConversations(workbenchConversations.map(entry => entry.id === conversationId ? { ...entry, pinned: updated.pinned } : entry))
       await requireRedundantWorkbenchWrite(() => persistWorkbenchIndexNow(projectPath, next), '置顶后的对话索引')
@@ -2933,57 +3037,103 @@ export default function App(): React.JSX.Element {
   const [mcpBridgeState, setMcpBridgeState] = useState<McpBridgeState>({ enabled: false, running: false, projectPath: null, projectName: null, mcpConfigPath: null, startedAt: null })
   const [mcpBridgeBusy, setMcpBridgeBusy] = useState(false)
   const [deviceBusy, setDeviceBusy] = useState(false)
-  const [deviceAccountOpen, setDeviceAccountOpen] = useState(false)
-  const accountProfile = useAccountProfile(deviceState, deviceAccountOpen)
-  const [beginnerAiPreferences, setBeginnerAiPreferences] = useState<BeginnerAiPreferences>({ model: 'gpt-5.6-sol', reasoningLevel: 'auto', fastMode: false })
-  const [workbenchAiOverride, setWorkbenchAiOverride] = useSurfaceAiSelection('workspace', project?.path, activeWorkbenchConversationId)
-  const workbenchDefaultBackend = workbenchAiOverride?.backend ?? settings.codingBackend
-  const workbenchAiSelection = workbenchAiOverride?.backend === workbenchDefaultBackend ? workbenchAiOverride : defaultAiSelection(workbenchDefaultBackend, beginnerAiPreferences, settings.externalAgents)
-  const workbenchSelectionRef = useRef(workbenchAiSelection)
+  const accountProfile = useAccountProfile(deviceState, view === 'account')
+  const quota = accountQuotaBalance(deviceState)
+  const balanceText = quota.credits === null ? '—' : `◈ ${groupQuotaCredits(quota.credits)}`
+  function openAccountPage(): void {
+    if (document.body.hasAttribute('data-moko-intro-locked')) return
+    setTitlebarMenuOpen(false)
+    const open = () => {
+      ++navigationIntent.current
+      setProjectLauncherOpen(false)
+      navigateToView('account')
+    }
+    if (developerOpen) leaveDeveloperWorkbench.current?.(open)
+    else open()
+  }
+  const activeModelPolicy = useModelPolicy()
+  const [beginnerAiPreferences, setBeginnerAiPreferences] = useState<BeginnerAiPreferences>({ model: activeModelPolicy.defaultModel, reasoningLevel: DEFAULT_REASONING_EFFORT, fastMode: false })
+  const [workbenchAiSelectionOverride, setWorkbenchAiOverride, effort, chooseEffort, hasPinnedWorkbenchSelection] = useSurfaceAiSelection('workspace', project?.path, activeWorkbenchConversationId)
+  const workbenchAiOverride = hasPinnedWorkbenchSelection || !settings.workbenchManagedExplicit ? workbenchAiSelectionOverride : undefined
+  const workbenchOverrideRef = useRef(workbenchAiOverride)
+  workbenchOverrideRef.current = workbenchAiOverride
+  const workbenchDefaultBackend = hasPinnedWorkbenchSelection && workbenchAiOverride ? workbenchAiOverride.backend : settings.codingBackend
+  const workbenchBaseSelection = workbenchAiOverride?.backend === workbenchDefaultBackend ? workbenchAiOverride : defaultAiSelection(workbenchDefaultBackend, beginnerAiPreferences, settings.externalAgents)
+  const workbenchEffortOptions = workbenchBaseSelection.backend === 'quota' ? beginnerAiPreferences.reasoningEffortOptions
+    : codexProfileReasoningOptions(workbenchBaseSelection.codexProfileId, settings.activeCodexProfileId, settings.externalAgents, settings.codexProfiles)
+  const workbenchAiSelection = applyConversationEffort(workbenchBaseSelection.backend === 'codex' && !workbenchBaseSelection.codexProfileId && settings.activeCodexProfileId ? { ...workbenchBaseSelection, codexProfileId: settings.activeCodexProfileId } : workbenchBaseSelection, effort, workbenchEffortOptions)
+  const workbenchSelectionRef = useMemo(() => ({ current: workbenchAiSelection }), [preparationKey])
   workbenchSelectionRef.current = workbenchAiSelection
-  const workbenchModelSwitchRef = useRef<Promise<boolean> | null>(null)
-  // Serialises model switches and remembers the newest request so a click made
-  // while another switch is running replaces the queued target instead of being
-  // dropped. Both refs are guarded by the same Promise chain.
-  const modelSwitchTailRef = useRef<Promise<void>>(Promise.resolve())
-  const modelSwitchRequestRef = useRef(0)
-  const workbenchWaitingRef = useRef(false)
-  const workbenchWaitToken = useRef(0)
-  const [workbenchModelSwitching, setWorkbenchModelSwitching] = useState(false)
+  const pendingModelSwitches = useRef(new Map<string, { ready: Promise<boolean>; cancelled: boolean }>())
+  const modelSwitchQueues = useRef(new Map<string, Promise<QuotaModelSwitchResult | null>>())
+  const workbenchModelSwitching = pendingModelSwitches.current.has(preparationKey)
   const [workbenchModelSwitchMessage, setWorkbenchModelSwitchMessage] = useState('')
-  const canManageWorkbenchModel = deviceState.provider !== 'custom' && (workbenchAiSelection.billing ?? deviceState.billing) !== 'free'
+  useEffect(() => setWorkbenchModelSwitchMessage(''), [preparationKey])
+  const canManageWorkbenchModel = deviceState.provider !== 'custom' && (settings.workbenchManagedExplicit || (workbenchAiSelection.billing ?? deviceState.billing) !== 'free')
   const managesWorkbenchModel = canManageWorkbenchModel && settings.workbenchModelMode !== 'manual'
-  useLiveAiSelection(workbenchAiSelection, project?.path, 'workspace', activeWorkbenchConversationId, setWorkbenchModelSwitchMessage, !(workbenchDefaultBackend === 'quota' && managesWorkbenchModel))
+  useLiveAiSelection(workbenchAiSelection, project?.path, 'workspace', activeWorkbenchConversationId, setWorkbenchModelSwitchMessage, !workbenchAiSelection.managedTier && !(workbenchDefaultBackend === 'quota' && managesWorkbenchModel && !workbenchAiOverride))
   const workbenchAiPreferences = { ...beginnerAiPreferences, model: workbenchAiSelection.model, account: workbenchAiSelection.account, group: workbenchAiSelection.group, billing: workbenchAiSelection.billing, reasoningLevel: workbenchAiSelection.reasoningLevel,
-    reasoningEffortOptions: workbenchDefaultBackend === 'quota' ? beginnerAiPreferences.reasoningEffortOptions : workbenchDefaultBackend === 'codex' ? settings.externalAgents?.codex?.reasoningEffortOptions : undefined }
-  const [workbenchExternalModels, setWorkbenchExternalModels] = useState<{ backend: string; models: AiModelInfo[] }>({ backend: '', models: [] })
-  useEffect(() => {
-    if (workbenchDefaultBackend === 'quota') return
-    let active = true
-    void window.modmind.inspiration.listModels(workbenchDefaultBackend).then(models => { if (active) setWorkbenchExternalModels({ backend: workbenchDefaultBackend, models }) }).catch(() => undefined)
-    return () => { active = false }
-  }, [workbenchDefaultBackend, settings.externalAgents])
+    reasoningEffortOptions: workbenchEffortOptions }
+  const connectionCatalog = useMemo(() => composerConnections(settings.codexProfiles, settings.externalAgents?.codex?.connectionRevision), [settings.codexProfiles, settings.externalAgents?.codex?.connectionRevision])
   const [beginnerAvailableModels, setBeginnerAvailableModels] = useState<AiModelInfo[]>([])
   const [beginnerModelProviders, setBeginnerModelProviders] = useState<CatalogProvider[]>()
+  const [tierCatalog, setTierCatalog] = useState<Pick<QuotaModelCatalog, 'models' | 'providers' | 'routes'>>()
+  const beginnerManagedTiers = useMemo(() => visibleWorkbenchTiers(tierCatalog), [tierCatalog, activeModelPolicy])
+  const applyBeginnerCatalog = useCallback((catalog: Pick<QuotaModelCatalog, 'models' | 'providers' | 'routes'>): void => {
+    setBeginnerAvailableModels(catalog.models)
+    setBeginnerModelProviders(catalog.providers)
+    setTierCatalog(catalog)
+  }, [])
+  const [initialCatalogLoading, setInitialCatalogLoading] = useState(true)
   const [scanningBeginnerModels, setScanningBeginnerModels] = useState(false)
   const [beginnerModelScanMessage, setBeginnerModelScanMessage] = useState('连接账号后查看可用模型')
   const [savingAiPreferences, setSavingAiPreferences] = useState(false)
   const [exportArtifactAvailable, setExportArtifactAvailable] = useState(false)
   const [diagnosticExporting, setDiagnosticExporting] = useState(false)
   const [diagnosticOptions, setDiagnosticOptions] = useState<DiagnosticExportOptions>({})
-  const [updateInfo, setUpdateInfo] = useState<AppVersionCheckResult | null>(null)
   const [changelog, setChangelog] = useState<AppChangelogSnapshot | null>(null)
   const [changelogTarget, setChangelogTarget] = useState<AppChangelogTarget | null>(null)
+  const [changelogTour, setChangelogTour] = useState<ChangelogTourStep[] | null>(null)
+  const [release20CurtainReady, setRelease20CurtainReady] = useState(false)
+  const release20SplashTakeover = Boolean(changelog && isMajorRelease20(changelog.currentVersion, changelog.previousVersion) && !changelogTarget && release20CurtainReady)
+  // The cover protects startup and project transitions, yielding immediately when the 2.0 opening curtain takes over.
+  useAppLoading(!appDialogRequest && !release20SplashTakeover && (bootstrapping || projectTransitionPending || developerTransitionPending || onboardingTransitionPending))
   useEffect(() => {
-    if (changelogTarget && view !== 'settings') { setChangelogTarget(null); setChangelog(null) }
+    if (!changelog || !isMajorRelease20(changelog.currentVersion, changelog.previousVersion) || changelogTarget) {
+      setRelease20CurtainReady(false)
+    }
+  }, [changelog, changelogTarget])
+  useEffect(() => {
+    if (changelogTarget && view !== 'settings' && view !== 'account') { setChangelogTarget(null); setChangelog(null) }
   }, [view, changelogTarget])
   const [startupChangelogChecked, setStartupChangelogChecked] = useState(false)
+  const startupChangelogRef = useRef<AppChangelogSnapshot | null | undefined>(undefined)
   useEffect(() => {
-    if (isDetachedWindow || bootstrapping) return
+    if (isDetachedWindow) return
     let live = true
-    let observer: MutationObserver | undefined
     void window.modmind.app.getChangelog().then(snapshot => {
       if (!live) return
+      startupChangelogRef.current = snapshot
+      // On 2.0.0 (or 2.0.x upgraded from 1.x/preview) automatic upgrade launch, mount Release20Showcase immediately so its opening animation replaces the white HTML loading splash.
+      if (snapshot.automatic && isMajorRelease20(snapshot.currentVersion, snapshot.previousVersion)) {
+        setChangelog(snapshot)
+        setStartupChangelogChecked(true)
+      }
+    }).catch(() => {
+      if (live) {
+        startupChangelogRef.current = null
+        setStartupChangelogChecked(true)
+      }
+    })
+    return () => { live = false }
+  }, [isDetachedWindow])
+  useEffect(() => {
+    if (isDetachedWindow || bootstrapping || startupChangelogChecked) return
+    let live = true
+    let observer: MutationObserver | undefined
+    const applySnapshot = (snapshot: AppChangelogSnapshot | null): void => {
+      if (!live) return
+      if (!snapshot) { setStartupChangelogChecked(true); return }
       const reveal = (): void => {
         if (document.body.hasAttribute('data-loading-covered')) return
         observer?.disconnect()
@@ -2993,24 +3143,65 @@ export default function App(): React.JSX.Element {
       observer = new MutationObserver(reveal)
       observer.observe(document.body, { attributes: true, attributeFilter: ['data-loading-covered'] })
       reveal()
-    }).catch(() => { if (live) setStartupChangelogChecked(true) })
+    }
+    if (startupChangelogRef.current !== undefined) {
+      applySnapshot(startupChangelogRef.current)
+    } else {
+      void window.modmind.app.getChangelog().then(applySnapshot).catch(() => { if (live) setStartupChangelogChecked(true) })
+    }
     return () => { live = false; observer?.disconnect() }
-  }, [isDetachedWindow, bootstrapping])
+  }, [isDetachedWindow, bootstrapping, startupChangelogChecked])
   const [appUpdateState, setAppUpdateState] = useState<AppUpdateState>({ phase: 'idle', currentVersion: '' })
-  const [updateDownloadedOpen, setUpdateDownloadedOpen] = useState(false)
+  const [updateDialog, setUpdateDialog] = useState<'available' | 'downloaded' | null>(null)
   const [updateActionBusy, setUpdateActionBusy] = useState(false)
+  const updateAvailable = !appUpdateState.installAfterDownload && (appUpdateState.phase === 'available'
+    || (appUpdateState.phase === 'error' && appUpdateState.operation !== 'reinstall' && !!appUpdateState.latestVersion))
+  const updateReady = appUpdateState.phase === 'downloaded' && !appUpdateState.installAfterDownload
+  const updateInfo = updateAvailable && updateDialog === 'available' ? appUpdateState : null
+  const updateDownloadedOpen = updateReady && updateDialog === 'downloaded'
+  const railUpdate = updateReady || updateAvailable ? {
+    label: updateReady ? `ModMind ${appUpdateState.latestVersion} 已下载，查看安装选项` : `发现 ModMind ${appUpdateState.latestVersion}，查看更新`,
+    onClick: () => setUpdateDialog(updateReady ? 'downloaded' : 'available')
+  } : undefined
+  useEffect(() => {
+    if (isDetachedWindow) return
+    let live = true
+    let received = false
+    const apply = (state: AppUpdateState): void => {
+      setAppUpdateState(state)
+      if (state.phase === 'downloaded' && !state.installAfterDownload) setUpdateDialog('downloaded')
+      else if (state.phase !== 'available') setUpdateDialog(null)
+    }
+    const unsubscribe = window.modmind.app.onUpdateState(state => {
+      received = true
+      apply(state)
+      if (state.phase === 'error' && state.message) setNotice((state.operation === 'reinstall' ? '重装失败：' : '应用更新失败：') + state.message)
+    })
+    void window.modmind.app.getUpdateState().then(async state => {
+      if (!live || received) return
+      apply(state)
+      if (state.phase === 'downloading' || state.phase === 'downloaded' || state.phase === 'installing' || state.phase === 'checking') return
+      const result = await window.modmind.app.checkForUpdates()
+      if (live && result?.updateAvailable) setUpdateDialog('available')
+    }).catch(() => undefined)
+    return () => { live = false; unsubscribe() }
+  }, [isDetachedWindow])
   const [externalAgents, setExternalAgents] = useState<ExternalAgentStatus[]>([])
   const [externalAgentsReady, setExternalAgentsReady] = useState(false)
+  useEffect(() => {
+    if (view !== 'settings' || externalAgentsReady) return
+    let current = true
+    void window.modmind.externalAgents.detect().then(list => { if (current) setExternalAgents(list) }).catch(() => undefined).finally(() => { if (current) setExternalAgentsReady(true) })
+    return () => { current = false }
+  }, [view, externalAgentsReady])
   const [localCodexScan, setLocalCodexScan] = useState<LocalCodexScan | null>(null)
   const [localCodexScanning, setLocalCodexScanning] = useState(false)
   const [localCodexScanError, setLocalCodexScanError] = useState('')
   const localCodexScanInFlight = useRef<Promise<LocalCodexScan | null> | null>(null)
   const localCodexScanGeneration = useRef(0)
-  const [aiSettingsBackend, setAiSettingsBackend] = useState<CodingBackend | null>(null)
-  const aiSettingsSelectionGeneration = useRef(0)
-  const visibleAiSettingsBackend = aiSettingsBackend ?? settings.codingBackend
-  const codexInstalled = localCodexScan?.status.installed ?? externalAgents.find(agent => agent.kind === 'codex')?.installed
-  const codexSettingsBlocked = codexInstalled !== true
+  const [aiSettingsTab, setAiSettingsTab] = useState<CodingBackend | null>(null)
+  const visibleAiSettingsTab = aiSettingsTab ?? settings.codingBackend
+
   const [installingAgents, setInstallingAgents] = useState<Partial<Record<ExternalAgentKind, boolean>>>({})
   const [configuringAgents, setConfiguringAgents] = useState<Partial<Record<ExternalAgentKind, boolean>>>({})
   const [agentDraft, setAgentDraft] = useState<ExternalAgentConfiguration>({})
@@ -3046,28 +3237,31 @@ export default function App(): React.JSX.Element {
   const [workbenchHistoryPageError, setWorkbenchHistoryPageError] = useState('')
   const [workbenchHistorySaveError, setWorkbenchHistorySaveError] = useState('')
   const workbenchHistoryPagingRef = useRef(false)
-  const workbenchHistoryDirectionRef = useRef<'older' | 'newer'>('older')
+  type HistoryDirection = 'older' | 'newer' | Pick<TurnMark, 'id' | 'offset'>
+  const workbenchHistoryDirectionRef = useRef<HistoryDirection>('older')
+  const browsingHistory = workbenchHistoryBrowse !== null
+  const liveOutlineTurns = useMemo(() => browsingHistory ? presentChat(aiTimeline, describeWorkRow).turns : undefined, [aiTimeline, browsingHistory])
   const workbenchHistoryPageRequestRef = useRef(0)
-  const workbenchHistorySavingRef = useRef(false)
-  const workbenchHistorySaveChainRef = useRef<Promise<unknown>>(Promise.resolve())
-  const persistPagedWorkbenchWindow = (projectPath: string, id: string, timeline: AiTimelineItem[]): Promise<import('../../shared/types').ConversationHistoryPage | null> => {
-    const saving = workbenchHistorySaveChainRef.current.catch(() => undefined).then(async () => {
-      const page = workbenchHistoryPageRef.current
-      if (projectPathRef.current !== projectPath || !page || page.document.id !== id || !window.modmind.conversations.saveHistoryWindow) throw new Error('对话位置已变化，未覆盖旧历史')
+  const workbenchHistoryWrites = useRef(new Map<string, Promise<unknown>>())
+  const persistPagedWorkbenchWindow = (projectPath: string, id: string, timeline: AiTimelineItem[], requestedPage = workbenchHistoryPageRef.current): Promise<import('../../shared/types').ConversationHistoryPage | null> => {
+    const key = panelsKey(projectPath, id)
+    const saving = (workbenchHistoryWrites.current.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const live = workbenchHistoryPageRef.current
+      const page = projectPathRef.current === projectPath && live?.document.id === id ? live : requestedPage
+      if (!page || page.document.id !== id || !window.modmind.conversations.saveHistoryWindow) throw new Error('对话位置已变化，未覆盖旧历史')
       if (persistedProjectionTimelinesRef.current.has(timeline) && page.document.checkpointSequence >= page.document.lastSequence) return page
-      workbenchHistorySavingRef.current = true
-      try {
-        const updated = await window.modmind.conversations.saveHistoryWindow(projectPath, id, page.document.generation, page.token, page.start, timeline)
-        if (!updated) throw new Error('对话保存后无法回读')
-        if (projectPathRef.current === projectPath && activeWorkbenchConversationIdRef.current === id && workbenchHistoryPageRef.current === page) workbenchHistoryPageRef.current = updated
-        // A degraded commit advances the token too; keep it retryable without claiming a dual save.
-        if (updated.writeResult?.durability === 'degraded') throw new Error(updated.writeResult.warning ?? '冗余备份尚未全部完成')
-        persistedProjectionTimelinesRef.current.add(timeline)
-        return updated
-      } finally { workbenchHistorySavingRef.current = false }
+      const result = await window.modmind.conversations.saveHistoryWindow(projectPath, id, page.document.generation, page.token, page.start, timeline)
+      if (!result) throw new Error('对话保存后无法回读')
+      // Saving replaces only the editable tail. Older question positions stay valid.
+      const updated = { ...result, turnOutline: page.turnOutline }
+      if (projectPathRef.current === projectPath && activeWorkbenchConversationIdRef.current === id && workbenchHistoryPageRef.current === page) workbenchHistoryPageRef.current = updated
+      // A degraded commit advances the token too; keep it retryable without claiming a dual save.
+      if (updated.writeResult?.durability === 'degraded') throw new Error(updated.writeResult.warning ?? '冗余备份尚未全部完成')
+      persistedProjectionTimelinesRef.current.add(timeline)
+      return updated
     })
-    workbenchHistorySaveChainRef.current = saving
-    return saving
+    workbenchHistoryWrites.current.set(key, saving)
+    return saving.finally(() => { if (workbenchHistoryWrites.current.get(key) === saving) workbenchHistoryWrites.current.delete(key) })
   }
   const saveCurrentWorkbenchHistory = async (projectPath: string, id: string, timeline: AiTimelineItem[]): Promise<void> => {
     const isCurrent = (): boolean => projectPathRef.current === projectPath && activeWorkbenchConversationIdRef.current === id
@@ -3085,7 +3279,8 @@ export default function App(): React.JSX.Element {
   const conversationGenerationRef = useRef(new Map<string, number>())
   const aiOutputHistoryPath = project && activeWorkbenchConversationId ? `.modmind/workbench-timeline-${activeWorkbenchConversationId}.json` : ''
   // One conversation has one timeline across all execution backends.
-  const aiOutputHistoryKey = project && activeWorkbenchConversationId ? `${project.path}:${activeWorkbenchConversationId}` : ''
+  const aiOutputHistoryKey = project && workbenchIndexProjectRef.current === project.path && activeWorkbenchConversationId
+    ? `${project.path}:${activeWorkbenchConversationId}` : ''
   const workbenchConversationsFile = '.modmind/workbench-conversations.json'
   const legacyWorkbenchTimelineFile = '.modmind/workbench-timeline.json'
   const applyWorkbenchWriteResult = (result: Awaited<ReturnType<typeof window.modmind.project.writeWorkbenchData>>, generation: number): void => {
@@ -3168,26 +3363,23 @@ export default function App(): React.JSX.Element {
   // single anonymous workspace thread become one conversation that keeps the
   // legacy 'workspace' scope so its CLI session pointer still resumes.
   //
-  // Migration renders first: the legacy timeline is shown immediately, adopted
-  // by the per-conversation load path below, and the legacy file is deleted
-  // only after the new per-conversation file has been written successfully.
-  // If the index load fails, the active conversation stays hidden so the
-  // timeline save effect cannot overwrite anything.
+  // Legacy history is loaded through the selected conversation's history path.
   useEffect(() => {
     workbenchConversationsLoadedRef.current = false
+    workbenchIndexProjectRef.current = ''
     workbenchHistoryCancelRef.current()
     setWorkbenchHistoryState('loading')
+    setAiHistoryLoadedKey('')
     setPendingWorkbenchEdit(null)
     sessionResetConversationIdsRef.current.clear()
     setWorkbenchConversations([])
     setActiveWorkbenchConversationId('')
+    setAiTimeline([])
     setWorkbenchPersistenceState('loading')
     setWorkbenchPersistenceMessage('正在读取对话索引')
     if (!project?.path) return
     let cancelled = false
     const projectPath = project.path
-    const cancelIndex = (): void => { cancelled = true }
-    workbenchHistoryCancelRef.current = cancelIndex
     const readOptionalLocalStorage = (key: string): string => {
       try { return localStorage.getItem(key) ?? '' } catch { return '' }
     }
@@ -3225,30 +3417,31 @@ export default function App(): React.JSX.Element {
         if (!conversations.length) {
           const legacy = await readLegacyTimeline()
           if (cancelled) return
-          setAiTimeline(legacy.history)
           conversations = [migrateLegacyConversation(legacy.history.length)]
         }
         // A running task owns its conversation. Picking the newest conversation
         // instead left live events addressed to another id, so a task that was
         // clearly working looked frozen until the user clicked the right one.
-        const runningState = await window.modmind.ai.getProjectTaskState(projectPath).catch(() => null)
         if (cancelled) return
         const wanted = wantedThread.current?.project === projectPath ? wantedThread.current : undefined
         if (wanted?.discussion) conversations = conversations.map(row => row.id === wanted.id ? {...row, purpose:'discussion' as const} : row)
         const storedId = wanted?.id ?? readOptionalLocalStorage('modmind-selected-chat:' + projectPath)
-        const runningId = conversations.some(row => row.id === storedId) ? storedId : runningState?.activeConversationId
-        const activeId = runningId && conversations.some(conversation => conversation.id === runningId)
-          ? runningId
+        const activeId = storedId && conversations.some(conversation => conversation.id === storedId)
+          ? storedId
           : conversations[0]?.id ?? ''
-        if (cancelled) return
+        if (cancelled || projectPathRef.current !== projectPath) return
         setWorkbenchConversations(conversations)
+        workbenchIndexProjectRef.current = projectPath
         setActiveWorkbenchConversationId(activeId)
-        if (wanted) {
-          wantedThread.current = undefined
-          const draft = conversationDrafts.current.get(JSON.stringify([projectPath, activeId]))
-          setPrompt(draft?.text ?? '')
-          setAiAttachments(draft?.files ?? [])
-        }
+        if (wanted) wantedThread.current = undefined
+        const draft = conversationDrafts.current.get(JSON.stringify([projectPath, activeId]))
+        setPrompt(draft?.text ?? '')
+        setAiAttachments(draft?.files ?? [])
+        const panels = readPanels(projectPath, activeId)
+        setEvents(panels.events)
+        setAiPlan(panels.aiPlan)
+        setAiTodo(panels.aiTodo)
+        setBeginnerTaskState(panels.beginnerTaskState)
         workbenchConversationsLoadedRef.current = true
         setWorkbenchPersistenceState('ready')
         setWorkbenchPersistenceMessage(stored.recovered ? stored.warning ?? '对话已恢复' : '对话索引已加载')
@@ -3261,7 +3454,7 @@ export default function App(): React.JSX.Element {
       }
     }
     void loadIndex()
-    return () => { cancelled = true; if (workbenchHistoryCancelRef.current === cancelIndex) workbenchHistoryCancelRef.current = () => {} }
+    return () => { cancelled = true }
   }, [project?.path, workbenchIndexRetry])
   // The index load settles the active conversation; replay anything that arrived
   // while it was still unknown so a live task keeps its visible progress.
@@ -3324,13 +3517,10 @@ export default function App(): React.JSX.Element {
     aiPlan,
     aiTodo,
     planning,
-    processingStartedAt,
     runningBackend,
-    switchingBackend,
     workspaceSession: workspaceSessionRef.current,
     conversations: workbenchConversations,
     activeConversationId: activeWorkbenchConversationId,
-    aiTimeline,
     aiOutputStatus,
     aiRecovery,
     beginnerTaskState,
@@ -3350,6 +3540,8 @@ export default function App(): React.JSX.Element {
     if (previousProjectPath && previousProjectPath !== nextProjectPath && currentWorkbenchStateRef.current) {
       const previous = currentWorkbenchStateRef.current
       if (previous.activeConversationId) {
+        const { events, aiPlan, aiTodo, beginnerTaskState } = previous
+        conversationPanels.current.set(panelsKey(previousProjectPath, previous.activeConversationId), { events, aiPlan, aiTodo, beginnerTaskState })
         const key = JSON.stringify([previousProjectPath, previous.activeConversationId])
         if (previous.prompt || previous.attachments.length) conversationDrafts.current.set(key, {text: previous.prompt, files: previous.attachments})
         else conversationDrafts.current.delete(key)
@@ -3357,23 +3549,15 @@ export default function App(): React.JSX.Element {
       projectWorkbenchCacheRef.current.set(normalizeProjectPath(previousProjectPath), previous)
     }
     const cached = nextProjectPath ? projectWorkbenchCacheRef.current.get(normalizeProjectPath(nextProjectPath)) : undefined
-    const restored = cached ?? emptyProjectWorkbenchState()
+    const restored = cached ? { ...cached, ...readPanels(nextProjectPath, cached.activeConversationId) } : emptyProjectWorkbenchState()
     setPrompt(restored.prompt)
     setAiAttachments(restored.attachments)
     setEvents(restored.events)
     setAiPlan(restored.aiPlan)
     setAiTodo(restored.aiTodo)
     setPlanning(restored.planning)
-    setProcessingStartedAt(restored.processingStartedAt)
     setRunningBackend(restored.runningBackend)
-    setSwitchingBackend(restored.switchingBackend ?? null)
     workspaceSessionRef.current = restored.workspaceSession
-    if (restored.conversations.length) {
-      setWorkbenchConversations(restored.conversations)
-      workbenchConversationsLoadedRef.current = true
-      setActiveWorkbenchConversationId(restored.activeConversationId || restored.conversations[0].id)
-    }
-    setAiTimeline(restored.planning ? restored.aiTimeline : settleWorkbenchActivity(restored.aiTimeline))
     setAiOutputStatus(restored.aiOutputStatus)
     setAiRecovery(restored.aiRecovery)
     setBeginnerTaskState(restored.beginnerTaskState)
@@ -3394,7 +3578,8 @@ export default function App(): React.JSX.Element {
   }, [])
   const isForegroundProject = (projectPath: string): boolean => normalizeProjectPath(projectPathRef.current) === normalizeProjectPath(projectPath)
   const handleContextPause = async (error: unknown, projectPath: string, conversationId?: string): Promise<boolean> => {
-    if (!/连续整理上下文|检测到异常扣费|任务已暂停：|你在其他设备上进行了线路切换，本次任务已终止/.test(rawErrorMessage(error))) return false
+    const message = rawErrorMessage(error)
+    if (!/连续整理上下文|检测到异常扣费|任务已暂停：|你在其他设备上进行了线路切换，本次任务已终止/.test(message) && !message.includes(CODEX_THREAD_BUSY_MESSAGE) && !message.includes(CODEX_USAGE_LIMIT_MESSAGE)) return false
     const recovery = await window.modmind.ai.getRecovery(projectPath, conversationId).catch(() => null)
     if (conversationId && isForegroundProject(projectPath) && activeWorkbenchConversationIdRef.current !== conversationId) return true
     if (isForegroundProject(projectPath)) {
@@ -3444,18 +3629,12 @@ export default function App(): React.JSX.Element {
     } else {
       const key = normalizeProjectPath(projectPath)
       const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-      projectWorkbenchCacheRef.current.set(key, { ...current, aiTimeline: appendWorkbenchFailure(current.aiTimeline, detail, sessionId, event.time), events: [event, ...current.events].slice(0, 500), beginnerTaskState: 'error', aiOutputStatus: 'error', planning: false })
+      projectWorkbenchCacheRef.current.set(key, { ...current, events: [event, ...current.events].slice(0, 500), beginnerTaskState: 'error', aiOutputStatus: 'error', planning: false })
     }
   }
 
   const refreshFilesFor = async (projectPath: string): Promise<void> => {
-    const nextFiles = await window.modmind.project.listFiles(projectPath)
-    if (normalizeProjectPath(projectPathRef.current) === normalizeProjectPath(projectPath)) setFiles(nextFiles)
-    else {
-      const key = normalizeProjectPath(projectPath)
-      const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-      projectWorkbenchCacheRef.current.set(key, {...current, files: nextFiles})
-    }
+    if (normalizeProjectPath(projectPathRef.current) === normalizeProjectPath(projectPath)) setTreeRevision(value => value + 1)
   }
 
   const refreshFiles = async (): Promise<void> => {
@@ -3488,14 +3667,14 @@ export default function App(): React.JSX.Element {
     setRecentProjects(await window.modmind.project.listRecent())
   }
 
-  const pageWorkbenchHistory = async (direction: 'older' | 'newer' | 'latest'): Promise<void> => {
+  const pageWorkbenchHistory = async (direction: HistoryDirection | 'latest'): Promise<void> => {
     if (direction === 'latest') {
       ++workbenchHistoryPageRequestRef.current
       workbenchHistoryPagingRef.current = false; setWorkbenchHistoryPaging(false)
       setWorkbenchHistoryBrowse(null); setWorkbenchHistoryPageError('')
       return
     }
-    if (workbenchHistoryPagingRef.current) return
+    if (workbenchHistoryPagingRef.current && typeof direction === 'string') return
     const projectPath = project?.path, id = activeWorkbenchConversationId
     if (!projectPath || !id) return
     const ticket = ++workbenchHistoryPageRequestRef.current
@@ -3503,13 +3682,24 @@ export default function App(): React.JSX.Element {
     workbenchHistoryPagingRef.current = true; workbenchHistoryDirectionRef.current = direction
     setWorkbenchHistoryPaging(true); setWorkbenchHistoryPageError('')
     try {
-      await workbenchHistorySaveChainRef.current.catch(() => undefined)
+      await workbenchHistoryWrites.current.get(panelsKey(projectPath, id))?.catch(() => undefined)
       if (cancelled()) return
       const latest = workbenchHistoryPageRef.current, current = workbenchHistoryBrowse?.page ?? latest
-      if (!latest || !current || (direction === 'older' ? current.start <= 0 : current.end >= latest.end)) return
-      const input = direction === 'older' ? { before: current.start } : { after: current.end }
+      if (!latest || !current) return
+      if (typeof direction === 'object' && aiTimelineRef.current.some(item => item.kind === 'user' && item.id === direction.id)) {
+        setWorkbenchHistoryBrowse(null)
+        return
+      }
+      if (direction === 'older' && current.start <= 0 || direction === 'newer' && current.end >= latest.end) return
+      if (typeof direction === 'object' && direction.offset === undefined) throw new Error('这轮提问已变更')
+      const input = typeof direction === 'object' ? { after: direction.offset } : direction === 'older' ? { before: current.start } : { after: current.end }
       const result = await readWorkbenchHistoryWindow(window.modmind.conversations, projectPath, id, { ...input, token: latest.token, generation: latest.document.generation }, cancelled, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
       if (!result || cancelled()) return
+      if (typeof direction === 'object') {
+        if (!result.timeline.some(item => item.id === direction.id && item.kind === 'user')) throw new Error('这轮提问已变更')
+        setWorkbenchHistoryBrowse({ ...result, segments: [result] })
+        return
+      }
       const segments = workbenchHistoryBrowse?.segments ?? [{ page: latest, timeline: aiTimelineRef.current }]
       setWorkbenchHistoryBrowse(joinHistorySegments(segments, result, direction))
     } catch (error) { if (!cancelled()) setWorkbenchHistoryPageError(`历史读取失败：${errorMessage(error)}`) }
@@ -3518,7 +3708,6 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     if (!aiOutputHistoryKey) {
-      setAiTimeline([])
       setAiHistoryLoadedKey('')
       setWorkbenchPersistenceState('loading')
       setWorkbenchPersistenceMessage('正在等待对话索引')
@@ -3527,6 +3716,9 @@ export default function App(): React.JSX.Element {
     let cancelled = false
     const historyProjectPath = project?.path ?? ''
     const historyConversationId = activeWorkbenchConversationId
+    const historyScope = panelsKey(historyProjectPath, historyConversationId)
+    const isCancelled = (): boolean => cancelled || projectPathRef.current !== historyProjectPath
+      || workbenchIndexProjectRef.current !== historyProjectPath || activeWorkbenchConversationIdRef.current !== historyConversationId
     ++workbenchHistoryPageRequestRef.current
     workbenchHistoryPageRef.current = null; workbenchHistoryPagingRef.current = false
     setWorkbenchHistoryBrowse(null); setWorkbenchHistoryPaging(false); setWorkbenchHistoryPageError(''); setWorkbenchHistorySaveError('')
@@ -3536,35 +3728,35 @@ export default function App(): React.JSX.Element {
     setWorkbenchPersistenceMessage('正在校验对话历史')
     const cancelHistory = (): void => { cancelled = true }
     workbenchHistoryCancelRef.current = cancelHistory
+    const restoreTimeline = (history: AiTimelineItem[], lastSequence: number, checkpointed: boolean): void => {
+      if (checkpointed) persistedProjectionTimelinesRef.current.add(history)
+      setAiTimeline(current => {
+        const live = current.filter(item => item.sequence !== undefined && item.sequence > lastSequence)
+        if (!live.length) return history
+        const byId = new Map(history.map(item => [item.id, item]))
+        for (const item of live) byId.set(item.id, item)
+        return [...byId.values()]
+      })
+    }
     const loadHistory = async (): Promise<void> => {
       try {
-        const result = await readWorkbenchHistoryWindow(window.modmind.conversations, historyProjectPath, historyConversationId, {}, () => cancelled, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
-        if (cancelled) return
+        const result = await readWorkbenchHistoryWindow(window.modmind.conversations, historyProjectPath, historyConversationId, { includeTurnOutline: true }, isCancelled, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
+        if (isCancelled()) return
         if (result) {
           const { page, timeline } = result
-          conversationGenerationRef.current.set(historyConversationId, page.document.generation)
-          const live = aiTimelineRef.current.filter(item => item.sequence !== undefined && item.sequence > page.document.lastSequence)
-          const history = live.length ? [...timeline, ...live] : timeline
+          conversationGenerationRef.current.set(historyScope, page.document.generation)
           workbenchHistoryPageRef.current = page
-          setAiTimeline(history)
-          if (!live.length && page.document.checkpointSequence >= page.document.lastSequence) persistedProjectionTimelinesRef.current.add(history)
+          restoreTimeline(timeline, page.document.lastSequence, page.document.checkpointSequence >= page.document.lastSequence)
           setAiHistoryLoadedKey(aiOutputHistoryKey); setWorkbenchHistoryState('ready'); setWorkbenchPersistenceState('ready'); setWorkbenchPersistenceMessage('对话历史已载入')
           return
         }
-        const unified = await readConversationHistory(window.modmind.conversations, historyProjectPath, historyConversationId, () => cancelled)
+        const unified = await readConversationHistory(window.modmind.conversations, historyProjectPath, historyConversationId, isCancelled)
         if (unified) {
-          if (cancelled || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(historyProjectPath) || activeWorkbenchConversationIdRef.current !== historyConversationId) return
-          conversationGenerationRef.current.set(historyConversationId, unified.generation)
-          const history = await replayWorkbenchEventsAsync(parseStoredWorkbenchTimeline(unified.view.timeline), unified.events, humanizeActivity, humanizeOutput, () => cancelled)
-          if (cancelled || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(historyProjectPath) || activeWorkbenchConversationIdRef.current !== historyConversationId) return
-          // Output may continue while an older snapshot is being restored.
-          const live = aiTimelineRef.current.filter(item => item.sequence !== undefined && item.sequence > unified.lastSequence)
-          if (live.length) {
-            const byId = new Map(history.map(item => [item.id, item]))
-            for (const item of live) byId.set(item.id, item)
-            setAiTimeline([...byId.values()].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0)))
-          } else setAiTimeline(history)
-          persistedProjectionTimelinesRef.current.add(history)
+          if (isCancelled()) return
+          conversationGenerationRef.current.set(historyScope, unified.generation)
+          const history = await replayWorkbenchEventsAsync(parseStoredWorkbenchTimeline(unified.view.timeline), unified.events, humanizeActivity, humanizeOutput, isCancelled)
+          if (isCancelled()) return
+          restoreTimeline(history, unified.lastSequence, unified.checkpointSequence >= unified.lastSequence)
           setAiHistoryLoadedKey(aiOutputHistoryKey)
           setWorkbenchHistoryState('ready')
           setWorkbenchPersistenceState('ready')
@@ -3594,24 +3786,25 @@ export default function App(): React.JSX.Element {
           if (!Array.isArray(parsed)) throw new Error('对话历史格式无效')
           history = parseStoredWorkbenchTimeline(parsed)
         }
-        if (cancelled || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(historyProjectPath) || activeWorkbenchConversationIdRef.current !== historyConversationId) return
-        const migrated = await ensureConversationProjection(historyProjectPath, { id: historyConversationId, surface: 'workspace', agentMode: workbenchConversations.find((entry) => entry.id === historyConversationId)?.agentMode, title: workbenchConversations.find((entry) => entry.id === historyConversationId)?.title, view: { timeline: history } })
-        if (cancelled || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(historyProjectPath) || activeWorkbenchConversationIdRef.current !== historyConversationId) return
-        conversationGenerationRef.current.set(historyConversationId, migrated.generation)
+        if (isCancelled()) return
+        const summary = workbenchConversations.find(entry => entry.id === historyConversationId)
+        const migrated = await ensureConversationProjection(historyProjectPath, { id: historyConversationId, surface: 'workspace',
+          agentMode: summary?.agentMode, title: summary?.title, titleSource: summary?.titleSource, view: { timeline: history } })
+        if (isCancelled()) return
+        conversationGenerationRef.current.set(historyScope, migrated.generation)
         const persistenceKey = `${historyProjectPath}\n${aiOutputHistoryKey}`
         const needsMigration = migratedFromLegacy || Boolean(localFallback)
         if (stored.status === 'ok' && !needsMigration) persistedWorkbenchTimelineRef.current.set(persistenceKey, JSON.stringify(history))
         else if (stored.status === 'missing' && !needsMigration) persistedWorkbenchTimelineRef.current.set(persistenceKey, '[]')
         else persistedWorkbenchTimelineRef.current.delete(persistenceKey)
         requestedWorkbenchTimelineRef.current.delete(persistenceKey)
-        setAiTimeline(history)
-        persistedProjectionTimelinesRef.current.add(history)
+        restoreTimeline(history, migrated.lastSequence, true)
         setAiHistoryLoadedKey(aiOutputHistoryKey)
         setWorkbenchHistoryState('ready')
         setWorkbenchPersistenceState('ready')
         setWorkbenchPersistenceMessage(stored.recovered ? stored.warning ?? '对话已从备份恢复' : needsMigration ? '正在迁移旧版对话' : '对话历史已校验')
       } catch (error) {
-        if (cancelled || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(historyProjectPath) || activeWorkbenchConversationIdRef.current !== historyConversationId) return
+        if (isCancelled()) return
         setAiHistoryLoadedKey('')
         setWorkbenchHistoryState('error')
         setWorkbenchPersistenceState('error')
@@ -3624,8 +3817,9 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     if (!project || !aiOutputHistoryKey || aiHistoryLoadedKey !== aiOutputHistoryKey) return
-    if (conversationGenerationRef.current.has(activeWorkbenchConversationId) || planning) return
+    if (conversationGenerationRef.current.has(workbenchTimelineKey) || planning) return
     const timer = window.setTimeout(() => {
+      if (projectPathRef.current !== project.path || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId) return
       // Serialize only the settled snapshot, never the entire history per token.
       const content = JSON.stringify(aiTimeline)
       const persistenceKey = `${project.path}\n${aiOutputHistoryKey}`
@@ -3647,11 +3841,12 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!project?.path || !activeWorkbenchConversationId || aiHistoryLoadedKey !== aiOutputHistoryKey || workbenchHistoryState !== 'ready') return
     if (planning || persistedProjectionTimelinesRef.current.has(aiTimeline)) return
-    const generation = conversationGenerationRef.current.get(activeWorkbenchConversationId)
+    const generation = conversationGenerationRef.current.get(workbenchTimelineKey)
     if (generation === undefined) return
     const timer = window.setTimeout(() => {
+      if (projectPathRef.current !== project.path || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId) return
       const page = workbenchHistoryPageRef.current
-      if (page && window.modmind.conversations.saveHistoryWindow) {
+      if (page?.document.id === activeWorkbenchConversationId && window.modmind.conversations.saveHistoryWindow) {
         void saveCurrentWorkbenchHistory(project.path, activeWorkbenchConversationId, aiTimeline)
       } else {
         const save = window.modmind.conversations.saveProjection ?? window.modmind.conversations.saveView
@@ -3673,44 +3868,47 @@ export default function App(): React.JSX.Element {
     const applyDeviceState = (state: DeviceConnectionState): void => {
       if (state.status === 'connected' || state.status === 'disconnected') {
         const owner = state.status === 'connected' ? `${state.siteUrl ?? ''}:${state.username ?? ''}` : ''
-        try { if ((localStorage.getItem('modmind-ai-owner') ?? '') !== owner) { resetSurfaceAiSelections(); localStorage.setItem('modmind-ai-owner', owner) } } catch { /* Backend still validates the active account. */ }
+        try { if ((localStorage.getItem('modmind-ai-owner') ?? '') !== owner) { resetSurfaceAiSelections(true); localStorage.setItem('modmind-ai-owner', owner) } } catch { /* Backend still validates the active account. */ }
       }
       setDeviceState(state)
 
       if (state.status !== 'connected') {
+        setInitialCatalogLoading(false)
         if (state.status === 'disconnected') {
           loadedCatalogKey = undefined; loadedOwner = undefined; deviceStateGeneration++
           setBeginnerAvailableModels([])
           setBeginnerModelProviders([])
+          setTierCatalog(undefined)
         }
         return
       }
       const ownerKey = JSON.stringify([state.siteUrl, state.username, state.provider, state.providerId])
-      if (loadedOwner !== undefined && loadedOwner !== ownerKey) { setBeginnerAvailableModels([]); setBeginnerModelProviders([]) }
+      if (loadedOwner !== undefined && loadedOwner !== ownerKey) { setBeginnerAvailableModels([]); setBeginnerModelProviders([]); setTierCatalog(undefined) }
       loadedOwner = ownerKey
       const catalogKey = deviceModelCatalogKey(state)
       if (loadedCatalogKey === catalogKey) return
       loadedCatalogKey = catalogKey
       const generation = ++deviceStateGeneration
-      const applyCatalog = (catalog: { models: AiModelInfo[]; providers?: CatalogProvider[] }): void => {
+      setInitialCatalogLoading(true)
+      const applyCatalog = (catalog: QuotaModelCatalog): void => {
         if (generation !== deviceStateGeneration) return
-        setBeginnerAvailableModels(catalog.models)
-        setBeginnerModelProviders(catalog.providers)
+        applyBeginnerCatalog(catalog)
       }
       void Promise.all([
         window.modmind.device.getAiPreferences(),
-        state.provider === 'custom' ? window.modmind.device.listModels().then(models => ({ models, providers: undefined as CatalogProvider[] | undefined })) : loadQuotaModelCatalog(applyCatalog)
+        state.provider === 'custom' ? window.modmind.device.listModels() : loadQuotaModelCatalog(applyCatalog)
       ]).then(([preferences, catalog]) => {
         if (generation !== deviceStateGeneration) return
-        const models = catalog.models
+        const models = Array.isArray(catalog) ? catalog : catalog.models
         setBeginnerAiPreferences(preferences)
-        setBeginnerAvailableModels(models)
-        setBeginnerModelProviders(catalog.providers)
+        if (Array.isArray(catalog)) setBeginnerAvailableModels(catalog)
+        else applyBeginnerCatalog(catalog)
         setBeginnerModelScanMessage(models.length ? `已读取 ${new Set(models.map(model => model.id)).size} 个模型` : state.provider === 'custom' ? '使用同步的模型' : '账号服务没有返回可用模型')
-      }).catch(() => undefined)
+      }).catch(() => undefined).finally(() => { if (generation === deviceStateGeneration) setInitialCatalogLoading(false) })
     }
     void Promise.all([window.modmind.project.current(), window.modmind.project.listRecent().catch(() => [] as ProjectInfo[])]).then(([current, recent]) => {
       setProject(current)
+      if (current && !isDetachedWindow) setView(readProjectChatSurface(current.path))
       setRecentProjects(recent)
       setProjectLauncherOpen(isDetachedWindow ? false : !current)
       if (current) void window.modmind.project.hasExportArtifact(current.path).then(setExportArtifactAvailable).catch(() => setExportArtifactAvailable(false))
@@ -3722,18 +3920,11 @@ export default function App(): React.JSX.Element {
       setSettings(visible)
       setChangelogSettingsReady(true)
     }).catch(error => console.warn('设置读取失败', error))
-    void window.modmind.device.getState().then(applyDeviceState).catch(() => undefined)
+    void window.modmind.device.getState().then(applyDeviceState).catch(() => { if (!deviceStateGeneration) setInitialCatalogLoading(false) })
     void window.modmind.mcpBridge.getState().then(setMcpBridgeState).catch(() => undefined)
     void window.modmind.device.getAiPreferences().then(setBeginnerAiPreferences).catch(() => undefined)
-    if (!isDetachedWindow) {
-      void window.modmind.app.getUpdateState().then((state) => {
-        setAppUpdateState(state)
-        if (state.phase === 'downloaded' && !state.installAfterDownload) setUpdateDownloadedOpen(true)
-      }).catch(() => undefined)
-      void window.modmind.app.checkForUpdates().then((result) => { if (result?.updateAvailable) setUpdateInfo(result) }).catch(() => undefined)
-    }
     void window.modmind.production.remoteBuild.getGiteeSettings().then(setGiteeSettings).catch(() => undefined)
-    void window.modmind.externalAgents.detect().then(setExternalAgents).catch(() => undefined).finally(() => setExternalAgentsReady(true))
+
     const removeOpenSettingsListener = window.modmind.app.onOpenSettings(() => {
       if (document.body.hasAttribute('data-moko-intro-locked')) return
       setProjectLauncherOpen(false)
@@ -3746,25 +3937,17 @@ export default function App(): React.JSX.Element {
     })
     const removeProjectChangedListener = window.modmind.project.onChanged((nextProject) => {
       activeMainProject.current = nextProject?.path ?? ''
-      // The sidebar commits the project and conversation together when openRecent resolves.
-      if (nextProject && openingFromSidebar.current && normalizeProjectPath(nextProject.path) === normalizeProjectPath(openingFromSidebar.current)) return
+      // These requests commit the project together with their selected view on completion.
+      if (nextProject && (openingLocalProject.current || (openingFromSidebar.current && normalizeProjectPath(nextProject.path) === normalizeProjectPath(openingFromSidebar.current)))) return
+      const sameWorkspace = !!nextProject && normalizeProjectPath(nextProject.path) === normalizeProjectPath(projectPathRef.current)
       setProject(nextProject)
-      setProjectLauncherOpen(!nextProject)
+      // A team sync can update the open project's metadata while the user is browsing Home.
+      if (!sameWorkspace) setProjectLauncherOpen(!nextProject)
       if (nextProject) {
         setExistingAnalysis(null)
         setExistingImportPicker(false)
       }
       void window.modmind.project.listRecent().then(setRecentProjects).catch(() => undefined)
-    })
-    const removeAppUpdateListener = window.modmind.app.onUpdateState((state) => {
-      if (isDetachedWindow) return
-      setAppUpdateState(state)
-      if (state.phase === 'downloaded' && !state.installAfterDownload) {
-        setUpdateInfo(null)
-        setUpdateDownloadedOpen(true)
-      } else if (state.phase === 'error' && state.message) {
-        setNotice((state.operation === 'reinstall' ? '重装失败：' : '应用更新失败：') + state.message)
-      }
     })
     const removeBuildListener = window.modmind.build.onProgress((event) => {
       const safeEvent = { ...event, id: `build-${event.id}` }
@@ -3782,7 +3965,7 @@ export default function App(): React.JSX.Element {
     const removeBeginnerCodexListener = window.modmind.beginnerCodex.onProgress((progress) => {
       // Preparation progress has no runId. During a handoff, only quota setup
       // can belong to the selected target; all other setup events are stale.
-      if (switchingBackendRef.current && switchingBackendRef.current !== 'quota') return
+      if (progress.conversationId && progress.conversationId !== activeWorkbenchConversationIdRef.current) return
       const safeProgress = progress
       const progressEvent: PipelineEvent = {
         id: `codex-prepare-${Date.now()}`,
@@ -3811,7 +3994,7 @@ export default function App(): React.JSX.Element {
     const deferWhileConversationUnknown = (
       entry: { kind: 'progress'; event: PipelineEvent } | { kind: 'output'; event: AiOutputEvent }
     ): boolean => {
-      if (activeWorkbenchConversationIdRef.current) return false
+      if (activeWorkbenchConversationIdRef.current && workbenchIndexProjectRef.current === projectPathRef.current) return false
       if (!projectPathRef.current) return false
       pendingWorkbenchEventsRef.current.push(entry)
       if (pendingWorkbenchEventsRef.current.length > 4_000) pendingWorkbenchEventsRef.current.shift()
@@ -3829,36 +4012,36 @@ export default function App(): React.JSX.Element {
         data: { reason, count: next, activeConversationId: activeWorkbenchConversationIdRef.current || null }
       })
     }
-    const storeBackgroundProgress = (event: PipelineEvent, key: string): void => {
-      const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-      const timeline = reduceWorkbenchProgress(current.aiTimeline, event, humanizeActivity)
-      projectWorkbenchCacheRef.current.set(key, {
-        ...current,
-        events: [event, ...current.events].slice(0, 500),
-        aiTimeline: timeline,
-        planning: event.stage === 'complete' || (event.status === 'error' && event.terminal === true) ? false : event.status === 'running' || current.planning,
-        aiOutputStatus: event.status === 'error' && event.terminal === true ? 'error' : event.status === 'success' ? 'success' : current.aiOutputStatus,
-        aiTodo: event.todo ?? current.aiTodo
+    const backgroundConversation = (projectPath?: string, conversationId?: string): boolean => Boolean(projectPath && conversationId
+      && (normalizeProjectPath(projectPath) !== normalizeProjectPath(projectPathRef.current) || conversationId !== activeWorkbenchConversationIdRef.current))
+    const rememberProgress = (event: PipelineEvent): void => {
+      const { projectPath, conversationId } = event
+      if (!projectPath || !conversationId) return
+      const panels = readPanels(projectPath, conversationId)
+      conversationPanels.current.set(panelsKey(projectPath, conversationId), {
+        ...panels, events: [event, ...panels.events].slice(0, 500), aiTodo: event.todo ?? panels.aiTodo,
+        beginnerTaskState: event.terminal && event.status === 'error' ? 'error' : event.stage === 'complete' ? 'success' : panels.beginnerTaskState
       })
     }
-    const storeBackgroundOutput = (event: AiOutputEvent, key: string): void => {
-      const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-      const timeline = reduceWorkbenchOutput(current.aiTimeline, event, humanizeOutput)
-      projectWorkbenchCacheRef.current.set(key, {
-        ...current,
-        aiTimeline: timeline,
-        aiOutputStatus: event.kind === 'error' && event.terminal === true ? 'error' : event.kind === 'answer' ? 'success' : current.aiOutputStatus,
-        planning: event.kind === 'reasoning' ? current.planning : event.kind !== 'answer' && event.terminal !== true
-      })
+    const canApplyWorkbenchEvent = (event: PipelineEvent | AiOutputEvent): boolean => {
+      if (!event.projectPath || backgroundProjectPath(event.projectPath) || workbenchIndexProjectRef.current !== projectPathRef.current) return false
+      if (event.conversationId) {
+        if (event.conversationId === activeWorkbenchConversationIdRef.current) return true
+        reportDroppedEvent('other-conversation')
+        return false
+      }
+      return Boolean(event.sessionId && event.sessionId === workspaceSessionRef.current)
     }
     const applyProgressEvent = (event: PipelineEvent): boolean => {
       if (event.sessionId?.startsWith('inspiration-')) return true
       if (deferWhileConversationUnknown({ kind: 'progress', event })) return true
-      if (event.conversationId && event.conversationId !== activeWorkbenchConversationIdRef.current) { reportDroppedEvent('other-conversation'); return true }
-      const expectedGeneration = conversationGenerationRef.current.get(activeWorkbenchConversationIdRef.current)
+      if (!canApplyWorkbenchEvent(event)) return true
+      const expectedGeneration = conversationGenerationRef.current.get(panelsKey(projectPathRef.current, activeWorkbenchConversationIdRef.current))
       if (event.generation !== undefined && expectedGeneration !== undefined && event.generation !== expectedGeneration) { reportDroppedEvent('stale-generation'); return true }
-      if (switchingBackendRef.current && event.backend && event.backend !== switchingBackendRef.current) { reportDroppedEvent('other-backend'); return true }
       if (event.backend) setRunningBackend(event.backend)
+      if (event.stage === 'complete' && event.status === 'success' && event.conversationId && event.turnId) {
+        setWorkbenchStarDelivery(event)
+      }
       setEvents((current) => [event, ...current])
       setAiTimeline((current) => reduceWorkbenchProgress(current, event, humanizeActivity))
       if (event.todo) {
@@ -3878,36 +4061,31 @@ export default function App(): React.JSX.Element {
     const removeAiListener = window.modmind.ai.onProgress((event) => {
       const backgroundKey = backgroundProjectPath(event.projectPath)
       if (event.sessionId?.startsWith('inspiration-')) return
+      if (backgroundConversation(event.projectPath, event.conversationId)) rememberProgress(event)
       if (!backgroundKey && event.changedFiles?.some(file => /^(?:src\/main\/java\/|src\/main\/resources\/assets\/)/.test(file))) window.dispatchEvent(new Event('modmind-item-sources-changed'))
-      if (backgroundKey) {
-        const cachedConversation = projectWorkbenchCacheRef.current.get(backgroundKey)?.activeConversationId
-        if (event.conversationId && cachedConversation && event.conversationId !== cachedConversation) return
-        storeBackgroundProgress(event, backgroundKey)
-        return
-      }
-      applyProgressEvent(event)
+      if (!backgroundKey && (!activeWorkbenchConversationIdRef.current || !backgroundConversation(event.projectPath, event.conversationId))) applyProgressEvent(event)
     })
     const removeRemoteUserListener = window.modmind.conversations.onRemoteUser?.(({ projectPath, surface, record }) => {
       if (surface === 'inspiration') return
-      const backgroundKey = backgroundProjectPath(projectPath)
-      if (backgroundKey) {
-        const current = projectWorkbenchCacheRef.current.get(backgroundKey)
-        if (current?.activeConversationId === record.conversationId) {
-          projectWorkbenchCacheRef.current.set(backgroundKey, { ...current, aiTimeline: replayLiveWorkbenchEvents(current.aiTimeline, [record]) })
-        }
-        return
-      }
+      if (backgroundProjectPath(projectPath) || workbenchIndexProjectRef.current !== projectPathRef.current) return
       if (record.conversationId !== activeWorkbenchConversationIdRef.current) return
-      const generation = conversationGenerationRef.current.get(record.conversationId)
+      const generation = conversationGenerationRef.current.get(panelsKey(projectPath, record.conversationId))
       if (generation !== undefined && record.generation !== generation) return
       setAiTimeline(current => replayLiveWorkbenchEvents(current, [record]))
     })
+    const removeTitleUpdatedListener = window.modmind.conversations.onTitleUpdated?.(({ projectPath, conversationId, surface, title, titleSource }) => {
+      if (surface === 'inspiration') return
+      const apply = (entries: WorkbenchConversation[]): WorkbenchConversation[] => entries.map(entry => entry.id === conversationId && entry.titleSource !== 'manual'
+        ? { ...entry, title, titleSource } : entry)
+      if (!backgroundProjectPath(projectPath)) setWorkbenchConversations(apply)
+      const cached = projectWorkbenchCacheRef.current.get(normalizeProjectPath(projectPath))
+      if (cached) projectWorkbenchCacheRef.current.set(normalizeProjectPath(projectPath), { ...cached, conversations: apply(cached.conversations) })
+    })
     const applyOutputEvent = (event: AiOutputEvent): void => {
       if (deferWhileConversationUnknown({ kind: 'output', event })) return
-      if (event.conversationId && event.conversationId !== activeWorkbenchConversationIdRef.current) { reportDroppedEvent('other-conversation'); return }
-      const expectedGeneration = conversationGenerationRef.current.get(activeWorkbenchConversationIdRef.current)
+      if (!canApplyWorkbenchEvent(event)) return
+      const expectedGeneration = conversationGenerationRef.current.get(panelsKey(projectPathRef.current, activeWorkbenchConversationIdRef.current))
       if (event.generation !== undefined && expectedGeneration !== undefined && event.generation !== expectedGeneration) { reportDroppedEvent('stale-generation'); return }
-      if (switchingBackendRef.current && event.backend && event.backend !== switchingBackendRef.current) { reportDroppedEvent('other-backend'); return }
       if (event.backend) setRunningBackend(event.backend)
       setAiTimeline((current) => {
         return reduceWorkbenchOutput(current, event, humanizeOutput)
@@ -3921,13 +4099,7 @@ export default function App(): React.JSX.Element {
     const removeAiOutputListener = window.modmind.ai.onOutput((event) => {
       const backgroundKey = backgroundProjectPath(event.projectPath)
       if (event.sessionId?.startsWith('inspiration-')) return
-      if (backgroundKey) {
-        const cachedConversation = projectWorkbenchCacheRef.current.get(backgroundKey)?.activeConversationId
-        if (event.conversationId && cachedConversation && event.conversationId !== cachedConversation) return
-        storeBackgroundOutput(event, backgroundKey)
-        return
-      }
-      applyOutputEvent(event)
+      if (!backgroundKey && (!activeWorkbenchConversationIdRef.current || !backgroundConversation(event.projectPath, event.conversationId))) applyOutputEvent(event)
     })
     // Replay what arrived during index loading once the id is known. The events
     // are already durable in the journal; this only closes the visible gap.
@@ -3951,25 +4123,11 @@ export default function App(): React.JSX.Element {
       }
       setMinecraftEvents((current) => appendMinecraftRuntimeEvent(current, event, 500))
     })
-    const removeBackendReadyListener = window.modmind.ai.onBackendReady((event) => {
-      const request = event.switchId !== undefined ? backendSwitchRequestsRef.current.get(event.switchId) : pendingBackendSwitchRef.current
-      if (!request || request.backend !== event.backend || normalizeProjectPath(request.project) !== normalizeProjectPath(event.projectPath)
-        || (event.conversationId && event.conversationId !== request.conversation)) return
-      request.accepted = true
-      request.acceptSelection()
-      if (pendingBackendSwitchRef.current !== request || normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(request.project)
-        || activeWorkbenchConversationIdRef.current !== request.conversation) return
-      switchingBackendRef.current = null
-      setSwitchingBackend(null)
-      setRunningBackend(event.backend)
-      setNotice(`已切换到 ${event.backend === 'quota' ? 'ModMind' : 'Codex'}，正在继续当前任务`)
-    })
     return () => {
       removeBuildListener()
       removeOpenSettingsListener()
       removeOpenViewListener()
       removeProjectChangedListener()
-      removeAppUpdateListener()
       removeDeviceListener()
       removeAiPreferencesListener()
       removeMcpBridgeListener()
@@ -3977,14 +4135,13 @@ export default function App(): React.JSX.Element {
       removeAiListener()
       removeAiOutputListener()
       removeRemoteUserListener?.()
+      removeTitleUpdatedListener?.()
       removeMinecraftListener()
-      removeBackendReadyListener()
     }
   }, [])
 
   const downloadAppUpdate = (): void => {
-    setUpdateInfo(null)
-    setUpdateDownloadedOpen(false)
+    setUpdateDialog(null)
     setUpdateActionBusy(true)
     void window.modmind.app.downloadUpdate()
       .catch((error) => setNotice(`更新下载失败：${errorMessage(error)}`))
@@ -4002,10 +4159,16 @@ export default function App(): React.JSX.Element {
   }
 
   useEffect(() => {
-    if (deviceState.status !== 'connected' || deviceState.provider === 'custom') return
-    const timer = window.setInterval(() => { void window.modmind.device.refreshUsage().then(setDeviceState).catch(() => undefined) }, 2 * 60_000)
-    return () => window.clearInterval(timer)
-  }, [deviceState.status, deviceState.provider])
+    if (isDetachedWindow || deviceState.status !== 'connected') return
+    let active = true
+    // The main process broadcasts fresh balances to every window.
+    const poll = async (): Promise<void> => {
+      await window.modmind.device.refreshUsage(deviceState.provider === 'custom' ? { balanceOnly: true } : undefined).catch(() => undefined)
+      if (active) timer = window.setTimeout(poll, ACCOUNT_BALANCE_REFRESH_MS)
+    }
+    let timer = window.setTimeout(poll, deviceState.provider === 'custom' ? 0 : ACCOUNT_BALANCE_REFRESH_MS)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [deviceState.status, deviceState.provider, deviceState.username])
 
   useEffect(() => {
     if (!project) return
@@ -4025,28 +4188,60 @@ export default function App(): React.JSX.Element {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  const openProject = async (): Promise<void> => {
+  const openLocalProject = async (open: () => Promise<ProjectInfo | null>, surface: AiSurface, recentPath?: string): Promise<boolean> => {
+    if (openingLocalProject.current) return false
+    openingLocalProject.current = true
+    const ticket = ++navigationIntent.current
     setOpeningProject(true)
-    try {
-      await waitForAppLoadingCover()
-      const opened = await window.modmind.project.open()
-      if (opened) {
-        setProject(opened)
-        setView('workspace')
-        setProjectLauncherOpen(false)
+    const operation = projectNavigation.current.then(async () => {
+      if (ticket !== navigationIntent.current) return false
+      const activePath = activeMainProject.current || projectPathRef.current
+      if (!recentPath || normalizeProjectPath(recentPath) !== normalizeProjectPath(activePath)) {
+        const opened = await open()
+        if (!opened) return false
+        activeMainProject.current = opened.path
+        setProject(opened, { cover: false })
+        setExistingAnalysis(null)
+        setExistingImportPicker(false)
         void refreshRecentProjects()
       }
-    } catch (error) {
-      setNotice(errorMessage(error))
+      if (ticket !== navigationIntent.current) return false
+      setView(surface)
+      setProjectLauncherOpen(false)
+      return true
+    })
+    projectNavigation.current = operation.catch(() => undefined)
+    try {
+      return await operation
     } finally {
+      openingLocalProject.current = false
       setOpeningProject(false)
     }
   }
 
-  const resumeInterruptedAi = async (): Promise<void> => {
-    const requestAiSelection = { ...workbenchAiSelection }
+  function selectedWorkbenchTier(selection: SurfaceAiSelection) {
+    if (selection.managedTier) return selection.managedTier
+    const current = settingsRef.current
+    if (selection.backend === 'quota' && !workbenchOverrideRef.current && deviceState.provider !== 'custom' &&
+      (current.workbenchManagedExplicit || (selection.billing ?? deviceState.billing) !== 'free') && current.workbenchModelMode !== 'manual') return current.workbenchTier ?? 'balanced'
+  }
+
+  const resumeInterruptedAi = async (automatic = false): Promise<void> => {
     const taskProjectPath = project?.path
-    if (!taskProjectPath || !recoveryBelongsToConversation(aiRecovery, activeWorkbenchConversationId)) return
+    if (!taskProjectPath || !aiRecovery?.snapshot || !recoveryBelongsToConversation(aiRecovery, activeWorkbenchConversationId)
+      || cancellations.current.has(JSON.stringify([taskProjectPath, activeWorkbenchConversationId]))) return
+    const switching = !automatic && pendingModelSwitches.current.get(preparationKey)
+    if (switching) {
+      setWorkbenchModelSwitchMessage('等待模型就绪…')
+      if (!await switching.ready || switching.cancelled || !isForegroundProject(taskProjectPath) || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId) return
+      setWorkbenchModelSwitchMessage('')
+    }
+    const selection = workbenchSelectionRef.current
+    const managedTier = automatic ? undefined : selectedWorkbenchTier(selection)
+    const requestedSelection = automatic ? undefined : managedTier ? { ...selection, managedTier } : selection.model.trim() ? selection : undefined
+    const request = { requestId: `resume-${crypto.randomUUID()}`, snapshotId: aiRecovery.snapshot.id, contextRevision: aiRecovery.contextRevision ?? 0, automatic }
+    workspaceSessionRef.current = request.requestId
+    selectedRunIdentity.current = undefined
     const runToken = nextAiRunToken(taskProjectPath)
     // Hide the resume action immediately so it does not linger while the resume
     // runs. A failed resume re-reads the checkpoint in the catch branch below
@@ -4054,17 +4249,18 @@ export default function App(): React.JSX.Element {
     if (isForegroundProject(taskProjectPath)) {
       setAiRecovery(null)
       setNotice('正在恢复 AI 任务；会继续读取项目并重新验证构建')
+      void pageWorkbenchHistory('latest')
     }
     setPlanning(true)
-    setRunningBackend(aiRecovery?.backend ?? settings.codingBackend)
+    setRunningBackend(requestedSelection?.backend ?? aiRecovery.backend)
     setAiOutputStatus('running')
     setAiTimeline((current) => reduceWorkbenchProgress(current, { id: `recovery-${Date.now()}`, runId: `recovery-${taskProjectPath}`, stage: 'planning', title: '正在继续任务', detail: '从保存的检查点恢复并重新验证', status: 'running', time: new Date().toISOString() }, humanizeActivity))
     try {
-      const result = await window.modmind.ai.resumeRecovery(taskProjectPath, activeWorkbenchConversationId, workbenchFeatures, requestAiSelection.model.trim() && !(requestAiSelection.backend === 'quota' && managesWorkbenchModel) ? requestAiSelection : undefined)
+      const result = await window.modmind.ai.resumeRecovery(taskProjectPath, activeWorkbenchConversationId, workbenchFeatures, requestedSelection, request)
       if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
       storeProjectPlan(taskProjectPath, result)
       await refreshFilesFor(taskProjectPath)
-      if (isForegroundProject(taskProjectPath)) {
+      if (isCurrentAiRunToken(taskProjectPath, runToken)) {
         setAiRecovery(null)
         setNotice('AI 已从中断点继续，并完成构建与独立验收')
       }
@@ -4083,7 +4279,7 @@ export default function App(): React.JSX.Element {
       }
       if (shouldOfferAiRecovery(error)) {
         const recovery = await window.modmind.ai.getRecovery(taskProjectPath, activeWorkbenchConversationId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
-        if (recovery.pending && normalizeProjectPath(projectPathRef.current) === normalizeProjectPath(taskProjectPath)) setAiRecovery(recovery)
+        if (recovery.pending && isCurrentAiRunToken(taskProjectPath, runToken)) setAiRecovery(recovery)
       }
     } finally {
       if (isCurrentAiRunToken(taskProjectPath, runToken) && isForegroundProject(taskProjectPath)) {
@@ -4097,16 +4293,19 @@ export default function App(): React.JSX.Element {
     const retry = aiRecovery?.retry
     if (!project?.path || planning || !aiRecovery || !recoveryBelongsToConversation(aiRecovery, activeWorkbenchConversationId) || !retry) return
     if (aiRecovery.lifecycle !== 'waiting_retry' && aiRecovery.lifecycle !== 'repairing') return
-    const key = `${normalizeProjectPath(project.path)}:${activeWorkbenchConversationId}:${aiRecovery.contextRevision ?? 0}:${retry.attempt}:${retry.nextAttemptAt ?? ''}`
+    const ownerKey = JSON.stringify([normalizeProjectPath(project.path), activeWorkbenchConversationId])
+    const scheduledToken = aiRunTokensRef.current.get(ownerKey)
+    const key = JSON.stringify([ownerKey, aiRecovery.snapshot?.id, aiRecovery.contextRevision ?? 0, retry.attempt, retry.nextAttemptAt])
     if (automaticRecoveryKeyRef.current === key) return
     const scheduledAt = retry.nextAttemptAt ? Date.parse(retry.nextAttemptAt) : Date.now()
     const delayMs = Number.isFinite(scheduledAt) ? Math.max(0, scheduledAt - Date.now()) : 0
     const timer = window.setTimeout(() => {
+      if (aiRunTokensRef.current.get(ownerKey) !== scheduledToken || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId || !isForegroundProject(project.path)) return
       automaticRecoveryKeyRef.current = key
-      void resumeInterruptedAi()
+      void resumeInterruptedAi(true)
     }, Math.min(delayMs, 2_147_000_000))
     return () => window.clearTimeout(timer)
-  }, [aiRecovery?.conversationId, activeWorkbenchConversationId, aiRecovery?.contextRevision, aiRecovery?.lifecycle, aiRecovery?.pending, aiRecovery?.retry, planning, project?.path])
+  }, [aiRecovery?.conversationId, activeWorkbenchConversationId, aiRecovery?.snapshot?.id, aiRecovery?.contextRevision, aiRecovery?.lifecycle, aiRecovery?.pending, aiRecovery?.retry, planning, project?.path])
 
   const inspectExistingProject = async (sourceType: 'folder' | 'zip'): Promise<void> => {
     setExistingInspectionSource(sourceType)
@@ -4121,21 +4320,11 @@ export default function App(): React.JSX.Element {
       if ('existingProject' in inspection) {
         if (inspection.archive) {
           failed = true
-          setExistingInspectionError('压缩包内已包含 ModMind 项目。请先解压，再通过“打开项目”选择项目文件夹。')
+          setExistingInspectionError('压缩包内已包含 ModMind 项目。请先解压，再点「打开 ModMind 项目」选择项目文件夹。')
           return
         }
         const selected = inspection.existingProject
-        if (project && normalizeProjectPath(project.path) === normalizeProjectPath(selected.path)) {
-          setView('workspace')
-          setProjectLauncherOpen(false)
-          return
-        }
-        await waitForAppLoadingCover()
-        const opened = await window.modmind.project.openRecent(selected.path)
-        setProject(opened)
-        setView('workspace')
-        setProjectLauncherOpen(false)
-        void refreshRecentProjects()
+        await openLocalProject(() => window.modmind.project.openRecent(selected.path), 'workspace', selected.path)
       } else {
         setExistingAnalysis(inspection)
       }
@@ -4148,35 +4337,21 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  const openRecentProject = async (recent: ProjectInfo, reportToLauncher = false): Promise<void> => {
-    // Returning from the project library does not reopen the active project.
-    if (project && normalizeProjectPath(project.path) === normalizeProjectPath(recent.path)) {
-      setView('workspace')
-      setProjectLauncherOpen(false)
-      return
-    }
-    setOpeningProject(true)
+  const openRecentProject = async (recent: ProjectInfo): Promise<boolean> => {
+    const surface = readProjectChatSurface(recent.path)
     try {
-      await waitForAppLoadingCover()
-      const opened = await window.modmind.project.openRecent(recent.path)
-      setProject(opened)
-      setView('workspace')
-      setProjectLauncherOpen(false)
-      void refreshRecentProjects()
+      return await openLocalProject(() => window.modmind.project.openRecent(recent.path), surface, recent.path)
     } catch (error) {
       void refreshRecentProjects()
-      if (reportToLauncher) throw error
-      setErrorNotice(errorMessage(error))
-    } finally {
-      setOpeningProject(false)
+      throw error
     }
   }
 
   const openSidebarThread = (owner: ProjectInfo, surface: AiSurface, row?: ConversationSummary, create = false, discussion = false): Promise<void> => {
-    const ticket = ++sidebarIntent.current
+    const ticket = ++navigationIntent.current
     latestThreadIntent.current = ticket
-    const operation = sidebarNavigation.current.then(async () => {
-      if (ticket !== sidebarIntent.current) return
+    const operation = projectNavigation.current.then(async () => {
+      if (ticket !== navigationIntent.current) return
       let opened = owner
       if (normalizeProjectPath(activeMainProject.current || projectPathRef.current) !== normalizeProjectPath(owner.path)) {
         openingFromSidebar.current = owner.path
@@ -4188,7 +4363,7 @@ export default function App(): React.JSX.Element {
       // An IPC project switch can finish after a click on Home, a tool, or another chat.
       // Keep the foreground project in sync unless a newer chat is about to open its own.
       const superseded = () => {
-        if (ticket === sidebarIntent.current) return false
+        if (ticket === navigationIntent.current) return false
         if (latestThreadIntent.current === ticket && normalizeProjectPath(projectPathRef.current) !== normalizeProjectPath(opened.path)) {
           setProject(opened, { cover: false })
         }
@@ -4226,7 +4401,7 @@ export default function App(): React.JSX.Element {
       setRailPanel('chats')
       navigateToView(surface)
     })
-    sidebarNavigation.current = operation.catch(() => undefined)
+    projectNavigation.current = operation.catch(() => undefined)
     return operation
   }
 
@@ -4309,7 +4484,7 @@ export default function App(): React.JSX.Element {
       setSelectedFile('')
       setEditorContent('')
       setEditorDirty(false)
-      void window.modmind.project.listFiles().then(setFiles).catch(() => undefined)
+      setTreeRevision(value => value + 1)
     }
     setRenamingProject(null)
     void refreshRecentProjects()
@@ -4365,15 +4540,22 @@ export default function App(): React.JSX.Element {
     void refreshFiles()
   }
 
-  const openModpackContentEditor = (contentPath?: string): void => {
+  const openFeatureFile: FeaturePageContext['openFile'] = (contentPath, relativeTo) => {
     if (!contentPath) {
       navigateToView('code')
       setProjectLauncherOpen(false)
       void refreshFiles()
       return
     }
+    // Older inventory pages omit the path kind. Keybinds already return a project-relative path.
+    const inventoryPath = relativeTo ? relativeTo === 'inventory' : view !== 'modpack-client' && featurePlugins.modules['modpack-content']?.pages.some(page => page.id === view)
+    if (!inventoryPath) {
+      void openEditorFile(contentPath)
+      return
+    }
+    const projectPath = project?.path
     void window.modmind.modpack.contentProjectPath(contentPath)
-      .then(openEditorFile)
+      .then(relative => { if (projectPathRef.current === projectPath) return openEditorFile(relative) })
       .catch((error) => setNotice(`无法打开内容文件：${errorMessage(error)}`))
   }
 
@@ -4585,7 +4767,7 @@ export default function App(): React.JSX.Element {
           throw new Error('当前项目或对话已切换，请重新读取对话后重试')
         }
         if (request.operation === 'setDraft') {
-          if (planning || draftPreparingRef.current) throw new Error('工作台正在执行任务，请稍后填写输入框')
+          if (planning || preparingConversations.current.has(preparationKey)) throw new Error('工作台正在执行任务，请稍后填写输入框')
           const text = request.text ?? ''
           setPrompt((current) => request.mode === 'replace' ? text : current ? `${current}\n${text}` : text)
           setView('workspace')
@@ -4613,25 +4795,15 @@ export default function App(): React.JSX.Element {
     const sourceConversationId = activeWorkbenchConversationId
     const isSourceCurrent = (): boolean => projectPathRef.current === sourceProjectPath
       && activeWorkbenchConversationIdRef.current === sourceConversationId
-    if (workbenchModelSwitchRef.current) {
-      if (workbenchWaitingRef.current) return
-      workbenchWaitingRef.current = true
-      const token = ++workbenchWaitToken.current
-      setWorkbenchModelSwitchMessage('等待模型就绪…')
-      const ready = await workbenchModelSwitchRef.current
-      workbenchWaitingRef.current = false
-      if (!ready || token !== workbenchWaitToken.current) return
-      setWorkbenchModelSwitchMessage('')
-    }
-    if (draftPreparingRef.current || !isSourceCurrent()) return
-    draftPreparingRef.current = true
-    setDraftPreparing(true)
+    if (preparingConversations.current.has(preparationKey) || !isSourceCurrent()) return
+    preparingConversations.current.add(preparationKey)
+    refreshPreparing(n => n + 1)
     let preparing = true
     const finishPreparing = (): void => {
       if (!preparing) return
       preparing = false
-      draftPreparingRef.current = false
-      setDraftPreparing(false)
+      preparingConversations.current.delete(preparationKey)
+      refreshPreparing(n => n + 1)
     }
     try {
       await submitWorkbenchIdea(phase, initialPrompt, isSourceCurrent, finishPreparing, queued)
@@ -4648,10 +4820,13 @@ export default function App(): React.JSX.Element {
     queued?: { turn: QueuedTurn; accepted: () => void }
   ): Promise<void> => {
     if (queued && aiTimelineRef.current.some(item => item.runId === queued.turn.id && item.kind === 'user')) { queued.accepted(); return }
-    const requestAiSelection = workbenchSelectionRef.current
+    let requestAiSelection = workbenchSelectionRef.current
     const submittedPrompt = initialPrompt ?? (phase === 'engineering' ? '开始制作' : prompt)
     const submittedAttachments = queued ? queued.turn.attachments ?? [] : aiAttachments
     if ((!submittedPrompt.trim() && !submittedAttachments.length) || !project || savingAiPreferences || cancellations.current.has(JSON.stringify([project?.path, activeWorkbenchConversationId]))) return
+    const sourceTimeline = aiTimelineRef.current
+    const sourcePage = workbenchHistoryPageRef.current
+    let targetPage = sourcePage
     let taskProject = project
     const purpose = workbenchConversations.find(item => item.id === activeWorkbenchConversationId)?.purpose
     const reviewConversation = purpose === 'review' || purpose === 'collaboration-review'
@@ -4666,9 +4841,17 @@ export default function App(): React.JSX.Element {
       setNotice('这条对话正在执行，可追加下一条消息')
       return
     }
-    const selectedBackend = workbenchFlowBackend(workbenchDefaultBackend, !legacyBeginnerAgent && (phase === 'engineering' || Boolean(project.draft)))
+    const switching = pendingModelSwitches.current.get(preparationKey)
+    if (switching) {
+      setWorkbenchModelSwitchMessage('等待模型就绪…')
+      if (!await switching.ready || switching.cancelled) return
+      requestAiSelection = workbenchSelectionRef.current
+      if (isSourceCurrent()) setWorkbenchModelSwitchMessage('')
+    }
+    const selectedBackend = requestAiSelection.backend
     const usesQuota = selectedBackend === 'quota'
-    const useManagedModel = !workbenchAiOverride && usesQuota && deviceState.provider !== 'custom' && (requestAiSelection.billing ?? deviceState.billing) !== 'free' && settingsRef.current.workbenchModelMode !== 'manual'
+    const managedTier = selectedWorkbenchTier(requestAiSelection)
+    const useManagedModel = Boolean(managedTier)
     if (usesQuota && deviceState.status !== 'connected') {
       setNotice('请先连接 ModMind 账号')
       return
@@ -4677,9 +4860,11 @@ export default function App(): React.JSX.Element {
     if (usesQuota && !useManagedModel) {
       try {
         if (deviceState.provider !== 'custom') preparedPaidRoute = await window.modmind.device.prepareModelForSend(requestAiSelection)
-        if (!preparedPaidRoute) await window.modmind.beginnerCodex.prepare(taskProjectPath, requestAiSelection)
-        if (!isSourceCurrent() || JSON.stringify(workbenchSelectionRef.current) !== JSON.stringify(requestAiSelection)) return
-        setWorkbenchModelSwitchMessage('')
+        if (!preparedPaidRoute) await window.modmind.beginnerCodex.prepare(taskProjectPath, requestAiSelection, activeWorkbenchConversationId)
+        if (isSourceCurrent()) {
+          if (JSON.stringify(workbenchSelectionRef.current) !== JSON.stringify(requestAiSelection)) return
+          setWorkbenchModelSwitchMessage('')
+        }
       } catch (error) {
         if (isSourceCurrent()) setWorkbenchModelSwitchMessage(modelCatalogFailure(error))
         return
@@ -4692,7 +4877,7 @@ export default function App(): React.JSX.Element {
       discussion = !initialize
       draftRequest = { message: submittedPrompt, initialize }
     }
-    workbenchAttachmentRestoreTokenRef.current += 1
+    if (isSourceCurrent()) workbenchAttachmentRestoreTokenRef.current += 1
     let activeConversation = workbenchConversations.find((item) => item.id === activeWorkbenchConversationId)
     let nextConversations = workbenchConversations
     if (!activeConversation) {
@@ -4709,46 +4894,53 @@ export default function App(): React.JSX.Element {
       if (Array.isArray(saved)) taskPromptHistory = saved.filter((value): value is string => typeof value === 'string').slice(-50)
     } catch { /* Keep the in-memory history. */ }
     const editItemId = pendingWorkbenchEdit?.conversationId === activeConversation.id ? pendingWorkbenchEdit.itemId : ''
-    const editIndex = editItemId ? aiTimelineRef.current.findIndex((item) => item.id === editItemId) : -1
+    const editIndex = editItemId ? sourceTimeline.findIndex((item) => item.id === editItemId) : -1
     const resetSession = sessionResetConversationIdsRef.current.delete(activeConversation.id)
     const needsReset = Boolean(editItemId) || resetSession
-    let baseTimeline = editIndex >= 0 ? aiTimelineRef.current.slice(0, editIndex) : editItemId ? [] : aiTimelineRef.current
+    let baseTimeline = editIndex >= 0 ? sourceTimeline.slice(0, editIndex) : editItemId ? [] : sourceTimeline
     const isRewind = needsReset
     const dialogueContext = isRewind ? workbenchDialogueToText(workbenchFinalDialogue(baseTimeline)) : ''
-    const fallbackDialogue = (timeline: AiTimelineItem[]): string => [workbenchHistoryPageRef.current?.dialoguePrefix ?? '', workbenchDialogueToText(workbenchFinalDialogue(timeline).map(item => item.kind === 'answer' || item.kind === 'response' ? { ...item, content: splitDiscussionChoices(item.content).content } : item))].filter(Boolean).join('\n').slice(-120_000)
+    const fallbackDialogue = (timeline: AiTimelineItem[]): string => [targetPage?.dialoguePrefix ?? '', workbenchDialogueToText(workbenchFinalDialogue(timeline).map(item => item.kind === 'answer' || item.kind === 'response' ? { ...item, content: splitDiscussionChoices(item.content).content } : item))].filter(Boolean).join('\n').slice(-120_000)
     let fallbackDialogueContext = fallbackDialogue(baseTimeline)
     const repeated = isRepeatedAiPrompt(requestPrompt, taskPromptHistory)
     let promptForAgent = isRewind
       ? `用户已重置对话上下文。项目文件保持当前状态，并且是判断现状的唯一依据。${dialogueContext ? `\n\n保留的最近对话：\n${dialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
       : requestPrompt
-    let fallbackPromptForAgent = `以下为备用的可见对话记录。需要从文字历史接续时使用，不要重复已经完成的工作。项目文件是当前实现状态的唯一依据。${fallbackDialogueContext ? `\n\n完整可见对话：\n${fallbackDialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
+    const historyFallback = (history: string): string => history
+      ? `以下为备用的可见对话记录。需要从文字历史接续时使用，不要重复已经完成的工作。项目文件是当前实现状态的唯一依据。\n\n保留的最近对话：\n${history}\n\n最新请求：\n${requestPrompt}`
+      : requestPrompt
+    let fallbackPromptForAgent = historyFallback(fallbackDialogueContext)
     if (editItemId) {
+      if (!isSourceCurrent()) return
       const source = activeConversation
-      const selected = pendingWorkbenchEdit?.item ?? aiTimelineRef.current[editIndex]
+      const selected = pendingWorkbenchEdit?.item ?? sourceTimeline[editIndex]
       try {
-        if (workbenchHistoryPageRef.current) await persistPagedWorkbenchWindow(taskProjectPath, source.id, aiTimelineRef.current)
+        if (sourcePage) await persistPagedWorkbenchWindow(taskProjectPath, source.id, sourceTimeline, sourcePage)
         if (!isSourceCurrent()) return
         const fork = await window.modmind.conversations.fork(taskProjectPath, {
           sourceConversationId: source.id,
-          ...(workbenchHistoryPageRef.current ? { historyItemId: editItemId } : {}),
+          ...(sourcePage ? { historyItemId: editItemId } : {}),
           ...(selected?.turnId ? { beforeTurnId: selected.turnId } : { throughSequence: Math.max(0, editIndex - 1) }),
           view: { timeline: baseTimeline },
           backend: selectedBackend
         })
         if (!isSourceCurrent()) return
         activeConversation = { id: fork.id, title: fork.title, createdAt: fork.createdAt, updatedAt: fork.updatedAt, sessionScope: workbenchSessionScope(fork.id), ...(legacyBeginnerAgent ? { agentMode: 'beginner' as const } : {}) }
-        if (workbenchHistoryPageRef.current && window.modmind.conversations.historyPage) {
-          const branch = await readWorkbenchHistoryWindow(window.modmind.conversations, taskProjectPath, fork.id, {}, () => false, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
+        targetPage = null
+        if (sourcePage && window.modmind.conversations.historyPage) {
+          const branch = await readWorkbenchHistoryWindow(window.modmind.conversations, taskProjectPath, fork.id, { includeTurnOutline: true }, () => false, parseStoredWorkbenchTimeline, humanizeActivity, humanizeOutput)
           if (!branch) throw new Error('分支历史无法读取')
           if (!isSourceCurrent()) return
-          baseTimeline = branch.timeline; workbenchHistoryPageRef.current = branch.page
-          fallbackDialogueContext = fallbackDialogue(baseTimeline)
-          fallbackPromptForAgent = `以下为备用的可见对话记录。需要从文字历史接续时使用，不要重复已经完成的工作。项目文件是当前实现状态的唯一依据。${fallbackDialogueContext ? `\n\n保留的最近对话：\n${fallbackDialogueContext}` : ''}\n\n最新请求：\n${requestPrompt}`
-          if (fork.parent?.nativeMode !== 'native') promptForAgent = fallbackPromptForAgent
+          baseTimeline = branch.timeline
+          targetPage = branch.page
+        } else if (Array.isArray(fork.view.timeline)) {
+          baseTimeline = parseStoredWorkbenchTimeline(fork.view.timeline)
         }
+        fallbackDialogueContext = fallbackDialogue(baseTimeline)
+        fallbackPromptForAgent = historyFallback(fallbackDialogueContext)
+        promptForAgent = fork.parent?.nativeMode === 'native' ? requestPrompt : fallbackPromptForAgent
         nextConversations = [...nextConversations, activeConversation]
         promptHistoryKey = workbenchPromptHistoryStorageKey(taskProjectPath, activeConversation)
-        if (fork.parent?.nativeMode === 'native') promptForAgent = requestPrompt
         setPendingWorkbenchEdit(null)
       } catch (error) {
         setNotice(`无法安全创建编辑分支，消息未发送：${errorMessage(error)}`)
@@ -4780,28 +4972,27 @@ export default function App(): React.JSX.Element {
     const nextHistoryKey = `${taskProjectPath}:${activeConversation.id}`
     let conversationGeneration: number | undefined
     try {
-      const conversationDocument = (workbenchHistoryPageRef.current?.document.id === activeConversation.id ? workbenchHistoryPageRef.current.document : null) ?? await ensureConversationProjection(taskProjectPath, {
+      const conversationDocument = (targetPage?.document.id === activeConversation.id ? targetPage.document : null) ?? await ensureConversationProjection(taskProjectPath, {
         id: activeConversation.id,
         surface: 'workspace',
         title: nextConversations.find((item) => item.id === activeConversation!.id)?.title,
+        titleSource: activeConversation.titleSource,
         view: { timeline: nextTimeline }
       })
       conversationGeneration = conversationDocument.generation
-      if (!isSourceCurrent()) return
-      conversationGenerationRef.current.set(activeConversation.id, conversationGeneration)
-      if (workbenchHistoryPageRef.current?.document.id === activeConversation.id && window.modmind.conversations.saveHistoryWindow) {
-        await persistPagedWorkbenchWindow(taskProjectPath, activeConversation.id, nextTimeline)
+      if (isSourceCurrent()) conversationGenerationRef.current.set(panelsKey(taskProjectPath, activeConversation.id), conversationGeneration)
+      if (targetPage?.document.id === activeConversation.id && window.modmind.conversations.saveHistoryWindow) {
+        await persistPagedWorkbenchWindow(taskProjectPath, activeConversation.id, nextTimeline, targetPage)
       } else await saveConversationProjection(taskProjectPath, activeConversation.id, conversationGeneration, { timeline: nextTimeline }, nextConversations.find(item => item.id === activeConversation.id)?.title)
     } catch (error) {
       if (!isSourceCurrent()) return
       if (workbenchHistoryPageRef.current) { setNotice(`消息未发送，旧历史已保留：${errorMessage(error)}`); return }
       setWorkbenchPersistenceMessage(`统一对话存储暂不可用，将保留兼容历史：${errorMessage(error)}`)
     }
-    if (!isSourceCurrent()) return
     try {
       await Promise.all([
-        requireRedundantWorkbenchWrite(() => persistWorkbenchIndexNow(taskProjectPath, nextConversations), '对话索引'),
-        workbenchHistoryPageRef.current ? Promise.resolve() : requireRedundantWorkbenchWrite(() => persistWorkbenchTimelineNow(taskProjectPath, nextHistoryPath, nextHistoryKey, nextTimeline), '用户消息')
+        isSourceCurrent() ? requireRedundantWorkbenchWrite(() => persistWorkbenchIndexNow(taskProjectPath, nextConversations), '对话索引') : Promise.resolve(),
+        targetPage ? Promise.resolve() : requireRedundantWorkbenchWrite(() => persistWorkbenchTimelineNow(taskProjectPath, nextHistoryPath, nextHistoryKey, nextTimeline), '用户消息')
       ])
     } catch (error) {
       if (!isSourceCurrent()) return
@@ -4811,92 +5002,77 @@ export default function App(): React.JSX.Element {
       setNotice('消息未发送：未能完成双重落盘')
       return
     }
-    if (!isSourceCurrent()) return
-    if (pendingWorkbenchEdit?.conversationId === activeConversation.id) setPendingWorkbenchEdit(null)
+    if (isSourceCurrent() && pendingWorkbenchEdit?.conversationId === activeConversation.id) setPendingWorkbenchEdit(null)
     queued?.accepted()
     taskPromptHistory = [...taskPromptHistory, requestPrompt].slice(-50)
     workspacePromptHistoryRef.current.set(promptHistoryKey, taskPromptHistory)
     try { localStorage.setItem(promptHistoryKey, JSON.stringify(taskPromptHistory)) } catch { /* repetition history is optional */ }
-    const runToken = nextAiRunToken(taskProjectPath)
-    workspaceSessionRef.current = sessionId
-    setWorkbenchConversations(nextConversations)
-    if (activeConversation.id !== activeWorkbenchConversationId) setActiveWorkbenchConversationId(activeConversation.id)
-    setAiTimeline(nextTimeline)
-    if (!queued) { setPrompt(''); setAiAttachments([]) }
-    // A follow-up turn has its own report and Todo state. The conversation
-    // timeline remains intact, but it must not present the prior turn as this
-    // turn's code change while the new request is running.
-    setAiPlan(null)
-    setAiTodo([])
-    setBeginnerTaskState('working')
-    setRunningBackend(selectedBackend)
-    setPlanning(true)
-    setEvents((current) => [
-      {
-        id: `idea-${Date.now()}`,
-        stage: 'planning',
-        title: '需求已记录',
-        detail: '已写入 docs/idea.md',
-        status: 'success',
-        time: new Date().toISOString()
-      },
-      ...current
-    ])
-    try {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      await refreshFilesFor(taskProjectPath)
-      await refreshExportArtifactFor(taskProjectPath)
-    } catch (error) {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (await handleContextPause(error, taskProjectPath, activeWorkbenchConversationId)) return
-      storeProjectFailure(taskProjectPath, `任务未能开始：${aiFailureMessage(error)}`, sessionId)
-      if (isForegroundProject(taskProjectPath)) {
-        setPrompt(current => current || submittedPrompt)
-        setAiAttachments(current => current.length ? current : submittedAttachments)
+    const owner = activeConversation.id
+    const runToken = nextAiRunToken(taskProjectPath, owner)
+    const showingTurn = (): boolean => isCurrentAiRunToken(taskProjectPath, runToken, owner)
+    if (isSourceCurrent()) {
+      workspaceSessionRef.current = sessionId
+      setWorkbenchConversations(nextConversations)
+      if (owner !== activeWorkbenchConversationId) {
+        workbenchHistoryCancelRef.current()
+        setActiveWorkbenchConversationId(owner)
+        try { localStorage.setItem('modmind-selected-chat:' + taskProjectPath, owner) } catch { /* Selection remains available in memory. */ }
       }
-      return
+      void pageWorkbenchHistory('latest')
+      setAiTimeline(nextTimeline)
+      if (!queued) { setPrompt(''); setAiAttachments([]) }
+      // A follow-up turn has its own report and Todo state. The conversation
+      // timeline remains intact, but it must not present the prior turn as this
+      // turn's code change while the new request is running.
+      setAiPlan(null)
+      setAiTodo([])
+      setBeginnerTaskState('working')
+      setRunningBackend(selectedBackend)
+      setPlanning(true)
+      setEvents((current) => [
+        {
+          id: `idea-${Date.now()}`,
+          stage: 'planning',
+          title: '需求已记录',
+          detail: '已写入 docs/idea.md',
+          status: 'success',
+          time: new Date().toISOString()
+        },
+        ...current
+      ])
+      setAiOutputStatus('running')
+      setEvents((current) => [
+        {
+          id: `plan-${Date.now()}`,
+          stage: 'planning',
+          title: 'AI 正在分析请求',
+          detail: selectedBackend === 'quota' ? deviceState.provider === 'custom' ? '正在连接自定义 API' : '正在使用 ModMind 额度启动 Codex' : 'Codex 正在判断任务意图',
+          status: 'running',
+          time: new Date().toISOString()
+        },
+        ...current
+      ])
+    } else if (!queued) {
+      const key = JSON.stringify([taskProjectPath, owner])
+      const saved = conversationDrafts.current.get(key)
+      if (saved?.text === submittedPrompt && saved.files === submittedAttachments) conversationDrafts.current.delete(key)
     }
-    setAiOutputStatus('running')
-    setEvents((current) => [
-      {
-        id: `plan-${Date.now()}`,
-        stage: 'planning',
-        title: 'AI 正在分析请求',
-        detail: selectedBackend === 'quota' ? deviceState.provider === 'custom' ? '正在连接自定义 API' : '正在使用 ModMind 额度启动 Codex' : 'Codex 正在判断任务意图',
-        status: 'running',
-        time: new Date().toISOString()
-      },
-      ...current
-    ])
     try {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
       const operation = window.modmind.ai.createCode(
         promptForAgent,
         sessionId,
         selectedBackend,
         usesQuota ? 'beginner-unlimited' : 'standard',
-        { ...workbenchFlowOptions(discussion), requestId: sessionId, displayPrompt: visibleRequest, draftRequest, captureRequest: discussion ? undefined : phase === 'engineering' ? promptForAgent : requestPrompt, routingRequest: requestPrompt, preparedPaidRoute, ...(legacyBeginnerAgent ? { agentMode: 'beginner' as const } : {}), modelSelection: useManagedModel ? undefined : requestAiSelection, ...(legacyBeginnerAgent ? {} : { workbenchFeatures }), ...(discussion ? { inspirationQuestion: idea } : {}), sessionScope: activeConversation.sessionScope, resumeSession: !isRewind, projectPath: taskProjectPath, fallbackPrompt: fallbackPromptForAgent, conversationId: activeConversation.id, ...(conversationGeneration !== undefined ? { generation: conversationGeneration } : {}), turnId: `turn-${sessionId}` }
+        { managedTier: requestAiSelection.managedTier, ...workbenchFlowOptions(discussion), requestId: sessionId, displayPrompt: visibleRequest, draftRequest, captureRequest: discussion ? undefined : phase === 'engineering' ? promptForAgent : requestPrompt, routingRequest: requestPrompt, preparedPaidRoute, ...(legacyBeginnerAgent ? { agentMode: 'beginner' as const } : {}), modelSelection: useManagedModel ? undefined : requestAiSelection, ...(legacyBeginnerAgent ? {} : { workbenchFeatures }), ...(discussion ? { inspirationQuestion: idea } : {}), sessionScope: activeConversation.sessionScope, resumeSession: !isRewind, projectPath: taskProjectPath, fallbackPrompt: fallbackPromptForAgent, conversationId: activeConversation.id, ...(conversationGeneration !== undefined ? { generation: conversationGeneration } : {}), turnId: `turn-${sessionId}` }
       )
       finishPreparing()
-      let plan = await operation
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      storeProjectPlan(taskProjectPath, plan)
-      if (baseTimeline.every(item => item.kind !== 'user')) {
-        const answerForTitle = typeof plan.finalResponse === 'string' ? plan.finalResponse : typeof plan.summary === 'string' ? plan.summary : ''
-        if (answerForTitle.trim()) {
-          void window.modmind.conversations.generateTitle(taskProjectPath, activeConversation.id, idea, answerForTitle, selectedBackend, workbenchAiOverride?.backend === selectedBackend ? workbenchAiOverride : undefined).then(document => {
-            const update = (entries: WorkbenchConversation[]): WorkbenchConversation[] => entries.map(entry => entry.id === activeConversation!.id && entry.titleSource !== 'manual'
-              ? { ...entry, title: document.title, titleSource: document.titleSource } : entry)
-            if (isForegroundProject(taskProjectPath)) setWorkbenchConversations(update)
-            else {
-              const key = normalizeProjectPath(taskProjectPath)
-              const cached = projectWorkbenchCacheRef.current.get(key)
-              if (cached) projectWorkbenchCacheRef.current.set(key, { ...cached, conversations: update(cached.conversations) })
-            }
-          }).catch(() => undefined)
-        }
+      const plan = await operation
+      if (!showingTurn()) {
+        const panels = readPanels(taskProjectPath, owner)
+        conversationPanels.current.set(panelsKey(taskProjectPath, owner), { ...panels, aiPlan: plan, aiTodo: plan.todo ?? panels.aiTodo, beginnerTaskState: 'success' })
+        return
       }
+      storeProjectPlan(taskProjectPath, plan)
       const informational = plan.intent === 'informational'
       if (isForegroundProject(taskProjectPath)) setEvents((current) => [
         {
@@ -4910,15 +5086,16 @@ export default function App(): React.JSX.Element {
         ...current
       ])
       await refreshFilesFor(taskProjectPath)
-      if (isForegroundProject(taskProjectPath)) {
+      if (showingTurn()) {
         // A completed turn consumes or replaces the interrupted checkpoint, so
         // the composer must stop offering to resume it.
         setAiRecovery(null)
         setNotice(informational ? 'AI 已完成回答，项目未发生修改' : '本轮处理已结束，请查看回复中的修改结果和验证情况')
       }
     } catch (error) {
-      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
-      if (await handleContextPause(error, taskProjectPath, activeWorkbenchConversationId)) return
+      if (!showingTurn()) return
+      if (await handleContextPause(error, taskProjectPath, owner)) return
+      if (!showingTurn()) return
       const failureDetail = aiFailureMessage(error)
       if (isWorkflowAuditRejection(error)) {
         if (isForegroundProject(taskProjectPath)) {
@@ -4926,29 +5103,17 @@ export default function App(): React.JSX.Element {
           setAiOutputStatus('idle')
           setNotice('还差最后一步验证。点输入框里的「继续」，AI 会把这项做完。')
         }
-        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, activeWorkbenchConversationId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
-        if (recovery.pending) {
-          if (isForegroundProject(taskProjectPath)) setAiRecovery(recovery)
-          else {
-            const key = normalizeProjectPath(taskProjectPath)
-            const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-            projectWorkbenchCacheRef.current.set(key, {...current, aiRecovery: recovery, planning: false, aiOutputStatus: 'idle', beginnerTaskState: 'idle'})
-          }
-        }
+        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, owner).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
+        if (recovery.pending && showingTurn()) setAiRecovery(recovery)
         return
       }
       storeProjectFailure(taskProjectPath, failureDetail, sessionId)
       if (shouldOfferAiRecovery(error)) {
-        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, activeWorkbenchConversationId).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
-        if (recovery.pending && isForegroundProject(taskProjectPath)) setAiRecovery(recovery)
+        const recovery = await window.modmind.ai.getRecovery(taskProjectPath, owner).catch(() => ({ pending: false, snapshot: null, sessionId: undefined }))
+        if (recovery.pending && showingTurn()) setAiRecovery(recovery)
       }
     } finally {
-      if (isCurrentAiRunToken(taskProjectPath, runToken) && isForegroundProject(taskProjectPath)) setPlanning(false)
-      else if (isCurrentAiRunToken(taskProjectPath, runToken)) {
-        const key = normalizeProjectPath(taskProjectPath)
-        const current = projectWorkbenchCacheRef.current.get(key) ?? emptyProjectWorkbenchState()
-        projectWorkbenchCacheRef.current.set(key, {...current, planning: false})
-      }
+      if (showingTurn()) setPlanning(false)
     }
   }
 
@@ -4988,9 +5153,7 @@ export default function App(): React.JSX.Element {
   const deviceRefresh = async (): Promise<void> => {
     setDeviceBusy(true)
     try {
-      setDeviceState(await window.modmind.device.refreshUsage())
-    } catch (error) {
-      setNotice(`刷新用量失败：${errorMessage(error)}`)
+      setDeviceState(await window.modmind.device.refreshUsage({ balanceOnly: true }))
     } finally {
       setDeviceBusy(false)
     }
@@ -5017,14 +5180,20 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const showExportSuccess = (message: string): void => {
+    if (offerAfterExport()) setStarExportMessage(message)
+    else setNotice(message)
+  }
+
   const exportArtifact = async (existing = false): Promise<void> => {
     const targetProject = project
     if (!targetProject) return
+    dismissStarInvite()
     try {
       const target = await window.modmind.project.exportArtifact(existing ? { existing: true, projectPath: targetProject.path } : undefined)
       if (target) {
         if (!existing) window.dispatchEvent(new Event(RELEASE_SETTINGS_CHANGED))
-        setNotice(`已导出到 ${target}`)
+        showExportSuccess(`已导出到 ${target}`)
       }
     } catch (error) {
       setNotice(`导出失败：${errorMessage(error)}`)
@@ -5032,9 +5201,10 @@ export default function App(): React.JSX.Element {
   }
 
   const exportServerPack = async (): Promise<void> => {
+    dismissStarInvite()
     try {
       const target = await window.modmind.modpack.exportServerPack()
-      if (target) setNotice(`服务端包已导出：${target}`)
+      if (target) showExportSuccess(`服务端包已导出：${target}`)
     } catch (error) {
       setNotice(`服务端包导出失败：${errorMessage(error)}`)
     }
@@ -5046,16 +5216,16 @@ export default function App(): React.JSX.Element {
     let failure = buildError
     const sessionId = `build-repair-${Date.now()}`
     workspaceSessionRef.current = sessionId
-    const selectedBackend: AgentSettings['codingBackend'] = settings.codingBackend
+    const selectedBackend = workbenchSelectionRef.current.backend
     setRunningBackend(selectedBackend)
     const usesQuota = selectedBackend === 'quota'
-    const useManagedModel = !workbenchAiOverride && usesQuota && managesWorkbenchModel
+    const useManagedModel = Boolean(workbenchAiSelection.managedTier) || !workbenchAiOverride && usesQuota && managesWorkbenchModel
     const requestAiSelection = workbenchSelectionRef.current
     const runToken = nextAiRunToken(taskProjectPath)
     setPlanning(true)
     setAiOutputStatus('running')
     try {
-      if (usesQuota && !useManagedModel) await window.modmind.beginnerCodex.prepare(taskProjectPath, requestAiSelection)
+      if (usesQuota && !useManagedModel) await window.modmind.beginnerCodex.prepare(taskProjectPath, requestAiSelection, activeWorkbenchConversationId)
       for (let round = 1; round <= MAX_AUTO_REPAIR_ROUNDS; round += 1) {
         if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
         const repairEvent: PipelineEvent = {
@@ -5078,7 +5248,7 @@ export default function App(): React.JSX.Element {
           sessionId,
           selectedBackend,
           usesQuota ? 'beginner-unlimited' : 'standard',
-          { surface: 'workspace', modelSelection: useManagedModel ? undefined : requestAiSelection, projectPath: taskProjectPath, runId: `repair-${runToken}`, workbenchFeatures }
+          { managedTier: requestAiSelection.managedTier, surface: 'workspace', modelSelection: useManagedModel ? undefined : requestAiSelection, projectPath: taskProjectPath, conversationId: activeWorkbenchConversationId || undefined, runId: `repair-${runToken}`, workbenchFeatures }
         )
         if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
         storeProjectPlan(taskProjectPath, result)
@@ -5099,6 +5269,7 @@ export default function App(): React.JSX.Element {
     } catch (error) {
       if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
       if (await handleContextPause(error, taskProjectPath, activeWorkbenchConversationId)) return
+      if (!isCurrentAiRunToken(taskProjectPath, runToken)) return
       const detail = aiFailureMessage(error)
       storeProjectFailure(taskProjectPath, detail, sessionId)
       if (!isForegroundProject(taskProjectPath)) {
@@ -5131,18 +5302,42 @@ export default function App(): React.JSX.Element {
   }
 
 
-  const managedWorkbenchModel = workbenchDefaultBackend === 'quota' && canManageWorkbenchModel ? {
-    tier: settings.workbenchModelMode !== 'manual' ? settings.workbenchTier ?? 'balanced' as const : undefined,
+  const managedWorkbenchModel: WorkbenchModelChoices | undefined = beginnerManagedTiers.length ? {
+    tier: workbenchDefaultBackend === 'quota' && managesWorkbenchModel && !workbenchAiOverride ? settings.workbenchTier ?? 'balanced' : undefined,
+    availableTiers: beginnerManagedTiers,
     disabled: savingAiPreferences || workbenchModelSwitching,
     onTierChange: (workbenchTier: WorkbenchTier) => {
       if (savingAiPreferences) return Promise.resolve(false)
-      const task = saveSettingsPatch({ workbenchModelMode: 'managed', workbenchTier }).then(saved => {
-        if (saved) setWorkbenchModelSwitchMessage('')
+      const task = saveSettingsPatch({ codingBackend: 'quota', workbenchModelMode: 'managed', workbenchManagedExplicit: true, workbenchTier }).then(saved => {
+        if (saved) {
+          workbenchOverrideRef.current = undefined
+          setWorkbenchAiOverride(undefined)
+          setWorkbenchModelSwitchMessage('')
+        }
         return saved
       })
       trackWorkbenchModelSwitch(task)
       return task
     }
+  } : undefined
+  const conversationWorkbenchModel = managedWorkbenchModel && {
+    ...managedWorkbenchModel,
+    tier: workbenchAiSelection.managedTier ?? managedWorkbenchModel.tier,
+    onTierChange: async (tier: WorkbenchTier) => {
+      const next = { backend: 'quota' as const, managedTier: tier, model: tier, reasoningLevel: DEFAULT_REASONING_EFFORT }
+      modelSwitchQueues.current.delete(preparationKey)
+      pendingModelSwitches.current.delete(preparationKey)
+      workbenchSelectionRef.current = next
+      workbenchOverrideRef.current = next
+      setWorkbenchAiOverride(next)
+      setWorkbenchModelSwitchMessage('')
+      return true
+    }
+  }
+  const managedInspirationModel: Omit<WorkbenchModelChoices, 'onTierChange'> | undefined = beginnerManagedTiers.length || settings.inspirationManagedTier ? {
+    tier: settings.inspirationManagedTier ?? undefined,
+    availableTiers: beginnerManagedTiers,
+    disabled: savingAiPreferences
   } : undefined
   const saveSettingsPatch = async (patch: Partial<AgentSettings>): Promise<boolean> => {
     if (!settingsPendingPatchesRef.current.size) settingsConfirmedRef.current = settingsRef.current
@@ -5211,15 +5406,16 @@ export default function App(): React.JSX.Element {
 
   const codexProfiles = (settings.codexProfiles ?? []) as CodexProfileSummary[]
   const activeCodexProfileId = settings.activeCodexProfileId ?? null
+  const selectedCodexProfileId = settings.codingBackend === 'codex' ? activeCodexProfileId : null
   const confirmDiscardConnectionDraft = async (): Promise<boolean> => {
     const active = settings.codexProfiles?.find(profile => profile.id === activeCodexProfileId)
+    if (!draftIsNew && activeCodexProfileId === LOCAL_CODEX_ACCOUNT) return true
     const dirty = Boolean(agentDraft.apiKey?.trim()) || (agentDraft.baseUrl ?? '') !== (settings.externalAgents?.codex?.baseUrl ?? '') || agentDraftName !== (active?.name ?? '')
     if (!dirty || draftIsNew && !agentDraft.apiKey?.trim() && !agentDraft.baseUrl?.trim() && !agentDraftName.trim()) return true
     return requestConfirm({ title: '放弃未保存的连接修改？', message: '当前填写的连接信息尚未保存。', confirmLabel: '放弃并切换' })
   }
 
   const updateCodexConnection = async (mutate: () => Promise<unknown>): Promise<AgentSettings> => {
-    ++aiSettingsSelectionGeneration.current
     ++localCodexScanGeneration.current
     localCodexScanInFlight.current = null
     setLocalCodexScanning(false)
@@ -5250,7 +5446,8 @@ export default function App(): React.JSX.Element {
     try {
       const existing = draftIsNew ? undefined : settings.codexProfiles?.find(profile => profile.id === id)
       const refreshed = await updateCodexConnection(async () => {
-        await window.modmind.externalAgents.saveProfile({ ...existing, id, name: agentDraftName.trim() || '默认连接', mode: 'hosted', baseUrl, model, apiKey: agentDraft.apiKey })
+        const reasoningEffort = existing?.model === model ? existing.reasoningEffort : DEFAULT_REASONING_EFFORT
+        await window.modmind.externalAgents.saveProfile({ ...existing, id, name: agentDraftName.trim() || '默认连接', mode: 'hosted', baseUrl, model, reasoningEffort, apiKey: agentDraft.apiKey })
         await window.modmind.externalAgents.setActiveProfile(id)
       })
       setAgentDraft({ baseUrl: refreshed.externalAgents?.codex?.baseUrl ?? '', apiKey: '' })
@@ -5270,7 +5467,7 @@ export default function App(): React.JSX.Element {
       setDraftIsNew(false)
       setPendingNewProfileId(null)
     }
-    if (id === activeCodexProfileId && settings.externalAgents?.codex?.mode === 'hosted') {
+    if (settings.codingBackend === 'codex' && id === activeCodexProfileId && settings.externalAgents?.codex?.mode === 'hosted') {
       setAgentDraft({ baseUrl: settings.externalAgents?.codex?.baseUrl ?? '', apiKey: '' })
       const profile = codexProfiles.find((p) => p.id === id)
       if (profile) setAgentDraftName(profile.name)
@@ -5281,8 +5478,8 @@ export default function App(): React.JSX.Element {
       const refreshed = await updateCodexConnection(() => window.modmind.externalAgents.setActiveProfile(id))
       setAgentDraft({ baseUrl: refreshed.externalAgents?.codex?.baseUrl ?? '', apiKey: '' })
       const profile = refreshed.codexProfiles?.find((p) => p.id === id)
-      if (profile) setAgentDraftName(profile.name)
-      setNotice(`已切换到连接：${profile?.name ?? ''}`)
+      setAgentDraftName(profile?.name ?? '')
+      setNotice(id === LOCAL_CODEX_ACCOUNT ? '已选择本机 Codex 账号' : `已切换到连接：${profile?.name ?? ''}`)
       localCodexScanGeneration.current += 1
       localCodexScanInFlight.current = null
       setLocalCodexScan(null)
@@ -5335,7 +5532,7 @@ export default function App(): React.JSX.Element {
     setPendingNewProfileId(null)
     setAgentDraft({ baseUrl: settings.externalAgents?.codex?.baseUrl ?? '', apiKey: '' })
     const profile = codexProfiles.find((p) => p.id === activeCodexProfileId)
-    if (profile) setAgentDraftName(profile.name)
+    setAgentDraftName(profile?.name ?? '')
     invalidateConnectionTest()
   }
 
@@ -5414,14 +5611,17 @@ export default function App(): React.JSX.Element {
     if (savingAiPreferences) return
     const previous = beginnerAiPreferences
     const next = { ...beginnerAiPreferences, ...patch }
-    if (patch.model && patch.model !== previous.model) next.reasoningLevel = 'auto'
+    if (patch.model && patch.model !== previous.model) next.reasoningLevel = DEFAULT_REASONING_EFFORT
     // Keep budget drafts mounted until validation succeeds, including failed saves.
     if (!Object.prototype.hasOwnProperty.call(patch, 'modelContextWindows') && !Object.prototype.hasOwnProperty.call(patch, 'modelAutoCompactTokenLimits')) setBeginnerAiPreferences(next)
     setSavingAiPreferences(true)
     setSettingsFeedback('正在保存 AI 偏好…')
     try {
       setBeginnerAiPreferences(await window.modmind.device.saveAiPreferences(next))
-      if (patch.model !== undefined) resetSurfaceAiSelections()
+      if (patch.model !== undefined) {
+        if (settingsRef.current.codingBackend !== 'quota' && !await saveSettingsPatch({ codingBackend: 'quota' })) return
+        resetSurfaceAiSelections()
+      }
       setSettingsFeedback('AI 偏好已保存')
     } catch (error) {
       setBeginnerAiPreferences(previous)
@@ -5432,7 +5632,7 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  const scanLocalCodex = (): Promise<LocalCodexScan | null> => {
+  const scanLocalCodex = (readOnly = false): Promise<LocalCodexScan | null> => {
     if (localCodexScanInFlight.current) return localCodexScanInFlight.current
     const generation = ++localCodexScanGeneration.current
     setLocalCodexScanning(true)
@@ -5440,18 +5640,23 @@ export default function App(): React.JSX.Element {
     const scannedConnection = settingsRef.current.externalAgents?.codex
     let timer: ReturnType<typeof setTimeout>
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('模型列表读取超时，请重试')), 30_000)
+      // The first account scan can include downloading and unpacking the managed runtime.
+      timer = setTimeout(() => reject(new Error('模型列表读取超时，请重试')), scannedConnection?.mode === 'hosted' ? 30_000 : 600_000)
     })
-    const request = Promise.race([window.modmind.externalAgents.scanLocal(), timeout]).then(async result => {
+    const request = Promise.race([window.modmind.externalAgents.scanLocal(readOnly), timeout]).then(async result => {
       if (generation !== localCodexScanGeneration.current) return null
       setLocalCodexScan(result)
       setLocalCodexScanError(result.modelsError ?? (result.models.length ? '' : '服务没有返回可用模型，可手动输入模型 ID'))
       setExternalAgents(current => [...current.filter(agent => agent.kind !== 'codex'), result.status])
       setExternalAgentsReady(true)
+      if (readOnly) return result
       const current = settingsRef.current.externalAgents?.codex
+      if (settingsRef.current.activeCodexProfileId === LOCAL_CODEX_ACCOUNT && result.models.length && result.model && current?.model !== result.model) {
+        await saveLocalCodexPreference({ model: result.model, reasoningEffort: DEFAULT_REASONING_EFFORT })
+      }
       if (scannedConnection?.mode === 'hosted' && current?.mode === 'hosted' && current.baseUrl === scannedConnection.baseUrl && result.models.length) {
         if (!current.model?.trim() && result.defaultModel) {
-          await saveLocalCodexPreference({ model: result.defaultModel, reasoningEffort: undefined })
+          await saveLocalCodexPreference({ model: result.defaultModel, reasoningEffort: DEFAULT_REASONING_EFFORT })
         }
       }
       return result
@@ -5471,137 +5676,24 @@ export default function App(): React.JSX.Element {
     return request
   }
 
-  const saveLocalCodexPreference = async (patch: Partial<ExternalAgentConfiguration>): Promise<void> => {
+  const saveLocalCodexPreference = async (patch: Partial<ExternalAgentConfiguration>, selectModel = false): Promise<void> => {
     const current = settingsRef.current
-    await saveSettingsPatch({ externalAgents: { ...current.externalAgents, codex: { ...current.externalAgents?.codex, mode: current.externalAgents?.codex?.mode ?? 'local', ...patch } } })
-    if (patch.model !== undefined) resetSurfaceAiSelections()
-
+    const saved = await saveSettingsPatch({ ...(selectModel && { codingBackend: 'codex' }), externalAgents: { ...current.externalAgents, codex: { ...current.externalAgents?.codex, mode: current.externalAgents?.codex?.mode ?? 'local', ...patch } } })
+    if (saved && patch.model !== undefined) resetSurfaceAiSelections()
   }
 
   useEffect(() => {
-    if (visibleAiSettingsBackend !== 'codex' || view !== 'settings' || draftIsNew) return
+    if (visibleAiSettingsTab !== 'codex' || view !== 'settings' || draftIsNew) return
     const storedUrl = settings.externalAgents?.codex?.baseUrl ?? ''
     const preferredUrl = settings.externalAgents?.codex?.mode === 'hosted' ? storedUrl || localCodexScan?.baseUrl || '' : localCodexScan?.baseUrl || storedUrl
     setAgentDraft(current => current.baseUrl?.trim() && current.baseUrl !== storedUrl ? current : {
       ...current, baseUrl: preferredUrl
     })
-  }, [visibleAiSettingsBackend, view, localCodexScan?.baseUrl, settings.externalAgents?.codex?.baseUrl, settings.externalAgents?.codex?.mode, draftIsNew])
+  }, [visibleAiSettingsTab, view, localCodexScan?.baseUrl, settings.externalAgents?.codex?.baseUrl, settings.externalAgents?.codex?.mode, draftIsNew])
 
   useEffect(() => {
-    if (visibleAiSettingsBackend === 'codex') void scanLocalCodex()
-  }, [visibleAiSettingsBackend, view === 'settings'])
-
-  const selectAiSettingsBackend = async (backend: CodingBackend): Promise<void> => {
-    // Opening settings must remain possible even when this engine cannot run.
-    setAiSettingsBackend(backend)
-    const generation = ++aiSettingsSelectionGeneration.current
-    if (backend === 'codex') {
-      const detected = await scanLocalCodex()
-      if (generation !== aiSettingsSelectionGeneration.current || !detected?.status.installed) return
-    }
-    await saveSettingsPatch({ codingBackend: backend })
-  }
-
-  const selectCodingBackend = (backend: AgentSettings['codingBackend']): void => {
-    if (planning && workspaceSessionRef.current.startsWith('discussion-')) {
-      setNotice('快速问答进行中，请先停止或等待回答后再切换引擎')
-      return
-    }
-    const currentSettings = settingsRef.current
-    const currentBackend = runningBackend ?? workbenchDefaultBackend
-    if ((!planning && backend === workbenchDefaultBackend) || (planning && !switchingBackendRef.current && backend === currentBackend) || switchingBackendRef.current === backend) return
-    const generation = backendSwitchCounterRef.current + 1
-    backendSwitchCounterRef.current = generation
-    backendSwitchGenerationRef.current = generation
-    const taskProjectPath = project?.path
-    const activeConversation = workbenchConversations.find((item) => item.id === activeWorkbenchConversationId)
-    if (!taskProjectPath || (!planning && !aiRecovery)) {
-      setWorkbenchAiOverride(defaultAiSelection(backend, beginnerAiPreferences, currentSettings.externalAgents))
-      return
-    }
-    const wasPlanning = planning
-    let restoredPreviousSwitch = false
-    let preservePlanning = false
-    const request: PendingBackendSwitch = { project: taskProjectPath, conversation: activeWorkbenchConversationId, generation, backend, previousBackend: currentBackend, accepted: false,
-      acceptSelection: () => setWorkbenchAiOverride(defaultAiSelection(backend, beginnerAiPreferences, currentSettings.externalAgents)) }
-    backendSwitchRequestsRef.current.set(generation, request)
-    pendingBackendSwitchRef.current = request
-    switchingBackendRef.current = backend
-    setSwitchingBackend(backend)
-    setPlanning(true)
-    setAiOutputStatus('running')
-    nextAiRunToken(taskProjectPath)
-    const targetSelection = workbenchAiOverride?.backend === backend ? workbenchAiOverride : defaultAiSelection(backend, beginnerAiPreferences, settings.externalAgents)
-    void window.modmind.ai.switchBackend(backend, taskProjectPath, activeConversation?.sessionScope, generation, targetSelection.model.trim() ? targetSelection : undefined)
-      .then(async (result) => {
-        if (result.status === 'idle') request.acceptSelection()
-        if (!isForegroundProject(taskProjectPath) || activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId || backendSwitchGenerationRef.current !== generation) return
-        if (result.status === 'superseded') return
-        if (result.status === 'rejected') {
-          const taskState = await window.modmind.ai.getProjectTaskState(taskProjectPath, activeWorkbenchConversationId).catch(() => null)
-          if (activeWorkbenchConversationIdRef.current !== activeWorkbenchConversationId || backendSwitchGenerationRef.current !== generation) return
-          preservePlanning = wasPlanning && (taskState ? Boolean(taskState.startedAt) : true)
-          const activePending = result.activeSwitchId !== undefined
-            ? backendSwitchRequestsRef.current.get(result.activeSwitchId)
-            : undefined
-          if (activePending && taskState?.startedAt) {
-            restoredPreviousSwitch = true
-            const activeReady = result.activeReady === true || activePending.accepted
-            backendSwitchGenerationRef.current = activePending.generation
-            pendingBackendSwitchRef.current = activeReady ? null : activePending
-            switchingBackendRef.current = activeReady ? null : activePending.backend
-            setSwitchingBackend(activeReady ? null : activePending.backend)
-            if (activeReady) {
-              setWorkbenchAiOverride(defaultAiSelection(activePending.backend, beginnerAiPreferences, currentSettings.externalAgents))
-              setRunningBackend(activePending.backend)
-            }
-          } else {
-            const activeBackend = result.activeBackend ?? currentBackend
-            pendingBackendSwitchRef.current = null
-            switchingBackendRef.current = null
-            setSwitchingBackend(null)
-            setWorkbenchAiOverride(defaultAiSelection(activeBackend, beginnerAiPreferences, currentSettings.externalAgents))
-            setRunningBackend(activeBackend)
-          }
-          setAiOutputStatus(preservePlanning ? 'running' : 'error')
-          setNotice(`引擎切换失败：${result.message ?? '目标引擎当前不可用'}`)
-          return
-        }
-        const pending = pendingBackendSwitchRef.current
-        if (pending?.generation === generation && !pending.accepted) {
-          pending.accepted = true
-          setWorkbenchAiOverride(defaultAiSelection(backend, beginnerAiPreferences, currentSettings.externalAgents))
-          setRunningBackend(backend)
-        }
-        setAiRecovery(null)
-        if (result.result) storeProjectPlan(taskProjectPath, result.result)
-        if (result.status === 'idle') setNotice(`已切换到 ${backend === 'quota' ? 'ModMind' : 'Codex'}`)
-      })
-      .catch(async (error) => {
-        const taskState = await window.modmind.ai.getProjectTaskState(taskProjectPath, activeWorkbenchConversationId).catch(() => null)
-        if (activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId && backendSwitchGenerationRef.current === generation) {
-          preservePlanning = wasPlanning && (taskState ? Boolean(taskState.startedAt) : true)
-          const pending = pendingBackendSwitchRef.current
-          if (pending?.generation === generation && !pending.accepted) {
-            setWorkbenchAiOverride(defaultAiSelection(pending.previousBackend, beginnerAiPreferences, currentSettings.externalAgents))
-            setRunningBackend(taskState?.backend ?? pending.previousBackend)
-          }
-          setNotice(`引擎切换失败：${aiFailureMessage(error)}`)
-          setAiOutputStatus(preservePlanning ? 'running' : 'error')
-        }
-      })
-      .finally(() => {
-        backendSwitchRequestsRef.current.delete(generation)
-        if (activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId && backendSwitchGenerationRef.current === generation) {
-          pendingBackendSwitchRef.current = null
-          switchingBackendRef.current = null
-          setSwitchingBackend(null)
-          setPlanning(preservePlanning)
-        } else if (restoredPreviousSwitch && isForegroundProject(taskProjectPath) && activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId) {
-          setPlanning(preservePlanning)
-        }
-      })
-  }
+    if (view === 'settings' && visibleAiSettingsTab === 'codex') void scanLocalCodex(true)
+  }, [visibleAiSettingsTab, view])
 
   const launchExternalAgent = async (kind: ExternalAgentKind): Promise<void> => {
     try {
@@ -5638,17 +5730,14 @@ export default function App(): React.JSX.Element {
   }
 
   const scanBeginnerModels = async (refresh = false): Promise<void> => {
-    if (scanningBeginnerModels) return
+    if (scanningBeginnerModels || deviceState.status !== 'connected') return
     setScanningBeginnerModels(true)
     setBeginnerModelScanMessage('正在读取线路…')
     try {
-      const catalog = deviceState.provider === 'custom' ? undefined : await loadQuotaModelCatalog(saved => {
-        setBeginnerAvailableModels(saved.models)
-        setBeginnerModelProviders(saved.providers)
-      }, refresh)
+      const catalog = deviceState.provider === 'custom' ? undefined : await loadQuotaModelCatalog(applyBeginnerCatalog, refresh)
       const models = catalog?.models ?? await window.modmind.device.listModels(true)
-      setBeginnerAvailableModels(models)
-      setBeginnerModelProviders(catalog?.providers)
+      if (catalog) applyBeginnerCatalog(catalog)
+      else setBeginnerAvailableModels(models)
       setBeginnerAiPreferences(await window.modmind.device.getAiPreferences())
       setBeginnerModelScanMessage(models.length ? `发现 ${new Set(models.map(model => model.id)).size} 个可用模型` : '账号服务没有返回可用模型')
     } catch (error) {
@@ -5658,18 +5747,18 @@ export default function App(): React.JSX.Element {
     }
   }
   function trackWorkbenchModelSwitch(task: Promise<boolean>): void {
-    workbenchModelSwitchRef.current = task
-    setWorkbenchModelSwitching(true)
-    // A queued switch can already own the ref when this one settles; only the owner
-    // clears the indicator, otherwise the first completion hides the pending work.
+    const pending = { ready: task, cancelled: false }
+    pendingModelSwitches.current.set(preparationKey, pending)
+    refreshPreparing(n => n + 1)
     void task.finally(() => {
-      if (workbenchModelSwitchRef.current !== task) return
-      workbenchModelSwitchRef.current = null
-      setWorkbenchModelSwitching(false)
+      if (pendingModelSwitches.current.get(preparationKey) === pending) {
+        pendingModelSwitches.current.delete(preparationKey)
+        refreshPreparing(n => n + 1)
+      }
     })
   }
 
-  const performModelSwitch = async (model: string, option: QuotaModelSelection): Promise<QuotaModelSwitchResult> => {
+  const performModelSwitch = async (model: string, option: QuotaModelSelection, isCurrent: () => boolean): Promise<QuotaModelSwitchResult> => {
     // Another surface of the same account may hold the main-process mutex; that is a
     // wait, not a failure, so retry once before showing the message to the user.
     let result = await window.modmind.device.selectModel(model, option, option.scope === 'workspace' && project && activeWorkbenchConversationId ? { projectPath: project.path, conversationId: activeWorkbenchConversationId } : undefined)
@@ -5677,42 +5766,48 @@ export default function App(): React.JSX.Element {
       await new Promise(resolve => setTimeout(resolve, 1200))
       result = await window.modmind.device.selectModel(model, option, option.scope === 'workspace' && project && activeWorkbenchConversationId ? { projectPath: project.path, conversationId: activeWorkbenchConversationId } : undefined)
     }
-    if (result.status !== 'ok') return result
-    setBeginnerAvailableModels(result.catalog.models)
-    setBeginnerModelProviders(result.catalog.providers)
+    if (result.status !== 'ok' || !isCurrent()) return result
+    applyBeginnerCatalog(result.catalog)
     if (option.scope === 'settings') {
       if (result.preferences) setBeginnerAiPreferences(result.preferences)
       resetSurfaceAiSelections()
     } else {
-      const next = { backend: 'quota' as const, ...(result.selection ?? { model, reasoningLevel: 'auto' as const, account: option.account, billing: option.billing, group: option.group }) }
+      const next = { backend: 'quota' as const, ...(result.selection ?? { model, reasoningLevel: DEFAULT_REASONING_EFFORT, account: option.account, billing: option.billing, group: option.group }) }
       workbenchSelectionRef.current = next
+      workbenchOverrideRef.current = next
       setWorkbenchAiOverride(next)
     }
-    if (option.scope === 'settings' && settingsRef.current.workbenchModelMode !== 'manual' && !await saveSettingsPatch({ workbenchModelMode: 'manual' })) throw new Error('模型线路已更新，手动选择未保存，请重试')
-    setWorkbenchModelSwitchMessage('')
+    if (option.scope === 'settings' && (settingsRef.current.codingBackend !== 'quota' || settingsRef.current.workbenchModelMode !== 'manual') && !await saveSettingsPatch({ codingBackend: 'quota', workbenchModelMode: 'manual', workbenchManagedExplicit: false })) throw new Error('模型线路已更新，手动选择未保存，请重试')
+    if (projectPathRef.current === project?.path && activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId) setWorkbenchModelSwitchMessage('')
     return result
   }
 
-  /**
-   * Model switches run strictly one at a time, but a click while one is running is
-   * never dropped: it replaces the queued target and runs as soon as the current
-   * switch settles. Superseded callers resolve with `null`, which the surfaces treat
-   * as "a newer selection won" rather than an error.
-   */
   const selectListedModel = (model: string, option: QuotaModelSelection): Promise<QuotaModelSwitchResult | null> => {
     if (savingAiPreferences) return Promise.reject(new Error('正在保存模型偏好，请稍候'))
-    const mine = ++modelSwitchRequestRef.current
-    const run = modelSwitchTailRef.current.then(async (): Promise<QuotaModelSwitchResult | null> => {
-      if (mine !== modelSwitchRequestRef.current) return null
-      return await performModelSwitch(model, option)
+    const key = option.scope === 'settings' ? 'settings' : preparationKey
+    const previous = modelSwitchQueues.current.get(key)
+    const run: Promise<QuotaModelSwitchResult | null> = Promise.resolve(previous).catch(() => null).then(() => {
+      if (modelSwitchQueues.current.get(key) !== run) return null
+      return performModelSwitch(model, option, () => modelSwitchQueues.current.get(key) === run)
+    }).finally(() => {
+      if (modelSwitchQueues.current.get(key) === run) modelSwitchQueues.current.delete(key)
     })
-    modelSwitchTailRef.current = run.then(() => undefined, () => undefined)
-    trackWorkbenchModelSwitch(run.then(result => result?.status === 'ok', () => false))
+    modelSwitchQueues.current.set(key, run)
+    if (option.scope !== 'settings') trackWorkbenchModelSwitch(run.then(result => result?.status === 'ok', () => false))
     return run
   }
 
-  const selectWorkbenchModel = async (model: string, option?: QuotaModelSelection): Promise<boolean> => {
-    if (workbenchDefaultBackend !== 'quota') { setWorkbenchAiOverride({ ...workbenchAiSelection, model, reasoningLevel: 'auto' }); return true }
+  const selectWorkbenchModel = async (model: string, option?: QuotaModelSelection & ComposerModelRoute): Promise<boolean> => {
+    if (option?.codexProfileId) {
+      modelSwitchQueues.current.delete(preparationKey)
+      pendingModelSwitches.current.delete(preparationKey)
+      const next = { backend: 'codex' as const, codexProfileId: option.codexProfileId, model, reasoningLevel: DEFAULT_REASONING_EFFORT }
+      workbenchSelectionRef.current = next
+      workbenchOverrideRef.current = next
+      setWorkbenchAiOverride(next)
+      setWorkbenchModelSwitchMessage('')
+      return true
+    }
     try {
       const result = await selectListedModel(model, { ...option, scope: 'workspace' })
       // A newer click superseded this one; the newer switch reports its own result.
@@ -5720,8 +5815,8 @@ export default function App(): React.JSX.Element {
       if (result.status !== 'ok') throw new Error(result.message)
       return true
     } catch (error) {
-      setWorkbenchModelSwitchMessage(modelCatalogFailure(aiFailureMessage(error)))
-      void window.modmind.device.getModelCatalog().then(catalog => { setBeginnerAvailableModels(catalog.models); setBeginnerModelProviders(catalog.providers) }).catch(() => undefined)
+      if (projectPathRef.current === project?.path && activeWorkbenchConversationIdRef.current === activeWorkbenchConversationId) setWorkbenchModelSwitchMessage(modelCatalogFailure(aiFailureMessage(error)))
+      void window.modmind.device.getModelCatalog().then(applyBeginnerCatalog).catch(() => undefined)
       return false
     }
   }
@@ -5790,6 +5885,13 @@ export default function App(): React.JSX.Element {
     () => buildNavigationDefinitions({ project: navigationProject, uiMode, plugins: pluginSnapshot.plugins, featurePages: installedPages, studio: navigationProject ? resolveStudio(studioRecords(featurePlugins.catalog), navigationProject)?.definition : undefined }),
     [navigationProject, uiMode, pluginSnapshot, installedPages, featurePlugins.catalog]
   )
+  const projectNotice = navigationNotice?.path === project?.path ? navigationNotice : undefined
+  const noticePage = projectLauncherOpen && projectNotice?.label && project
+    ? installedPages.find(page => page.id === projectNotice.view && featurePageApplies(page, project, uiMode))
+    : undefined
+  const railEntries = noticePage && !navigationEntries.some(item => item.id === noticePage.id)
+    ? [...navigationEntries, { id: noticePage.id as ViewId, label: noticePage.label, icon: noticePage.icon, featureId: noticePage.featureId }]
+    : navigationEntries
   const detachedWindowTitle = navLabelMap[view] ?? 'ModMind'
 
   const toggleDetachedAlwaysOnTop = (): void => {
@@ -5807,12 +5909,12 @@ export default function App(): React.JSX.Element {
     navigate: (id, data) => { if (data !== undefined) setFeatureRouteData(current => ({ ...current, [id]: data })); navigateToView(id as ViewId); setProjectLauncherOpen(false) },
     openSettings: section => { setSettingsInitialSection(section ?? ''); navigateToView('settings') },
     filesChanged: () => { void refreshFiles().catch(error => setNotice(`项目文件读取失败：${errorMessage(error)}`)) },
-    openFile: openModpackContentEditor,
+    openFile: openFeatureFile,
     createFile: (path, content) => { void createModpackContentFile(path, content) },
     openProject: created => { setProject(created); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() },
+    refreshRecentProjects,
     sendToWorkbench: async (value, options) => {
       if (options?.reviewTitle || options?.taskTitle) {
-        if (draftPreparingRef.current) throw new Error('请等待当前消息准备完成')
         if (!workbenchConversationsLoadedRef.current) throw new Error('对话列表正在读取，请稍后重试')
         const path = projectPathRef.current
         if (!path) throw new Error('请先打开项目')
@@ -5829,9 +5931,15 @@ export default function App(): React.JSX.Element {
       setPrompt(value); setView('workspace')
     },
     setNotice,
+    setNavigationNotice: (path,view,label) => {
+      if (projectPathRef.current === path) setNavigationNotice(previous => previous?.path === path && previous.view === view && previous.label === label ? previous : {path,view,label})
+    },
+    backgroundSyncSafe: !editorDirty && !selectedFile && !building && !workspaceWriting,
     projectBusy: building || workspaceWriting,
+    snapshotRestoreBuildBusy: building,
     saveBeforeRestore: async () => { if (editorDirty && selectedFile && project) await window.modmind.project.writeFile(selectedFile, editorContent, project.path) },
     projectRestored: restored => {
+      if (projectPathRef.current !== restored.path) return
       setProject(restored); setSelectedFile(''); setEditorContent(''); setEditorDirty(false)
       setBuildResult(null); setBuildError(''); setEvents([]); setMinecraftEvents([]); setAiRecovery(null)
       void refreshFilesFor(restored.path)
@@ -5852,13 +5960,48 @@ export default function App(): React.JSX.Element {
       // The real inspiration history releases the cover once it has hydrated.
     } catch (error) { setOnboardingTransitionPending(false); throw error }
   }
-  const projectIndependentView = view === 'settings' || view === 'plugins' || view === 'features' || installedPages.some(page => page.id === view && (!page.supports || page.supports(null, uiMode)))
+  const projectIndependentView = view === 'settings' || view === 'plugins' || view === 'features' || view === 'account' || installedPages.some(page => page.id === view && (!page.supports || page.supports(null, uiMode)))
     || view.startsWith('plugin:')
+  const conversationRail = !isDetachedWindow && !projectLauncherOpen ? {
+    expanded: railPanel === 'chats',
+    onToggle: () => setRailPanel(current => current === 'chats' ? null : 'chats')
+  } : undefined
+
+  // The conversation panel belongs to the two creation surfaces. Feature pages and the
+  // pages beside them (account, settings, plugins) own their full width, so a persisted
+  // 'chats' rail must not squeeze them. Without a project, workspace is the project page,
+  // which keeps the cross-project conversation list.
+  const showConversationPanel = railPanel === 'chats' && !projectLauncherOpen && (view === 'workspace' || view === 'inspiration')
+  useLayoutEffect(() => {
+    if (expandedChatProjects === null && showConversationPanel && project && !developerOpen && !isDetachedWindow && !projectTransitionPending && !openingProject) {
+      setExpandedChatProjects(new Set([project.path]))
+    }
+  }, [expandedChatProjects, showConversationPanel, project, developerOpen, isDetachedWindow, projectTransitionPending, openingProject])
+  const showLauncher = !isDetachedWindow && !projectIndependentView && (projectLauncherOpen || !project || (featurePlugins.ready && !project.draft && !activeStudio?.available) || (Boolean(project.draft) && view !== 'workspace' && view !== 'inspiration'))
+  const showProjectContent = !developerOpen && !showLauncher
+  const { showStarInvite, offerAfterExport, dismissStarInvite } = useProjectStarInvite(showProjectContent && starProjectPath ? JSON.stringify([starProjectPath, view]) : undefined)
+  const starExportResult = showStarInvite ? <div className="project-export-star-result">
+    <div role="status"><Check size={16} aria-hidden="true" /><span>{starExportMessage}</span></div>
+    <ModMindStarInvite onDismiss={dismissStarInvite} />
+  </div> : null
+  const sidebarSurface: AiSurface = showProjectContent && (view === 'inspiration' || view === 'workspace') ? view : lastSidebarSurface
+  useLayoutEffect(() => {
+    if (!showProjectContent || !project || isDetachedWindow || bootstrapping || openingProject || projectTransitionPending
+      || (view !== 'inspiration' && view !== 'workspace')) return
+    setLastSidebarSurface(view)
+    try { localStorage.setItem(projectChatSurfaceKey(project.path), view) } catch { /* Storage may be unavailable. */ }
+  }, [showProjectContent, project?.path, view, isDetachedWindow, bootstrapping, openingProject, projectTransitionPending])
 
 
   return (
-    <div className={`app-shell ${settings.darkMode ? 'dark-mode' : ''} ${isDetachedWindow ? 'detached-window' : ''}`}>
+    <ComposerConnections.Provider value={connectionCatalog}><div className={`app-shell ${settings.darkMode ? 'dark-mode' : ''} ${isDetachedWindow ? 'detached-window' : ''}`}>
       {!isDetachedWindow ? <PluginOverlayLayer snapshot={pluginSnapshot} theme={settings.darkMode ? 'dark' : 'light'} /> : null}
+      {!isDetachedWindow && !bootstrapping && <CollaborationInvitation open={async (path, warning) => {
+        await featureContext.saveBeforeRestore()
+        if (!await openLocalProject(() => window.modmind.project.openRecent(path), 'workspace', path)) throw new Error('请处理当前项目后重试')
+        featureContext.navigate('collaboration', { projectPath: path })
+        if (warning) setNotice(warning)
+      }} />}
       {isDetachedWindow ? <header className="titlebar detached-titlebar">
         <div className="titlebar-name"><img src={settings.darkMode ? appLogoDark : appLogo} alt="ModMind" draggable={false} />{detachedWindowTitle === 'ModMind' ? null : detachedWindowTitle}</div>
         <div className="titlebar-actions">
@@ -5872,11 +6015,23 @@ export default function App(): React.JSX.Element {
       {!isDetachedWindow ? <header className="titlebar">
         <div className="titlebar-name"><img src={settings.darkMode ? appLogoDark : appLogo} alt="ModMind" draggable={false} /></div>
         <div className="titlebar-actions">
-
-          {!projectLauncherOpen && (view === 'inspiration' || view === 'workspace' && !project) && <button className="titlebar-icon titlebar-sidebar-toggle"
+          {deviceState.status === 'connected' && (
+            <button type="button" className="titlebar-icon titlebar-balance" onClick={openAccountPage} title="打开账户页">
+              <span>余额</span> {balanceText}
+            </button>
+          )}
+          {!projectLauncherOpen && !isDetachedWindow && (view === 'inspiration' || view === 'workspace') && <button data-tour="titlebar-sidebar-toggle" className="titlebar-icon titlebar-sidebar-toggle"
             title={railPanel === 'chats' ? '收起工作台侧栏' : '展开工作台侧栏'} aria-label={railPanel === 'chats' ? '收起工作台侧栏' : '展开工作台侧栏'}
             aria-expanded={railPanel === 'chats'} aria-controls="workbench-panel" onClick={() => setRailPanel(current => current === 'chats' ? null : 'chats')}><PanelLeft size={15}/></button>}
-          <button data-onboarding="tutorial-help" className="titlebar-icon" type="button" title="播放新手教程" aria-label="新手教程" onClick={() => { setTitlebarMenuOpen(false); onboarding.restart() }}><CircleHelp size={16} /></button>
+          <button data-tour="titlebar-replay-20" className="titlebar-icon" type="button" title="重放 2.0 开场" aria-label="重放 2.0 开场" onClick={() => {
+            setTitlebarMenuOpen(false)
+            setChangelogTour(null)
+            setChangelogTarget(null)
+            void window.modmind.app.getChangelog()
+              .then(snapshot => setChangelog({ ...snapshot, currentVersion: '2.0.0', automatic: false, releases: snapshot.releases.length ? snapshot.releases : APP_CHANGELOG }))
+              .catch(() => setChangelog({ currentVersion: '2.0.0', automatic: false, updatedVersions: ['2.0.0'], releases: APP_CHANGELOG }))
+          }}><Sparkles size={15} /></button>
+          <button data-onboarding="tutorial-help" className="titlebar-icon" type="button" title={onboarding.session.status === 'paused' ? '继续新手教程' : '播放新手教程'} aria-label="新手教程" onClick={() => { setTitlebarMenuOpen(false); if (onboarding.session.status === 'paused') onboarding.update(resumeOnboarding(onboarding.session, project?.path)); else onboarding.restart() }}><CircleHelp size={16} /></button>
           <div className="titlebar-menu-wrap" ref={titlebarMenuRef}>
             <button data-onboarding="more" className="titlebar-icon" title="更多操作" aria-label="更多操作" aria-expanded={titlebarMenuOpen} onClick={() => setTitlebarMenuOpen((current) => !current)}><MoreHorizontal size={16} /></button>
             {titlebarMenuOpen ? <div className="titlebar-menu" role="menu">
@@ -5884,12 +6039,13 @@ export default function App(): React.JSX.Element {
               <button data-onboarding="new-project" type="button" role="menuitem" onClick={() => { setShowCreate(true); setTitlebarMenuOpen(false) }}><Plus size={14} />新建项目</button>
               <button type="button" role="menuitem" onClick={() => { if (onboarding.session.status === 'paused') onboarding.update(resumeOnboarding(onboarding.session, project?.path)); else onboarding.restart(); setTitlebarMenuOpen(false) }}><Sparkles size={14} />{onboarding.session.status === 'paused' ? '继续新手教程' : '新手教程'}</button>
               <button type="button" role="menuitem" onClick={() => { setView('settings'); setTitlebarMenuOpen(false) }}><Settings size={14} />打开设置</button>
-              <button type="button" role="menuitem" onClick={() => { setSettingsInitialSection('settings-cloud'); setSettingsNavigationKey(value => value + 1); setView('settings'); setTitlebarMenuOpen(false) }}><CloudDownload size={14} />云空间</button>
+              <button type="button" role="menuitem" onClick={openAccountPage}><CloudDownload size={14} />管理云空间</button>
               <button type="button" role="menuitem" onClick={() => { void saveSettingsPatch({ darkMode: !settings.darkMode }); setTitlebarMenuOpen(false) }}><Sparkles size={14} />切换深色模式</button>
               {project ? <button type="button" role="menuitem" onClick={() => { void window.modmind.project.reveal(undefined, project.path); setTitlebarMenuOpen(false) }}><FolderOpen size={14} />打开项目目录</button> : null}
             </div> : null}
           </div>
           <span className="titlebar-divider" />
+          <button type="button" className="window-control" title={fullScreen ? '退出全屏 (F11)' : '全屏 (F11)'} onClick={() => void window.modmind.app.setFullScreen(!fullScreen)}>{fullScreen ? <Minimize size={15} /> : <Maximize size={15} />}</button>
           {window.modmind.app.getPlatformInfo().os !== 'macos' && <button className="window-control" title="最小化" onClick={() => void window.modmind.app.minimize()}><Minus size={15} /></button>}
           {window.modmind.app.getPlatformInfo().os !== 'macos' && <button className="window-control" title="最大化" onClick={() => void window.modmind.app.maximize()}><Square size={13} /></button>}
           {window.modmind.app.getPlatformInfo().os !== 'macos' && <button className="window-control close" title="关闭" onClick={() => void window.modmind.app.close()}><X size={16} /></button>}
@@ -5897,33 +6053,48 @@ export default function App(): React.JSX.Element {
       </header> : null}
 
       <div className="app-body">
-        {developerOpen ? <Suspense fallback={null}><DeveloperWorkbench darkMode={settings.darkMode} ai={{ settings, preferences: workbenchAiPreferences, models: beginnerAvailableModels, providers: beginnerModelProviders, deviceState, onOpenAccount: () => setDeviceAccountOpen(true), onRefreshModels: () => { void scanBeginnerModels(true) } }} onLoadingChange={setDeveloperTransitionPending} onClose={() => { void closeDeveloperWorkbench() }} /></Suspense> : <>
+        {developerOpen ? <Suspense fallback={null}><DeveloperWorkbench leaveRef={leaveDeveloperWorkbench} darkMode={settings.darkMode} ai={{ settings, preferences: workbenchAiPreferences, models: beginnerAvailableModels, providers: beginnerModelProviders, deviceState, onOpenAccount: openAccountPage, onRefreshModels: () => { void scanBeginnerModels(true) } }} onLoadingChange={setDeveloperTransitionPending} onClose={() => { void closeDeveloperWorkbench() }} /></Suspense> : <>
 
         {featureActions && <div className="rail-context" role="menu" aria-label={featureActions.label} style={{left:featureActions.x,top:featureActions.y}} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFeatureActions(undefined) }} onKeyDown={e => { if (e.key === 'Escape') setFeatureActions(undefined) }}>
           <button type="button" role="menuitem" autoFocus onClick={() => { navigateToView(featureActions.id); setProjectLauncherOpen(false); setFeatureActions(undefined) }}>打开{featureActions.label}</button>
-          <button type="button" role="menuitem" onClick={() => { toggleRailPin(featureActions.id); setFeatureActions(undefined) }}>{railPins.includes(featureActions.id) ? '取消固定' : '固定到侧栏'}</button></div>}
-        {!isDetachedWindow && <ConversationRail project={project} projects={recentProjects}
-          tools={navigationEntries} pinIds={railPins} onPin={toggleRailPin} onOrder={reorderRailPins}
-          onTool={item => { ++sidebarIntent.current; setProjectLauncherOpen(false); navigateToView(item.id) }}
+          {isPinnableRailTool(featureActions.id) && <button type="button" role="menuitem" onClick={() => { toggleRailPin(featureActions.id); setFeatureActions(undefined) }}>{railPins.includes(featureActions.id) ? '取消固定' : '固定到侧栏'}</button>}</div>}
+        {!isDetachedWindow && <ConversationRail project={project} projects={recentProjects} notice={projectNotice}
+          expandedProjects={expandedChatProjects}
+          onToggleProject={path => setExpandedChatProjects(previous => {
+            const next = new Set(previous)
+            if (next.has(path)) next.delete(path)
+            else next.add(path)
+            return next
+          })}
+          update={railUpdate}
+          quota={quota}
+          tools={railEntries} pinIds={railPins} onPin={toggleRailPin} onOrder={reorderRailPins}
+          onTool={item => { ++navigationIntent.current; setProjectLauncherOpen(false); navigateToView(item.id) }}
           view={projectLauncherOpen ? 'home' : view === 'workspace' || view === 'inspiration' ? 'chats' : view}
-          surface={sidebarSurface} showChats={railPanel === 'chats' && !projectLauncherOpen && Boolean(project) && (view === 'workspace' || view === 'inspiration') || railPanel === 'chats' && !project && !projectLauncherOpen}
+          surface={sidebarSurface} showChats={showConversationPanel}
           selected={view === 'workspace' ? activeWorkbenchConversationId : inspirationSelection?.path === project?.path ? inspirationSelection?.id : undefined}
-          onOpen={openSidebarThread} onTab={surface => { ++sidebarIntent.current; setLastSidebarSurface(surface); navigateToView(surface) }}
-          onStore={() => { ++sidebarIntent.current; setProjectLauncherOpen(false); navigateToView('features') }}
+          onOpen={openSidebarThread} onTab={surface => { ++navigationIntent.current; setLastSidebarSurface(surface); navigateToView(surface) }}
+          onStore={showNotices => {
+            ++navigationIntent.current
+            if (showNotices && view === 'features') setFeatureNoticeRequest(value => value + 1)
+            setProjectLauncherOpen(false)
+            navigateToView('features')
+          }}
           onCreateProject={() => setShowCreate(true)} onRenameProject={setRenamingProject}
           dark={settings.darkMode} connected={deviceState.status === 'connected'} username={accountProfile?.username ?? deviceState.username}
-          avatar={<AccountAvatar profile={accountProfile ?? deviceState} name={accountProfile?.username ?? deviceState.username} size={27}/>}
-          onAccount={() => setDeviceAccountOpen(true)} onTheme={() => void saveSettingsPatch({darkMode: !settings.darkMode})}
+          renderAvatar={placement => <AccountAvatar profile={accountProfile ?? deviceState} name={accountProfile?.username ?? deviceState.username}
+            size={placement === 'rail' ? 34 : 27} />}
+          onAccount={openAccountPage} onTheme={() => void saveSettingsPatch({darkMode: !settings.darkMode})}
           onDelete={async (owner,row) => {
-            if (!row.archived || !await requestConfirm({title:'永久删除这条对话？', message:owner.name+' · '+row.title, confirmLabel:'永久删除', tone:'danger'})) return false
+            if (!await requestConfirm({title:'永久删除这条对话？', message:owner.name+' · '+row.title, confirmLabel:'永久删除', tone:'danger'})) return false
             await window.modmind.conversations.delete(owner.path, row.id)
             return true
           }}
           onNavigate={id => {
-            ++sidebarIntent.current
+            ++navigationIntent.current
             if (id === 'chats') { setRailPanel('chats'); setProjectLauncherOpen(false); navigateToView(sidebarSurface); return }
             if (id === 'home') { setRailPanel('chats'); setProjectLauncherOpen(true); setView('workspace'); void refreshRecentProjects() }
-            else { setProjectLauncherOpen(false); navigateToView('settings') }
+            else { setProjectLauncherOpen(false); navigateToView(id) }
           }}
           onChange={(owner,row) => {
             if (!project || normalizeProjectPath(owner.path) !== normalizeProjectPath(project.path)) return
@@ -5937,33 +6108,36 @@ export default function App(): React.JSX.Element {
             setWorkbenchConversations(current => row.archived ? current.filter(entry => entry.id !== row.id) : mergeWorkbenchConversationIndexes(current, [row]))
           }}
         />}
-        {!isDetachedWindow && !projectIndependentView && (projectLauncherOpen || !project || (featurePlugins.ready && !project.draft && !activeStudio?.available) || (Boolean(project.draft) && view !== 'workspace' && view !== 'inspiration')) ? (
+        {showLauncher && (
           <ProjectLauncher
             projects={recentProjects}
             activeProject={project}
             editorDirty={editorDirty}
             importFeedback={projectBackupRestore}
             onCreate={() => setShowCreate(true)}
-            onOpen={() => void openProject()}
+            onOpen={async () => { await openLocalProject(() => window.modmind.project.open(), 'workspace') }}
             onAdopt={() => { if (!restoringProjectBackup) setExistingImportPicker(true) }}
             onManageStudios={() => setView('features')}
             onDeveloper={() => void openDeveloperWorkbench()}
-            featureActions={Object.values(featurePlugins.modules).flatMap(module => module.launcherActions ?? []).map((Action, index) => <Action key={index} {...featureContext} visible />)}
+            featureContext={featureContext}
+            featureActions={Object.values(featurePlugins.modules).flatMap(module => module.launcherActions ?? []).map((Action, index) => <Action key={index} {...featureContext} supportsLauncherLibrary visible />)}
             uiMode={uiMode}
             featureAccountKey={JSON.stringify([deviceState.siteUrl, deviceState.provider, deviceState.providerId, deviceState.status, deviceState.account, deviceState.username, accountProfile?.accountId])}
             onFeatureAction={async (recent, action) => {
               if (!installedPages.some(page => page.id === action.view && featurePageApplies(page, recent, uiMode))) throw new Error('此项目的功能页面暂不可用')
-              await openRecentProject(recent, true)
-              featureContext.navigate(action.view, action.routeData)
+              if (await openRecentProject(recent)) featureContext.navigate(action.view, action.routeData)
             }}
-            onSelect={(recent) => openRecentProject(recent, true)}
+            onSelect={async recent => { await openRecentProject(recent) }}
             onUnlink={unlinkRecentProject}
             onDelete={deleteRecentProject}
             onRename={setRenamingProject}
             onRefresh={refreshRecentProjects}
           />
-        ) : (
-          <main ref={mainContentRef} className="main-content" data-view={view}>
+        )}
+        </>}
+        <main ref={mainContentRef} className="main-content" data-view={view} hidden={!showProjectContent}>
+          {showProjectContent && <>
+            {view !== 'build' ? starExportResult : null}
             <FeaturePluginRoutes pages={installedPages} view={view} context={featureContext} routeData={featureRouteData} />
             {project && knowledgeRoute?.projectPath === project.path ? <ProjectKnowledgePage
               key={project.path}
@@ -5984,12 +6158,13 @@ export default function App(): React.JSX.Element {
               taskId={specialistRoute.taskId}
               title={specialistRoute.title}
               parentTitle={workbenchConversations.find(item => item.id === activeWorkbenchConversationId)?.title ?? '主代理对话'}
+              conversationRail={conversationRail}
               onBack={() => setSpecialistRoute(null)}
               onOpenFile={(path) => { void openEditorFile(path) }}
             /> : null}
             <div className="keep-alive-route" hidden={Boolean(specialistRoute?.projectPath === project?.path)}>
             {view === 'workspace' && project && normalizeProjectPath(activeWorkbenchProjectRef.current) === normalizeProjectPath(project.path) ? <AgentWorkbench
-              managedModel={managedWorkbenchModel}
+              managedModel={conversationWorkbenchModel}
               key={project.path}
               project={project}
               onOpenProjectKnowledge={() => openProjectKnowledge('workspace')}
@@ -6003,11 +6178,24 @@ export default function App(): React.JSX.Element {
               taskState={beginnerTaskState}
               aiPlan={aiPlan}
               aiTodo={aiTodo}
-              aiTimeline={workbenchHistoryBrowse?.timeline ?? aiTimeline}
+              starDelivery={starProjectPath && workbenchStarDelivery?.projectPath === starProjectPath &&
+                workbenchStarDelivery.conversationId === activeWorkbenchConversationId && !specialistRoute ? workbenchStarDelivery : undefined}
+              onOfferDeliveryStar={offerWorkbenchStar}
+              aiTimeline={aiHistoryLoadedKey === aiOutputHistoryKey && aiOutputHistoryKey ? workbenchHistoryBrowse?.timeline ?? aiTimeline : emptyTimeline}
               historyPage={workbenchHistoryPageRef.current ? {
                 hasOlder: (workbenchHistoryBrowse?.page ?? workbenchHistoryPageRef.current).nextBefore !== null,
                 hasNewer: Boolean(workbenchHistoryBrowse && workbenchHistoryBrowse.page.end < workbenchHistoryPageRef.current.end),
-                browsing: workbenchHistoryBrowse !== null,
+                browsing: browsingHistory,
+                generation: workbenchHistoryPageRef.current.document.generation,
+                outline: workbenchHistoryPageRef.current.turnOutline,
+                liveTurns: liveOutlineTurns,
+                onLocate: mark => { void pageWorkbenchHistory(mark) },
+                onCancelLoad: () => {
+                  ++workbenchHistoryPageRequestRef.current
+                  workbenchHistoryPagingRef.current = false
+                  setWorkbenchHistoryPaging(false)
+                  setWorkbenchHistoryPageError('')
+                },
                 windowStart: (workbenchHistoryBrowse?.page ?? workbenchHistoryPageRef.current).start,
                 busy: workbenchHistoryPaging,
                 error: workbenchHistorySaveError || workbenchHistoryPageError,
@@ -6016,24 +6204,21 @@ export default function App(): React.JSX.Element {
                 onLatest: () => { void pageWorkbenchHistory('latest') },
                 onRetry: () => {
                   if (workbenchHistorySaveError) {
-                    if (!planning && !draftPreparingRef.current && !workbenchHistorySavingRef.current) {
+                    if (!planning && !preparingConversations.current.has(preparationKey) && !workbenchHistoryWrites.current.has(panelsKey(project.path, activeWorkbenchConversationId))) {
                       void saveCurrentWorkbenchHistory(project.path, activeWorkbenchConversationId, aiTimelineRef.current)
                     }
                   } else void pageWorkbenchHistory(workbenchHistoryDirectionRef.current)
                 }
               } : undefined}
-              processingStartedAt={processingStartedAt}
+              processingSessionId={workspaceSessionRef.current}
               aiOutputStatus={aiOutputStatus}
               aiRecovery={aiRecovery}
               conversations={workbenchConversations}
               activeConversationId={activeWorkbenchConversationId}
-              conversationRail={!isDetachedWindow && !projectLauncherOpen ? {
-                expanded: railPanel === 'chats',
-                onToggle: () => setRailPanel(current => current === 'chats' ? null : 'chats')
-              } : undefined}
+              conversationRail={conversationRail}
               persistenceState={workbenchPersistenceState}
               persistenceMessage={workbenchPersistenceMessage}
-              historyState={workbenchPersistenceState === 'error' ? 'error' : workbenchHistoryState}
+              historyState={workbenchPersistenceState === 'error' ? 'error' : !aiOutputHistoryKey || aiHistoryLoadedKey !== aiOutputHistoryKey ? 'loading' : workbenchHistoryState}
               historyMessage={workbenchPersistenceMessage}
               onRetryHistory={() => workbenchConversationsLoadedRef.current ? setWorkbenchHistoryRetry(value => value + 1) : setWorkbenchIndexRetry(value => value + 1)}
               onSelectConversation={selectWorkbenchConversation}
@@ -6044,12 +6229,13 @@ export default function App(): React.JSX.Element {
               onTogglePinConversation={conversationId => void toggleWorkbenchPin(conversationId)}
               backend={workbenchDefaultBackend}
               runningBackend={runningBackend}
-              switchingBackend={switchingBackend}
-              onBackendChange={selectCodingBackend}
               onStart={() => void captureIdea()}
-              queueGeneration={conversationGenerationRef.current.get(activeWorkbenchConversationId)}
+              queueGeneration={conversationGenerationRef.current.get(workbenchTimelineKey)}
               onFollowup={!workbenchHistoryBrowse ? (turn, accepted) => captureIdea(undefined, turn.text, { turn, accepted }) : undefined}
               workbenchFeatures={workbenchFeatures}
+              smartWorkflow={settings.smartWorkflow !== false}
+              onSmartWorkflowChange={smartWorkflow => void saveSettingsPatch({ smartWorkflow })}
+              approvalControl={<ComposerApproval mode={normalizeAgentApprovalMode(settings.codexApprovalMode)} onChange={codexApprovalMode => void saveSettingsPatch({ codexApprovalMode })} />}
               onWorkbenchFeaturesChange={changeWorkbenchFeatures}
               onDiscussionChoice={choice => void captureIdea(choice.action, choice.prompt)}
               onCancel={cancelAi}
@@ -6065,21 +6251,23 @@ export default function App(): React.JSX.Element {
               projectWriting={workspaceWriting}
               building={building}
               deviceState={deviceState}
-              onOpenAccount={() => setDeviceAccountOpen(true)}
+              onOpenAccount={openAccountPage}
               beginnerAiPreferences={workbenchAiPreferences}
-              beginnerModelProviders={workbenchDefaultBackend === 'quota' ? beginnerModelProviders : undefined}
-              beginnerAvailableModels={workbenchDefaultBackend === 'quota' ? beginnerAvailableModels : workbenchExternalModels.backend === workbenchDefaultBackend ? workbenchExternalModels.models : []}
+              codexProfileId={workbenchAiSelection.backend === 'codex' ? workbenchAiSelection.codexProfileId ?? LOCAL_CODEX_ACCOUNT : undefined}
+              beginnerModelProviders={beginnerModelProviders}
+              beginnerAvailableModels={beginnerAvailableModels}
               scanningBeginnerModels={scanningBeginnerModels}
+              catalogLoading={initialCatalogLoading}
               savingAiPreferences={savingAiPreferences || draftPreparing}
               preparing={draftPreparing}
               beginnerModelScanMessage={beginnerModelScanMessage}
-              contextModel={settings.codingBackend === 'codex' ? settings.externalAgents?.codex?.model : undefined}
+              contextModel={workbenchAiSelection.backend === 'codex' ? workbenchAiSelection.model : undefined}
               onScanBeginnerModels={() => void scanBeginnerModels(true)}
               onModelChange={(model, option) => selectWorkbenchModel(model, option)}
               modelSwitching={workbenchModelSwitching}
               modelSwitchMessage={workbenchModelSwitchMessage}
-              onCancelModelWaiting={() => { workbenchWaitToken.current++; setWorkbenchModelSwitchMessage('') }}
-              onReasoningLevelChange={reasoningLevel => setWorkbenchAiOverride({ ...workbenchAiSelection, reasoningLevel })}
+              onCancelModelWaiting={() => { const pending = pendingModelSwitches.current.get(preparationKey); if (pending) pending.cancelled = true; setWorkbenchModelSwitchMessage('') }}
+              onReasoningLevelChange={reasoningLevel => chooseEffort(workbenchAiSelection, reasoningLevel)}
               onResetAiSelection={() => { setWorkbenchAiOverride(undefined) }}
               placeholder={workspacePromptPlaceholder}
               humanizeActivity={humanizeActivity}
@@ -6092,51 +6280,78 @@ export default function App(): React.JSX.Element {
             /> : null}
             </div>
 
-            {[...new Map([...(project ? [project] : []), ...recentProjects].map((entry) => [normalizeProjectPath(entry.path), entry])).values()].map((inspirationProject) => (
+          </>}
+
+          {[...new Map([...(project ? [project] : []), ...recentProjects].map((entry) => [normalizeProjectPath(entry.path), entry])).values()].map((inspirationProject) => {
+            const key = normalizeProjectPath(inspirationProject.path)
+            const visible = showProjectContent && view === 'inspiration' && Boolean(project && normalizeProjectPath(project.path) === key)
+            return <KeepAliveRoute key={key} active={visible}>
               <InspirationWorkspace
-                key={inspirationProject.path}
                 project={inspirationProject}
                 onSelected={setInspirationSelection}
                 sidebarRequest={sidebarRequest}
                 sidebarChange={sidebarChange?.project === inspirationProject.path ? sidebarChange.row : undefined}
-                visible={view === 'inspiration' && Boolean(project && normalizeProjectPath(project.path) === normalizeProjectPath(inspirationProject.path))}
+                conversationRail={conversationRail}
+                visible={visible}
                 deviceState={deviceState}
                 codingBackend={settings.codingBackend}
                 aiDefaults={beginnerAiPreferences}
                 externalAgents={settings.externalAgents}
+                activeProfileId={settings.activeCodexProfileId ?? undefined}
+                codexProfiles={settings.codexProfiles}
                 defaultModels={beginnerAvailableModels}
+                catalogLoading={initialCatalogLoading}
                 defaultProviders={beginnerModelProviders}
-                mokoIntro={onboarding.session.inspirationConversationId && onboarding.session.projectPath === inspirationProject.path ? {
-                  conversationId: onboarding.session.inspirationConversationId,
-                  active: !developerOpen && onboarding.session.status === 'running' && onboarding.session.phase === 'inspiration',
-                  onPrepared: () => setOnboardingTransitionPending(false),
-                  onComplete: () => onboarding.update({ status: 'done' })
-                } : undefined}
+                managedModel={managedInspirationModel}
+                mokoIntro={onboarding.session.inspirationConversationId && onboarding.session.projectPath === inspirationProject.path ? (() => {
+                  const goalEntry = onboardingGoals.find(item => item.id === onboarding.session.goal)
+                  const taskEntry = onboardingTaskFor(onboarding.session.goal, onboarding.session.task)
+                  const aiReady = deviceState.status === 'connected' || (settings.codingBackend === 'codex' && Boolean(settings.activeCodexProfileId === LOCAL_CODEX_ACCOUNT || settings.externalAgents?.codex?.baseUrl && settings.externalAgents?.codex?.model))
+                  return {
+                    conversationId: onboarding.session.inspirationConversationId,
+                    active: !developerOpen && onboarding.session.status === 'running' && onboarding.session.phase === 'inspiration',
+                    goalName: goalEntry?.name,
+                    taskName: taskEntry?.name,
+                    starters: taskEntry?.starters,
+                    aiReady,
+                    handoffTipPending: onboarding.session.handoffTipPending,
+                    onDismissHandoffTip: () => onboarding.update({ handoffTipPending: undefined }),
+                    onOpenAccount: openAccountPage,
+                    onOpenCustomApi: () => { setProjectLauncherOpen(false); setAiSettingsTab('codex'); setSettingsInitialSection('settings-ai'); setSettingsInitialTarget('custom-api-connections'); setSettingsNavigationKey(value => value + 1); navigateToView('settings') },
+                    onPrepared: () => setOnboardingTransitionPending(false),
+                    onComplete: () => onboarding.update({ status: 'done', handoffTipPending: true })
+                  }
+                })() : undefined}
                 onBusyChange={() => undefined}
-                onConnectionRequired={() => setDeviceAccountOpen(true)}
-                composerActions={<FeatureComposerActions modules={featurePlugins.modules} context={{ ...featureContext, visible: view === 'inspiration' && project?.path === inspirationProject.path }} surface="inspiration" />}
+                onConnectionRequired={openAccountPage}
+                composerActions={<FeatureComposerActions modules={featurePlugins.modules} context={{ ...featureContext, visible }} surface="inspiration" />}
                 onOpenProjectKnowledge={content => {
                   if (project?.path === inspirationProject.path) openProjectKnowledge('inspiration', content)
                 }}
-                onSendToCoding={(codingPrompt) => {
-                  if (!project || normalizeProjectPath(project.path) !== normalizeProjectPath(inspirationProject.path)) return
-                  setPrompt(current => current.trim() && !current.includes(codingPrompt.trim()) ? `${current}\n\n${codingPrompt}` : codingPrompt)
-                  setView('workspace')
-                  setNotice('已发送到工作台，请确认后开始开发')
+                onSendToCoding={async codingPrompt => {
+                  if (!project || normalizeProjectPath(projectPathRef.current) !== key) throw new Error('请切回灵感所在的项目后重试')
+                  if (!workbenchConversationsLoadedRef.current || workbenchIndexProjectRef.current !== project.path) throw new Error('请先在工作台加载对话列表，再重试交接')
+                  const intent = ++navigationIntent.current
+                  const target = await ensureConversationProjection(project.path, { surface: 'workspace', title: '新的对话', view: { timeline: [] } })
+                  conversationDrafts.current.set(JSON.stringify([project.path, target.id]), { text: codingPrompt, files: [] })
+                  if (navigationIntent.current !== intent || projectPathRef.current !== project.path) return
+                  await openSidebarThread(project, 'workspace', target)
                 }}
               />
-            ))}
+            </KeepAliveRoute>
+          })}
 
-
+          {showProjectContent && <>
             {view === 'code' && project ? (
               <div className="code-layout">
                 <aside className="file-panel">
                   <div className="panel-title"><span>项目文件</span><div className="file-panel-actions">
+                    {featureContext.hasPage('project-git') ? <button type="button" className="text-button" onClick={() => featureContext.navigate('project-git')}>Git</button> : null}
                     <button className="icon-button" title="新建文件" onClick={() => void createProjectFile()}><FilePlus2 size={14} /></button>
                     <button className="icon-button" title="新建目录" onClick={() => void createProjectDirectory()}><FolderPlus size={14} /></button>
                     <button className="icon-button" title="刷新文件树" onClick={() => void refreshFiles()}><RotateCcw size={14} /></button>
                   </div></div>
-                  <FileTree nodes={files} selectedPath={selectedFile} onSelect={(node) => void selectFile(node)} />
+                  <FileTree key={project.path} treeState={fileTreeState} nodes={files} selectedPath={selectedFile} onSelect={node => void selectFile(node)} projectPath={project.path} revision={treeRevision} />
                 </aside>
                 <section className="editor-panel">
                   <div className="editor-toolbar">
@@ -6194,6 +6409,7 @@ export default function App(): React.JSX.Element {
                   </div>
                   <div className="build-metrics"><span><strong>{buildResult?.logs.filter((line) => line.startsWith('PASS')).length ?? 0}</strong>通过</span><span><strong>{buildResult?.logs.filter((line) => line.startsWith('FAIL')).length ?? 0}</strong>失败</span></div>
                 </section>
+                {starExportResult}
                 <section className="log-section">
                   <div className="section-title-row"><h2>输出</h2><span>Preflight</span></div>
                   <pre>{buildLogs.join('\n') || [
@@ -6213,21 +6429,22 @@ export default function App(): React.JSX.Element {
             ) : null}
 
 
-            {view === 'features' ? <FeaturesPage project={project} uiMode={uiMode} tutorialActive={onboarding.session.status === 'running' && ['locate', 'install'].includes(onboarding.session.phase)} onOpen={id => navigateToView(id as ViewId)} onSettings={id => { setSettingsInitialSection(id); setView('settings') }} /> : null}
-            {view === 'plugins' ? (
-              <PluginsManager
-                snapshot={pluginSnapshot}
-                hasProject={Boolean(project)}
-                onRefresh={() => void window.modmind.plugins.list().then(setPluginSnapshot).catch(() => undefined)}
-                onOpenPanel={(pluginId) => navigateToView(`plugin:${pluginId}`)}
-                confirmDelete={(pluginId, pluginName) => requestConfirm({
-                  title: `永久删除插件“${pluginName}”？`,
-                  message: `将删除插件目录及全部源码（${pluginId}），此操作无法撤销`,
-                  confirmLabel: '永久删除',
-                  tone: 'danger'
-                })}
-              />
-            ) : null}
+            {view === 'features' && <FeaturesPage initialTab={openMyExtensions ? 'custom' : 'features'} noticeRequest={featureNoticeRequest}
+              project={project} uiMode={uiMode} plugins={pluginSnapshot.plugins}
+              tutorialActive={false}
+              onOpen={id => navigateToView(id as ViewId)} onSettings={id => { setSettingsInitialSection(id); setView('settings') }} />}
+
+            {view === 'account' ? <div className="account-route-wrap">
+              {changelogTarget === 'cloud' && <div className="app-changelog-return"><button className="secondary-button compact" type="button" onClick={() => setChangelogTarget(null)}>返回更新日志</button></div>}
+              <Suspense fallback={<p role="status">正在读取账号…</p>}><AccountPage
+                key={accountProfile?.accountId ?? deviceState.account ?? 'account'}
+                state={deviceState} profile={accountProfile} busy={deviceBusy}
+                onAuthorize={() => void deviceAuthorize()} onCancel={() => void deviceCancel()}
+                onDisconnect={() => void deviceDisconnect()} onRefresh={deviceRefresh}
+                onOpenSite={deviceOpenSite}
+                onOpenSettings={() => { setSettingsInitialSection('settings-ai'); setView('settings') }} /></Suspense>
+            </div> : null}
+
 
             {view.startsWith('plugin:') ? (() => {
               const pluginId = view.slice('plugin:'.length)
@@ -6242,18 +6459,7 @@ export default function App(): React.JSX.Element {
               <div className="settings-page">
                 <h1 className="visually-hidden">设置</h1>
                 {changelogTarget && <div className="app-changelog-return"><button className="secondary-button compact" type="button" onClick={() => setChangelogTarget(null)}>返回更新日志</button></div>}
-                <SettingsSections feedback={settingsFeedback} initialSection={settingsInitialSection} initialTarget={changelogTarget ? settingsInitialTarget : ''} navigationKey={settingsNavigationKey} extraSections={installedSettings}>
-                <section id="settings-cloud" className="settings-section"><Suspense fallback={<p role="status">正在读取云空间…</p>}><CloudStorage onConnect={() => setDeviceAccountOpen(true)}/></Suspense></section>
-                <section id="settings-approval" className="settings-section">
-                  <div className="settings-heading"><h2>执行审批</h2></div>
-                  <div className="settings-form"><label className="field-label" htmlFor="codex-approval-mode" style={{ gridColumn: '1 / -1' }}>工作台审批模式
-                    <select id="codex-approval-mode" value={settings.codexApprovalMode ?? 'yolo'} onChange={(event) => void saveSettingsPatch({ codexApprovalMode: normalizeAgentApprovalMode(event.target.value) })}>
-                      <option value="auto-review">自动审批（故障时转为手动）</option>
-                      <option value="manual">手动审批</option>
-                      <option value="yolo">YOLO（默认，完全绕过审批与沙箱）</option>
-                    </select>
-                  </label><p className="settings-note" style={{ gridColumn: '1 / -1' }}>仅对工作台生效，支持 Codex。默认 YOLO；自动审批不可用时，本次任务直接转为手动确认。新任务使用已保存的模式。</p></div>
-                </section>
+                <Suspense fallback={<div className="editor-empty" role="status">正在打开设置…</div>}><SettingsSections feedback={settingsFeedback} initialSection={settingsInitialSection} initialTarget={changelogTarget ? settingsInitialTarget : ''} navigationKey={settingsNavigationKey} extraSections={installedSettings}>
                 <section id="settings-feature-install" className="settings-section">
                   <div className="settings-heading"><h2>官方功能安装</h2></div>
                   <div className="settings-form"><label className="field-label" htmlFor="automatic-feature-install">允许 AI 按需下载并安装官方功能
@@ -6267,13 +6473,23 @@ export default function App(): React.JSX.Element {
                 </section>
                 <section id="settings-ai" className="settings-section settings-ai-models">
                   <div className="settings-heading"><h2>AI 模型</h2></div>
-                  <div className="segmented-control" role="group" aria-label="模型来源">
-                    <button type="button" className={visibleAiSettingsBackend === 'quota' ? 'active' : ''} aria-pressed={visibleAiSettingsBackend === 'quota'} onClick={() => void selectAiSettingsBackend('quota')}>ModMind</button>
-                    <button type="button" className={visibleAiSettingsBackend === 'codex' ? 'active' : ''} aria-pressed={visibleAiSettingsBackend === 'codex'} onClick={() => void selectAiSettingsBackend('codex')}>自定义 API</button>
+                  <div className="ai-model-tabs" role="tablist" aria-label="AI 模型" onKeyDown={event => {
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                    event.preventDefault()
+                    const tab = event.key === 'Home' ? 'quota' : event.key === 'End' ? 'codex' : visibleAiSettingsTab === 'quota' ? 'codex' : 'quota'
+                    setAiSettingsTab(tab)
+                    event.currentTarget.querySelector<HTMLButtonElement>(`#ai-model-tab-${tab}`)?.focus()
+                  }}>
+                    {(['quota', 'codex'] as const).map(tab => <button key={tab} id={`ai-model-tab-${tab}`} type="button" role="tab"
+                      aria-selected={visibleAiSettingsTab === tab}
+                      aria-controls="ai-model-panel" tabIndex={visibleAiSettingsTab === tab ? 0 : -1}
+                      onClick={() => setAiSettingsTab(tab)}>{tab === 'quota' ? 'ModMind' : '自定义 API'}</button>)}
                   </div>
-                  {visibleAiSettingsBackend === 'quota' ? <QuotaModelPicker managedModel={managedWorkbenchModel} workspaceSelection={workbenchAiOverride?.backend === 'quota' ? workbenchAiOverride : undefined} preferences={beginnerAiPreferences} device={deviceState} disabled={savingAiPreferences} onSelectModel={(model, option) => selectListedModel(model, { ...option, scope: 'settings' })}>
+                  <div id="ai-model-panel" role="tabpanel" aria-labelledby={`ai-model-tab-${visibleAiSettingsTab}`}>
+                  {visibleAiSettingsTab === 'quota' ? <QuotaModelPicker active={settings.codingBackend === 'quota'} managedModel={managedWorkbenchModel} workspaceSelection={workbenchAiOverride?.backend === 'quota' ? workbenchAiOverride : undefined} preferences={beginnerAiPreferences} device={deviceState} disabled={savingAiPreferences} onSelectModel={(model, option) => selectListedModel(model, { ...option, scope: 'settings' })}>
                   <ProductionSettingsPanel
                     hideModel={deviceState.provider !== 'custom'}
+                    sourceActive={settings.codingBackend === 'quota'}
                     aiSettings={beginnerAiPreferences}
                     deviceState={deviceState}
                     availableModels={beginnerAvailableModels}
@@ -6311,16 +6527,16 @@ export default function App(): React.JSX.Element {
                     }}
                   />
                   </QuotaModelPicker> : <div className="codex-settings-gate">
-                  <fieldset className="codex-ai-settings" aria-label="自定义 API 设置" disabled={codexSettingsBlocked} aria-hidden={codexSettingsBlocked || undefined}><div className="local-codex-settings">
+                  <fieldset className="codex-ai-settings" aria-label="自定义 API 设置"><div className="local-codex-settings">
                     <div className="beginner-ai-preferences">
-                      <label className="beginner-model-control"><span>模型</span><div>{!draftIsNew && localCodexScan?.models.length ? <select value={settings.externalAgents?.codex?.model ?? localCodexScan.model ?? ''} disabled={configuringAgents.codex || draftIsNew} onChange={(event) => void saveLocalCodexPreference({ model: event.target.value, reasoningEffort: undefined })}>
+                      <label className="beginner-model-control"><span>模型</span><div>{!draftIsNew && localCodexScan?.models.length ? <select value={settings.codingBackend === 'codex' ? settings.externalAgents?.codex?.model || localCodexScan.model || '' : ''} disabled={configuringAgents.codex || draftIsNew} onChange={(event) => void saveLocalCodexPreference({ model: event.target.value, reasoningEffort: DEFAULT_REASONING_EFFORT }, true)}>
                         <option value="" disabled>请选择当前服务的模型</option>
                         {settings.externalAgents?.codex?.model && !localCodexScan.models.includes(settings.externalAgents.codex.model) ? <option value={settings.externalAgents.codex.model}>{settings.externalAgents.codex.model}</option> : null}
                         {localCodexScan.models.map(model => <option key={model} value={model}>{model}</option>)}
-                      </select> : <input key={draftIsNew ? pendingNewProfileId : settings.externalAgents?.codex?.model ?? localCodexScan?.model ?? ''} defaultValue={draftIsNew ? agentDraft.model ?? '' : settings.externalAgents?.codex?.model ?? localCodexScan?.model ?? ''} placeholder="输入模型 ID" disabled={configuringAgents.codex} onBlur={event => { const model = event.target.value.trim(); if (draftIsNew) setAgentDraft(current => ({ ...current, model })); else if (model && model !== settings.externalAgents?.codex?.model) void saveLocalCodexPreference({ model, reasoningEffort: undefined }) }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />}<button type="button" className="icon-button" title="刷新当前服务的模型" disabled={localCodexScanning || configuringAgents.codex || draftIsNew} onClick={() => void scanLocalCodex()}>{localCodexScanning ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}</button></div></label>
-                      <div className="beginner-reasoning-control"><span>思考强度</span><ReasoningControl value={settings.externalAgents?.codex?.reasoningEffort ?? 'auto'} allowedEfforts={selectedReasoningEfforts(settings.externalAgents?.codex?.model ?? '', settings.externalAgents?.codex?.reasoningEffortOptions)} disabled={configuringAgents.codex || draftIsNew} onChange={value => void saveLocalCodexPreference({ reasoningEffort: value === 'auto' ? undefined : value })} /></div>
+                      </select> : <input key={draftIsNew ? pendingNewProfileId : settings.externalAgents?.codex?.model ?? localCodexScan?.model ?? ''} defaultValue={draftIsNew ? agentDraft.model ?? '' : settings.externalAgents?.codex?.model ?? localCodexScan?.model ?? ''} placeholder="输入模型 ID" disabled={configuringAgents.codex} onBlur={event => { const model = event.target.value.trim(); if (draftIsNew) setAgentDraft(current => ({ ...current, model })); else if (model && model !== event.currentTarget.defaultValue.trim()) void saveLocalCodexPreference({ model, reasoningEffort: DEFAULT_REASONING_EFFORT }, true) }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />}<button type="button" className="icon-button" title="刷新当前服务的模型" disabled={localCodexScanning || configuringAgents.codex || draftIsNew} onClick={() => void scanLocalCodex()}>{localCodexScanning ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}</button></div></label>
+                      <div className="beginner-reasoning-control"><span>思考强度</span><ReasoningControl value={draftIsNew ? DEFAULT_REASONING_EFFORT : settings.externalAgents?.codex?.reasoningEffort ?? DEFAULT_REASONING_EFFORT} allowedEfforts={draftIsNew ? DEFAULT_CODEX_REASONING_EFFORTS : selectedReasoningEfforts(settings.externalAgents?.codex?.model ?? '', settings.externalAgents?.codex?.reasoningEffortOptions)} disabled={configuringAgents.codex || draftIsNew} onChange={reasoningEffort => void saveLocalCodexPreference({ reasoningEffort })} /></div>
                     </div>
-                    {localCodexScanError && !codexSettingsBlocked ? <p role="alert">{localCodexScanError} <button className="secondary-button compact" type="button" onClick={() => void scanLocalCodex()}>重试</button></p> : null}
+                    {localCodexScanError ? <p role="alert">{localCodexScanError} <button className="secondary-button compact" type="button" onClick={() => void scanLocalCodex()}>重试</button></p> : null}
                     <ModelContextSetting
                       key={`codex:${settings.externalAgents?.codex?.mode}:${settings.externalAgents?.codex?.model}:${settings.externalAgents?.codex?.modelContextWindows?.[settings.externalAgents?.codex?.model ?? ''] ?? settings.externalAgents?.codex?.declaredModelContextWindows?.[settings.externalAgents?.codex?.model ?? ''] ?? (settings.externalAgents?.codex?.mode !== 'hosted' ? localCodexScan?.contextWindow : undefined) ?? 'auto'}:${settings.externalAgents?.codex?.modelAutoCompactTokenLimits?.[settings.externalAgents?.codex?.model ?? ''] ?? (settings.externalAgents?.codex?.mode !== 'hosted' ? localCodexScan?.autoCompactTokenLimit : undefined) ?? 'auto'}`}
                       model={settings.externalAgents?.codex?.model ?? localCodexScan?.model ?? ''}
@@ -6343,13 +6559,18 @@ export default function App(): React.JSX.Element {
                     <div className="codex-profile-manager" id="custom-api-connections">
                       <div className="codex-profile-manager-head">
                         <h3>自定义 API 连接</h3>
-                        <button className="secondary-button compact" type="button" onClick={handleAddProfile} disabled={draftIsNew || codexSettingsBlocked}><Plus size={14} />新增连接</button>
+                        <button className="secondary-button compact" type="button" onClick={handleAddProfile} disabled={draftIsNew}><Plus size={14} />新增连接</button>
                       </div>
                       <div className="codex-profile-list">
-                        {codexProfiles.length === 0 ? <p className="codex-profile-empty">还没有保存的自定义连接。点击“新增连接”创建一个，或直接在下方填写后保存。</p> : codexProfiles.map((profile) => (
-                          <div className={`codex-profile-row${profile.id === activeCodexProfileId ? ' active' : ''}`} key={profile.id}>
-                            <button className="codex-profile-main" type="button" disabled={configuringAgents.codex} onClick={() => void handleSelectProfile(profile.id)}>
-                              <span className="codex-profile-name">{profile.name}{profile.id === activeCodexProfileId && <span className="codex-profile-badge"><Plug size={12} />当前</span>}</span>
+                        <div className={`codex-profile-row${selectedCodexProfileId === LOCAL_CODEX_ACCOUNT ? ' active' : ''}`}>
+                          <button className="codex-profile-main" type="button" disabled={configuringAgents.codex} aria-pressed={selectedCodexProfileId === LOCAL_CODEX_ACCOUNT} onClick={() => void handleSelectProfile(LOCAL_CODEX_ACCOUNT)}>
+                            <span className="codex-profile-name">使用本机 Codex 账号{selectedCodexProfileId === LOCAL_CODEX_ACCOUNT && <span className="codex-profile-badge"><Plug size={12} />当前</span>}</span>
+                          </button>
+                        </div>
+                        {codexProfiles.map((profile) => (
+                          <div className={`codex-profile-row${profile.id === selectedCodexProfileId ? ' active' : ''}`} key={profile.id}>
+                            <button className="codex-profile-main" type="button" disabled={configuringAgents.codex} aria-pressed={profile.id === selectedCodexProfileId} onClick={() => void handleSelectProfile(profile.id)}>
+                              <span className="codex-profile-name">{profile.name}{profile.id === selectedCodexProfileId && <span className="codex-profile-badge"><Plug size={12} />当前</span>}</span>
                               <span className="codex-profile-url">{profile.baseUrl || '（未填写地址）'}{profile.hasStoredKey ? ' · 已保存密钥' : ''}</span>
                             </button>
                             <div className="codex-profile-actions">
@@ -6359,7 +6580,7 @@ export default function App(): React.JSX.Element {
                         ))}
                       </div>
                     </div>
-                    <div className="codex-connection-settings">
+                    {(draftIsNew || activeCodexProfileId !== LOCAL_CODEX_ACCOUNT) && <div className="codex-connection-settings">
                         <div className="external-agent-editor-form">
                           <label className="field-label">连接名称<input value={agentDraftName} onChange={event => setAgentDraftName(event.target.value)} placeholder="例如：公司网关 / OpenRouter" /></label>
                           <label className="field-label">Base URL<input value={agentDraft.baseUrl ?? ''} onChange={event => { setAgentDraft(current => ({ ...current, baseUrl: event.target.value })); invalidateConnectionTest() }} placeholder="https://api.example.com/v1" /></label>
@@ -6372,22 +6593,9 @@ export default function App(): React.JSX.Element {
                             <span>{connectionTest.ok ? (connectionTest.models.length ? `目录可访问 · 耗时 ${connectionTest.latencyMs} ms · 候选模型 ${connectionTest.models.length} 个` : `接口可达 · 耗时 ${connectionTest.latencyMs} ms，但没有返回模型列表`) : `连接失败：${connectionTestError || connectionTest.error || '未知错误'}`}</span>
                           </div>
                         )}</div>
-                    </div>
+                    </div>}
                   </div></fieldset>
-                  {codexSettingsBlocked ? <div className="codex-install-overlay">
-                    <div role={codexInstalled !== false && localCodexScanError ? 'alert' : 'status'}>
-                      {localCodexScanning && codexInstalled === undefined ? <><LoaderCircle className="spin" size={20} aria-hidden="true" /><p>正在检测 Codex…</p></> : codexInstalled === false ? <><strong>未检测到 Codex</strong><p>请先安装 Codex</p></> : <><strong>暂时无法检测 Codex</strong>{localCodexScanError ? <p>{localCodexScanError}</p> : null}</>}
-                    </div>
-                    <div className="settings-button-group">
-                      <button className="secondary-button compact" type="button" disabled={localCodexScanning} onClick={() => void scanLocalCodex()}>{localCodexScanning ? '正在检测…' : '重新检测'}</button>
-                      <button className="primary-button compact" type="button" disabled={installingAgents.codex} onClick={() => void installExternalAgent('codex')}>{installingAgents.codex ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}{installingAgents.codex ? '正在下载…' : '一键下载'}</button>
-                    </div>
-                  </div> : null}
                   </div>}
-                  <div className="settings-form workflow-settings">
-                    <div className="appearance-row workflow-switch"><div><strong>智能工作流</strong><p className="settings-note">制作和排查全部交给专员，主代理只分工、验收和答复。关闭后使用单代理。</p></div>
-                      <button type="button" role="switch" aria-label="智能工作流" aria-checked={settings.smartWorkflow !== false} className={`toggle ${settings.smartWorkflow !== false ? 'on' : ''}`} onClick={() => void saveSettingsPatch({ smartWorkflow: settings.smartWorkflow === false })}><span /></button>
-                    </div>
                   </div>
                 </section>
                 <section id="settings-agent-info" className="settings-section">
@@ -6398,7 +6606,7 @@ export default function App(): React.JSX.Element {
                         const status = externalAgents.find((item) => item.kind === agent.kind)
                         const configured = settings.externalAgents?.[agent.kind]
                         return <div className="external-agent-row" key={agent.kind}>
-                          <div className="external-agent-name"><span className={`status-dot ${status?.installed && status.compatible !== false ? 'success' : 'warning'}`} /><div><strong>{agent.label}</strong><p>{status?.compatible === false ? status.detail : status?.installed ? `${status.version ?? '已检测到'} · ${configured?.baseUrl && configured.mode !== 'local' ? '已设置 ModMind 服务' : '使用本机登录与用户配置'}` : externalAgentsReady ? '未检测到命令行工具' : '正在检测…'}</p></div></div>
+                          <div className="external-agent-name"><span className={`status-dot ${status?.installed && status.compatible !== false ? 'success' : 'warning'}`} /><div><strong>{agent.label}</strong><p>{status?.compatible === false ? status.detail : status?.installed ? `${status.version ?? '已就绪'} · ${configured?.baseUrl && configured.mode !== 'local' ? '已设置 ModMind 服务' : '使用本机登录与用户配置'}` : externalAgentsReady ? '首次使用时准备托管运行时' : '正在检测…'}</p></div></div>
                           <div className="external-agent-row-actions">
                             {status?.installed ? <button className="icon-button" type="button" title={`打开 ${agent.label}`} onClick={() => void launchExternalAgent(agent.kind)}><TerminalSquare size={15} /></button> : <button className="icon-button" type="button" title={`安装 ${agent.label}`} disabled={!externalAgentsReady || installingAgents[agent.kind]} onClick={() => void installExternalAgent(agent.kind)}>{installingAgents[agent.kind] ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}</button>}
                             <button className="icon-button" type="button" title={`${agent.label} 文档`} onClick={() => void openExternalAgentDocs(agent.kind)}><ExternalLink size={15} /></button>
@@ -6548,41 +6756,147 @@ export default function App(): React.JSX.Element {
                   <div className="settings-actions"><span><Info size={15} />当前版本原创源码按 AGPL-3.0-only 授权。软件按“现状”提供，不提供任何明示或默示保证。</span><div className="settings-button-group"><button className="secondary-button compact" type="button" onClick={() => window.open('https://github.com/waterpail114514/modmind/blob/main/LICENSE', '_blank')}><ExternalLink size={14} />查看许可证</button><button className="secondary-button compact" type="button" onClick={() => window.open('https://github.com/waterpail114514/modmind', '_blank')}><ExternalLink size={14} />获取对应源码</button></div></div>
                   <div className="settings-actions"><span>1.4.3 及更早版本仍按发布时的 MIT 许可证提供；第三方组件和随包工具以其各自许可证为准。</span><button className="secondary-button compact" type="button" onClick={() => window.open('https://github.com/waterpail114514/modmind/blob/main/THIRD_PARTY_NOTICES.md', '_blank')}><ExternalLink size={14} />第三方声明</button></div>
                 </section>
+                <section id="settings-support" className="settings-section">
+                  <div className="settings-heading"><h2>支持 ModMind</h2></div>
+                  <ModMindStarLink />
+                </section>
                 <section id="settings-authors" className="settings-section">
                   <div className="settings-heading"><h2>关于作者</h2></div>
                   <AboutAuthors />
                 </section>
-                </SettingsSections>
+                </SettingsSections></Suspense>
               </div>
             ) : null}
-          </main>
-        )}
-        </>}
+          </>}
+        </main>
       </div>
 
       <GlobalDownloadIndicator />
-      <FeaturePluginInstallGate tutorialActive={onboarding.session.status === 'running' && ['locate', 'install'].includes(onboarding.session.phase)} />
+      <FeaturePluginInstallGate tutorialActive={false} />
       <FeaturePluginBackgrounds modules={featurePlugins.modules} context={{ ...featureContext, visible: false }} />
 
-      {showCreate ? <CreateProjectDialog initialStudioId={onboarding.session.status === 'running' ? onboardingGoals.find(goal => goal.id === onboarding.session.goal)?.studioId : undefined} onClose={() => setShowCreate(false)} onCreated={(created) => { if (onboarding.session.status === 'running' && onboarding.session.goal && onboarding.session.task) onboarding.update({ projectPath: created.path, phase: 'tool' }); setProject(created); setShowCreate(false); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() }} /> : null}
-      {!developerOpen && !isDetachedWindow && !['done', 'skipped'].includes(onboarding.session.status) ? <Suspense fallback={null}><OnboardingGuide session={onboarding.session} update={onboarding.update} account={deviceState} onAccountChange={setDeviceState} onModelApplied={preferences => { setBeginnerAiPreferences(preferences); resetSurfaceAiSelections(); void scanBeginnerModels() }} onBeginInspiration={beginMokoInspiration} project={project} ready={!bootstrapping && !openingProject && !projectTransitionPending && startupChangelogChecked && !changelog && !updateInfo && !updateDownloadedOpen && !deviceAccountOpen && !showCreate} onCreated={created => { setProject(created, { cover: false }); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() }} onNavigate={id => { navigateToView(id as ViewId); if (project) setProjectLauncherOpen(false) }} /></Suspense> : null}
+      {showCreate ? <CreateProjectDialog initialStudioId={onboarding.session.status === 'running' ? onboardingGoals.find(goal => goal.id === onboarding.session.goal)?.studioId : undefined} onClose={() => setShowCreate(false)} onCreated={(created) => { if (onboarding.session.status === 'running' && onboarding.session.goal && onboarding.session.task) onboarding.update({ projectPath: created.path, phase: 'complete' }); setProject(created); setShowCreate(false); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() }} /> : null}
+      {!developerOpen && !isDetachedWindow && !['done', 'skipped'].includes(onboarding.session.status) ? <Suspense fallback={null}><OnboardingGuide session={onboarding.session} update={onboarding.update} account={deviceState} onAccountChange={setDeviceState} onModelApplied={preferences => { setBeginnerAiPreferences(preferences); resetSurfaceAiSelections(); void scanBeginnerModels() }} onModelChoiceApplied={async (choice: OnboardingModelChoice, tier) => {
+        if (choice === 'sol' && tier) {
+          await saveSettingsPatch({ codingBackend: 'quota', workbenchModelMode: 'managed', workbenchManagedExplicit: true, workbenchTier: tier, inspirationManagedTier: tier })
+        } else if (choice === 'deepseek') {
+          await saveSettingsPatch({ codingBackend: 'quota', workbenchModelMode: 'manual', workbenchManagedExplicit: false, inspirationManagedTier: null })
+        }
+      }} onCustomApiConfigured={async () => {
+        await saveSettingsPatch({ codingBackend: 'codex' })
+        const detected = await window.modmind.externalAgents.detect().catch(() => null)
+        if (detected) setExternalAgents(detected)
+        void scanLocalCodex()
+      }} onBeginInspiration={beginMokoInspiration} project={project} ready={!bootstrapping && !openingProject && !projectTransitionPending && startupChangelogChecked && !changelog && !changelogTour && !updateInfo && !updateDownloadedOpen && !showCreate} onCreated={created => { setProject(created, { cover: false }); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() }} onNavigate={id => { navigateToView(id as ViewId); if (project) setProjectLauncherOpen(false) }} /></Suspense> : null}
       {renamingProject ? <RenameProjectDialog project={renamingProject} onClose={() => setRenamingProject(null)} onRenamed={projectRenamed} /> : null}
       {existingImportPicker ? <ExistingImportPicker onClose={() => setExistingImportPicker(false)} onSelect={(sourceType) => { setExistingImportPicker(false); if (sourceType === 'backup') void restoreProjectBackup(); else void inspectExistingProject(sourceType) }} /> : null}
       {existingInspecting ? <ProjectInspectionDialog kind="project" progress={existingInspectionProgress} error={existingInspectionError} onClose={() => setExistingInspecting(false)} onRetry={() => void inspectExistingProject(existingInspectionSource)} /> : null}
       {existingAnalysis ? <AdoptProjectDialog analysis={existingAnalysis} onClose={() => setExistingAnalysis(null)} onAdopted={(adopted) => { setExistingAnalysis(null); setProject(adopted); setProjectLauncherOpen(false); setView('workspace'); void refreshRecentProjects() }} /> : null}
-      {changelog && <AppChangelogDialog snapshot={changelog} settings={changelogSettingsReady ? settings : null} open={!changelogTarget} onNavigate={target => {
+      {changelog && (isMajorRelease20(changelog.currentVersion, changelog.previousVersion) ? (
+          <Release20Showcase
+            snapshot={changelog}
+            settings={changelogSettingsReady ? settings : null}
+            open={!changelogTarget}
+            immediateOverlay={bootstrapping}
+            onCurtainReady={() => {
+              setRelease20CurtainReady(true)
+              if (bootstrappingRef.current) setAppLoading(false, true)
+            }}
+            onToggleSetting={async (setting, enabled) => {
+              await saveSettingsPatch(setting === 'smartWorkflow' ? { smartWorkflow: enabled } : { allowAutomaticFeatureInstall: enabled })
+            }}
+            onStartTour={() => {
+              const currentSnapshot = changelog
+              void window.modmind.app.markChangelogPresented().catch(error => console.warn('更新日志展示记录保存失败', error))
+              setChangelog(null)
+              setChangelogTarget(null)
+              setChangelogTour(buildChangelogTourSteps(changelogTourTrack(currentSnapshot.previousVersion), {
+                hasProject: Boolean(project),
+                hasRecentProjects: recentProjects.length > 0
+              }))
+            }}
+            onNavigate={target => {
+              const destination = appChangelogSettingsTargets[target]
+              if (target === 'cloud') { setChangelogTarget('cloud'); setProjectLauncherOpen(false); navigateToView('account'); return }
+              setChangelogTarget(target)
+              setSettingsInitialSection(destination.section)
+              setSettingsInitialTarget(destination.target)
+              setSettingsNavigationKey(value => value + 1)
+              if (target === 'custom-api') setAiSettingsTab('codex')
+              setProjectLauncherOpen(false)
+              navigateToView('settings')
+            }}
+            onClose={() => { setChangelog(null); setChangelogTarget(null) }}
+            onPresented={() => { void window.modmind.app.markChangelogPresented().catch(error => console.warn('更新日志展示记录保存失败', error)) }}
+          />
+      ) : <AppChangelogDialog snapshot={changelog} settings={changelogSettingsReady ? settings : null} open={!changelogTarget} onToggleSetting={async (setting, enabled) => {
+        await saveSettingsPatch(setting === 'smartWorkflow' ? { smartWorkflow: enabled } : { allowAutomaticFeatureInstall: enabled })
+      }} onStartTour={supportsChangelogTour(changelog.currentVersion, changelog.previousVersion) ? () => {
+        const currentSnapshot = changelog
+        void window.modmind.app.markChangelogPresented().catch(error => console.warn('更新日志展示记录保存失败', error))
+        setChangelog(null)
+        setChangelogTarget(null)
+        setChangelogTour(buildChangelogTourSteps(changelogTourTrack(currentSnapshot.previousVersion), {
+          hasProject: Boolean(project),
+          hasRecentProjects: recentProjects.length > 0
+        }))
+      } : undefined} onNavigate={target => {
         const destination = appChangelogSettingsTargets[target]
+        if (target === 'cloud') { setChangelogTarget('cloud'); setProjectLauncherOpen(false); navigateToView('account'); return }
         setChangelogTarget(target)
         setSettingsInitialSection(destination.section)
         setSettingsInitialTarget(destination.target)
         setSettingsNavigationKey(value => value + 1)
-        if (target === 'custom-api') setAiSettingsBackend('codex')
+        if (target === 'custom-api') setAiSettingsTab('codex')
         setProjectLauncherOpen(false)
         navigateToView('settings')
-      }} onClose={() => { setChangelog(null); setChangelogTarget(null) }} onPresented={() => { void window.modmind.app.markChangelogPresented().catch(error => console.warn('更新日志展示记录保存失败', error)) }} />}
-      {startupChangelogChecked && !changelog && updateInfo ? <div className="modal-backdrop"><div className="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title"><div className="dialog-header"><div><h2 id="update-dialog-title">{updateInfo.upgradeToStable20 ? '升级到 ModMind 2.0 正式版' : '发现新版本'}</h2><p>ModMind {updateInfo.latestVersion} 已发布</p></div><CloudDownload size={21} /></div><p className="recovery-copy">当前版本为 {updateInfo.currentVersion}。安装包将在后台下载，期间可以收起下载悬浮窗继续工作。</p><div className="dialog-footer"><button className="secondary-button" disabled={updateActionBusy} onClick={() => setUpdateInfo(null)}>暂不下载</button><button className="primary-button" disabled={updateActionBusy} onClick={downloadAppUpdate}>{updateActionBusy ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}下载更新</button></div></div></div> : null}
-      {startupChangelogChecked && !changelog && updateDownloadedOpen && appUpdateState.phase === 'downloaded' ? <div className="modal-backdrop"><div className="dialog update-dialog update-ready-dialog" role="dialog" aria-modal="true" aria-labelledby="update-ready-dialog-title"><div className="dialog-header"><div><h2 id="update-ready-dialog-title">更新已下载</h2><p>ModMind {appUpdateState.latestVersion} 已准备好</p></div><PackageOpen size={21} /></div><p className="recovery-copy">安装包已经校验完成。可以立即重启安装；选择稍后时，下次启动 ModMind 会自动进入安装。</p><div className="dialog-footer"><button className="secondary-button" disabled={updateActionBusy} onClick={() => setUpdateDownloadedOpen(false)}>稍后</button><button className="primary-button" disabled={updateActionBusy} onClick={installAppUpdate}>{updateActionBusy ? <LoaderCircle className="spin" size={16} /> : <RotateCcw size={16} />}重启并安装</button></div></div></div> : null}
-      {deviceAccountOpen ? <DeviceAccountDialog state={deviceState} profile={accountProfile} busy={deviceBusy} onClose={() => setDeviceAccountOpen(false)} onAuthorize={() => void deviceAuthorize()} onCancel={() => void deviceCancel()} onDisconnect={() => void deviceDisconnect()} onRefresh={() => void deviceRefresh()} onOpenSite={deviceOpenSite} /> : null}
+      }} onClose={() => { setChangelog(null); setChangelogTarget(null) }} onPresented={() => { void window.modmind.app.markChangelogPresented().catch(error => console.warn('更新日志展示记录保存失败', error)) }} />)}
+      {changelogTour ? <AppChangelogTour
+        steps={changelogTour}
+        onNavigateStep={step => {
+          if (step.route === 'home') {
+            setProjectLauncherOpen(true)
+            setView('workspace')
+          } else if (step.route === 'account') {
+            setProjectLauncherOpen(false)
+            navigateToView('account')
+          } else if (step.route === 'features') {
+            setProjectLauncherOpen(false)
+            navigateToView('features')
+          } else if (step.route === 'settings') {
+            setProjectLauncherOpen(false)
+            setSettingsInitialSection('settings-appearance')
+            setSettingsInitialTarget('')
+            setSettingsNavigationKey(value => value + 1)
+            navigateToView('settings')
+          } else if (step.route === 'settings-ai') {
+            setProjectLauncherOpen(false)
+            setSettingsInitialSection('settings-ai')
+            setSettingsInitialTarget('settings-ai')
+            setSettingsNavigationKey(value => value + 1)
+            navigateToView('settings')
+          } else if (step.route === 'workspace' && project) {
+            setProjectLauncherOpen(false)
+            navigateToView('workspace')
+          } else if (step.route === 'workspace-panel' && project) {
+            setProjectLauncherOpen(false)
+            navigateToView('workspace')
+            setRailPanel('chats')
+          } else if (step.route === 'inspiration' && project) {
+            setProjectLauncherOpen(false)
+            navigateToView('inspiration')
+            setRailPanel('chats')
+          }
+        }}
+        onClose={() => {
+          setChangelogTour(null)
+          if (onboarding.session.status === 'running' && onboarding.session.phase === 'experience' && !onboarding.session.introStep) {
+            onboarding.update({ experience: 'returning', status: 'done' })
+          }
+        }}
+      /> : null}
+      {startupChangelogChecked && !changelog && updateInfo ? <div className="modal-backdrop"><div className="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title"><div className="dialog-header"><div><h2 id="update-dialog-title">{updateInfo.upgradeToStable20 ? '升级到 ModMind 2.0 正式版' : '发现新版本'}</h2><p>ModMind {updateInfo.latestVersion} 已发布</p></div><CloudDownload size={21} /></div><p className="recovery-copy">当前版本为 {updateInfo.currentVersion}。安装包将在后台下载，期间可以收起下载悬浮窗继续工作。</p><div className="dialog-footer"><button className="secondary-button" disabled={updateActionBusy} onClick={() => setUpdateDialog(null)}>暂不下载</button><button className="primary-button" disabled={updateActionBusy} onClick={downloadAppUpdate}>{updateActionBusy ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}下载更新</button></div></div></div> : null}
+      {startupChangelogChecked && !changelog && updateDownloadedOpen ? <div className="modal-backdrop"><div className="dialog update-dialog update-ready-dialog" role="dialog" aria-modal="true" aria-labelledby="update-ready-dialog-title"><div className="dialog-header"><div><h2 id="update-ready-dialog-title">更新已下载</h2><p>ModMind {appUpdateState.latestVersion} 已准备好</p></div><PackageOpen size={21} /></div><p className="recovery-copy">安装包已经校验完成。可以立即重启安装；选择稍后时，下次启动 ModMind 会自动进入安装。</p><div className="dialog-footer"><button className="secondary-button" disabled={updateActionBusy} onClick={() => setUpdateDialog(null)}>稍后</button><button className="primary-button" disabled={updateActionBusy} onClick={installAppUpdate}>{updateActionBusy ? <LoaderCircle className="spin" size={16} /> : <RotateCcw size={16} />}重启并安装</button></div></div></div> : null}
       {!isDetachedWindow ? <PhoneTransferNotice/> : null}
       {appDialogRequest ? <AppDialog request={appDialogRequest} onResolve={resolveAppDialog} /> : null}
       {workbenchHistoryPreview && project?.path === workbenchHistoryPreview.projectPath ? <ConversationHistoryPreview key={`${project.path}:${workbenchHistoryPreview.id}`} projectPath={project.path} surface={workbenchHistoryPreview.surface ?? 'workspace'} target={workbenchHistoryPreview} onClose={() => setWorkbenchHistoryPreview(undefined)} /> : null}
@@ -6590,6 +6904,6 @@ export default function App(): React.JSX.Element {
       {promptDialog}
       {!isDetachedWindow ? <CloseWindowDialog /> : null}
       {notice ? <div className="toast">{notice}</div> : null}
-    </div>
+    </div></ComposerConnections.Provider>
   )
 }

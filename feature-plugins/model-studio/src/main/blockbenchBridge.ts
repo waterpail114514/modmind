@@ -3,7 +3,7 @@ import { scrollbarStyles } from '../../../../src/shared/scrollbars'
 import { promises as fs } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { scopedFilePath } from '../../../../src/main/scopedFilePath'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { diagnosticJournal } from '../../../../src/main/diagnosticLog'
@@ -35,6 +35,7 @@ import {
 } from '../../../../src/shared/blockbench'
 import {diffBlockbenchProjects} from './blockbenchDiff'
 import type { ModelSourceDocument } from '../../../../src/shared/modelSource'
+import type { GeometryEvidence } from './modelIntersections'
 
 export interface BlockbenchBridgeOptions {
   window: BrowserWindow
@@ -368,8 +369,8 @@ const PAGE_DISPATCHER = String.raw`async function dispatchBlockbenchAction(actio
         source: typeof texture.source === 'string' && !texture.source.startsWith('data:') ? texture.source : undefined
       })),
       animations: animations.map((animation) => {
-        const rawAnimators = animation.animators && typeof animation.animators === 'object'
-          ? Object.values(animation.animators)
+        const animatorEntries = animation.animators && typeof animation.animators === 'object'
+          ? Object.entries(animation.animators)
           : [];
         return {
           uuid: String(animation.uuid || ''),
@@ -378,13 +379,14 @@ const PAGE_DISPATCHER = String.raw`async function dispatchBlockbenchAction(actio
           loop: String(animation.loop || 'once'),
           snapping: Number(animation.snapping || 20),
           selected: AnimationApi && AnimationApi.selected === animation,
-          contentHash: contentHash(rawAnimators.map((animator) => ({
+          contentHash: contentHash(animatorEntries.map(([, animator]) => ({
             uuid: animator.uuid || '',
             rotation: keyframeSnapshot(animator.rotation),
             position: keyframeSnapshot(animator.position),
             scale: keyframeSnapshot(animator.scale)
           }))),
-          animators: rawAnimators.map((animator) => ({
+          // Blockbench stores its animation-wide timeline under "effects", outside the bone tree.
+          animators: animatorEntries.filter(([key]) => key !== 'effects').map(([, animator]) => ({
             targetUuid: String(animator.uuid || animator.group && animator.group.uuid || ''),
             rotationKeyframes: Array.isArray(animator.rotation) ? animator.rotation.length : 0,
             positionKeyframes: Array.isArray(animator.position) ? animator.position.length : 0,
@@ -424,7 +426,7 @@ const PAGE_DISPATCHER = String.raw`async function dispatchBlockbenchAction(actio
     }
     const bounds = points.length ? [0, 1, 2].map((axis) => {
       const values = points.map((point) => point[axis]);
-      return [Math.min(...values), Math.max(...values)];
+      return values.reduce(([lo, hi], value) => [Math.min(lo, value), Math.max(hi, value)], [Infinity, -Infinity]);
     }) : [[-8, 8], [0, 16], [-8, 8]];
     let target = bounds.map(([minimum, maximum]) => (minimum + maximum) / 2);
     let largestSpan = Math.max(1, ...bounds.map(([minimum, maximum]) => maximum - minimum));
@@ -462,6 +464,32 @@ const PAGE_DISPATCHER = String.raw`async function dispatchBlockbenchAction(actio
       }
       if (preview.controls && typeof preview.controls.update === 'function') preview.controls.update();
       if (typeof preview.resize === 'function') preview.resize(action.width, action.height);
+      if (action.fitModel && preview.camera.isOrthographicCamera) {
+        const camera = preview.camera;
+        camera.updateMatrixWorld(true);
+        const projected = new ThreeApi.Box3();
+        const point = new ThreeApi.Vector3();
+        const transform = new ThreeApi.Matrix4();
+        for (const element of [...cubes, ...meshes]) {
+          const object = element.mesh;
+          const positions = object?.geometry?.getAttribute('position');
+          if (!positions || element.visibility === false || !object.visible) continue;
+          object.updateWorldMatrix(true, false);
+          transform.multiplyMatrices(camera.matrixWorldInverse, object.matrixWorld);
+          for (let i = 0; i < positions.count; i++) {
+            projected.expandByPoint(point.fromBufferAttribute(positions, i).applyMatrix4(transform));
+          }
+        }
+        if (projected.isEmpty()) throw new Error('No visible model geometry for review');
+        const span = projected.getSize(new ThreeApi.Vector3());
+        const center = projected.getCenter(new ThreeApi.Vector3());
+        const shift = new ThreeApi.Vector3(center.x, center.y, 0).applyQuaternion(camera.quaternion);
+        camera.position.add(shift);
+        preview.controls.target.add(shift);
+        camera.zoom = 0.88 * Math.min((camera.right - camera.left) / Math.max(0.001, span.x), (camera.top - camera.bottom) / Math.max(0.001, span.y));
+        camera.updateProjectionMatrix();
+        preview.controls.update();
+      }
       const dataUrl = await new Promise((resolve, reject) => {
         const deadline = setTimeout(() => reject(new Error('Blockbench screenshot timed out')), 20000);
         try {
@@ -1415,7 +1443,33 @@ export class BlockbenchBridge {
     return this.enqueue(async () => validateProjectState(await this.readProjectState()))
   }
 
-  captureViews(request: BlockbenchCaptureRequest = {}): Promise<BlockbenchCaptureResult> {
+  private intersectionReport?: { id: string; data: GeometryEvidence }
+
+  async intersectionPage(input: Record<string, unknown>) {
+    const section = input.intersectionReport, offset = input.offset ?? 0
+    if (section !== 'index' && section !== 'locations' || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new Error('请选择有效报告和读取位置')
+    let report = this.intersectionReport
+    if (input.reportId === undefined && section === 'index' && !offset) {
+      report = { id: randomUUID(), data: await this.inspectIntersections() }
+      this.intersectionReport = report
+    } else if (!report || input.reportId !== report.id) throw new Error('请先读取当前模型的穿插索引，并使用返回的 reportId')
+    const source = report.data[section]
+    if (offset > source.length || offset > 0 && offset !== source.length && source[offset-1] !== '\n') throw new Error('请使用回执中的 offset 或 nextOffset')
+    const end = Math.min(source.length, offset + 8000)
+    const next = end === source.length ? end : source.indexOf('\n', end) + 1 || source.length
+    const rows = source.slice(offset, next).trimEnd().split('\n').filter(Boolean).map(line => JSON.parse(line))
+    return { reportId: report.id, section, offset, rows, nextOffset: next < source.length ? next : null }
+  }
+
+  inspectIntersections(): Promise<GeometryEvidence> {
+    return this.enqueue(async () => {
+      this.assertAlive()
+      const program = await fs.readFile(path.resolve(path.dirname(this.entryPath), '../geometry/intersections.js'), 'utf8')
+      return this.view.webContents.executeJavaScript('(()=>{' + program + '\nreturn ModMindIntersections.inspectEditorScene()})()')
+    })
+  }
+
+  captureViews(request: BlockbenchCaptureRequest = {}, fitModel = false): Promise<BlockbenchCaptureResult> {
     let normalized: Required<BlockbenchCaptureRequest>
     try {
       normalized = validateCaptureRequest(request)
@@ -1424,7 +1478,7 @@ export class BlockbenchBridge {
     }
     return this.enqueue(async () => {
       const state = await this.readProjectState()
-      return this.captureValidatedViews(normalized, state.revision)
+      return this.captureValidatedViews(normalized, state.revision, fitModel)
     })
   }
 
@@ -1616,9 +1670,10 @@ export class BlockbenchBridge {
 
   private async captureValidatedViews(
     request: Required<BlockbenchCaptureRequest>,
-    revision: string
+    revision: string,
+    fitModel = false
   ): Promise<BlockbenchCaptureResult> {
-    const pageResult = await this.invokePage({ type: 'capture-views', ...request })
+    const pageResult = await this.invokePage({ type: 'capture-views', ...request, fitModel })
     if (!Array.isArray(pageResult.captures) || pageResult.captures.length !== request.views.length) {
       throw new Error('Blockbench returned an invalid screenshot set')
     }
@@ -1705,7 +1760,7 @@ export class BlockbenchBridge {
       | { type: 'clone-project' }
       | { type: 'discard-project'; projectUuid: string; restoreProjectUuid?: string }
       | { type: 'inspect-project' }
-      | { type: 'capture-views'; views: BlockbenchViewPreset[]; width: number; height: number }
+      | { type: 'capture-views'; views: BlockbenchViewPreset[]; width: number; height: number; fitModel?: boolean }
   ): Promise<PageActionResult> {
     const encoded = Buffer.from(JSON.stringify(action), 'utf8').toString('base64')
     const script = `(async()=>{const action=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(${JSON.stringify(encoded)}),c=>c.charCodeAt(0))));return (${PAGE_DISPATCHER})(action)})()`

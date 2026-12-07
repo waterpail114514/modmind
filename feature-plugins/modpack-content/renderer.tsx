@@ -15,7 +15,7 @@ const definitions = [
 ] as const
 const pages: FeaturePageDefinition[] = definitions.map(([id, label, section, icon]) => ({
   id, label, group: '内容', icon, supports: modpack,
-  component: (context: FeaturePageContext) => context.project ? <ModpackContentWorkspace project={context.project} darkMode={context.darkMode} section={section} inventoryMode={id === 'modpack-manifest'} onOpenEditor={context.openFile} onCreateFile={context.createFile} /> : null
+  component: (context: FeaturePageContext) => context.project ? <ModpackContentWorkspace project={context.project} active={context.visible} darkMode={context.darkMode} section={section} inventoryMode={id === 'modpack-manifest'} onOpenEditor={path => context.openFile(path, 'inventory')} onCreateFile={context.createFile} /> : null
 }))
-pages.push({ id: 'modpack-client', label: '玩家预设', group: '内容', icon: SlidersHorizontal, supports: modpack, component: context => context.project ? <ModpackKeybindWorkspace project={context.project} onOpenRaw={context.openFile} /> : null })
+pages.push({ id: 'modpack-client', label: '玩家预设', group: '内容', icon: SlidersHorizontal, supports: modpack, component: context => context.project ? <ModpackKeybindWorkspace project={context.project} onOpenRaw={path => context.openFile(path, 'project')} /> : null })
 registerFeature('modpack-content', { apiVersion: 2, pages })

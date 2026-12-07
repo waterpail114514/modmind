@@ -75,7 +75,7 @@ try {
   await call('modmind_test_matrix', { targets: ['server'] }, false)
   await page.evaluate(() => window.modmind.featurePlugins.installOfficial('testing'))
   await until(() => toolCount('游戏测试'))
-  assert.ok((await page.evaluate(() => window.modmind.featurePlugins.list())).some(feature => feature.id === 'server-pack-runtime' && feature.enabled))
+  assert.ok(!(await page.evaluate(() => window.modmind.featurePlugins.list())).some(feature => feature.id.startsWith('server-pack-runtime')))
   const listed = (await rpc('tools/list')).result.tools.map(tool => tool.name)
   assert.ok([...toolNames].every(name => listed.includes(name)))
   const restrictions = await app.evaluate(async directory => {
@@ -99,6 +99,7 @@ try {
   assert.ok(matrixResult.results.every(result => result.status === 'passed'), JSON.stringify(matrixResult))
   for (const result of matrixResult.results) if (result.logPath) assert.ok((await fs.stat(result.logPath)).isFile())
   results.push({ check: 'real MCP discovery, schema/project checks, build and server-pack matrix', result: matrixResult })
+  await page.evaluate(() => window.modmind.featurePlugins.installOfficial('server-pack-runtime'))
   const resource = await app.evaluate(() => globalThis.__testingHost().featurePluginService.service('server-pack-runtime').resource('ServerPackCreator-8.1.2.jar'))
   assert.ok(resource.startsWith(profile))
   assert.equal(createHash('sha256').update(await fs.readFile(resource)).digest('hex'), '6ecb5f604326a8cb74ede15f667d170e2001cd968ab7f99592a0045ff27b0fca')
@@ -121,7 +122,8 @@ try {
   offline = true
   await call('modmind_runtime_state')
   await call('modmind_local_server', { operation: 'state' })
-  await page.evaluate(async () => { try { await window.modmind.featurePlugins.setEnabled('server-pack-runtime', false); throw new Error('Dependency was disabled') } catch (error) { if (String(error).includes('Dependency was disabled')) throw error } })
+  await page.evaluate(() => window.modmind.featurePlugins.setEnabled('server-pack-runtime', false))
+  await call('modmind_runtime_state')
   await page.evaluate(() => window.modmind.featurePlugins.setEnabled('testing', false))
   await until(async () => !(await toolCount('游戏测试')))
   await call('modmind_runtime_state', {}, false)
@@ -139,25 +141,21 @@ try {
   await page.getByRole('button', { name: '功能与下载', exact: true }).first().waitFor().catch(() => undefined)
   assert.ok(!(await page.evaluate(() => window.modmind.featurePlugins.list())).some(feature => feature.id === 'testing'))
   offline = false
-  // Cancel the real preparation task before downloading the complete game.
-  const cancel = quick.getByRole('button', { name: '取消测试', exact: true })
+  // Exercise cancellation through the installed game test page.
+  await page.evaluate(() => window.modmind.featurePlugins.installOfficial('testing'))
+  await until(() => toolCount('游戏测试'))
+  await select('游戏测试')
+  await page.getByRole('button', { name: '准备实例', exact: true }).click()
+  const cancel = page.getByRole('button', { name: '停止下载', exact: true })
   await cancel.waitFor()
-  await app.evaluate(async () => {
-    const service = globalThis.__testingHost().featurePluginService
-    try { await service.setEnabled('testing', false); throw new Error('Running testing feature was disabled') }
-    catch (error) { if (!String(error).includes('请等待当前插件任务或工作台任务完成')) throw error }
-  })
+  await assert.rejects(page.evaluate(() => window.modmind.featurePlugins.setEnabled('testing', false)), /任务|重试|运行/)
   await cancel.click()
-  await quick.getByRole('button', { name: '重新测试', exact: true }).waitFor()
-  await page.screenshot({ path: path.join(work, 'quick-test-cancelled.png'), animations: 'disabled' })
-  await quick.getByRole('button', { name: '返回创作', exact: true }).last().click()
-  await quick.waitFor({ state: 'hidden' })
+  await cancel.waitFor({ state: 'hidden' })
+  await page.screenshot({ path: path.join(work, 'game-preparation-cancelled.png'), animations: 'disabled' })
   await page.evaluate(() => window.modmind.featurePlugins.uninstall('testing'))
-  await page.evaluate(() => window.modmind.featurePlugins.uninstall('server-pack-runtime'))
-  await page.evaluate(() => window.modmind.featurePlugins.uninstall('server-pack-runtime-data'))
   assert.ok(requests.every(request => request.method === 'GET'))
   assert.deepEqual(errors, [])
-  results.push({ check: 'offline state, dependency protection, disable/re-enable/uninstall, preserved project results, repaired JAR cache, beginner automatic installation, failed download retry and cancelled game preparation', passed: true })
+  results.push({ check: 'offline state, on-demand packaging engine, disable/re-enable/uninstall, preserved project results, repaired JAR cache and cancelled game preparation', passed: true })
   await fs.writeFile(path.join(work,'report.json'),JSON.stringify({results,requests,errors},null,2))
   console.log(JSON.stringify({work,results},null,2))
 } catch(error) {

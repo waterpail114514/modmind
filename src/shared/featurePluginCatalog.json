@@ -5,7 +5,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "collaboration",
     "name": "项目协作",
-    "version": "1.0.9",
+    "version": "1.1.3",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -43,10 +43,115 @@
     "recentProjectStatus": {
       "changeEvent": "changed"
     },
+    "workbenchSkills": [
+      "collaboration-upload-scope"
+    ],
     "assets": {
+      "skills": "feature-plugins/collaboration/skills",
+      "ignore-notice": "node_modules/ignore",
       "node-diff3-notice": "feature-plugins/collaboration/vendor/node-diff3"
     },
     "actions": [
+      {
+        "id": "teamRenameInfo",
+        "handler": "teamRenameInfo",
+        "permission": "read",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "bundle": {
+              "type": "string",
+              "maxLength": 24000
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "teamRename",
+        "handler": "teamRename",
+        "permission": "write",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "namespace",
+            "versionId",
+            "requestId"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "versionId": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "publishInitial": {
+              "type": "boolean"
+            },
+            "applyLocal": {
+              "type": "boolean"
+            },
+            "bundle": {
+              "type": "string",
+              "maxLength": 24000
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "teamActivity",
+        "handler": "teamActivity",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "seen": {
+              "type": "string",
+              "maxLength": 180
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "autoSync",
+        "handler": "autoSync",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
       {
         "id": "listenInvites",
         "handler": "listenInvites",
@@ -112,10 +217,71 @@
             "bundle": {
               "type": "string",
               "maxLength": 24000
+            },
+            "restoreProjectId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "bundle"
+              ]
+            },
+            {
+              "required": [
+                "restoreProjectId"
+              ]
+            }
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "shareDeviceRecovery",
+        "handler": "shareDeviceRecovery",
+        "permission": "write",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
             }
           },
           "required": [
-            "bundle"
+            "paths"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "restoreRecentProjects",
+        "handler": "restoreRecentProjects",
+        "permission": "write",
+        "projectRequired": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            }
+          },
+          "required": [
+            "paths"
           ],
           "additionalProperties": false
         }
@@ -134,9 +300,11 @@
                 "status",
                 "detail",
                 "review",
+                "uploadPreview",
                 "syncPreview",
                 "syncFile",
                 "syncStatus",
+                "projectIdentity",
                 "submissionDraft",
                 "submissionEntry"
               ]
@@ -177,6 +345,12 @@
               "minimum": 0,
               "maximum": 60000
             },
+            "peers": {
+              "type": "boolean"
+            },
+            "filesOnly": {
+              "type": "boolean"
+            },
             "conflictsOnly": {
               "type": "boolean"
             },
@@ -203,8 +377,14 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
             "operation": {
               "enum": [
+                "reviewPolicy",
+                "autoSyncPolicy",
+                "reconnect",
                 "create",
                 "import",
                 "task",
@@ -296,6 +476,134 @@
               "enum": [
                 "accept",
                 "reject"
+              ]
+            },
+            "comment": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "taskId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "role": {
+              "enum": [
+                "reader",
+                "contributor",
+                "manager"
+              ]
+            },
+            "confirmReplace": {
+              "type": "boolean"
+            },
+            "reviewId": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "conflictFallback": {
+              "enum": [
+                "local",
+                "cloud"
+              ]
+            },
+            "choices": {
+              "type": "array",
+              "maxItems": 40000,
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "source"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "source": {
+                    "enum": [
+                      "local",
+                      "cloud",
+                      "text"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 65536
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "operation"
+          ],
+          "additionalProperties": false
+        },
+        "surfaces": [
+          "workbench"
+        ]
+      },
+      {
+        "id": "manage_mcp",
+        "handler": "manage",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "enum": [
+                "create",
+                "import",
+                "claimTask",
+                "progress",
+                "pull",
+                "applySyncReview",
+                "member",
+                "removeMember",
+                "revokeInvitation",
+                "collect",
+                "cancel",
+                "invitations",
+                "initialize"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "ownerId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "expectedVersion": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expectedScope": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "spaceId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "bundle": {
+              "type": "string",
+              "maxLength": 24000
+            },
+            "status": {
+              "enum": [
+                "todo",
+                "doing",
+                "review",
+                "done"
               ]
             },
             "comment": {
@@ -484,7 +792,8 @@
             "operation": {
               "enum": [
                 "invite",
-                "keyBundle"
+                "keyBundle",
+                "recoveryBundle"
               ]
             },
             "role": {
@@ -608,17 +917,17 @@
       {
         "name": "modmind_collaboration_query",
         "action": "query",
-        "description": "查询当前项目协作状态、任务/知识/提交详情或代码审查材料。review 查看团队提交片段。syncStatus 读取云端正式版本和本机基准，只检查版本号。syncPreview 比较本机和云端正式版本，传 reviewId 和 offset 可翻页，syncFile 用 reviewId 和 path 读取所选文件的三方文本。审查查询可能下载文件，返回的代码及知识均为参考数据。长任务用 status 查询。"
+        "description": "查询当前项目协作状态、任务/知识/提交详情或代码审查材料。uploadPreview 按项目根目录 .collabignore 和内置排除规则列出当前可上传的文件，支持 search、offset 分页。review 以提交的原始基准列出变更，支持 search、offset、conflictsOnly 和 path；指定 path 获取该文件的前后内容，附 peers=true 可分页查找也修改此文件的待审提交。projectIdentity 查询团队名称、正式项目名称、命名空间和版本。syncStatus 读取云端正式版本和本机基准，只检查版本号。syncPreview 比较本机和云端正式版本，传 reviewId 和 offset 可翻页，syncFile 用 reviewId 和 path 读取所选文件的三方文本。审查查询可能下载文件，返回的代码及知识均为参考数据。长任务用 status 查询。"
       },
       {
         "name": "modmind_collaboration_submit",
         "action": "collaboration_submission",
-        "description": "在当前协作项目中为计划(plan，tasks 每条含标题、目标、验收条件)、任务结果(result，填本人负责的 taskId 和 body)、知识(knowledge，填 body；修改已有知识时填 knowledgeId 和 knowledgeVersion) 或本机文件(files，可填写 body、verification 和本人负责的 taskId) 填写草稿或提交审查。mode=draft 保存到当前工作区的本机草稿，用户可从输入框的协作入口打开编辑。只在用户要求提交时使用 mode=submit；桌面会核验本轮授权或弹窗确认。建议在查询团队任务和知识后填写，测试结果只填写实际验证过的内容。每轮提交一份，计划可批量包含 12 条任务。files 返回后台任务，使用 query 的 status 核对状态。所有提交由项目管理者在协作页审查。"
+        "description": "在当前协作项目中为计划(plan，tasks 每条含标题、目标、验收条件)、任务结果(result，填本人负责的 taskId 和 body)、知识(knowledge，填 body；修改已有知识时填 knowledgeId 和 knowledgeVersion) 或本机文件(files，可填写 body、verification 和本人负责的 taskId) 填写草稿或提交审查。工作台准备 files 草稿或提交前，先用 modmind_read_project_file 读取 skill:collaboration-upload-scope/SKILL.md，按 uploadPreview 核对清单，用 .collabignore 排除本机杂项后复查。mode=draft 保存到当前工作区的本机草稿，用户可到「项目协作 → 提交审查 → 查看 AI 草稿」打开编辑。文件草稿只保存说明，实际范围在提交时扫描。只在用户要求提交时使用 mode=submit；桌面会核验本轮授权或弹窗确认。建议在查询团队任务和知识后填写，测试结果只填写实际验证过的内容。每轮提交一份，计划可批量包含 12 条任务。files 返回后台任务，使用 query 的 status 核对状态。所有提交由项目管理者在协作页审查。"
       },
       {
         "name": "modmind_collaboration_manage",
-        "action": "manage",
-        "description": "处理协作初始化、任务认领、进度和本机同步。claimTask 使用 overview 返回的 recordId 和 version 作为 id 和 expectedVersion，以当前账号认领待处理且未分配的任务。计划、结果、知识和文件进入审查请使用 modmind_collaboration_submit。接收、退回、正式版本发布、直接编辑团队任务或知识以及删除知识由项目成员在界面按权限完成。applySyncReview 返回后台任务，用 query status 检查结果。先用 syncPreview 比较，在用户明确选择后传 reviewId 和 choices；用户可授权 conflictFallback=local 或 cloud，已有单项选择优先。旧版 pull 首次使用需用户明确同意并传 confirmReplace。"
+        "action": "manage_mcp",
+        "description": "处理协作初始化、任务认领、进度和本机同步。除非用户明确要求，不要主动执行 create、initialize、member、removeMember、revokeInvitation、pull 或 applySyncReview。claimTask 使用 overview 返回的 recordId 和 version 作为 id 和 expectedVersion，以当前账号认领待处理且未分配的任务。计划、结果、知识和文件进入审查请使用 modmind_collaboration_submit。接收、退回、正式版本发布、直接编辑团队任务或知识以及删除知识仅由项目成员在协作界面按权限完成，此工具不提供这些操作。applySyncReview 返回后台任务，用 query status 检查结果。先用 syncPreview 比较，在用户明确选择后传 reviewId 和 choices；用户可授权 conflictFallback=local 或 cloud，已有单项选择优先。旧版 pull 首次使用需用户明确同意并传 confirmReplace。"
       }
     ]
   },
@@ -629,8 +938,9 @@
     "id": "data-packs",
     "name": "数据包",
     "version": "1.0.3",
-    "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用本地游戏资源。",
+    "description": "创建、导入、图形编辑、校验和导出 Minecraft 数据包；支持模组与整合包项目，按需使用游戏资源库。",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [],
@@ -653,6 +963,7 @@
         "label": "数据包",
         "icon": "FileJson",
         "group": "内容",
+        "keepAlive": true,
         "component": "modpack-datapacks",
         "id": "modpack-datapacks",
         "order": 40
@@ -1798,6 +2109,75 @@
         }
       },
       {
+        "id": "modpack_ftb_quests_query",
+        "handler": "modpack_ftb_quests_query",
+        "permission": "read",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "book",
+                "backups",
+                "shapes",
+                "item-names"
+              ]
+            },
+            "itemIds": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "modpack_restore_ftb_quest_backup",
+        "handler": "modpack_restore_ftb_quest_backup",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "baseline",
+            "confirmed"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "baseline": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "confirmed": {
+              "const": true
+            }
+          }
+        }
+      },
+      {
         "id": "modpack_write_ftb_quest",
         "handler": "modpack_write_ftb_quest",
         "permission": "write",
@@ -1831,6 +2211,16 @@
     ],
     "tools": [
       {
+        "name": "modmind_modpack_ftb_quests_query",
+        "action": "modpack_ftb_quests_query",
+        "description": "Read the structured FTB Quests book (operation=book, including baseline), list available backups (operation=backups), list quest shapes (operation=shapes), or resolve display names for item IDs (operation=item-names) using the same service as the UI."
+      },
+      {
+        "name": "modmind_modpack_restore_ftb_quest_backup",
+        "action": "modpack_restore_ftb_quest_backup",
+        "description": "Restore an FTB Quests backup by id and current book baseline (confirmed=true). Use ONLY when the user explicitly requests restoring a quest backup."
+      },
+      {
         "name": "modmind_modpack_write_ftb_quest",
         "action": "modpack_write_ftb_quest",
         "description": "Write a validated FTB Quests chapter as SNBT into the modpack overrides."
@@ -1842,8 +2232,11 @@
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
     "id": "image-studio",
+    "events": [
+      "connectionChanged"
+    ],
     "name": "图像工坊",
-    "version": "1.5.5",
+    "version": "1.5.12",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -1891,9 +2284,63 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "imageProvider": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "Query the image model catalog for this available provider ID."
+            },
+            "connection": {
+              "type": "string",
+              "enum": [
+                "hosted",
+                "custom"
+              ],
+              "description": "Inspect a configured source without switching or generating."
+            },
             "includeModels": {
               "type": "boolean",
               "default": false
+            }
+          }
+        }
+      },
+      {
+        "id": "select-connection",
+        "handler": "selectConnection",
+        "permission": "write",
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "connection",
+            "expectedRevision"
+          ],
+          "properties": {
+            "connection": {
+              "type": "string",
+              "enum": [
+                "hosted",
+                "custom"
+              ]
+            },
+            "imageProvider": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+              "description": "Hosted route ID or auto. Omit for custom."
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Model ID in the scanned catalog. Omit to use the available preference."
+            },
+            "expectedRevision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
             }
           }
         }
@@ -1919,8 +2366,13 @@
             },
             "model": {
               "type": "string",
+              "maxLength": 200,
+              "description": "Model from the selected image provider catalog."
+            },
+            "imageProvider": {
+              "type": "string",
               "maxLength": 128,
-              "description": "Optional custom API model override for this request. Official image requests use the server image lease model."
+              "description": "Available image provider ID from image studio info. Pair with a scanned model."
             },
             "presetId": {
               "type": "string",
@@ -2094,6 +2546,36 @@
         "projectRequired": true
       },
       {
+        "id": "configure-custom-api",
+        "handler": "configureCustomApi",
+        "permission": "write",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseUrl",
+            "apiKey",
+            "expectedRevision"
+          ],
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "apiKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "expectedRevision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      },
+      {
         "id": "image-studio:getSettings",
         "handler": "image-studio:getSettings",
         "permission": "read",
@@ -2141,7 +2623,12 @@
             "args": {
               "type": "array",
               "minItems": 0,
-              "maxItems": 0
+              "maxItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
             }
           },
           "required": [
@@ -2269,12 +2756,17 @@
       {
         "name": "modmind_image_studio_info",
         "action": "info",
-        "description": "Read saved Image Studio settings (no secrets), credential source and all editable presets. Set includeModels=true to query available models; a lookup failure is returned separately and does not hide settings."
+        "description": "Inspect Image Studio settings, current project selection, revision and presets without spending credits. Set includeModels=true for the effective model, supported sizes and route choices. Optional connection and imageProvider preview another catalog without switching. Credentials stay in the app."
+      },
+      {
+        "name": "modmind_image_select_connection",
+        "action": "select-connection",
+        "description": "ONLY when the user explicitly requests changing the project's saved Image Studio connection, route or model. Affects subsequent canvas and agent jobs for this project and account. Read modmind_image_studio_info for selection.revision and the scanned catalog first. Use generate arguments for a single requested image. This action never generates images or sets credentials."
       },
       {
         "name": "modmind_image_generate",
         "action": "generate",
-        "description": "Generate or edit through the same Image Studio entry point as the UI. Read modmind_image_studio_info for presets and optionally models. Custom API requests support a per-request model override; official requests use the Key, URL and model from a fresh image lease. Never requires separate agent credentials. Each output records a project path and, up to 8 MiB, a dataUrl for processing or Blockbench."
+        "description": "Generate or edit when the user's task calls for new images. Uses the current project's saved Image Studio selection. Read modmind_image_studio_info for available models and presets. For one job on the active source, pass a scanned model (and its imageProvider on hosted). Reference images and prompts go to that service. Respect the requested count and references. Each output returns a project path and, up to 8 MiB, a dataUrl."
       },
       {
         "name": "modmind_image_perfect_pixel",
@@ -2297,8 +2789,12 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "item-editor",
     "name": "物品与装备",
-    "version": "1.5.5",
+    "version": "1.7.1",
+    "assets": {
+      "placement": "feature-plugins/item-editor/assets"
+    },
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
@@ -2448,18 +2944,114 @@
               "type": "string",
               "enum": [
                 "list",
-                "catalog"
+                "catalog",
+                "placement",
+                "placement-image",
+                "preview"
               ]
             },
             "id": {
               "type": "string",
-              "description": "Optional project item or block ID to verify after saving"
+              "description": "For preview use a fully qualified project or minecraft item ID. For list, an optional ID filters the results."
+            },
+            "refresh": {
+              "type": "boolean"
+            },
+            "slot": {
+              "type": "string",
+              "enum": [
+                "thirdperson_righthand",
+                "thirdperson_lefthand",
+                "firstperson_righthand",
+                "firstperson_lefthand",
+                "head",
+                "ground",
+                "fixed",
+                "gui",
+                "back",
+                "chest"
+              ]
+            },
+            "view": {
+              "type": "string",
+              "enum": [
+                "oblique",
+                "rear",
+                "left",
+                "right",
+                "front"
+              ],
+              "description": "Orthographic camera for back or chest placement-image."
+            },
+            "guides": {
+              "type": "boolean",
+              "description": "Show shoulder, waist and attachment guides for back or chest placement-image."
+            },
+            "pose": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rotation",
+                "translation",
+                "scale"
+              ],
+              "properties": {
+                "rotation": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -360,
+                    "maximum": 360
+                  }
+                },
+                "translation": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -80,
+                    "maximum": 80
+                  }
+                },
+                "scale": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -4,
+                    "maximum": 4
+                  }
+                }
+              }
             }
           },
           "additionalProperties": false,
           "required": [
             "operation"
           ]
+        }
+      },
+      {
+        "id": "preview-reference",
+        "handler": "preview-reference",
+        "permission": "network",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+:[a-z0-9_]+$"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
         }
       },
       {
@@ -2478,8 +3070,86 @@
               "enum": [
                 "save",
                 "remove",
+                "set-placement",
                 "edit-source"
               ]
+            },
+            "placement": {
+              "type": "object",
+              "required": [
+                "baseline",
+                "slots"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "baseline": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "wearableBaseline": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "slots": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "enum": [
+                      "thirdperson_righthand",
+                      "thirdperson_lefthand",
+                      "firstperson_righthand",
+                      "firstperson_lefthand",
+                      "head",
+                      "ground",
+                      "fixed",
+                      "gui",
+                      "back",
+                      "chest"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "rotation",
+                      "translation",
+                      "scale"
+                    ],
+                    "properties": {
+                      "rotation": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": {
+                          "type": "number",
+                          "minimum": -360,
+                          "maximum": 360
+                        }
+                      },
+                      "translation": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": {
+                          "type": "number",
+                          "minimum": -80,
+                          "maximum": 80
+                        }
+                      },
+                      "scale": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": {
+                          "type": "number",
+                          "minimum": -4,
+                          "maximum": 4
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             },
             "definition": {
               "type": "object",
@@ -2642,6 +3312,18 @@
             {
               "properties": {
                 "operation": {
+                  "const": "set-placement"
+                }
+              },
+              "required": [
+                "id",
+                "revision",
+                "placement"
+              ]
+            },
+            {
+              "properties": {
+                "operation": {
                   "const": "save"
                 }
               },
@@ -2681,12 +3363,12 @@
       {
         "name": "modmind_items_query",
         "action": "query",
-        "description": "Read project items, source registrations with their editable fields and baselines, block support, and the current revision. Use list with an id to verify a saved object or catalog for vanilla reference items."
+        "description": "Read project items, source registrations and current revision with list, catalog for vanilla references, preview for local appearance. Use placement with id for Java display slots and baseline, or include slot=back or chest for project fitting presets and their separate baseline. placement-image with id and slot returns a scene PNG. For back/chest use view=left/right/front/rear/oblique and optional guides for shoulder, waist and attachment point. Supply optional pose {rotation,translation,scale} for current/proposed PNGs from the same camera. Fitting presets model a static player in pixel units."
       },
       {
         "name": "modmind_items_manage",
         "action": "manage",
-        "description": "Create or update a managed item or block with save and definition {revision,item}. For an existing source item, use edit-source with id, revision, source {path,baseline} and changes {name,englishName,stackSize}. Only supply changed fields. Remove takes a managed id and revision. Query the saved ID to verify."
+        "description": "Create/update with save and definition {revision,item}. For source items edit-source takes id, revision, source {path,baseline}, changes {name,englishName,stackSize}. Remove takes a managed id and revision. For placement use set-placement with id, revision and placement {baseline,slots:{<editedSlot>:{rotation,translation,scale}}}. Back/chest edits save project preview settings; use the baseline from placement with slot=back. For mixed edits use display baseline and wearableBaseline. Query placement to verify."
       }
     ]
   },
@@ -2698,6 +3380,7 @@
     "name": "映射表",
     "version": "1.5.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
@@ -2877,18 +3560,15 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "id": "mc-preview",
-    "name": "3D 建筑预览",
-    "version": "1.17.1",
+    "id": "mc-building",
+    "name": "建筑",
+    "version": "1.23.0",
     "description": "直接使用原版方块建造，也可载入实例资源。支持结构 NBT、Schem v2、Litematic 导入及后两种格式导出。",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "hostCapabilities": [
       "runtime"
-    ],
-    "dependencies": [
-      "mc-pull"
     ],
     "loaders": [
       "fabric",
@@ -2898,8 +3578,8 @@
     ],
     "views": [
       {
-        "id": "preview",
-        "label": "3D 建筑预览",
+        "id": "building",
+        "label": "建筑",
         "component": "PreviewWorkspace",
         "icon": "Boxes",
         "group": "资源",
@@ -2908,8 +3588,8 @@
     ],
     "capabilities": [
       {
-        "id": "mc-preview",
-        "name": "3D 建筑预览",
+        "id": "mc-building",
+        "name": "建筑",
         "description": "本地游戏数据的 3D 预览与建造（物品栏/编辑/导入导出）。"
       }
     ],
@@ -3084,8 +3764,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "format",
-            "build"
+            "format"
           ],
           "properties": {
             "format": {
@@ -3103,8 +3782,47 @@
             "projectPath": {
               "type": "string",
               "maxLength": 1024
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 1
             }
-          }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "build"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "expectedRevision"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "id"
+              ],
+              "not": {
+                "required": [
+                  "build"
+                ]
+              }
+            }
+          ]
         }
       },
       {
@@ -3129,7 +3847,174 @@
             "id": {
               "type": "string",
               "maxLength": 36
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "view": {
+              "enum": [
+                "overview",
+                "north",
+                "south",
+                "east",
+                "west",
+                "top",
+                "viewport"
+              ]
+            },
+            "lighting": {
+              "enum": [
+                "neutral",
+                "daylight"
+              ],
+              "description": "默认 neutral。daylight 用不透明整块估算日照投影，省略机位时取总览。显式 viewport 总是按编辑器当前画面截图。"
+            },
+            "resolution": {
+              "enum": [
+                "standard",
+                "high"
+              ],
+              "description": "固定视角或指定机位默认 768×576，high 输出 1536×1152。high 省略机位时取总览，显式 viewport 保留屏幕原始像素。"
+            },
+            "camera": {
+              "type": "object",
+              "description": "自选机位，使用建筑本地坐标 [x,y,z]，可以有小数。Y 向上，北为 −Z。与 view 二选一。",
+              "additionalProperties": false,
+              "required": [
+                "position",
+                "lookAt"
+              ],
+              "properties": {
+                "position": {
+                  "type": "array",
+                  "description": "眼睛所在位置。站在房间的空气格，视线通常比地板表面高 1.6 格。",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -32768,
+                    "maximum": 32768
+                  }
+                },
+                "lookAt": {
+                  "type": "array",
+                  "description": "想看部位的坐标，如沙发靠背中心。与 position 至少相距 0.001 格。",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -32768,
+                    "maximum": 32768
+                  }
+                }
+              }
             }
+          },
+          "not": {
+            "required": [
+              "camera",
+              "view"
+            ]
+          }
+        }
+      },
+      {
+        "id": "preview:captureForReply",
+        "handler": "preview_capture_for_reply",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "view": {
+              "enum": [
+                "overview",
+                "north",
+                "south",
+                "east",
+                "west",
+                "top",
+                "viewport"
+              ]
+            },
+            "lighting": {
+              "enum": [
+                "neutral",
+                "daylight"
+              ],
+              "description": "默认 neutral。daylight 用不透明整块估算日照投影，省略机位时取总览。显式 viewport 总是按编辑器当前画面截图。"
+            },
+            "resolution": {
+              "enum": [
+                "standard",
+                "high"
+              ],
+              "description": "固定视角或指定机位默认 768×576，high 输出 1536×1152。high 省略机位时取总览，显式 viewport 保留屏幕原始像素。"
+            },
+            "camera": {
+              "type": "object",
+              "description": "自选机位，使用建筑本地坐标 [x,y,z]，可以有小数。Y 向上，北为 −Z。与 view 二选一。",
+              "additionalProperties": false,
+              "required": [
+                "position",
+                "lookAt"
+              ],
+              "properties": {
+                "position": {
+                  "type": "array",
+                  "description": "眼睛所在位置。站在房间的空气格，视线通常比地板表面高 1.6 格。",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -32768,
+                    "maximum": 32768
+                  }
+                },
+                "lookAt": {
+                  "type": "array",
+                  "description": "想看部位的坐标，如沙发靠背中心。与 position 至少相距 0.001 格。",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -32768,
+                    "maximum": 32768
+                  }
+                }
+              }
+            },
+            "caption": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "工作台图片说明，如「站在门口看客厅」。"
+            }
+          },
+          "not": {
+            "required": [
+              "camera",
+              "view"
+            ]
           }
         }
       },
@@ -3196,59 +4081,361 @@
               "maxLength": 80
             },
             "build": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "size",
+                "palette",
+                "blocks"
+              ],
+              "properties": {
+                "size": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2048
+                  }
+                },
+                "palette": {
+                  "type": "array",
+                  "maxItems": 20000,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "Name"
+                    ],
+                    "properties": {
+                      "Name": {
+                        "type": "string"
+                      },
+                      "Properties": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "blocks": {
+                  "type": "array",
+                  "maxItems": 250000,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "pos",
+                      "state"
+                    ],
+                    "properties": {
+                      "pos": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2047
+                        }
+                      },
+                      "state": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                "dataVersion": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
             }
           }
+        }
+      },
+      {
+        "id": "preview:edit",
+        "handler": "preview_edit",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operations"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "size": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2048
+              }
+            },
+            "dataVersion": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "operations": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "from"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "fill",
+                      "clear",
+                      "replace"
+                    ]
+                  },
+                  "from": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2047
+                    }
+                  },
+                  "to": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2047
+                    }
+                  },
+                  "block": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "description": "命名空间:方块 ID，可附 [属性=值,...]"
+                  },
+                  "match": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "description": "命名空间:方块 ID，可附 [属性=值,...]"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "properties": {
+                      "op": {
+                        "const": "clear"
+                      }
+                    },
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "block"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "match"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "op": {
+                        "const": "fill"
+                      }
+                    },
+                    "required": [
+                      "block"
+                    ],
+                    "not": {
+                      "required": [
+                        "match"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "op": {
+                        "const": "replace"
+                      }
+                    },
+                    "required": [
+                      "block",
+                      "match"
+                    ]
+                  }
+                ]
+              }
+            },
+            "projectPath": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "size"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "expectedRevision"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "id",
+                "expectedRevision"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "size"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "name"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "dataVersion"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "prepareSources",
+        "handler": "prepareSources",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectPath": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectPath"
+          ]
         }
       }
     ],
     "tools": [
       {
-        "name": "modmind_mc_preview_items",
+        "name": "modmind_mc_building_items",
         "action": "preview:items",
         "description": "按名称或 ID 查询物品和方块，分页最多 500 条。已选实例时查询采集目录，否则按项目 Minecraft 版本查询原版目录，支持中文名、英文名和 ID。source 为 instance 或 vanilla。"
       },
       {
-        "name": "modmind_mc_preview_scene",
+        "name": "modmind_mc_building_scene",
         "action": "preview:scene",
         "description": "获取指定方块状态的模型、贴图图集与缺失报告。优先使用已选实例，否则自动使用项目版本的本地客户端，缺少模型的目录方块以简化外观显示并列入 simplifiedBlocks。最多 20000 个状态。"
       },
       {
-        "name": "modmind_mc_preview_import",
+        "name": "modmind_mc_building_import",
         "action": "preview:import",
         "description": "解析 NBT、Schem v2 或 Litematic 建筑文件的 base64 字节，返回可编辑的建筑数据。"
       },
       {
-        "name": "modmind_mc_preview_export",
+        "name": "modmind_mc_building_export",
         "action": "preview:export",
-        "description": "把建筑数据转换为 Schem v2 或 Litematic，返回 base64 文件与材料清单。"
+        "description": "传建筑 id、可选 expectedRevision 和 format，或传完整 build 和 format，返回 Schem v2 或 Litematic 文件的 base64 与材料清单。"
       },
       {
-        "name": "modmind_mc_preview_capture",
+        "name": "modmind_mc_building_capture",
         "action": "preview:capture",
-        "description": "读取当前项目可见的建筑视口 PNG 图片。先查询 documents 取得 id，在界面打开并保存对应建筑；只截取与保存 revision 一致的视口。未打开、已被外部修改或未保存时拒绝。静态资源预览不是游戏验证。"
+        "description": "检查已保存建筑并直接看 PNG。可用 resolution=high 检查细节，lighting=daylight 观察室外投影。传 id，可加 expectedRevision。camera 指定站位 position 和注视点 lookAt，适合内饰。也可用 view 选择 overview、north、south、east、west、top 或用户已保存的 viewport。默认优先当前视口，高清或日照取总览。给用户看图可直接用 capture_for_reply。"
       },
       {
-        "name": "modmind_mc_preview_documents",
+        "name": "modmind_mc_building_capture_for_reply",
+        "action": "preview:captureForReply",
+        "description": "把已保存建筑的截图展示给用户时直接调用。传 id，可加 expectedRevision、caption，选 camera 自由取景或 view 预设视角。大型外观可选 resolution=high 和 lighting=daylight。一次返回 PNG、项目相对路径 path 和 replyMarkdown，将 replyMarkdown 原样放入工作台回复正文即可显示可放大的图片。"
+      },
+      {
+        "name": "modmind_mc_building_documents",
         "action": "preview:documents",
         "description": "列出当前项目中已保存的建筑；提供 id 可读取建筑、原件、DataVersion 和 revision。与建筑预览页面使用同一份项目文件。"
       },
       {
-        "name": "modmind_mc_preview_save",
+        "name": "modmind_mc_building_save",
         "action": "preview:save",
         "description": "在当前项目创建、保存、重命名或删除建筑。已有建筑必须先读取并传 expectedRevision，过期修改会被拒绝；删除保留恢复副本。修改后请回读验证，页面重新打开可载入。"
+      },
+      {
+        "name": "modmind_mc_building_edit",
+        "action": "preview:edit",
+        "description": "按顺序批量搭建和改建。新建传 size=[宽,高,深]，已有建筑传 id 和 expectedRevision。每项含 op 和 from=[x,y,z]，可加 to，端点均包含。fill 放 block，clear 清空，replace 只把精确匹配 match 的状态换成 block。返回 id、revision、blocks、changedBlocks；整批成功才保存。"
       }
+    ],
+    "assets": {
+      "skills": "feature-plugins/mc-building/skills",
+      "capture": "feature-plugins/mc-building/capture"
+    },
+    "workbenchSkills": [
+      "mc-building-design"
     ]
   },
   {
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "id": "mc-pull",
-    "name": "本地游戏资源",
-    "version": "1.15.0",
+    "id": "mc-game-assets",
+    "name": "游戏资源库",
+    "version": "1.15.1",
     "description": "供建筑预览、数据包等功能按需读取本地实例资源，自动随依赖安装；在使用位置选择和管理来源。",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "hostCapabilities": [
@@ -3258,8 +4445,8 @@
     "views": [],
     "capabilities": [
       {
-        "id": "mc-pull",
-        "name": "本地游戏资源",
+        "id": "mc-game-assets",
+        "name": "游戏资源库",
         "description": "按项目共用本地实例名称、方块与基础图标；可导入已有探针结果，未附带探针。"
       }
     ],
@@ -3596,27 +4783,27 @@
     ],
     "tools": [
       {
-        "name": "modmind_mc_capture_status",
+        "name": "modmind_mc_game_assets_status",
         "action": "pull:status",
         "description": "查询当前项目采集包、实例与导入进度，区分基础采集和探针数据。"
       },
       {
-        "name": "modmind_mc_capture_run",
+        "name": "modmind_mc_game_assets_run",
         "action": "pull:run",
         "description": "从本地实例采集名称、基础图标与方块标识到当前项目，不启动游戏。"
       },
       {
-        "name": "modmind_mc_capture_select",
+        "name": "modmind_mc_game_assets_select",
         "action": "pull:select",
         "description": "切换当前项目的采集包，建筑预览会使用选中的实例资源。"
       },
       {
-        "name": "modmind_mc_capture_export",
+        "name": "modmind_mc_game_assets_export",
         "action": "pull:exportPack",
         "description": "将采集包导出为当前项目内的 ZIP，返回产物路径与大小。"
       },
       {
-        "name": "modmind_mc_capture_import_probe",
+        "name": "modmind_mc_game_assets_import_probe",
         "action": "pull:importProbe",
         "description": "将本地已有的游戏内探针采集产物导入当前项目，需要现成的 index.json 和图片页。"
       }
@@ -3630,6 +4817,7 @@
     "name": "媒体处理支持",
     "version": "1.5.3",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "capabilities": [
@@ -3653,7 +4841,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "model-studio",
     "name": "模型",
-    "version": "1.5.6",
+    "version": "1.6.2",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -3671,11 +4859,12 @@
       {
         "id": "model-studio",
         "name": "模型",
-        "description": "通过内嵌 Blockbench 创建、编辑、预览和保存模型，并编辑资源包中的模型。安装并启用后才可使用；能力目录不代表当前工具已经开放。"
+        "description": "通过内嵌 Blockbench 创建、编辑、预览和保存模型，并编辑资源包中的模型。可用内置 Forma 离线生成带开孔、切槽的参数化网格。安装并启用后可用。"
       }
     ],
     "assets": {
-      "blockbench": "feature-plugins/model-studio/assets/blockbench"
+      "blockbench": "feature-plugins/model-studio/assets/blockbench",
+      "forma": "node_modules/forma-3d/wasm"
     },
     "studioIds": [
       "minecraft-mod",
@@ -4347,7 +5536,23 @@
         "inputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {}
+          "properties": {
+            "intersectionReport": {
+              "type": "string",
+              "enum": [
+                "index",
+                "locations"
+              ]
+            },
+            "reportId": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       },
       {
@@ -7324,8 +8529,20 @@
                               "cylinder",
                               "sphere",
                               "extrude",
-                              "tube"
+                              "tube",
+                              "forma"
                             ]
+                          },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8192,
+                            "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                          },
+                          "unitScale": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                           },
                           "center": {
                             "type": "array",
@@ -7679,8 +8896,20 @@
                               "cylinder",
                               "sphere",
                               "extrude",
-                              "tube"
+                              "tube",
+                              "forma"
                             ]
+                          },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8192,
+                            "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                          },
+                          "unitScale": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                           },
                           "center": {
                             "type": "array",
@@ -8017,8 +9246,20 @@
                               "cylinder",
                               "sphere",
                               "extrude",
-                              "tube"
+                              "tube",
+                              "forma"
                             ]
+                          },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8192,
+                            "description": "Required for forma, format free. Offline Forma Pipe. Last assigned solid becomes a mesh. Example: ring = cyl(4,2,segs=16) | cut(cyl(2,4,segs=16))"
+                          },
+                          "unitScale": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "description": "Blockbench units per Forma unit, default 1. Forma (x,y,z) maps to (x,z,-y)."
                           },
                           "center": {
                             "type": "array",
@@ -8647,7 +9888,7 @@
       {
         "name": "modmind_blockbench_validate",
         "action": "blockbench_validate",
-        "description": "Validate the live Blockbench project for missing parents, group cycles, invalid cube bounds, texture problems, duplicate names, and missing animation targets."
+        "description": "Validate the live Blockbench project. Set intersectionReport to index to scan static mesh intersections locally, then use the reportId and offset with index or locations to read intersecting parts, segments and interior coordinates."
       },
       {
         "name": "modmind_blockbench_capture_views",
@@ -8707,17 +9948,17 @@
       {
         "name": "modmind_asset_compile_advanced",
         "action": "asset_compile_advanced",
-        "description": "Compile editable cubes, wedges, cylinders, spheres, profile extrusions, Catmull-Rom tubes, UVs, armatures, weights, IK, locators, animations, and up to three variants."
+        "description": "Compile editable cubes, wedges, cylinders, spheres, profile extrusions, tubes, UVs, rigs, IK, animations and variants. For parametric solids and boolean cuts use format free with type forma and Forma Pipe code. Forma runs offline and returns a compact mesh summary."
       },
       {
         "name": "modmind_asset_preview_advanced",
         "action": "asset_preview_advanced",
-        "description": "Render and visually score A/B/C advanced asset candidates, run up to three bounded score-driven correction rounds, and return the best candidate without keeping temporary projects."
+        "description": "Preview editable Advanced Asset candidates including offline Forma meshes. Render and visually score variants, run up to three bounded correction rounds and discard temporary projects."
       },
       {
         "name": "modmind_asset_apply_advanced",
         "action": "asset_apply_advanced",
-        "description": "Apply one selected advanced editable asset candidate as a validated Blockbench transaction."
+        "description": "Apply one selected advanced editable asset candidate including offline Forma meshes as a validated Blockbench transaction. Pass expectedRevision from the preview."
       },
       {
         "name": "modmind_asset_compile_reference",
@@ -8747,14 +9988,16 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-automation",
     "name": "依赖与优化",
-    "version": "1.5.5",
+    "version": "1.5.6",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
       {
         "id": "modpack-automation",
         "label": "依赖与优化",
+        "keepAlive": true,
         "component": "modpack-automation",
         "icon": "Network",
         "group": "运行",
@@ -8823,6 +10066,21 @@
         }
       },
       {
+        "id": "modpack_list_optimization_profiles",
+        "handler": "modpack_list_optimization_profiles",
+        "permission": "read",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
         "id": "modpack_apply_optimization_profile",
         "handler": "modpack_apply_optimization_profile",
         "permission": "write",
@@ -8842,9 +10100,114 @@
           },
           "required": []
         }
+      },
+      {
+        "id": "providers",
+        "handler": "providers",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "readLock",
+        "handler": "readLock",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "auditLock",
+        "handler": "auditLock",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "plan",
+        "handler": "plan",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "required": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "optional": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "excluded": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "maxLength": 160
+              }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "modrinth",
+                  "curseforge"
+                ]
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "required"
+          ]
+        }
+      },
+      {
+        "id": "applyPlan",
+        "handler": "applyPlan",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plan"
+          ]
+        }
       }
     ],
     "tools": [
+      {
+        "name": "modmind_modpack_optimization_profiles",
+        "action": "modpack_list_optimization_profiles",
+        "description": "List built-in conservative modpack optimization profiles with their exact profileId, mods, and declared config patches before applying one."
+      },
       {
         "name": "modmind_modpack_apply_optimization_profile",
         "action": "modpack_apply_optimization_profile",
@@ -8858,8 +10221,9 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-content",
     "name": "文件清单",
-    "version": "1.6.3",
+    "version": "1.6.4",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
@@ -9229,6 +10593,75 @@
         }
       },
       {
+        "id": "modpack_content_query",
+        "handler": "modpack_content_query",
+        "permission": "read",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "manifest",
+                "content",
+                "keybinds"
+              ]
+            },
+            "refresh": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      {
+        "id": "modpack_content_manage",
+        "handler": "modpack_content_manage",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "remove-content",
+                "remove-mod",
+                "sync"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "fileName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "confirmed": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      {
         "id": "modpack_apply_keybinds",
         "handler": "modpack_apply_keybinds",
         "permission": "write",
@@ -9250,9 +10683,75 @@
             "preset"
           ]
         }
+      },
+      {
+        "id": "exportServerPack",
+        "handler": "exportServerPack",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "studioIds": [
+          "minecraft-modpack"
+        ]
+      },
+      {
+        "id": "serverPackManifest",
+        "handler": "serverPackManifest",
+        "permission": "read",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "addServerPackMods",
+        "handler": "addServerPackMods",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "removeServerPackMod",
+        "handler": "removeServerPackMod",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fileName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "fileName"
+          ]
+        }
       }
     ],
     "tools": [
+      {
+        "name": "modmind_modpack_content_query",
+        "action": "modpack_content_query",
+        "description": "Read the current modpack manifest (operation=manifest), tracked content inventory (operation=content, optional refresh=true), or current keybind state and conflicts (operation=keybinds) using the same service as the UI."
+      },
+      {
+        "name": "modmind_modpack_content_manage",
+        "action": "modpack_content_manage",
+        "description": "Manage modpack content entries, mods, and test instance sync: operation=sync synchronizes pack mods and overrides to the test instance; operation=remove-content (requires id and confirmed=true) and operation=remove-mod (requires fileName and confirmed=true) permanently remove entries and must ONLY be called when the user explicitly requests removing them."
+      },
       {
         "name": "modmind_modpack_download_content",
         "action": "modpack_download_content",
@@ -9271,18 +10770,20 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-migration",
     "name": "版本迁移",
-    "version": "1.5.5",
+    "version": "1.5.6",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
       {
         "id": "modpack-migration",
         "label": "版本迁移",
+        "keepAlive": true,
         "component": "modpack-migration",
         "icon": "ArrowRightLeft",
-        "group": "运行",
-        "order": 50
+        "group": "项目",
+        "order": 46
       }
     ],
     "capabilities": [
@@ -9578,7 +11079,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "modpack-mods",
     "name": "模组列表",
-    "version": "1.5.6",
+    "version": "1.5.8",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -10404,6 +11905,89 @@
             "projectId"
           ]
         }
+      },
+      {
+        "id": "removeMod",
+        "handler": "removeMod",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fileName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "fileName"
+          ]
+        }
+      },
+      {
+        "id": "modpack_download_batch",
+        "handler": "modpack_download_batch",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "start",
+                "state",
+                "cancel"
+              ]
+            },
+            "versions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "enum": [
+                      "modrinth",
+                      "curseforge"
+                    ]
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,160}$"
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,160}$"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "projectId",
+                  "versionId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "taskId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "waitSeconds": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            }
+          }
+        }
       }
     ],
     "tools": [
@@ -10436,6 +12020,11 @@
         "name": "modmind_mcmod_files",
         "action": "mcmod_files",
         "description": "List public MC百科 file metadata for one numeric project ID. This tool excludes download tokens, cookies, captcha data, and download actions."
+      },
+      {
+        "name": "modmind_modpack_download_batch",
+        "action": "modpack_download_batch",
+        "description": "Install multiple exact Modrinth/CurseForge releases and required dependencies in the active Java pack. Start once with versions: [{provider, projectId, versionId}, ...] (1-200). Returns taskId immediately. Poll operation=state with taskId and waitSeconds=20 until completed, failed or cancelled. Check installed, skipped and audit. Use operation=cancel with taskId to stop."
       }
     ]
   },
@@ -10447,6 +12036,7 @@
     "name": "Patchouli 指南书",
     "version": "1.5.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
@@ -10587,7 +12177,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "photon-studio",
     "name": "Photon 特效",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -11013,6 +12603,15 @@
                   "value"
                 ]
               }
+            },
+            "preset": {
+              "type": "string",
+              "enum": [
+                "crescent-trail",
+                "crystal-seal",
+                "sky-pillar"
+              ],
+              "description": "Optional on create. Omit for an empty project."
             }
           },
           "required": [
@@ -11041,12 +12640,12 @@
       {
         "name": "modmind_photon_project_query",
         "action": "projectQuery",
-        "description": "Inspect native Photon FX projects. list searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
+        "description": "Inspect native Photon FX projects. list returns supported create presets and searches photon/ and ldlib2/projects/. overview(file,offset?) pages through objects with UUID parents, tracks and resource references, 60 each per page. Each track includes its first 16 clips and clipCount. Use fields(file,path,offset?) on the track's clips or any compound/list/array for all entries, 80 per page. Use [] for root. output(file,id) returns the current game output revision."
       },
       {
         "name": "modmind_photon_project_edit",
         "action": "projectEdit",
-        "description": "Create or import (base64) a new .fxproj. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
+        "description": "Create an editable .fxproj with an optional preset (crescent-trail, crystal-seal, sky-pillar), or import a base64 file. For format 5 supply its revision on edits. addObject(type,name,parent?,resource?) uses Photon defaults; fx_instance requires a resource ID. addTrack(trackType?,target?,name?,path?,start?,duration?) supports all eight built-in track types, defaults to activator; target is required for activator, animation, speed and control. path can name a parent group. addClip(path,start,duration?,templateIndex?) appends or clones clips. addSignal(path,name,start) places a signal. remove(path) removes an object data node, track data node, clip or signal. set(changes:[{path,value}]) edits native fields. Supply decimal strings for long values. export(id,outputRevision) writes a NeoForge 1.21.1 .fx and returns its playback command."
       }
     ],
     "studioIds": [
@@ -11067,11 +12666,8 @@
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
     "id": "publishing",
-    "dependencies": [
-      "media-runtime"
-    ],
     "name": "发布",
-    "version": "1.5.8",
+    "version": "1.5.10",
     "hostCapabilities": [
       "modpackExportV2",
       "diagnosticsV1",
@@ -11386,6 +12982,20 @@
           "type": "object",
           "properties": {}
         }
+      },
+      {
+        "id": "exportServerPack",
+        "handler": "exportServerPack",
+        "permission": "write",
+        "projectRequired": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "studioIds": [
+          "minecraft-modpack"
+        ]
       }
     ],
     "tools": [
@@ -11412,7 +13022,7 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "relationships",
     "name": "前置与联动",
-    "version": "1.5.7",
+    "version": "1.5.8",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -12132,6 +13742,78 @@
             "projectPath"
           ]
         }
+      },
+      {
+        "id": "relationships_audit",
+        "handler": "relationships_audit",
+        "permission": "read",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench",
+          "inspiration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "all",
+                "dependencies",
+                "relationships"
+              ],
+              "default": "all"
+            }
+          }
+        }
+      },
+      {
+        "id": "relationships_manage",
+        "handler": "relationships_manage",
+        "permission": "write",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "set-role",
+                "remove-relationship",
+                "remove-dependency"
+              ]
+            },
+            "relationshipId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "required",
+                "optional",
+                "test"
+              ]
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "confirmed": {
+              "type": "boolean"
+            }
+          }
+        }
       }
     ],
     "tools": [
@@ -12169,6 +13851,16 @@
         "name": "modmind_addon_link_project",
         "action": "addon_link_project",
         "description": "Build and link another existing ModMind Java mod project as a required add-on target. The path must point to a ModMind project with the same Minecraft version and Loader."
+      },
+      {
+        "name": "modmind_relationships_audit",
+        "action": "relationships_audit",
+        "description": "List and audit managed dependencies and add-on relationships in the current project using the same service as the UI."
+      },
+      {
+        "name": "modmind_relationships_manage",
+        "action": "relationships_manage",
+        "description": "Update an add-on relationship role (operation=set-role, relationshipId, role) or remove a relationship/dependency (operation=remove-relationship or remove-dependency with confirmed=true). Never call remove-relationship or remove-dependency unless the user explicitly asks to remove it."
       }
     ]
   },
@@ -12178,8 +13870,9 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "resource-packs",
     "name": "资源包",
-    "version": "1.6.2",
+    "version": "1.6.3",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
@@ -12570,6 +14263,7 @@
     "name": "服务端打包组件",
     "version": "1.0.6",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "hostCapabilities": [
@@ -12613,6 +14307,7 @@
     "name": "服务端打包资源",
     "version": "1.0.6",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "capabilities": [
@@ -12652,6 +14347,7 @@
     "name": "检查与导出",
     "version": "1.0.6",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [
@@ -12783,8 +14479,9 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "shader-options",
     "name": "光影选项",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [
@@ -12801,6 +14498,7 @@
       {
         "id": "shader-options",
         "label": "光影选项",
+        "keepAlive": true,
         "component": "ShaderOptions",
         "icon": "SlidersHorizontal",
         "group": "开发",
@@ -12942,6 +14640,7 @@
     "name": "效果预览",
     "version": "1.0.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [
@@ -13026,6 +14725,7 @@
     "name": "光影源码",
     "version": "1.0.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [
@@ -13042,6 +14742,7 @@
       {
         "id": "shader-source",
         "label": "光影源码",
+        "keepAlive": true,
         "component": "ShaderSources",
         "icon": "FileCode2",
         "group": "开发",
@@ -13196,6 +14897,7 @@
     "name": "游戏验证",
     "version": "1.1.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "dependencies": [
@@ -13586,7 +15288,7 @@
       "media-runtime"
     ],
     "name": "声音",
-    "version": "1.5.6",
+    "version": "1.5.8",
     "main": "main.cjs",
     "renderer": "renderer.js",
     "style": "renderer.css",
@@ -13960,6 +15662,7 @@
                 "list",
                 "event",
                 "draft",
+                "validate",
                 "preview"
               ]
             },
@@ -14063,7 +15766,7 @@
       {
         "name": "modmind_sound_library",
         "action": "read",
-        "description": "Read the current Java mod project sound library, one event, the editable studio draft, or preview one locally available audio item. List is paged; preview never downloads Minecraft assets and is limited to 4 MiB."
+        "description": "Read the current Java mod project sound library, one event, the editable studio draft, validate project resources, or preview one locally available audio item. List is paged; preview never downloads Minecraft assets and is limited to 4 MiB."
       },
       {
         "name": "modmind_sound_create",
@@ -14076,8 +15779,9 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "version": "1.5.4",
+    "version": "1.5.5",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "assets": {
@@ -14654,8 +16358,9 @@
     "format": "modmind-feature",
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
-    "version": "1.5.1",
+    "version": "1.5.2",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "assets": {
@@ -14763,7 +16468,7 @@
         "skillAssetGroup": "skills",
         "ai": {
           "workbench": {
-            "instructions": "Minecraft modpack project. Inspect mod manifests, dependency versions, configuration, scripts and resources.\nMODPACK WORKSPACE GUIDANCE:\n- The current project may contain a modpack, an adopted instance, or self-authored modules. Inspect the files and use the layout that best matches the request.\n- Delegate self-authored mod source tasks. Use modmind_modpack_modules list to identify the registered namespace, then modmind_modpack_delegate_module with the concrete requirements, acceptance criteria and relevant pack constraints. The module workbench runs its own agent with module-specific skills, source, dependencies and managed build/test tools. Do not implement module source yourself or load Java development skills into the pack coordinator. Linked module tasks change the original source project.\n- Delegation returns a taskId immediately. Use modmind_modpack_module_task operation=get with waitSeconds:20 until it finishes; continue unrelated pack work while it runs, but do not edit/build that module concurrently. After recovery or a lost ID, operation=list finds saved tasks; list does not collect results. Read every task result before completion or pack build. If a child repeats inspections without progress, operation=cancel stops only that task; wait for cleanup before delegating smaller remaining work. Failed/cancelled/interrupted tasks keep partial edits and a child conversation reference: inspect these before retrying. Report blocked work as unfinished with its recovery path. Review the returned summary, changed files, verification and remaining work. A child answer is not proof of completion. Refine and delegate remaining module work when needed; do not silently claim partial or blocked work is done. Once module work is ready, call modmind_build_project to compile all pack modules and synchronize their current JARs into the pack test instance, then run relevant pack-level checks. No project switching or repeated user instructions are needed. Third-party JARs without registered source cannot receive source-development delegation.\n- Match the request to the bundled modpack authoring, migration, server-pack testing, or release workflow. Use the workflow as an acceptance checklist, not as evidence by itself.\n- Use modmind_modpack_plan followed by modmind_modpack_apply_plan for managed mod files, modmind_modpack_download_content for non-mod pack content, and the dedicated quest, guide, keybind, optimization, migration, and server tools when they cover the operation. Pass reviewed tool output forward instead of reconstructing it.\n- Managed download paths are mandatory when available. Native tools remain available for uncovered work or after the matching managed operation returns an actual failure.\n- Validate content and run the smallest relevant client, server, join, or scenario check before declaring the pack complete.\n- Make the requested changes directly and explain any assumptions or verification results in the final response.",
+            "instructions": "Minecraft modpack project. Inspect mod manifests, dependency versions, configuration, scripts and resources.\nMODPACK WORKSPACE GUIDANCE:\n- The current project may contain a modpack, an adopted instance, or self-authored modules. Inspect the files and use the layout that best matches the request.\n- Delegate self-authored mod source tasks. Use modmind_modpack_modules list to identify the registered namespace, or modmind_modpack_modules create (with name and optional lowercase namespace) to scaffold and register a new self-authored mod under modules/<namespace>, then modmind_modpack_delegate_module with the concrete requirements, acceptance criteria and relevant pack constraints. Never automate or click the ModMind desktop UI to create modules. The module workbench runs its own agent with module-specific skills, source, dependencies and managed build/test tools. Do not implement module source yourself or load Java development skills into the pack coordinator. Linked module tasks change the original source project.\n- Delegation returns a taskId immediately. Use modmind_modpack_module_task operation=get with waitSeconds:20 until it finishes; continue unrelated pack work while it runs, but do not edit/build that module concurrently. After recovery or a lost ID, operation=list finds saved tasks; list does not collect results. Read every task result before completion or pack build. If a child repeats inspections without progress, operation=cancel stops only that task; wait for cleanup before delegating smaller remaining work. Failed/cancelled/interrupted tasks keep partial edits and a child conversation reference: inspect these before retrying. Report blocked work as unfinished with its recovery path. Review the returned summary, changed files, verification and remaining work. A child answer is not proof of completion. Refine and delegate remaining module work when needed; do not silently claim partial or blocked work is done. Once module work is ready, call modmind_build_project to compile all pack modules and synchronize their current JARs into the pack test instance, then run relevant pack-level checks. No project switching or repeated user instructions are needed. Third-party JARs without registered source cannot receive source-development delegation.\n- Match the request to the bundled modpack authoring, migration, server-pack testing, or release workflow. Use the workflow as an acceptance checklist, not as evidence by itself.\n- Use modmind_modpack_plan followed by modmind_modpack_apply_plan for managed mod files. For multiple exact releases, use modmind_modpack_download_batch when available and poll the returned taskId until completion. Use modmind_modpack_download_content for non-mod pack content, and the dedicated quest, guide, keybind, optimization, migration, and server tools when they cover the operation. Pass reviewed tool output forward instead of reconstructing it.\n- Managed download paths are mandatory when available. Native tools remain available for uncovered work or after the matching managed operation returns an actual failure.\n- Validate content and run the smallest relevant client, server, join, or scenario check before declaring the pack complete.\n- Make the requested changes directly and explain any assumptions or verification results in the final response.",
             "skills": [
               "minecraft-modpack-authoring",
               "minecraft-modpack-migration",
@@ -15100,6 +16805,7 @@
     "hostVersion": "1.5.0-plugintest",
     "version": "1.5.0",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "assets": {
@@ -15328,6 +17034,7 @@
     "name": "光影工作台",
     "version": "1.2.4",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "hostCapabilities": [
@@ -15497,8 +17204,9 @@
     "hostVersion": "1.5.0-plugintest",
     "id": "testing",
     "name": "游戏与服务端测试",
-    "version": "1.0.13",
+    "version": "1.0.15",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "hostCapabilities": [
@@ -15506,9 +17214,6 @@
       "testingV1",
       "testingV2",
       "diagnosticsV1"
-    ],
-    "dependencies": [
-      "server-pack-runtime"
     ],
     "capabilities": [
       {
@@ -15531,6 +17236,7 @@
       {
         "id": "minecraft",
         "label": "游戏测试",
+        "keepAlive": true,
         "component": "minecraft",
         "icon": "Gamepad2",
         "group": "测试与构建",
@@ -15549,6 +17255,7 @@
       {
         "id": "modpack-server",
         "label": "服务端测试",
+        "keepAlive": true,
         "component": "modpack-server",
         "icon": "Server",
         "group": "测试与构建",
@@ -15646,6 +17353,55 @@
                   "expect"
                 ]
               }
+            }
+          },
+          "required": [
+            "operation"
+          ]
+        }
+      },
+      {
+        "id": "dual_client",
+        "handler": "dual_client",
+        "permission": "process",
+        "projectRequired": true,
+        "surfaces": [
+          "workbench"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "start",
+                "state",
+                "stop"
+              ]
+            },
+            "username": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "secondUsername": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "maxMemoryMb": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 16384
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 640,
+              "maximum": 3840
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 360,
+              "maximum": 2160
             }
           },
           "required": [
@@ -16325,6 +18081,14 @@
             },
             "acceptEula": {
               "type": "boolean"
+            },
+            "engine": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "internal",
+                "serverpackcreator"
+              ]
             }
           },
           "required": []
@@ -17460,7 +19224,7 @@
       {
         "name": "modmind_test_session",
         "action": "test_session",
-        "description": "Manage owned game sessions. For Java Mod multiplayer, start modmind_local_server first, then start two rendered players with distinct usernames and its serverSessionId. Poll each player's sessionId until ready and joinVerified, and address actions and stop by player sessionId. Without a server, rendered starts at the title screen. Capabilities reports backend limits. Pause/resume AI input or takeover for human input. Velocity 4.3.1 supports a loopback Paper 26.3 world."
+        "description": "Java Mod projects can run two visible Minecraft clients at the same time on one local test server. Call capabilities for maxPlayers and localModServer. Start modmind_local_server once and use its sessionId as serverSessionId in two separate modmind_test_session calls with operation=start, mode=rendered, backend=background, and distinct usernames such as PlayerA and PlayerB. Keep the first client running while starting the second. Poll each returned player sessionId for ready=true and joinVerified=true, then use that ID to capture, act, take over, or stop. A rendered session without a server can start at the title screen. Velocity 4.3.1 supports a loopback Paper 26.3 world."
       },
       {
         "name": "modmind_test_observe",
@@ -17495,7 +19259,7 @@
       {
         "name": "modmind_modpack_build_server",
         "action": "modpack_build_server",
-        "description": "Deterministically build the initial server pack by invoking the pinned open-source ServerPackCreator CLI. This tool does not use AI, does not modify the AI workspace, and excludes unknown-side mods by default; return the generated manifest, skipped mods, engine version and log path."
+        "description": "Build the server pack. Auto uses the installed ServerPackCreator component for packs with mods, otherwise the built-in engine. Explicit serverpackcreator requires the component. Returns the manifest, skipped mods and engine."
       },
       {
         "name": "modmind_modpack_verify_server_join",
@@ -17534,25 +19298,41 @@
     "apiVersion": 2,
     "hostVersion": "1.5.0-plugintest",
     "id": "versions",
-    "name": "版本记录",
-    "version": "1.5.6",
+    "name": "备份",
+    "version": "1.5.8",
     "main": "main.cjs",
+    "rendererLoading": "pages-only",
     "renderer": "renderer.js",
     "style": "renderer.css",
     "views": [
       {
         "id": "snapshots",
-        "label": "版本记录",
+        "label": "备份",
         "component": "snapshots",
         "icon": "History",
         "group": "项目",
         "order": 50
+      },
+      {
+        "id": "project-migration",
+        "label": "版本迁移",
+        "component": "project-migration",
+        "icon": "ArrowRightLeft",
+        "group": "项目",
+        "order": 46
+      },
+      {
+        "id": "project-git",
+        "label": "Git",
+        "component": "project-git",
+        "icon": "GitBranch",
+        "group": "开发"
       }
     ],
     "capabilities": [
       {
         "id": "versions",
-        "name": "版本记录",
+        "name": "备份",
         "description": "创建、查看、恢复和删除项目快照，管理 Git 版本以及 Java 与服务端插件迁移。安装并启用后才可使用；能力目录不代表当前工具已经开放。"
       }
     ],
@@ -18061,6 +19841,8 @@
                 "push",
                 "merge",
                 "rebase",
+                "createSnapshot",
+                "restoreSnapshot",
                 "deleteSnapshots"
               ]
             },
@@ -18069,6 +19851,15 @@
             },
             "name": {
               "type": "string"
+            },
+            "label": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
             },
             "remote": {
               "type": "string"
@@ -18107,7 +19898,7 @@
       {
         "name": "modmind_version_manage",
         "action": "manage",
-        "description": "Perform version-management commands in the current project: initialize, commit, createBranch, fetch, pull, push, merge or rebase. Use operation-specific fields and review project status before changes. deleteSnapshots permanently removes the explicit ids after the user confirms (confirmed=true). Migration and active AI recovery backups remain protected. Returns deletedIds, per-item failures, and remainingCount; never imply failed items were removed."
+        "description": "Perform version-management commands in the current project: initialize, commit, createBranch, fetch, pull, push, merge, rebase, createSnapshot (optional label), restoreSnapshot (id + confirmed=true), or deleteSnapshots (ids + confirmed=true). Never proactively call push, merge, rebase, restoreSnapshot, or deleteSnapshots unless the user explicitly asks for that specific action. Migration and active AI recovery backups remain protected."
       }
     ]
   }

@@ -86,14 +86,19 @@
 .app-shell .image-workflow-library .image-tool-button { margin: 0; width: auto; }
 .app-shell .image-workflow-canvas { min-width: 0; }
 
-.app-shell .agent-workbench-header { padding: 8px 16px; min-height: 48px; backdrop-filter: none; }
+.app-shell .conversation-page-header {
+  position: relative; z-index: 4; box-sizing: border-box; flex: 0 0 auto; min-height: 48px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 16px; background: var(--studio-canvas); backdrop-filter: none;
+}
+.app-shell .conversation-page-header :is(button, summary):focus-visible { outline: 2px solid var(--theme-focus); outline-offset: -2px; }
 .agent-workbench-header > .agent-conversation-picker { flex: 1; min-width: 0; }
-.agent-workbench-header .agent-conversation-title {
+.conversation-page-header .agent-conversation-title {
   min-inline-size: 0; max-inline-size: 100%; margin: 0;
   color: var(--agent-text-1); font-size: 14px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
 }
-.agent-workbench-header > h1.agent-conversation-title { flex: 0 1 auto; }
+.conversation-page-header > h1.agent-conversation-title { flex: 0 1 auto; }
 .agent-conversation-title > span {
   display: inline-block; max-inline-size: 100%; vertical-align: bottom;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

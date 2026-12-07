@@ -41,13 +41,13 @@ try {
   await app.evaluate(({ dialog }, { archive, destination }) => {
     dialog.showOpenDialog = async (...args) => ({ canceled: false, filePaths: [args.at(-1).properties.includes('openDirectory') ? destination : archive] })
   }, { archive, destination })
-  await page.getByRole('button', { name: /^接管现有项目/ }).click()
+  await page.getByRole('button', { name: /^导入项目或恢复备份/ }).click()
   await page.getByRole('button', { name: /^压缩包/ }).click()
-  await page.getByRole('button', { name: '接管此整合包', exact: true }).waitFor()
+  await page.getByRole('button', { name: '导入此整合包', exact: true }).waitFor()
   assert.match(await page.getByRole('dialog').innerText(), /50 个远程文件（其中 48 个 Mod）/)
   await page.screenshot({ path: path.join(run, 'detected.png') })
   console.log('Detected:', await page.getByRole('dialog').innerText())
-  await page.getByRole('button', { name: '接管此整合包', exact: true }).click()
+  await page.getByRole('button', { name: '导入此整合包', exact: true }).click()
   poll = setInterval(async () => {
     const text = await page.locator('body').innerText().catch(() => '')
     const detail = text.slice(-2200)

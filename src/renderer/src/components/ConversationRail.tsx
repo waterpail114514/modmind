@@ -1,3 +1,9 @@
+import { Fragment } from 'react'
+import { type accountQuotaBalance, groupQuotaCredits } from '../../../shared/quotaCredits'
+import { forkThread, threadSnapshot } from '../chatMenuActions'
+import { ThreadContextMenu, type ThreadAction } from './ThreadContextMenu'
+import { useThreadOrganization } from './useThreadOrganization'
+import { usePromptDialog } from './InteractionDialogs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Archive,
@@ -9,6 +15,7 @@ import {
   CircleStop,
   Clock3,
   Code2,
+  Download,
   Ellipsis,
   Folder,
   FolderOpen,
@@ -25,6 +32,7 @@ import {
   Sun,
   Sword,
   UserRound,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import type {
@@ -35,10 +43,13 @@ import type {
   RecentProjectEntry,
 } from '../../../shared/types'
 import type { NavigationEntry } from '../navigationDefinitions'
+import { useFeatureNotice } from '../useFeatureStore'
+import { FeatureStatusBadge, featureStatusLabels } from './FeatureStatusBadge'
 import { useSidebarProjects } from './useSidebarProjects'
+import { describeClientFailure } from '../../../shared/clientFailure'
 import './conversationRail.css'
 
-type Action = { label: string; run: () => void | Promise<unknown>; danger?: boolean }
+type Action = { thread?: Entry; label: string; run: () => void | Promise<unknown>; danger?: boolean }
 type Panel = 'home' | 'chats' | 'settings'
 type Entry = { project: ProjectInfo; row: ConversationSummary }
 type Menu = {
@@ -50,12 +61,13 @@ type Menu = {
   focus: boolean
 }
 interface Props {
+  notice?: {view:string;label:string}
   tools: NavigationEntry[]
   pinIds: string[]
   onPin: (id: string) => void
   onOrder: (source: string, target: string, after: boolean) => void
   onTool: (item: NavigationEntry) => void
-  onStore: () => void
+  onStore: (showNotices?: boolean) => void
   onCreateProject: () => void
   onRenameProject: (project: ProjectInfo) => void
   onAccount: () => void
@@ -63,9 +75,13 @@ interface Props {
   dark: boolean
   connected: boolean
   username?: string
-  avatar: React.ReactNode
+  renderAvatar: (placement: 'rail' | 'menu') => React.ReactNode
+  quota?: ReturnType<typeof accountQuotaBalance>
+  update?: { label: string; onClick: () => void }
   onDelete: (project: ProjectInfo, row: ConversationSummary) => Promise<boolean>
   projects: ProjectInfo[]
+  expandedProjects: ReadonlySet<string> | null
+  onToggleProject: (path: string) => void
   project: ProjectInfo | null
   view: string
   surface: AiSurface
@@ -82,6 +98,7 @@ interface Props {
   ) => Promise<void>
   onChange: (project: ProjectInfo, row: ConversationSummary) => void
 }
+export const isPinnableRailTool = (id: string): boolean => id !== 'features'
 const builtinIcons: Partial<Record<string, LucideIcon>> = {
   code: Code2,
   'item-editor': Sword,
@@ -109,10 +126,16 @@ function taskMark(run?: AiProjectRun) {
 }
 export function ConversationRail(props: Props) {
   const { project, surface, tools, pinIds, showChats } = props
+  const { newCount, updateIds } = useFeatureNotice()
+  const featureNotice = [newCount && `${newCount} 个新功能`, updateIds.size && `${updateIds.size} 个可更新`].filter(Boolean).join('，')
+  const openStore = () => props.onStore(Boolean(featureNotice))
   const [archive, setArchive] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [search, setSearch] = useState('')
-  const [folded, setFolded] = useState(new Set<string>())
+  const [search, setSearchText] = useState('')
+  const [foldedSearchProjects, setFoldedSearchProjects] = useState(new Set<string>())
+  const organization = useThreadOrganization()
+  const { prompt, dialog: promptDialog } = usePromptDialog()
+  const [showAll, setShowAll] = useState(new Set<string>())
   const [library, setLibrary] = useState<RecentProjectEntry[]>([])
   const [error, setError] = useState('')
   const [version, bump] = useState(0)
@@ -134,6 +157,33 @@ export function ConversationRail(props: Props) {
   const projectOrder = useRef<string[]>([])
   const [activePath, setActivePath] = useState('')
   const actionId = useRef(0)
+  const [renderedChats, setRenderedChats] = useState(showChats)
+  const [closingChats, setClosingChats] = useState(false)
+  const [animatePanelOpen, setAnimatePanelOpen] = useState(false)
+  const prevShowChats = useRef(showChats)
+  useEffect(() => {
+    const wasOpen = prevShowChats.current
+    prevShowChats.current = showChats
+    if (showChats) {
+      if (!wasOpen) setAnimatePanelOpen(true)
+      setClosingChats(false)
+      setRenderedChats(true)
+      return
+    }
+    if (!renderedChats) return
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) {
+      setClosingChats(false)
+      setRenderedChats(false)
+      return
+    }
+    setClosingChats(true)
+    const closeTimer = window.setTimeout(() => {
+      setClosingChats(false)
+      setRenderedChats(false)
+    }, 230)
+    return () => window.clearTimeout(closeTimer)
+  }, [showChats, renderedChats])
   useEffect(() => {
     let disposed = false
     if (showChats)
@@ -158,8 +208,13 @@ export function ConversationRail(props: Props) {
   const paths = [...order].sort((a, b) => Number(pinned.has(b)) - Number(pinned.has(a)))
   const scopeKey = (path: string) => JSON.stringify([surface, path])
   const query = search.trim().toLocaleLowerCase()
+  const projectExpanded = (path: string) => props.expandedProjects?.has(path) ?? (path === project?.path)
+  function setSearch(value: string) {
+    setSearchText(value)
+    setFoldedSearchProjects(new Set())
+  }
   const { groups, refresh } = useSidebarProjects(
-    paths.filter((p) => query || !folded.has(scopeKey(p))),
+    query || archive ? paths : paths.filter(projectExpanded),
     showChats,
     version,
   )
@@ -255,7 +310,7 @@ export function ConversationRail(props: Props) {
     setError('')
     void Promise.resolve()
       .then(action)
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError(describeClientFailure(e)))
   }
   function context(anchor: HTMLElement, actions: Action[], x?: number, y?: number) {
     clearTip()
@@ -323,13 +378,9 @@ export function ConversationRail(props: Props) {
     setActivePath(owner.path)
     try {
       await props.onOpen(owner, target, row, create, discussion)
+      if (row && organization.flags({project:owner,row}).unread) organization.update({project:owner,row},{unread:false})
       if (ticket === actionId.current) {
         setArchive(false)
-        setFolded((old) => {
-          const next = new Set(old)
-          next.delete(JSON.stringify([target, owner.path]))
-          return next
-        })
         bump((n) => n + 1)
       }
     } finally {
@@ -351,8 +402,9 @@ export function ConversationRail(props: Props) {
     { label: archive ? '显示当前对话' : '查看已归档', run: swapArchive },
     { label: '新建只读讨论', run: () => create('workspace', project, true) },
   ]
+  // The avatar itself opens the page; the menu keeps the same entry plus theme, so both paths agree.
   const accountActions: Action[] = [
-    { label: '账号与设备', run: props.onAccount },
+    { label: '个人主页', run: props.onAccount },
     { label: '设置', run: () => props.onNavigate('settings') },
     { label: themeName(props.dark), run: props.onTheme },
   ]
@@ -385,28 +437,53 @@ export function ConversationRail(props: Props) {
     bump((n) => n + 1)
   }
   function rowActions(e: Entry): Action[] {
-    if (e.row.archived)
-      return [
-        { label: '恢复到对话列表', run: () => change(e, 'archive') },
-        {
-          label: '永久删除…',
-          danger: true,
-          run: async () => {
-            if (await props.onDelete(e.project, e.row)) bump((n) => n + 1)
-          },
-        },
-      ]
-    return [
-      { label: e.row.pinned ? '取消置顶' : '置顶', run: () => change(e, 'pin') },
-      {
-        label: '重命名…',
-        run: () => {
-          setName(e.row.title)
-          setEditing(e)
-        },
-      },
-      { label: '归档', run: () => change(e, 'archive') },
-    ]
+    return [{ label: e.row.title, thread: e, run: () => open(e.project, e.row.surface, e.row) }]
+  }
+  async function threadAction(e: Entry, action: ThreadAction, value?: string) {
+    const {project: owner, row} = e
+    const flags = organization.flags(e)
+    switch (action) {
+      case 'rename': setName(row.title); setEditing(e); return
+      case 'pin': case 'archive': return change(e, action)
+      case 'unread': return organization.update(e, {unread: !flags.unread})
+      case 'section': return organization.update(e, {section: value})
+      case 'newSection': {
+        const section = await prompt({title:'新建分区',inputLabel:'分区名称',confirmLabel:'移入分区'})
+        if (section?.trim()) organization.update(e, {section:section.trim()})
+        return
+      }
+      case 'fork': case 'namedFork': {
+        const title = action === 'namedFork' ? await prompt({title:'创建聊天分支',inputLabel:'分支名称',value:row.title+'（分支）',confirmLabel:'创建'}) : undefined
+        if (title === null) return
+        const branch = await forkThread(e, title)
+        props.onChange(owner, branch); bump(n => n + 1)
+        return open(owner,branch.surface,branch)
+      }
+      case 'project': return open(owner,row.surface,row)
+      case 'move': {
+        const target = value && byPath.get(value)
+        if (!target) return
+        const moved = await window.modmind.conversations.move(owner.path, target.path, row.id)
+        organization.update({project:target,row:moved}, flags)
+        organization.update(e, { section: '', unread: false })
+        props.onChange(owner, { ...row, archived: true })
+        props.onChange(target, moved)
+        bump(n => n + 1)
+        if (!moved.archived) return open(target, moved.surface, moved)
+        return
+      }
+      case 'copyTitle': return navigator.clipboard.writeText(row.title)
+      case 'copyId': return navigator.clipboard.writeText(row.id)
+      case 'copyText': return navigator.clipboard.writeText((await threadSnapshot(e)).markdown)
+      case 'delete': {
+        if (await props.onDelete(owner, row)) {
+          props.onChange(owner, { ...row, archived: true })
+          organization.update(e, { section: '', unread: false })
+          bump(n => n + 1)
+        }
+        return
+      }
+    }
   }
   function railTip(el: HTMLElement, label: string) {
     if (menu || el.getAttribute('aria-expanded') === 'true') return
@@ -427,9 +504,12 @@ export function ConversationRail(props: Props) {
     else timer.current = setTimeout(show, 480)
   }
   function toolActions(t: NavigationEntry): Action[] {
+    const label = t.id === 'features' ? '功能与下载' : t.label
     return [
-      { label: '打开' + t.label, run: () => props.onTool(t) },
-      { label: pinIds.includes(t.id) ? '取消固定' : '固定到侧栏', run: () => props.onPin(t.id) },
+      { label: '打开' + label, run: t.id === 'features' ? openStore : () => props.onTool(t) },
+      ...(isPinnableRailTool(t.id)
+        ? [{ label: pinIds.includes(t.id) ? '取消固定' : '固定到侧栏', run: () => props.onPin(t.id) }]
+        : []),
     ]
   }
   function railButton(
@@ -440,7 +520,8 @@ export function ConversationRail(props: Props) {
     click: (el: HTMLButtonElement, focus: boolean) => void,
     more?: 'tools' | 'account',
   ) {
-    const reorderable = !more && pinIds.includes(id) && id !== 'home' && id !== 'chats'
+    const reorderable = !more && isPinnableRailTool(id) && pinIds.includes(id) && id !== 'home' && id !== 'chats'
+    const current = props.view === id || (id === 'tools' && props.view === 'features')
     return (
       <button
         key={id}
@@ -477,8 +558,10 @@ export function ConversationRail(props: Props) {
         className="icon-button rail-button"
         ref={more === 'tools' ? toolsButton : undefined}
         data-onboarding-nav={id === 'chats' ? 'workspace' : id}
+        data-tour={id === 'home' ? 'rail-home' : id === 'tools' ? 'rail-tools' : id === 'account' ? 'rail-account' : id === 'chats' ? 'rail-chats' : undefined}
         aria-label={label}
-        aria-current={props.view === id ? 'page' : undefined}
+        aria-description={id === props.notice?.view ? props.notice.label : id === 'tools' && featureNotice ? featureNotice : undefined}
+        aria-current={current ? 'page' : undefined}
         aria-expanded={more ? menu?.kind === more : undefined}
         aria-haspopup={more ? 'dialog' : undefined}
         onPointerEnter={(e) => {
@@ -491,7 +574,7 @@ export function ConversationRail(props: Props) {
           if (more) leavePopup(e.relatedTarget)
         }}
         onFocus={(e) => {
-          if (e.currentTarget.matches(':focus-visible')) railTip(e.currentTarget, label)
+          if (e.currentTarget.matches(':focus-visible')) railTip(e.currentTarget, id === 'tools' && featureNotice ? label + ' · ' + featureNotice : label)
         }}
         onBlur={clearTip}
         {...contextEvents(actions)}
@@ -503,7 +586,7 @@ export function ConversationRail(props: Props) {
           contextEvents(actions).onKeyDown(e)
           if (reorderable && e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
             e.preventDefault()
-            const shown = pinIds.filter((k) => directory.some((item) => item.id === k))
+            const shown = pinIds.filter((k) => isPinnableRailTool(k) && directory.some((item) => item.id === k))
             const down = e.key === 'ArrowDown'
             const target = shown[shown.indexOf(id) + (down ? 1 : -1)]
             if (target) props.onOrder(id, target, down)
@@ -520,24 +603,29 @@ export function ConversationRail(props: Props) {
     )
   }
   const directory = tools.filter((t) => !['workspace', 'inspiration', 'settings'].includes(t.id))
+  const projectTools = directory.filter(tool => tool.id !== 'features')
   function toolRow(t: NavigationEntry) {
     const Icon = builtinIcons[t.id] ?? t.icon,
-      pinnedTool = pinIds.includes(t.id),
+      pinnable = isPinnableRailTool(t.id),
+      pinnedTool = pinnable && pinIds.includes(t.id),
       label = t.id === 'features' ? '功能与下载' : t.label
+    const badge = t.id === 'features' && newCount > 0 ? 'new' : t.featureId && updateIds.has(t.featureId) ? 'update' : undefined
     return (
       <div key={t.id} className="popover-row" {...contextEvents(toolActions(t))}>
-        <button className="popover-option" data-tool-id={t.id} onClick={() => act(() => props.onTool(t))}>
+        <button className="popover-option" data-tool-id={t.id} aria-label={label} aria-description={badge && featureStatusLabels[badge]} onClick={() => act(t.id === 'features' ? openStore : () => props.onTool(t))}>
           <Icon />
-          <span className="truncate">{label}</span>
+          <span className="popover-tool-name"><span className="truncate">{label}</span>{badge && <FeatureStatusBadge kind={badge} />}{props.notice?.view===t.id && props.notice.label && <span className="thread-unread-dot" aria-label={props.notice.label}/>}</span>
         </button>
-        <button
-          className="icon-button popover-pin"
-          aria-label={(pinnedTool ? '取消固定' : '固定') + label}
-          aria-pressed={pinnedTool}
-          onClick={() => props.onPin(t.id)}
-        >
-          <Pin />
-        </button>
+        {pinnable && (
+          <button
+            className="icon-button popover-pin"
+            aria-label={(pinnedTool ? '取消固定' : '固定') + label}
+            aria-pressed={pinnedTool}
+            onClick={() => props.onPin(t.id)}
+          >
+            <Pin />
+          </button>
+        )}
       </div>
     )
   }
@@ -546,7 +634,8 @@ export function ConversationRail(props: Props) {
       const p = byPath.get(path)!,
         group = groups[path],
         key = scopeKey(path),
-        expanded = Boolean(query) || !folded.has(key)
+        expanded = query ? !foldedSearchProjects.has(path) : projectExpanded(path)
+      const sectionOf = (row: ConversationSummary) => organization.flags({project:p,row}).section ?? ''
       const rows = (group?.rows ?? [])
         .filter(
           (r) =>
@@ -554,8 +643,13 @@ export function ConversationRail(props: Props) {
             Boolean(r.archived) === archive &&
             (!query || r.title.toLocaleLowerCase().includes(query) || p.name.toLocaleLowerCase().includes(query)),
         )
-        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt))
+        .sort((a, b) => sectionOf(a).localeCompare(sectionOf(b)) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt))
       if ((query || archive) && group && !group.error && !rows.length) return null
+      const limitRows = !searchOpen && !query && !archive && rows.length > 5
+      const showMore = showAll.has(key)
+      const visibleRows = limitRows && !showMore
+        ? rows.filter((row, index) => index < 5 || (path === project?.path && row.id === props.selected))
+        : rows
       const pActions = projectActions(p)
       return (
         <section key={path} className="project-group" data-project-path={path}>
@@ -565,16 +659,17 @@ export function ConversationRail(props: Props) {
               className="group-head"
               aria-current={path === project?.path ? 'location' : undefined}
               aria-expanded={expanded}
-              onClick={() =>
-                setFolded((old) => {
+              onClick={() => {
+                if (!query) return props.onToggleProject(path)
+                setFoldedSearchProjects((old) => {
                   const next = new Set(old)
-                  if (next.has(key)) next.delete(key)
-                  else next.add(key)
+                  if (next.has(path)) next.delete(path)
+                  else next.add(path)
                   return next
                 })
-              }
+              }}
             >
-              {expanded ? <ChevronDown /> : <ChevronRight />}
+              <ChevronRight className={expanded ? 'group-chevron expanded' : 'group-chevron'} />
               {expanded ? <FolderOpen /> : <Folder />}
               <span className="truncate">{p.name}</span>
             </button>
@@ -585,14 +680,15 @@ export function ConversationRail(props: Props) {
             </span>
           </div>
           {expanded && (
-            <div>
-              {rows.map((row) => {
+            <div className="project-group-threads">
+              {visibleRows.map((row, index) => {
                 const entry = { project: p, row },
                   mark = taskMark(group?.runs.find((r) => r.conversationId === row.id)),
                   actions = rowActions(entry)
                 return (
+                  <Fragment key={row.id}>
+                  {sectionOf(row) && (index === 0 || sectionOf(row) !== sectionOf(visibleRows[index-1])) && <div className="thread-section-title">{sectionOf(row)}</div>}
                   <div
-                    key={row.id}
                     className="session-line rail-thread"
                     {...contextEvents(actions)}
                     onPointerEnter={(e) => {
@@ -611,6 +707,7 @@ export function ConversationRail(props: Props) {
                       type="button"
                       className="thread-row"
                       data-thread={row.id}
+                      data-unread={organization.flags(entry).unread || undefined}
                       aria-current={path === project?.path && props.selected === row.id ? 'true' : undefined}
                       onClick={(e) =>
                         row.archived ? context(e.currentTarget, actions) : act(() => open(p, surface, row))
@@ -618,6 +715,7 @@ export function ConversationRail(props: Props) {
                     >
                       <span className="truncate">{row.title}</span>
                       <span className="row-marks">
+                        {organization.flags(entry).unread && <i className="thread-unread-dot" aria-label="未读" />}
                         {row.pinned && <Pin />}
                         {mark && (
                           <span className={mark.css} title={mark.label} aria-label={mark.label}>
@@ -652,9 +750,25 @@ export function ConversationRail(props: Props) {
                         <Ellipsis />
                       </button>
                     </span>
-                  </div>
+                  </div></Fragment>
                 )
               })}
+              {limitRows && (showMore || visibleRows.length < rows.length) && (
+                <button
+                  type="button"
+                  className="more-threads"
+                  aria-expanded={showMore}
+                  onClick={() => setShowAll(old => {
+                    const next = new Set(old)
+                    if (next.has(key)) next.delete(key)
+                    else next.add(key)
+                    return next
+                  })}
+                >
+                  {showMore ? '收起对话' : `还有 ${rows.length - visibleRows.length} 条对话`}
+                  <ChevronDown aria-hidden="true" />
+                </button>
+              )}
               {group?.error ? (
                 <div className="thread-empty" role="alert">
                   {group.error} <button onClick={refresh}>重试</button>
@@ -671,7 +785,7 @@ export function ConversationRail(props: Props) {
   return (
     <div className="mm-navigation">
       <aside className="tool-rail conversation-rail" aria-label="主侧栏">
-        <nav className="tool-rail-nav" aria-label="常驻入口">
+        <nav className="tool-rail-nav" aria-label="常驻入口" data-tour="rail-primary">
           {railButton(
             'home',
             '主页',
@@ -699,7 +813,7 @@ export function ConversationRail(props: Props) {
         {railButton(
           'tools',
           '功能',
-          <LayoutGrid />,
+          <><LayoutGrid />{featureNotice && <span className="rail-feature-dot" aria-hidden="true" />}</>,
           [
             {
               label: '浏览功能',
@@ -707,36 +821,53 @@ export function ConversationRail(props: Props) {
                 if (toolsButton.current) popup('tools', toolsButton.current, true)
               },
             },
-            { label: '功能与下载', run: props.onStore },
+            { label: '功能与下载', run: openStore },
           ],
-          (el, f) => popup('tools', el, f),
+          // The grid button opens the feature store directly; hover/keyboard/context keep the project tools popover.
+          () => act(openStore),
           'tools',
         )}
         <div className="rail-separator" />
         <nav id="pinned-rail-nav" className="tool-rail-nav" aria-label="已固定工具">
-          {pinIds.map((id) => {
+          {(props.notice?.label && !pinIds.includes(props.notice.view) ? [...pinIds,props.notice.view] : pinIds).map((id) => {
+            if (!isPinnableRailTool(id)) return null
             const t = directory.find((tool) => tool.id === id)
             if (!t) return null
             const Icon = builtinIcons[t.id] ?? t.icon
-            return railButton(t.id, t.label, <Icon />, toolActions(t), () => props.onTool(t))
+            return railButton(t.id, t.label, <><Icon />{props.notice?.view === t.id && props.notice.label && <span className="rail-feature-dot" aria-label={props.notice.label}/>}</>, toolActions(t), () => props.onTool(t))
           })}
         </nav>
         <div className="rail-footer">
+          {props.update && (
+            <button type="button" className="icon-button rail-update" aria-label={props.update.label}
+              aria-haspopup="dialog" onClick={props.update.onClick}>
+              <span className="rail-update-disc"><Download aria-hidden="true" /></span>
+            </button>
+          )}
           {railButton(
             'account',
             '账户',
             <>
-              {props.avatar}
+              {props.renderAvatar('rail')}
               {!props.connected && <span className="rail-alert" />}
             </>,
             accountActions,
-            (el, f) => popup('account', el, f),
+            // The avatar opens the account page; the menu stays on hover for theme and settings.
+            () => props.onAccount(),
             'account',
           )}
         </div>
       </aside>
-      {showChats && (
-        <aside className="workbench-panel" id="workbench-panel" aria-label="工作台侧栏">
+      {renderedChats && (
+        <aside
+          className="workbench-panel"
+          id={showChats ? 'workbench-panel' : undefined}
+          data-tour={showChats ? 'workbench-panel' : undefined}
+          data-state={closingChats ? 'closing' : animatePanelOpen ? 'opening' : 'open'}
+          aria-hidden={closingChats || undefined}
+          aria-label="工作台侧栏"
+        >
+          <div className="workbench-panel-inner">
           <header className="panel-head">
             <h1>对话</h1>
             <button
@@ -759,7 +890,7 @@ export function ConversationRail(props: Props) {
               <SquarePen />
             </button>
           </header>
-          <div className="panel-tabs" role="tablist" aria-label="工作台视图">
+          <div className="panel-tabs" data-active={surface} role="tablist" aria-label="工作台视图">
             {(['workspace', 'inspiration'] as const).map((tab) => (
               <button
                 key={tab}
@@ -825,6 +956,7 @@ export function ConversationRail(props: Props) {
           <button className="archive-switch" aria-pressed={archive} onClick={swapArchive}>
             {archive ? '返回当前对话列表' : '已归档'}
           </button>
+          </div>
         </aside>
       )}
       {menu && (
@@ -834,12 +966,13 @@ export function ConversationRail(props: Props) {
           onPointerLeave={(e) => {
             if (menu.kind !== 'context') leavePopup(e.relatedTarget)
           }}
-          className={menu.kind === 'context' ? 'context-list' : 'popover'}
+          className={menu.kind === 'context' ? (menu.actions?.[0]?.thread ? 'context-list thread-context-shell' : 'context-list') : 'popover'}
+          data-kind={menu.kind}
           role={menu.kind === 'context' ? 'menu' : 'dialog'}
           aria-label={menu.kind === 'tools' ? '更多工具' : menu.kind === 'account' ? '账户菜单' : '侧栏操作'}
         >
           {menu.kind === 'context' ? (
-            menu.actions?.map((a) => (
+            menu.actions?.[0]?.thread ? <ThreadContextMenu entry={menu.actions[0].thread} projects={[...byPath.values()]} {...organization.flags(menu.actions[0].thread)} unread={!!organization.flags(menu.actions[0].thread).unread} sections={organization.sections} run={(action, value) => act(() => threadAction(menu.actions![0].thread!, action, value))} /> : menu.actions?.map((a) => (
               <button
                 key={a.label}
                 type="button"
@@ -852,29 +985,34 @@ export function ConversationRail(props: Props) {
             ))
           ) : menu.kind === 'tools' ? (
             <>
-              <span className="popover-caption">项目工具</span>
-              {directory.filter((t) => !['features', 'plugins'].includes(t.id)).map(toolRow)}
-              <div className="popover-divider" />
-              <span className="popover-caption">应用</span>
-              {directory.filter((t) => ['features', 'plugins'].includes(t.id)).map(toolRow)}
+              {projectTools.length > 0 && <div className="popover-tool-list">
+                <span className="popover-caption">项目工具</span>
+                {projectTools.map(toolRow)}
+              </div>}
+              <div className="popover-tool-footer">
+                {directory.filter((t) => t.id === 'features').map(toolRow)}
+              </div>
             </>
           ) : (
             <>
               <div className="account-person">
-                {props.avatar}
+                {props.renderAvatar('menu')}
                 <div>
                   <strong>{props.username || 'ModMind'}</strong>
-                  <small className={props.connected ? '' : 'disconnected'}>
-                    {props.connected ? '设备已连接' : '设备未连接'}
-                  </small>
+                  {!props.connected ? <small className="disconnected">设备未连接</small>
+                    : props.quota?.status === 'custom-provider' ? <small>自定义 API</small>
+                    : <small className="account-quota" title="ModMind 额度">
+                      {props.quota?.credits ? `◈ ${groupQuotaCredits(props.quota.credits)}` : '—'}
+                    </small>}
                 </div>
               </div>
               <div className="popover-divider" />
               {accountActions.map((a, i) => {
                 const Icon = [UserRound, Settings, props.dark ? Sun : Moon][i]
+                const tourId = i === 0 ? 'account-menu-profile' : i === 1 ? 'account-menu-settings' : 'account-menu-theme'
                 return (
                   <div key={a.label} className="popover-row">
-                    <button className="popover-option" onClick={() => act(a.run)}>
+                    <button className="popover-option" data-tour={tourId} onClick={() => act(a.run)}>
                       <Icon />
                       {a.label}
                     </button>
@@ -939,10 +1077,12 @@ export function ConversationRail(props: Props) {
           </form>
         </dialog>
       )}
+      {promptDialog}
       {error && (
         <div className="navigation-error" role="alert">
-          {error}
-          <button onClick={() => setError('')}>关闭</button>
+          <CircleAlert aria-hidden="true" />
+          <span>{error}</span>
+          <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setError('')}><X aria-hidden="true" /></button>
         </div>
       )}
     </div>

@@ -45,12 +45,16 @@ export function supportsHeadlessMc(loader: ProjectInfo['loader']): loader is Jav
   return loader === 'fabric' || loader === 'forge' || loader === 'neoforge'
 }
 
+export function headlessProfileArgument(id: string): string {
+  if (!/^[\p{L}\p{N}._+][\p{L}\p{N} ._+:-]{0,159}$/u.test(id)) throw new Error('Minecraft Loader profile 无效')
+  return id.includes(' ') ? '"' + id + '"' : id
+}
+
 export function headlessMcLaunchCommand(loader: JavaLoaderKind, minecraftVersion: string, offline = false, loaderVersionId?: string): string {
   if (!supportsHeadlessMc(loader)) throw new Error(`${loader} 暂不支持 HeadlessMC 无头测试`)
   if (!/^[0-9A-Za-z._-]{1,40}$/.test(minecraftVersion)) throw new Error('Minecraft 版本无效')
   const target = loaderVersionId?.trim() || `${loader}:${minecraftVersion}`
-  if (!/^[0-9A-Za-z._+:-]{1,160}$/.test(target)) throw new Error('Minecraft Loader profile 无效')
-  return `launch ${target} -lwjgl${offline ? ' -offline' : ''}`
+  return `launch ${headlessProfileArgument(target)} -lwjgl${offline ? ' -offline' : ''}`
 }
 
 export class HeadlessMcService {

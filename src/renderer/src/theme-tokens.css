@@ -31,6 +31,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #d5dade;
+  --theme-quota-start: #83c6be;
+  --theme-quota-first: #387f78;
+  --theme-quota-second: #236861;
+  --theme-quota-deep: #114c47;
+  --theme-quota-gap: #dee8e5;
+  --theme-update-badge: #1769ce;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #ad8127;
   color-scheme: light;
 }
 :root[data-theme-preset="modmind"][data-theme-mode="dark"] {
@@ -65,6 +73,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #404950;
+  --theme-quota-start: #abe4dc;
+  --theme-quota-first: #62b7ad;
+  --theme-quota-second: #429e94;
+  --theme-quota-deep: #30867e;
+  --theme-quota-gap: #162623;
+  --theme-update-badge: #2369c5;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #d4ac53;
   color-scheme: dark;
 }
 :root {
@@ -99,6 +115,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #d5d8de;
+  --theme-quota-start: #83c6be;
+  --theme-quota-first: #387f78;
+  --theme-quota-second: #236861;
+  --theme-quota-deep: #114c47;
+  --theme-quota-gap: #dee8e5;
+  --theme-update-badge: #1769ce;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #ad8127;
   color-scheme: light;
 }
 :root[data-theme-preset="neutral"][data-theme-mode="dark"] {
@@ -133,6 +157,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #3a3d44;
+  --theme-quota-start: #abe4dc;
+  --theme-quota-first: #62b7ad;
+  --theme-quota-second: #429e94;
+  --theme-quota-deep: #30867e;
+  --theme-quota-gap: #162623;
+  --theme-update-badge: #2369c5;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #d4ac53;
   color-scheme: dark;
 }
 :root[data-theme-preset="sand"][data-theme-mode="light"] {
@@ -167,6 +199,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #d7cfc3;
+  --theme-quota-start: #83c6be;
+  --theme-quota-first: #387f78;
+  --theme-quota-second: #236861;
+  --theme-quota-deep: #114c47;
+  --theme-quota-gap: #dee8e5;
+  --theme-update-badge: #1769ce;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #875a17;
   color-scheme: light;
 }
 :root[data-theme-preset="sand"][data-theme-mode="dark"] {
@@ -201,6 +241,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #443c34;
+  --theme-quota-start: #abe4dc;
+  --theme-quota-first: #62b7ad;
+  --theme-quota-second: #429e94;
+  --theme-quota-deep: #30867e;
+  --theme-quota-gap: #162623;
+  --theme-update-badge: #2369c5;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #d4ac53;
   color-scheme: dark;
 }
 :root[data-theme-preset="sage"][data-theme-mode="light"] {
@@ -235,6 +283,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #ccd9d0;
+  --theme-quota-start: #83c6be;
+  --theme-quota-first: #387f78;
+  --theme-quota-second: #236861;
+  --theme-quota-deep: #114c47;
+  --theme-quota-gap: #dee8e5;
+  --theme-update-badge: #1769ce;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #875a17;
   color-scheme: light;
 }
 :root[data-theme-preset="sage"][data-theme-mode="dark"] {
@@ -269,6 +325,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #36483b;
+  --theme-quota-start: #abe4dc;
+  --theme-quota-first: #62b7ad;
+  --theme-quota-second: #429e94;
+  --theme-quota-deep: #30867e;
+  --theme-quota-gap: #162623;
+  --theme-update-badge: #2369c5;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #d4ac53;
   color-scheme: dark;
 }
 :root[data-theme-preset="graphite"][data-theme-mode="light"] {
@@ -303,6 +367,14 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #d2d2d2;
+  --theme-quota-start: #83c6be;
+  --theme-quota-first: #387f78;
+  --theme-quota-second: #236861;
+  --theme-quota-deep: #114c47;
+  --theme-quota-gap: #dee8e5;
+  --theme-update-badge: #1769ce;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #875a17;
   color-scheme: light;
 }
 :root[data-theme-preset="graphite"][data-theme-mode="dark"] {
@@ -337,5 +409,13 @@
   --theme-console-text: #e7e7eb;
   --theme-console-muted: #a6abb5;
   --theme-grid: #3b3b3b;
+  --theme-quota-start: #abe4dc;
+  --theme-quota-first: #62b7ad;
+  --theme-quota-second: #429e94;
+  --theme-quota-deep: #30867e;
+  --theme-quota-gap: #162623;
+  --theme-update-badge: #2369c5;
+  --theme-on-update-badge: #ffffff;
+  --theme-feature-notice: #d4ac53;
   color-scheme: dark;
 }

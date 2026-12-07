@@ -30,8 +30,8 @@ describe('reasoning capability discovery', () => {
     expect(parseReasoningCapabilities({ reasoning: true })).toBeUndefined()
     const capabilities = parseReasoningCapabilities({ reasoning_options: [{ type: 'budget_tokens', min: 128, max: 32768 }, { type: 'toggle' }] })
     expect(capabilities).toMatchObject({ efforts: [], controls: ['toggle', 'budget_tokens'], budgetTokens: { min: 128, max: 32768 } })
-    expect(reasoningSelectionEffort('high', capabilities)).toBeUndefined()
-    expect(reasoningSelectionEffort('auto', capabilities)).toBeUndefined()
+    expect(reasoningSelectionEffort('high', capabilities)).toBe('medium')
+    expect(reasoningSelectionEffort('auto', capabilities)).toBe('medium')
     expect(reasoningSelectionEffort('none', parseReasoningCapabilities({ supported_reasoning_efforts: ['none', 'low'] }))).toBe('none')
   })
 

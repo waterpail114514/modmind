@@ -12,10 +12,10 @@
 .inspiration-prompt-artifact button:disabled, .inspiration-workflow-knowledge-dialog button:disabled { color: var(--theme-muted); cursor: default; }
 .inspiration-prompt-artifact .primary-button:disabled, .inspiration-workflow-knowledge-dialog .primary-button:disabled { background: var(--theme-inset); }
 .inspiration-workflow-error { margin: 10px 0; color: var(--theme-danger) !important; font-size: 14px !important; }
+.inspiration-handoff-tip { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; border-top: 1px solid var(--theme-line); background: var(--theme-selected); color: var(--theme-text); font-size: 13px; line-height: 1.5; }
+.inspiration-handoff-tip button { flex-shrink: 0; border: 0; padding: 2px 6px; border-radius: 4px; background: transparent; color: var(--theme-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.inspiration-handoff-tip button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .inspiration-prompt-artifact > .inspiration-workflow-error { padding: 0 16px; }
-.inspiration-workflow-suggestions { margin-top: 16px; font-size: 14px; }
-.inspiration-workflow-suggestions > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--theme-line); }
-.inspiration-workflow-suggestions button { font: inherit; white-space: nowrap; }
 .inspiration-workflow-knowledge-action { margin-top: 14px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 14px; }
 .inspiration-workflow-knowledge-dialog { width: min(700px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--theme-line); border-radius: 8px; background: var(--theme-surface); color: var(--theme-text); font: inherit; font-size: 14px; }
 .inspiration-workflow-knowledge-dialog::backdrop { background: color-mix(in srgb, var(--theme-scrim) 30%, transparent); }

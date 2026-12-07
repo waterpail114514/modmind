@@ -16,7 +16,7 @@ body:has(.moko-onboarding[open]) .global-download-host { display: none; }
 .moko-stage { position: relative; display: grid; grid-template-columns: 42% minmax(0, 1fr); min-height: 0; gap: 32px; --moko-portrait-height: 210%; --moko-portrait-max-height: 1100px; }
 .moko-stage-actor { position: relative; height: 100%; min-height: 0; display: flex; justify-content: center; align-items: flex-start; pointer-events: none; }
 .moko-actor { position: absolute; top: 10px; height: var(--moko-portrait-height); max-height: var(--moko-portrait-max-height); aspect-ratio: 1 / 2; flex-shrink: 0; transform: translateY(0); }
-.moko-portrait { position: absolute; inset: 0; background-image: url('../assets/onboarding/moko-poses.png'); background-repeat: no-repeat; background-size: 300% 100%; opacity: 0; transition: opacity 160ms ease; }
+.moko-portrait { position: absolute; inset: 0; background-image: url('../assets/onboarding/moko-poses.webp'); background-repeat: no-repeat; background-size: 300% 100%; opacity: 0; transition: opacity 160ms ease; }
 .moko-portrait-welcome { background-position: 0 0; }
 .moko-portrait-think { background-position: 50% 0; }
 .moko-portrait-happy { background-position: 100% 0; }
@@ -77,11 +77,13 @@ body:has(.moko-onboarding[open]) .global-download-host { display: none; }
 .moko-tool-list li > span:last-child { color: var(--theme-muted); font-size: 12px; white-space: nowrap; }
 .moko-install-status { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-height: 62px; color: var(--theme-muted); font-size: 13px; }
 .moko-install-status progress { width: 100%; height: 6px; accent-color: var(--theme-accent); }
-.moko-project-panel .moko-panel-content { display: flex; flex-direction: column; justify-content: center; }
-.moko-project-panel .studio-declared-fields { display: block; }
-.moko-project-panel .studio-declared-field { display: flex; flex-direction: column; gap: 12px; }
-.moko-project-panel .studio-declared-field label { color: var(--theme-muted); font-size: 14px; }
-.moko-project-panel input, .moko-project-panel select { width: 100%; min-height: 44px; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--theme-line); border-radius: 7px; background: var(--theme-surface); color: var(--theme-text); font: inherit; font-size: 16px; }
+.moko-project-panel .moko-panel-content { display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+.moko-project-panel .studio-declared-fields { display: flex; flex-direction: column; gap: 16px; }
+.moko-project-panel .studio-declared-field, .moko-custom-api-panel .studio-declared-field { display: flex; flex-direction: column; gap: 8px; }
+.moko-project-panel .studio-declared-field label, .moko-custom-api-panel .studio-declared-field > span { color: var(--theme-muted); font-size: 14px; }
+.moko-project-panel input, .moko-project-panel select, .moko-custom-api-panel input, .moko-custom-api-panel select { width: 100%; min-height: 42px; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--theme-line); border-radius: 7px; background: var(--theme-surface); color: var(--theme-text); font: inherit; font-size: 15px; }
+.moko-custom-api-fields { display: flex; flex-direction: column; gap: 14px; }
+.moko-custom-api-ok { margin: 12px 0 0; color: var(--theme-accent); }
 .moko-project-panel .studio-field-select { display: flex; align-items: center; gap: 10px; }
 .moko-project-panel .segmented-control { display: flex; flex-wrap: wrap; gap: 7px; }
 .moko-project-panel .segmented-control button { flex: 1; min-height: 40px; padding: 8px 12px; border: 1px solid var(--theme-line); border-radius: 7px; background: var(--theme-surface); color: var(--theme-text); font: inherit; }

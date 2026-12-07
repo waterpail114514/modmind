@@ -4,8 +4,9 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "testing",
   "name": "游戏与服务端测试",
-  "version": "1.0.13",
+  "version": "1.0.15",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "hostCapabilities": [
@@ -13,9 +14,6 @@
     "testingV1",
     "testingV2",
     "diagnosticsV1"
-  ],
-  "dependencies": [
-    "server-pack-runtime"
   ],
   "capabilities": [
     {
@@ -38,6 +36,7 @@
     {
       "id": "minecraft",
       "label": "游戏测试",
+      "keepAlive": true,
       "component": "minecraft",
       "icon": "Gamepad2",
       "group": "测试与构建",
@@ -56,6 +55,7 @@
     {
       "id": "modpack-server",
       "label": "服务端测试",
+      "keepAlive": true,
       "component": "modpack-server",
       "icon": "Server",
       "group": "测试与构建",
@@ -158,6 +158,26 @@
         "required": [
           "operation"
         ]
+      }
+    },
+    {
+      "id": "dual_client",
+      "handler": "dual_client",
+      "permission": "process",
+      "projectRequired": true,
+      "surfaces": ["workbench"],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": { "type": "string", "enum": ["start", "state", "stop"] },
+          "username": { "type": "string", "maxLength": 16 },
+          "secondUsername": { "type": "string", "maxLength": 16 },
+          "maxMemoryMb": { "type": "integer", "minimum": 1024, "maximum": 16384 },
+          "width": { "type": "integer", "minimum": 640, "maximum": 3840 },
+          "height": { "type": "integer", "minimum": 360, "maximum": 2160 }
+        },
+        "required": ["operation"]
       }
     },
     {
@@ -832,6 +852,14 @@
           },
           "acceptEula": {
             "type": "boolean"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "internal",
+              "serverpackcreator"
+            ]
           }
         },
         "required": []
@@ -1967,7 +1995,7 @@
     {
       "name": "modmind_test_session",
       "action": "test_session",
-      "description": "Manage owned game sessions. For Java Mod multiplayer, start modmind_local_server first, then start two rendered players with distinct usernames and its serverSessionId. Poll each player's sessionId until ready and joinVerified, and address actions and stop by player sessionId. Without a server, rendered starts at the title screen. Capabilities reports backend limits. Pause/resume AI input or takeover for human input. Velocity 4.3.1 supports a loopback Paper 26.3 world."
+      "description": "Java Mod projects can run two visible Minecraft clients at the same time on one local test server. Call capabilities for maxPlayers and localModServer. Start modmind_local_server once and use its sessionId as serverSessionId in two separate modmind_test_session calls with operation=start, mode=rendered, backend=background, and distinct usernames such as PlayerA and PlayerB. Keep the first client running while starting the second. Poll each returned player sessionId for ready=true and joinVerified=true, then use that ID to capture, act, take over, or stop. A rendered session without a server can start at the title screen. Velocity 4.3.1 supports a loopback Paper 26.3 world."
     },
     {
       "name": "modmind_test_observe",
@@ -2002,7 +2030,7 @@
     {
       "name": "modmind_modpack_build_server",
       "action": "modpack_build_server",
-      "description": "Deterministically build the initial server pack by invoking the pinned open-source ServerPackCreator CLI. This tool does not use AI, does not modify the AI workspace, and excludes unknown-side mods by default; return the generated manifest, skipped mods, engine version and log path."
+      "description": "Build the server pack. Auto uses the installed ServerPackCreator component for packs with mods, otherwise the built-in engine. Explicit serverpackcreator requires the component. Returns the manifest, skipped mods and engine."
     },
     {
       "name": "modmind_modpack_verify_server_join",

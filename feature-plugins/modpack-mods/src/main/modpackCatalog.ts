@@ -47,6 +47,7 @@ async function inspectPlan(project: ProjectInfo, plan: ModpackPlan) {
   const relationships: ModpackCatalogPlan['relationships'] = []
   const checked: Array<[string, number, string]> = []
   const plannedNames = new Map<string, string>()
+  const priorOwners = new Map<string, string>()
 
   const selected = [...plan.required, ...(plan.dependencies ?? [])]
   const planned = new Map(selected.flatMap(entry => entry.selected ? [[versionKey(entry.selected), entry.selected] as const] : []))
@@ -64,6 +65,11 @@ async function inspectPlan(project: ProjectInfo, plan: ModpackPlan) {
     const current = installed.get(id)
     const existingName = current?.mod.fileName.toLowerCase()
     const existing = existingName ? names.get(existingName) ?? [] : []
+    if (existingName && existing.length) {
+      const prior = priorOwners.get(existingName)
+      if (prior && prior !== id) issues.push('多个选定模组对应同一本地文件 ' + existing[0])
+      priorOwners.set(existingName, id)
+    }
     const disabled = names.has(target + '.disabled') || Boolean(existingName && names.has(existingName + '.disabled'))
     const other = plannedNames.get(target)
     if (other && other !== id) issues.push('计划包含重名文件 ' + file.filename)
@@ -111,9 +117,27 @@ async function inspectPlan(project: ProjectInfo, plan: ModpackPlan) {
 
 export async function previewModpackCatalogVersion(registry: ModProviderRegistry, project: ProjectInfo, input: unknown, signal?: AbortSignal): Promise<ModpackCatalogPlan> {
   const selection = readSelection(project, input)
+  const preview = await previewCatalogSelections(registry, project, [selection], signal)
+  return { ...preview, root: versionKey(selection) }
+}
+
+export function readBatchSelections(project: ProjectInfo, input: unknown): ModpackCatalogSelection[] {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200) throw new Error('请一次提交 1–200 个模组版本')
+  const unique = new Map<string, ModpackCatalogSelection>()
+  for (const item of input) {
+    const selection = readSelection(project, item)
+    const key = versionKey(selection)
+    const previous = unique.get(key)
+    if (previous && previous.versionId !== selection.versionId) throw new Error(key + ' 指定了两个不同版本')
+    unique.set(key, selection)
+  }
+  return [...unique.values()]
+}
+
+export async function previewCatalogSelections(registry: ModProviderRegistry, project: ProjectInfo, selections: ModpackCatalogSelection[], signal?: AbortSignal): Promise<Omit<ModpackCatalogPlan, 'root'>> {
   const lock = await readModpackLock(project)
   const preferred = new Map(lock.mods.flatMap(lockedModIdentities).map(identity => [versionKey(identity), identity.versionId]))
-  const concept = { required: [], requiredProjects: [selection], maxMods: 80 }
+  const concept = { required: [], requiredProjects: selections, maxMods: selections.length > 1 ? 500 : 80 }
   let plan = await planMods(registry, project, concept, undefined, signal, [], preferred)
   // A later branch may pin a version that an earlier branch left unspecified.
   // Only converge when all declarations for that dependency agree.
@@ -140,18 +164,17 @@ export async function previewModpackCatalogVersion(registry: ModProviderRegistry
     plan = await planMods(registry, project, concept, undefined, signal, [], preferred)
   }
   const { entries, relationships, issues, snapshot } = await inspectPlan(project, plan)
-  const root = versionKey(selection)
   if (!plan.success && !issues.length) issues.push(...plan.warnings)
-  if (issues.length || !plan.success) return { root, entries, relationships, issues }
+  if (issues.length || !plan.success) return { entries, relationships, issues }
   const now = Date.now()
   for (const [id, review] of reviews) if (review.expires <= now) reviews.delete(id)
   if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!)
   const catalogPlanId = randomUUID()
   reviews.set(catalogPlanId, { project: projectKey(project), expires: now + 10 * 60_000, plan, snapshot })
-  return { catalogPlanId, root, entries, relationships, issues }
+  return { catalogPlanId, entries, relationships, issues }
 }
 
-export async function applyModpackCatalogVersion(registry: ModProviderRegistry, project: ProjectInfo, input: Record<string, unknown>, signal?: AbortSignal) {
+export async function applyModpackCatalogVersion(registry: ModProviderRegistry, project: ProjectInfo, input: Record<string, unknown>, signal?: AbortSignal, progress?: (ready: number, total: number) => void) {
   if (typeof input.catalogPlanId !== 'string' || Object.keys(input).length !== 1) throw new Error('请重新生成模组安装预览')
   const id = input.catalogPlanId
   return withProjectMutation(project.path, async () => {
@@ -163,7 +186,7 @@ export async function applyModpackCatalogVersion(registry: ModProviderRegistry, 
       if (current.issues.length || current.snapshot !== review.snapshot) throw new Error('整合包内容已变化，请重新预览')
     }
     await verifyPreview()
-    const result = await applyModpackPlan(registry, project, review.plan, signal, verifyPreview)
+    const result = await applyModpackPlan(registry, project, review.plan, signal, verifyPreview, progress)
     reviews.delete(id)
     return { installed: result.installed, skipped: result.skipped, audit: result.audit }
   })

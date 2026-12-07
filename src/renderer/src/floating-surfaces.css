@@ -14,7 +14,7 @@
 }
 /* Match the shared palette's specificity so lazy component CSS cannot replace the material. */
 :root :is(body,.app-shell) :is(
-  dialog,.dialog,[role='dialog'],[role='menu'],[popover],
+  dialog:where(:not(.chat-image-lightbox)),.dialog,[role='dialog'],[role='menu'],[popover]:where(:not(.icon-button-hint)),
   .agent-picker-menu,.agent-settings-popover,.agent-context-popover,
   .titlebar-menu,.project-context-menu,.backend-switch-menu,.minimal-project-dropdown,
   .more-actions-panel,.global-download-popover,.composer-ai-panel,.model-provider-menu,
@@ -26,7 +26,7 @@
   -webkit-backdrop-filter:var(--mm-floating-filter);
   backdrop-filter:var(--mm-floating-filter);
 }
-:root body dialog::backdrop {
+:root body dialog:where(:not(.chat-image-lightbox))::backdrop {
   -webkit-backdrop-filter:var(--mm-floating-scrim-filter);
   backdrop-filter:var(--mm-floating-scrim-filter);
 }

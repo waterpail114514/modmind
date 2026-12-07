@@ -3,11 +3,8 @@
   "apiVersion": 2,
   "hostVersion": "1.5.0-plugintest",
   "id": "publishing",
-  "dependencies": [
-    "media-runtime"
-  ],
   "name": "发布",
-  "version": "1.5.8",
+  "version": "1.5.10",
   "hostCapabilities": [
     "modpackExportV2",
     "diagnosticsV1"

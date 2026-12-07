@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import type { DownloadSource } from './downloadService'
 import { verifiedDownload } from './downloadService'
 import { fetchJsonWithRetry, postJsonWithRetry } from './networkRequest'
@@ -99,7 +100,7 @@ export interface IdentifiedModFile {
 export interface ModProvider {
   readonly id: AutomaticModPlatform
   search(query: ModSearchQuery): Promise<{ total: number; hits: ModCandidate[] }>
-  versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>): Promise<ModFile[]>
+  versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>, signal?: AbortSignal): Promise<ModFile[]>
   details(projectId: string, includeDescription?: boolean): Promise<ModProjectDetails>
   releaseNotes(projectId: string, versionId: string, interactive?: boolean): Promise<string>
   identify?(input: { sha1: string; bytes: Buffer }, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader'>): Promise<IdentifiedModFile | null>
@@ -146,10 +147,12 @@ export function candidateRuntimeSide(candidate: Pick<ModCandidate, 'clientSide' 
   return 'unknown'
 }
 
-async function getJson<T>(url: string, headers: Record<string, string> = {}, interactive = false): Promise<T> {
+async function getJson<T>(url: string, headers: Record<string, string> = {}, interactive = false, signal?: AbortSignal): Promise<T> {
+  const deadline = interactive ? AbortSignal.timeout(8_000) : undefined
   return fetchJsonWithRetry<T>(url, {
     headers: { 'User-Agent': 'ModMind/1.3 (mod-provider)', ...headers },
-    ...(interactive ? { signal: AbortSignal.timeout(8_000), timeoutMs: 4_000, attempts: 2 } : {})
+    signal: deadline && signal ? AbortSignal.any([deadline, signal]) : deadline ?? signal,
+    ...(interactive ? { timeoutMs: 4_000, attempts: 2 } : {})
   })
 }
 
@@ -234,9 +237,9 @@ export class ModrinthProvider implements ModProvider {
     return { total: typeof payload.total_hits === 'number' ? payload.total_hits : hits.length, hits }
   }
 
-  async versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>): Promise<ModFile[]> {
+  async versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>, signal?: AbortSignal): Promise<ModFile[]> {
     const params = new URLSearchParams({ loaders: JSON.stringify([query.loader]), game_versions: JSON.stringify([query.minecraftVersion]), include_changelog: 'false' })
-    const payload = await getJson<ModrinthVersion[]>(`${MODRINTH_API}/project/${encodeURIComponent(safeId(projectId, 'Modrinth project ID'))}/version?${params}`, {}, query.interactive)
+    const payload = await getJson<ModrinthVersion[]>(`${MODRINTH_API}/project/${encodeURIComponent(safeId(projectId, 'Modrinth project ID'))}/version?${params}`, {}, query.interactive, signal)
     return payload.filter(version =>
       (!Array.isArray(version.loaders) || version.loaders.includes(query.loader))
       && (!Array.isArray(version.game_versions) || version.game_versions.includes(query.minecraftVersion))
@@ -402,9 +405,9 @@ export class CurseForgeProvider implements ModProvider {
     return { total: typeof payload.pagination?.totalCount === 'number' ? payload.pagination.totalCount : hits.length, hits }
   }
 
-  async versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>): Promise<ModFile[]> {
+  async versions(projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader' | 'interactive'>, signal?: AbortSignal): Promise<ModFile[]> {
     const params = new URLSearchParams({ gameVersion: query.minecraftVersion, modLoaderType: String(curseForgeLoader(query.loader)), pageSize: '100' })
-    const payload = await getJson<{ data?: CurseForgeFile[] }>(`${CURSEFORGE_API}/mods/${encodeURIComponent(safeId(projectId, 'CurseForge mod ID'))}/files?${params}`, this.headers(), query.interactive)
+    const payload = await getJson<{ data?: CurseForgeFile[] }>(`${CURSEFORGE_API}/mods/${encodeURIComponent(safeId(projectId, 'CurseForge mod ID'))}/files?${params}`, this.headers(), query.interactive, signal)
     return (payload.data ?? []).flatMap((file) => this.normalizeFile(projectId, file))
   }
 
@@ -568,13 +571,14 @@ export class ModProviderRegistry {
     }))
   }
 
-  async versions(provider: AutomaticModPlatform, projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader'>, interactive = false): Promise<ModFile[]> {
+  async versions(provider: AutomaticModPlatform, projectId: string, query: Pick<ModSearchQuery, 'minecraftVersion' | 'loader'>, interactive = false, signal?: AbortSignal): Promise<ModFile[]> {
+    signal?.throwIfAborted()
     const selected = this.providers.find((candidate) => candidate.id === provider)
     if (!selected) throw new Error(`mod provider ${provider} is not configured`)
     const key = `${provider}:${projectId}:${JSON.stringify(query)}`
     const cached = this.versionsCache.get(key)
     if (cached && cached.expiresAt > Date.now()) return cached.value
-    const value = await selected.versions(projectId, interactive ? { ...query, interactive } : query)
+    const value = await selected.versions(projectId, interactive ? { ...query, interactive } : query, signal)
     cacheResult(this.versionsCache, key, { expiresAt: Date.now() + 5 * 60_000, value })
     return value
   }
@@ -609,11 +613,16 @@ export class ModProviderRegistry {
 
   async install(file: ModFile, destination: string, signal?: AbortSignal): Promise<{ path: string; sha256: string; size: number }> {
     if (!file.sources.length) throw new Error(`provider file ${file.filename} has no download source`)
-    if (!file.sha512 && !file.sha1) throw new Error(`provider file ${file.filename} has no verifiable remote hash`)
+    if (!file.sha512 && !file.sha1) throw new Error(`provider file ${file.filename} has no verifiable remote hash；请重新从供应商获取带 SHA-512 或 SHA-1 的完整版本记录后再安装`)
     const expected = file.sha512 ? { algorithm: 'sha512' as const, value: file.sha512 } : file.sha1 ? { algorithm: 'sha1' as const, value: file.sha1 } : undefined
     const result = await verifiedDownload.download({ sources: file.sources, destination, expectedHash: expected, maxBytes: 256 * 1024 * 1024, signal })
-    const bytes = await import('node:fs/promises').then(({ readFile }) => readFile(result.destination))
-    return { path: result.destination, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
+    const hash = createHash('sha256')
+    let size = 0
+    for await (const chunk of createReadStream(result.destination, { signal })) {
+      hash.update(chunk)
+      size += chunk.length
+    }
+    return { path: result.destination, sha256: hash.digest('hex'), size }
   }
 
   static forProject(project: ProjectInfo, options: ProviderRegistryOptions = {}): ModProviderRegistry {

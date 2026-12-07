@@ -24,13 +24,19 @@ const bundle = await build({
   applyAppearance({ themePreset:'modmind', darkMode:false });
   const noop = () => () => undefined;
   window.modmind = {
+    conversations: { recentReplyRate: async()=>({ count:0 }) },
     ai: { listQuestions: async()=>[], onQuestionsChanged: noop, listApprovals: async()=>[], onApprovalsChanged: noop },
     project: { onChanged: noop }, plugins: { onChanged: noop },
     featurePlugins: { onChanged: noop }, downloads: { onChanged: noop }
   };
   const project = { name:'恢复入口验证', path:'C:/qa/workbench-recovery', kind:'mod', loader:'fabric', minecraftVersion:'1.21.1', namespace:'qa', createdAt:new Date().toISOString() };
   const recovery = { pending:true, conversationId:'ws-a', snapshot:{ id:'snap', label:'恢复点', createdAt:new Date().toISOString(), fileCount:3 }, backend:'codex' };
-  const timeline = [{ id:'u1', kind:'user', content:'把测试工作台改成支持分类的笔记应用。', time:new Date().toISOString(), status:'done' }];
+  const timeline = [
+    { id:'u1', kind:'user', content:'把测试工作台改成支持分类的笔记应用。', time:new Date().toISOString(), status:'done' },
+    { id:'pause', kind:'warning', terminal:true, recoverable:true, status:'warning', time:new Date().toISOString(),
+      content:'任务已暂停：自动续跑后没有新的进展，任务停在「上一轮遗留事项缺少新的产物或验证回执；回读目标产物或提供本任务实际验证过的结果」。可从当前进度继续。',
+      notice:{ key:'warning:pause', detail:'引擎的常规提醒，任务未受影响。' } }
+  ];
   const qa = { resumed:0, prompt:()=>undefined, recovery:()=>undefined, theme:()=>undefined };
   window.__recoveryQa = qa;
   function Harness(){
@@ -46,7 +52,7 @@ const bundle = await build({
         conversations={[{ id:'ws-a', title:'恢复入口验证', pinned:false, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() }]}
         activeConversationId="ws-a" historyState="ready" onSelectConversation={()=>undefined} onNewConversation={()=>undefined}
         onDeleteConversation={()=>undefined} onRenameConversation={()=>undefined} onTogglePinConversation={()=>undefined}
-        backend="codex" onBackendChange={()=>undefined} onStart={()=>undefined}
+        backend="codex" onStart={()=>undefined}
         workbenchFeatures={{ headlessTesting:false, renderedTesting:false, imageGeneration:false, modeling:false }} onWorkbenchFeaturesChange={()=>undefined}
         onCancel={()=>undefined} onResume={()=>{ qa.resumed += 1 }} onRename={()=>undefined} onSnapshot={()=>undefined}
         onExport={()=>undefined} onExportServerPack={()=>undefined} onExportLogs={()=>undefined} onTest={()=>undefined}
@@ -84,6 +90,8 @@ try {
   await resume.waitFor()
   await page.evaluate(() => document.fonts.ready)
   await page.mouse.move(0, 0)
+  await page.getByText('把测试工作台改成支持分类的笔记应用。', { exact: true }).waitFor()
+  if (await page.getByText(/自动续跑后没有新的进展|查看详情/).count()) throw Error('Internal automatic pause notice is visible')
   if (await page.locator('.agent-recovery-banner').count() !== 0) throw Error('The recovery banner must not exist')
   if (await page.getByText('发现未完成任务').count() !== 0) throw Error('The recovery banner copy must be gone')
   if (!await resume.locator('svg.lucide-play').count()) throw Error('Resume must render the triangle icon')

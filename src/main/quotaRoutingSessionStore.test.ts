@@ -28,6 +28,8 @@ describe('encrypted quota routing session', () => {
       await store.write(free); expect(await store.read()).toEqual(free)
       const ls = { ...session, pending: { model: 'upstream-model', route: { account: 'ls', group: '25' } } }
       await store.write(ls); expect(await store.read()).toEqual(ls)
+      const legacyMedia = { ...ls, pending: { ...ls.pending, model: 'grok-imagine-video-1.5' } }
+      await store.write(legacyMedia); expect(await store.read()).toEqual(legacyMedia)
       const scan = { ...ls, pending: { ...ls.pending, scan: true as const } }
       await store.write(scan); expect(await store.read()).toEqual(scan)
       for (const invalid of [false, 'true', 1]) {

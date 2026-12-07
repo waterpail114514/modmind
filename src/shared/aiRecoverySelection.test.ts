@@ -1,47 +1,45 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { resolveRecoveryAiSelection } from './aiRecoverySelection'
-import { settingsForAiSelection, type SurfaceAiSelection } from './aiSelection'
-import type { AgentSettings } from './types'
+import { LOCAL_CODEX_ACCOUNT, type SurfaceAiSelection } from './aiSelection'
 
-const saved = { model: 'old-a', reasoningLevel: 'max' as const }
-const current = { model: 'new-b', reasoningLevel: 'auto' as const }
+const model = { model: 'same-model', reasoningLevel: 'high' as const }
+const paid = { ...model, backend: 'quota' as const, account: 'ls', billing: 'quota' as const, group: '25' }
+const local = { ...model, backend: 'codex' as const, codexProfileId: LOCAL_CODEX_ACCOUNT }
+const custom = { ...local, codexProfileId: 'custom-api' }
+const tier = { backend: 'quota' as const, model: 'balanced', reasoningLevel: 'medium' as const, managedTier: 'balanced' as const }
 
-describe('user-initiated task recovery selection', () => {
-  it('freezes the clicked model and effort without reading defaults or changing user settings', async () => {
-    const read = vi.fn(async () => saved)
-    const requested = { backend: 'codex' as const, ...current }
-    const pending = resolveRecoveryAiSelection('codex', requested, read, saved)
-    requested.model = 'later-c'
-    const selection = await pending
-    expect(selection).toEqual(current)
-    expect(read).not.toHaveBeenCalled()
-    const settings = { externalAgents: { codex: { model: 'default-d', reasoningEffort: 'max', apiKey: 'fixture' } } } as AgentSettings
-    expect(settingsForAiSelection(settings, 'codex', selection).externalAgents?.codex).toMatchObject({ model: 'new-b', reasoningEffort: undefined, apiKey: 'fixture' })
-    expect(settings.externalAgents?.codex?.model).toBe('default-d')
+describe('workbench recovery route', () => {
+  it.each([[paid, local], [local, paid], [paid, custom], [custom, paid], [local, custom], [custom, local]])(
+    'uses the selected connection even when both routes offer the same model', (saved, requested) => {
+      const { backend, ...modelSelection } = requested
+      expect(resolveRecoveryAiSelection(saved.backend, requested)).toEqual({ backend, modelSelection })
+    })
+
+  it('copies the clicked model and reasoning level for this attempt', () => {
+    const requested = { ...local }
+    const route = resolveRecoveryAiSelection('quota', requested)
+    requested.model = 'later'
+    expect(route.modelSelection).toEqual({ ...model, codexProfileId: LOCAL_CODEX_ACCOUNT })
   })
-  it('uses current defaults for old callers and only falls back when they are absent', async () => {
-    expect(await resolveRecoveryAiSelection('codex', undefined, async () => current, saved)).toEqual(current)
-    expect(await resolveRecoveryAiSelection('codex', undefined, async () => undefined, saved)).toEqual(saved)
-    expect(await resolveRecoveryAiSelection('codex', undefined, async () => current)).toEqual(current)
-    expect(await resolveRecoveryAiSelection('codex', undefined, async () => undefined)).toBeUndefined()
+
+  it('passes a managed tier to paid routing without using its display label as a model', () => {
+    expect(resolveRecoveryAiSelection('codex', tier)).toEqual({ backend: 'quota', managedTier: 'balanced' })
   })
-  it('preserves the selected quota route and replaces the whole previous route', async () => {
-    const selection = { ...current, account: 'trial:recovery', billing: 'free' as const }
-    const old = { ...saved, account: 'ls', billing: 'quota' as const, group: '25' }
-    expect(await resolveRecoveryAiSelection('quota', { backend: 'quota', ...selection }, async () => old, old)).toEqual(selection)
-    expect(await resolveRecoveryAiSelection('quota', undefined, async () => selection, old)).toEqual(selection)
+
+  it.each([[local, paid], [paid, local], [custom, local], [local, tier]])(
+    'restores the checkpoint on automatic retry even with an unrelated picker selection', (saved, picker) => {
+      expect(resolveRecoveryAiSelection(saved.backend, picker, true)).toEqual({ backend: saved.backend })
+    })
+
+  it('handles older callers and checkpoints without a backend', () => {
+    expect(resolveRecoveryAiSelection('quota', undefined)).toEqual({ backend: 'quota' })
+    expect(resolveRecoveryAiSelection(undefined, undefined)).toEqual({ backend: 'codex' })
+    expect(resolveRecoveryAiSelection(undefined, paid).modelSelection?.account).toBe('ls')
   })
-  it('keeps the new selection through repeated checkpoints and accepts another explicit switch', async () => {
-    const first = await resolveRecoveryAiSelection('codex', { backend: 'codex', ...current }, async () => saved, saved)
-    expect(await resolveRecoveryAiSelection('codex', undefined, async () => current, first)).toEqual(current)
-    expect(await resolveRecoveryAiSelection('codex', { backend: 'codex', ...saved }, async () => current, first)).toEqual(saved)
-  })
-  it('rejects mismatched engines and invalid selections without reviving a saved model', async () => {
-    const read = vi.fn(async () => current)
-    for (const value of [{ backend: 'quota', ...current }, { ...current }, null, { backend: 'codex', model: '', reasoningLevel: 'auto' }, { backend: 'codex', model: 'b', reasoningLevel: 'invalid' }]) {
-      await expect(resolveRecoveryAiSelection('codex', value as SurfaceAiSelection, read, saved)).rejects.toThrow()
-    }
-    expect(read).not.toHaveBeenCalled()
-    await expect(resolveRecoveryAiSelection('codex', undefined, async () => { throw new Error('settings unavailable') }, saved)).rejects.toThrow('settings unavailable')
-  })
+
+  it.each([null, { ...model }, { ...local, model: '' }, { ...local, reasoningLevel: 'invalid' },
+    { ...local, managedTier: 'balanced' }, { ...tier, managedTier: 'invalid' }, { ...paid, codexProfileId: 'other' }])(
+    'rejects malformed explicit selections', value => {
+      expect(() => resolveRecoveryAiSelection('codex', value as SurfaceAiSelection)).toThrow()
+    })
 })

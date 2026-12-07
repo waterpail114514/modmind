@@ -16,7 +16,8 @@
   "modpack-automation": "检查模组依赖、排查整合包问题，并辅助性能优化。",
   "modpack-content": "集中管理配置、脚本、界面资源和世界文件。",
   "data-packs": "图形编辑配方、标签和简单掉落，管理数据包源码、校验、导入与导出。",
-  "mc-pull": "供建筑预览与数据包共用的本地游戏资源组件，在使用位置选择和管理实例来源。",
+  "mc-building": "用原版或本地实例的方块预览、搭建建筑，导入 NBT、Schem、Litematic 并保存到项目。",
+  "mc-game-assets": "供建筑预览与数据包共用的游戏资源库组件，在使用位置选择和管理实例来源。",
   "modpack-migration": "检查跨版本兼容性，并协助迁移整合包内容。",
   "modpack-mods": "查找、下载和管理整合包模组。",
   "patchouli": "制作游戏内指南书，组织章节、条目与阅读内容。",
@@ -25,8 +26,8 @@
   "resource-packs": "编辑、校验和导出资源包，管理贴图、声音与资源定义。",
   "sound-studio": "导入和制作音效、音乐，编排声音事件并管理声音工程。",
   "skin-studio": "制作和修改 64×64 Minecraft 皮肤，支持 Slim、Classic、像素检查、项目保存和 PNG 导出。",
-  "versions": "查看项目改动，保存版本记录并恢复历史内容。",
+  "versions": "查看项目改动，创建本地快照或云端备份，恢复历史版本。",
   "testing": "客户端、服务端、玩家操作与自动检查，提供隔离测试实例、截图、日志和场景验证。",
-  "server-pack-runtime": "游戏与服务端测试使用的 ServerPackCreator 打包组件，随功能依赖安装。",
+  "server-pack-runtime": "游戏与服务端测试使用的 ServerPackCreator 打包组件，在选择该打包引擎时按需安装。",
   "server-pack-runtime-data": "服务端打包组件的配套资源，随功能依赖自动安装。"
 }

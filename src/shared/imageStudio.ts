@@ -4,6 +4,19 @@ export type ImageStudioModeration = 'auto' | 'low'
 export type ImageStudioBackground = 'solid' | 'auto'
 export type ImageStudioSource = 'manual' | 'agent'
 
+export function scannedImageModel(models: readonly string[], ...preferred: (string | undefined)[]): string {
+  return preferred.find(model => model !== undefined && models.includes(model)) ?? models[0] ?? ''
+}
+
+export interface DeviceImageLease {
+  baseUrl: string
+  apiKey: string
+  model: string
+  provider?: string
+  transport?: 'sse' | 'json'
+  expiresAt?: string
+}
+
 export interface ImageStudioSettings {
   baseUrl: string
   model: string
@@ -26,7 +39,32 @@ export interface ImageStudioSettingsInput {
   manualHostedConsent: boolean
 }
 
+export interface ImageStudioRouting {
+  provider: string | null
+  choices: Array<{ account: string; label: string; available: boolean }>
+  message?: string
+}
+
+export type ImageConnectionSource = 'hosted' | 'custom'
+
+export interface ImageStudioSelection {
+  connection: ImageConnectionSource
+  imageProvider: string
+  model: string
+  revision: string
+  saved: boolean
+  hostedAllowed: boolean
+}
+
+export interface ImageStudioInfo {
+  settings: ImageStudioSettings
+  selection: ImageStudioSelection
+  capabilities?: ImageStudioCapabilities
+  capabilitiesError?: string
+}
+
 export interface ImageStudioCapabilities {
+  routing?: ImageStudioRouting
   models: string[]
   flexibleSizeModels?: string[]
   modelSizes?: Record<string, string[]>
@@ -39,7 +77,9 @@ export interface ImageStudioCapabilities {
 
 export interface ImageGenerationRequest {
   manualRequestId?: string
-  /** Custom API model override. Official image requests always use the model from their fresh lease. */
+  /** A canvas job pins the selected provider and scanned model together. */
+  imageProvider?: string
+  imageConnection?: 'hosted' | 'custom'
   model?: string
   presetId?: string
   presetPrompt?: string
@@ -111,8 +151,8 @@ export interface ImageStudioBackend {
   revealApiKey(): Promise<string>
   getSettings(): Promise<ImageStudioSettings>
   saveSettings(input: ImageStudioSettingsInput): Promise<ImageStudioSettings>
-  capabilities(): Promise<ImageStudioCapabilities>
-  describe(includeModels?: boolean): Promise<unknown>
+  capabilities(canvasRoute?: string): Promise<ImageStudioCapabilities>
+  describe(includeModels?: boolean, canvasRoute?: string): Promise<unknown>
   generate(input: ImageGenerationRequest | Record<string, unknown>, source?: ImageStudioSource, signal?: AbortSignal): Promise<ImageGenerationResult>
   process(operation: 'perfect-pixel' | 'remove-background', dataUrl: string, options?: ImageProcessingOptions): Promise<ImageProcessingResult>
   history(): Promise<ImageHistoryItem[]>

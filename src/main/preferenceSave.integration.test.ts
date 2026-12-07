@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { normalizeModelAutoCompactTokenLimits, normalizeModelContextWindows, normalizeDeclaredModelContextWindows, validModelContext } from '../shared/modelContext'
 import { normalizeQuotaModelPreferences } from './quotaModelPreferences'
 import { buildCodexModelCatalog, validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
-import { isReasoningEffort, reasoningSelectionEffort } from '../shared/modelReasoning'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort, reasoningSelectionEffort } from '../shared/modelReasoning'
 import { codexReasoningCapabilities, selectedReasoningEfforts } from '../shared/modelReasoning'
 import type { BeginnerAiPreferences } from '../shared/types'
 import type { CodexServerConfig } from './codexSetup'
@@ -23,7 +23,7 @@ it('saving unchanged preferences neither interrupts the task nor writes settings
   const begin = vi.fn(() => revision)
   const write = vi.fn()
   const sandbox = {
-    AbortSignal, DEFAULT_BEGINNER_AI_PREFERENCES: prefs,
+    activeAiRuns: new Map(), DEFAULT_REASONING_EFFORT, AbortSignal, DEFAULT_BEGINNER_AI_PREFERENCES: prefs,
     normalizeQuotaModelPreferences, validModelContext, validateCodexAutoCompactTokenLimit, isReasoningEffort, reasoningSelectionEffort, selectedReasoningEfforts,
     modelReasoningCatalog: { resolve: () => ({ efforts: ['medium'] }) },
     readBeginnerAiPreferences: async () => prefs,
@@ -77,7 +77,7 @@ it('passes the selected quota model override into the runtime catalog', async ()
     ensureQuotaRoutingReady: async () => undefined,
     readSettings: async () => ({ allowLongerContext: false }),
     quotaModelsForCredentials: async () => [preferences.model, 'inspiration-model'].map(id => ({ id, reasoning: { efforts: ['medium', 'max'], source: 'provider', controls: ['effort'] } })),
-    reconcileQuotaModelPreferences: vi.fn(async () => preferences),
+    declaredModelLimits: () => ({}), reconcileQuotaModelPreferences: vi.fn(async () => preferences),
     readBeginnerAiPreferences: async () => preferences,
     sameDeviceCredentials: () => true,
     openAiV1BaseUrl: (url: string) => url,
@@ -105,9 +105,9 @@ it('passes the selected quota model override into the runtime catalog', async ()
   expect(independent.autoCompactTokenLimit).toBeUndefined()
   expect(preferences.model).toBe('gpt-5.6-terra')
   expect(sandbox.reconcileQuotaModelPreferences).not.toHaveBeenCalled()
-  // An unsupported level no longer blocks the turn: the model default is used.
-  expect(await sandbox.readBeginnerAgentServerConfig({ model: 'inspiration-model', reasoningLevel: 'ultra' })).toMatchObject({ model: 'inspiration-model', reasoningEffort: undefined })
-  await expect(sandbox.readBeginnerAgentServerConfig({ model: 'unavailable', reasoningLevel: 'auto' })).rejects.toThrow('当前线路没有模型')
+  // Removed choices use the same explicit medium as a new selection.
+  expect(await sandbox.readBeginnerAgentServerConfig({ model: 'inspiration-model', reasoningLevel: 'ultra' })).toMatchObject({ model: 'inspiration-model', reasoningEffort: 'medium' })
+  await expect(sandbox.readBeginnerAgentServerConfig({ model: 'unavailable', reasoningLevel: 'medium' })).rejects.toThrow('当前线路没有模型')
 })
 
 it.each([false, true])('passes the context policy through the synchronized provider route (longer=%s)', async allowLongerContext => {
@@ -122,13 +122,13 @@ it.each([false, true])('passes the context policy through the synchronized provi
     readBeginnerAiPreferences: async () => fixture.preferences(),
     providerSync: () => fixture.service,
     providerOwnerKey,
-    modelReasoningFor: () => undefined,
+    scannedModelFor: () => undefined, declaredModelLimits: () => ({}), modelReasoningCatalog: { resolve: () => undefined },
     selectedReasoningEfforts, reasoningSelectionEffort, codexReasoningCapabilities,
     readBeginnerAgentServerConfig: undefined as unknown as (selection?: AiModelSelection) => Promise<CodexServerConfig>
   }
   vm.runInNewContext(ts.transpileModule(fn.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, sandbox)
-  const config = await sandbox.readBeginnerAgentServerConfig({ model: 'deepseek-v4.1-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' })
-  expect(config).toMatchObject({ model: 'deepseek-v4.1-flash', baseUrl: 'https://site.example/api/trial/v1', allowLongerContext })
+  const config = await sandbox.readBeginnerAgentServerConfig({ model: 'deepseek-v4.1-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' })
+  expect(config).toMatchObject({ model: 'deepseek-v4.1-flash', baseUrl: 'https://site.example/api/trial/v1', reasoningEffort: 'medium', allowLongerContext })
   expect(buildCodexModelCatalog(config.model, config)?.models.at(-1)?.auto_compact_token_limit)
     .toBe(allowLongerContext ? 475000 : 256000)
 })
@@ -141,7 +141,7 @@ it('passes exact-model thresholds through the configured Codex route', async () 
     normalizeApiBaseUrl: (url: string) => url,
     readSettings: async () => ({ allowLongerContext: false }),
     refreshConfiguredReasoning: async () => undefined,
-    modelReasoningFor: () => ({ efforts: [] }),
+    DEFAULT_REASONING_EFFORT, scannedModelFor: () => undefined, modelReasoningCatalog: { resolve: () => ({ efforts: [] }) },
     reasoningSelectionEffort, normalizeModelContextWindows, normalizeModelAutoCompactTokenLimits, normalizeDeclaredModelContextWindows, selectedReasoningEfforts, codexReasoningCapabilities,
     configuredCodexServerConfig: undefined as unknown as (configuration: import('../shared/types').ExternalAgentConfiguration) => Promise<CodexServerConfig>
   }
@@ -149,6 +149,7 @@ it('passes exact-model thresholds through the configured Codex route', async () 
   const configuration = { baseUrl: 'https://relay.example/v1', apiKey: 'fixture', model: 'private', reasoningEffort: 'max' as const, reasoningEffortOptions: { private: ['low', 'medium', 'high', 'max', 'ultra'] as const }, modelContextWindows: { private: 512000 }, modelAutoCompactTokenLimits: { private: 400000 } }
   expect(await sandbox.configuredCodexServerConfig(configuration as unknown as import('../shared/types').ExternalAgentConfiguration)).toMatchObject({ contextWindow: 512000, autoCompactTokenLimit: 400000, reasoningEffort: 'max', reasoningCapabilities: { efforts: ['low', 'medium', 'high', 'max', 'ultra'] } })
   const switched = await sandbox.configuredCodexServerConfig({ ...configuration, model: 'another', reasoningEffort: undefined } as unknown as import('../shared/types').ExternalAgentConfiguration)
+  expect(switched.reasoningEffort).toBe('medium')
   expect(switched.contextWindow).toBeUndefined()
   expect(switched.autoCompactTokenLimit).toBeUndefined()
   // Advertised capacities reach the runtime catalog, but a typed window still wins.

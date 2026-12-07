@@ -42,7 +42,7 @@ node src/serve-app.mjs --root . --port 8787 --path /preview/index.html --api ./p
 
 - `--api ./preview/api.mjs` 提供三件事：`/api/import`、`/api/export`、**`/api/scene`（按需打包）**。
   **不带它页面仍能看、能编辑**，只是①导入/导出不可用 ②贴图回落到预打包的 `data/assets.js` + `data/atlas.png`（2.83 MB + 2.48 MB）。
-- 按需打包默认从 `E:/mc/.minecraft/versions` 里自动找实例（优先 GregTech）；可用环境变量覆盖：`PREVIEW_INSTANCE`（实例目录）、`PREVIEW_MC`（`.minecraft` 根）。
+- 按需打包默认从 `<minecraft-directory>/versions` 里自动找实例（优先 GregTech）；可用环境变量覆盖：`PREVIEW_INSTANCE`（实例目录）、`PREVIEW_MC`（`.minecraft` 根）。
 - 依赖**零安装**：两个 UMD 已 vendor 在本目录（工具根没有 npm 工程）。
 
 ## 功能（本版实现的 / 没实现的）
@@ -190,8 +190,8 @@ POST /api/scene { states:["minecraft:grass_block[snowy=false]", …] }
 
 **症状**（用户实机）：工具栏在，但**物品栏空、状态栏全是 `—`、视口全白**；同时**没有任何报错**。
 
-**根因**：[main.js](file:///E:/AI工作台/mc-offline-tool/preview/src/main.js) 末尾直接写了一句 `boot()`，
-而 [feature-entry.jsx](file:///E:/AI工作台/mc-offline-tool/preview-feature/src/feature-entry.jsx) 在 `import('./main.js')` 之后
+**根因**：[main.js](file:///<workspace>/mc-offline-tool/preview/src/main.js) 末尾直接写了一句 `boot()`，
+而 [feature-entry.jsx](file:///<workspace>/mc-offline-tool/preview-feature/src/feature-entry.jsx) 在 `import('./main.js')` 之后
 只判断 `disposed`。宿主把面板**切到别的模块再切回来**时，entry 会新建一个 `div.mcp-host` 并挂一棵**全新**的 shadow 树，
 然后再 `import()` —— 但 **ES 模块只求值一次**：第二次 import 命中缓存、**模块体不再执行**
 ⇒ 那句自动 `boot()` **永远不会再被调用**，新树里只剩静态 HTML（空壳）。
@@ -216,7 +216,7 @@ POST /api/scene { states:["minecraft:grass_block[snowy=false]", …] }
 | 路线 | 结论 | 证据 |
 | --- | --- | --- |
 | 「开始采集（Node）」 | **成功** | `app/data/items.json` 20:26:04 写入：`count=18,284 / ids=18,284 / icons=18,284`（一一对应），`source="mc-pull (node) …GregTech Leisure"`，icons/ 18,284 张 |
-| 「导入游戏内数据（Java）」 | **失败** | 宿主日志原文：`没找到游戏内探针产物：E:\mc\.minecraft\versions\GregTech Leisure\.modmind\probe\pull2（先「装探针」并启动一次游戏；或传 probeDir）`；实例的 `.modmind` 目录**不存在** ⇒ **探针装过，但游戏从没带探针启动过** |
+| 「导入游戏内数据（Java）」 | **失败** | 宿主日志原文：`没找到游戏内探针产物：<minecraft-directory>\versions\GregTech Leisure\.modmind\probe\pull2（先「装探针」并启动一次游戏；或传 probeDir）`；实例的 `.modmind` 目录**不存在** ⇒ **探针装过，但游戏从没带探针启动过** |
 
 正确顺序：**装探针 → 用 ModMind 启动一次该实例 → 再点「导入游戏内数据（Java）」**。
 顺带修：实例 `mods/` 里同时有 `modmind-probe…-0.2.0.jar` 与 `…-1.0.0.jar`（同 mod 多版本会被 Forge 拒绝加载）
@@ -229,14 +229,14 @@ POST /api/scene { states:["minecraft:grass_block[snowy=false]", …] }
 | # | 要求 | 做法 |
 | --- | --- | --- |
 | 1 | **3D 直接空世界，不要石头铺底** | `starterBuild()` 改回 32×16×32 / **0 方块**（当年铺地面是为了绕开"空世界放不下第一块"，现在改用下面的硬约束） |
-| 2 | **硬约束：底部能放方块** | 新增 [viewport.pickPlane()](file:///E:/AI工作台/mc-offline-tool/preview/src/viewport.js#L207-L229)：体素拾取没命中且处于放置模式时，退化为"与底部平面求交 → 放 y=0"，**悬停就显示落点框** |
+| 2 | **硬约束：底部能放方块** | 新增 [viewport.pickPlane()](file:///<workspace>/mc-offline-tool/preview/src/viewport.js#L207-L229)：体素拾取没命中且处于放置模式时，退化为"与底部平面求交 → 放 y=0"，**悬停就显示落点框** |
 | 3 | 放置"放了看不见" | 放置后**自检** `resources.getBlockDefinition(id)`：为空就把原因写进状态栏（Deepslate 对无定义的方块是**静默跳过**的）；并新增**像素级闸门**（`gl.readPixels` 数被画像素，实测放置后 6850→7044） |
 | 4 | **采集只要一条 Java 路线** | 界面移除「开始采集（Node）」与"合并/重建"选择；`pull_run` 降级为内部兜底，界面无入口 |
 | 5 | **数据存到 ModMind 项目里** | `<projectPath>/.modmind/mc-capture/packs/<key>/`（走宿主自己的 `toolDataDirectory: ".modmind"` 约定）+ `active.txt` |
 | 6 | **多个数据包可选，同路径覆盖、不同版本/整合包分离** | `key = 实例目录名`；面板列出所有包、"当前使用"徽标 + 下拉切换 + **二次确认**清除（`pull:select` / `pull:clear`） |
-| 7 | **采集面板按 UI skill 重做** | [pull.css](file:///E:/AI工作台/mc-offline-tool/pull-feature/src/pull.css)：Shadow DOM + `--mm-*` 优先取宿主 `--theme-*`、4pt 间距、圆角 3 档、7 态（含 loading/error）、`focus-visible`、`prefers-reduced-motion`、768px 断点；面板用原生 DOM 搭 |
+| 7 | **采集面板按 UI skill 重做** | [pull.css](file:///<workspace>/mc-offline-tool/pull-feature/src/pull.css)：Shadow DOM + `--mm-*` 优先取宿主 `--theme-*`、4pt 间距、圆角 3 档、7 态（含 loading/error）、`focus-visible`、`prefers-reduced-motion`、768px 断点；面板用原生 DOM 搭 |
 
-**预览包读"当前数据包"**：后端 [dataDirOf(projectPath)](file:///E:/AI工作台/mc-offline-tool/preview-feature/backend/main.js#L23-L43) 三级优先（`PREVIEW_DATA` → `<project>/.modmind/mc-capture/` 的 active 包 → 旧 `app/data` 兜底），
+**预览包读"当前数据包"**：后端 [dataDirOf(projectPath)](file:///<workspace>/mc-offline-tool/preview-feature/backend/main.js#L23-L43) 三级优先（`PREVIEW_DATA` → `<project>/.modmind/mc-capture/` 的 active 包 → 旧 `app/data` 兜底），
 `preview:items`/`preview:icons` 带上 `projectPath`（schema 同步补字段），物品表缓存按数据目录分键。
 
 **闸门**：新增**采集面板假宿主闸门**（`run-gate.ps1 -Pkg pull`）**15/15 × 浅/深**；预览闸门 **36/36 × 浅/深**；
@@ -319,7 +319,7 @@ D082 改的是**预览侧行为**，采集包那次只是被重建（顺带拿�
 
 ## 按审核员报告逐条修复（2026-10-10，D079）
 
-审核员出了两份独立复核（`E:\mc\评审文档\v1.7\v1.7-审核-代码级缺陷与优化清单.md`、
+审核员出了两份独立复核（`<workspace>\评审文档\v1.7\v1.7-审核-代码级缺陷与优化清单.md`、
 `…-审核-mc-preview与mc-pull两包交付审核.md`）。下面每条**都带闸门、且做了变异**（变异 = 把修复改回去，闸门必须重新红）。
 
 | 条目 | 问题 | 修法 | 闸门 / 变异 |
@@ -555,7 +555,7 @@ MC 里 `minecraft:oak_stairs` 表示它的**默认态**，而默认态在**方�
 ⚠ **管线里的两个 bug 仍在 `extract/build-assets3.py` 中**，下次换实例重跑会复发 —— 应按本节结论把管线改对，或按方案 P4 做"按需打包"。
 备份在 `.work\backup-atlas\`（`original-*` / `before-repack-*` / `before-patch2-*`）。
 
-## 与 `E:\mc\.work\dl-demo` 的关系
+## 与 `<workspace>\.work\dl-demo` 的关系
 
 dl-demo 是**预演**，保持原样不动；本目录是产品化落地。差异：路径改相对、建筑走 `build.json`、
 渲染与交互逻辑逐行保留，另加了 `src/` 分层、物品栏、编辑栈、导入导出与 API。
@@ -632,7 +632,7 @@ dl-demo 是**预演**，保持原样不动；本目录是产品化落地。差�
   交付 → pull **22,839 B**。
 - **D087**（2026-10-10）**去机器上查（用户问"你检查了吗"）**：① **探针从未运行过**——实例最后启动
   `2026-10-09 10:18`，探针 `18:21` 才装进 mods，整个 `.minecraft` 下没有任何 `.modmind`/`pull2`；
-  ModMind 只有一个游戏根 `E:\mc\.minecraft`（搜索范围是对的）。② 查出**真 bug**：`verOf()` 取文件名里
+  ModMind 只有一个游戏根 `<minecraft-directory>`（搜索范围是对的）。② 查出**真 bug**：`verOf()` 取文件名里
   **第一个** `x.y.z`，那是 MC 版本 `1.20.1` ⇒ 探针版本比较从未生效、装哪个只看目录顺序（实例里因此躺着
   最老的 **0.2.0**）。改为取最后一个 x.y.z；⑦a 闸门用 5 个版本名加固，**变异后挑中的正是 0.2.0**。
   ③ 面板新增「最后启动」行与**结论**（`探针是在最后一次启动之后装的 ⇒ 探针从没运行过`），时间按本地时区显示。

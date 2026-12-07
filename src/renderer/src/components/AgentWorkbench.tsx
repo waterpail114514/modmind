@@ -1,17 +1,18 @@
-/// <reference lib="es2022.intl" />
+import { isPreparationStep } from '../preparationSteps'
 import { droppedTerminalNoticeIds, noticeHasDetails, noticeHeadline, noticeReportBody } from '../workbenchNotices'
-import { isLiveSpecialist, withoutDockedSpecialists } from './workbenchSpecialistDock'
 import { useWorkbenchFollowups, type FollowupDispatch } from './WorkbenchFollowups'
 import AgentMessage from './AgentMessage'
 import HistorySkeleton from './HistorySkeleton'
 import AgentActivityList from './AgentActivityList'
 import AgentReasoning from './AgentReasoning'
+import AttachmentImages from './AttachmentImages'
 import ContextUsage from './ContextUsage'
 import type { AiModelInfo } from '../../../shared/types'
 import WorkbenchApprovalDialog from './WorkbenchApprovalDialog'
 import WorkbenchQuestions from './WorkbenchQuestions'
 import { useAiAttachments } from '../useAiAttachments'
 import MoreActions from './MoreActions'
+import { ConversationPageTitle, ConversationRailToggle, type ConversationRailControl } from './ConversationPageHeader'
 import TurnCompletionCard, { isTurnCompletion } from './TurnCompletionCard'
 import { AiNoticeDetails } from './AiNoticeDetails'
 import WorkbenchFeatureControls from './WorkbenchFeatureControls'
@@ -29,13 +30,16 @@ import type { WorkbenchFeatures } from '../../../shared/workbenchFeatures'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ReplyMarkdown } from './ReplyImages'
 import { useWorkbenchPopover } from '../useWorkbenchPopover'
+import BuildArtifactResult, { ReplyBuildArtifact } from './BuildArtifactResult'
+import { buildArtifactMatchesDelivery, withBuildArtifactRows } from '../buildArtifactRows'
+import { ModMindStarInvite } from './ModMindStar'
+import type { BuildArtifactLink } from '../../../shared/creationFeedback'
+import { describeWorkRow } from '../chatPresentation'
 import WorkbenchConversation from './WorkbenchConversation'
 import ConversationPickerList from './ConversationPickerList'
 import ChatWelcome from './ChatWelcome'
 import type { WorkbenchModelChoices } from './workbenchModelChoices'
 import QuotaPreferenceControls from './QuotaPreferenceControls'
-import modmindLogo from '../assets/logo.png'
-import AgentBrandIcon from './AgentBrandIcon'
 import DiscussionChoiceCards from './DiscussionChoiceCards'
 import { splitDiscussionChoices, type DiscussionChoice } from '../../../shared/discussionChoices'
 import '../discussion-choices.css'
@@ -54,7 +58,6 @@ import {
   Gamepad2,
   History,
   LoaderCircle,
-  PanelLeft,
   Pin,
   PinOff,
   Pencil,
@@ -76,13 +79,14 @@ import type {
   BeginnerReasoningLevel,
   BeginnerTaskState,
   DeviceConnectionState,
+  PipelineEvent,
   ProjectInfo
 } from '../../../shared/types'
 import AiAttachmentPicker from './AiAttachmentPicker'
 import { useConfirmDialog } from './InteractionDialogs'
 import { latestWorkbenchUsage, type WorkbenchTimelineItem } from '../workbenchTimeline'
 import { formatConversationTime, type WorkbenchConversation as WorkbenchConversationInfo } from '../workbenchConversations'
-import { workbenchElapsedSeconds } from '../workbenchElapsed'
+import { RunElapsed } from './ActivityElapsed'
 
 export type AgentWorkbenchTimelineItem = WorkbenchTimelineItem
 
@@ -97,9 +101,12 @@ export type AgentWorkbenchProps = {
   emptyState?: React.ReactNode
   onOpenChangedFile?: (path: string) => void
   onOpenSpecialist?: (taskId: string, request: string) => void
+  smartWorkflow?: boolean
+  onSmartWorkflowChange?: (enabled: boolean) => void
+  approvalControl?: React.ReactNode
   onOpenProjectKnowledge?: () => void
   composerActions?: React.ReactNode
-  conversationRail?: { expanded: boolean; onToggle: () => void }
+  conversationRail?: ConversationRailControl
   project: ProjectInfo
   modpack: boolean
   prompt: string
@@ -111,7 +118,9 @@ export type AgentWorkbenchProps = {
   aiPlan: (AiPlan & { intent?: 'engineering' | 'informational' }) | null
   aiTodo: TodoItem[]
   aiTimeline: AgentWorkbenchTimelineItem[]
-  processingStartedAt?: string
+  starDelivery?: PipelineEvent
+  onOfferDeliveryStar?: (delivery: PipelineEvent) => boolean
+  processingSessionId?: string
   aiOutputStatus: 'idle' | 'running' | 'success' | 'error'
   aiRecovery: AiRecoveryInfo | null
   conversations: WorkbenchConversationInfo[]
@@ -130,8 +139,6 @@ export type AgentWorkbenchProps = {
   onRetryHistory?: () => void
   backend: AgentSettings['codingBackend']
   runningBackend?: CodingBackend
-  switchingBackend?: CodingBackend | null
-  onBackendChange: (backend: AgentSettings['codingBackend']) => void
   onStart: () => void
   workbenchFeatures: WorkbenchFeatures
   onWorkbenchFeaturesChange: (features: WorkbenchFeatures) => void
@@ -155,12 +162,14 @@ export type AgentWorkbenchProps = {
   beginnerAvailableModels?: AiModelInfo[]
   beginnerModelProviders?: import('./ModelCatalogRows').CatalogProvider[]
   scanningBeginnerModels?: boolean
+  catalogLoading?: boolean
   beginnerModelScanMessage?: string
   savingAiPreferences?: boolean
   preparing?: boolean
   contextModel?: string
   onScanBeginnerModels?: () => void
-  onModelChange?: (model: string, selection?: import('../../../shared/quotaModels').QuotaModelSelection) => void
+  codexProfileId?: string
+  onModelChange?: (model: string, selection?: import('../../../shared/quotaModels').QuotaModelSelection & import('../../../shared/aiSelection').ComposerModelRoute) => void
   modelSwitching?: boolean
   modelSwitchMessage?: string
   onCancelModelWaiting?: () => void
@@ -177,27 +186,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content }: { cont
   return <ReplyMarkdown content={content} className="agent-markdown" />
 })
 
-function backendLabel(backend: AgentSettings['codingBackend']): string {
-  return backend === 'quota' ? 'ModMind' : 'Codex'
-}
-
-function backendIcon(backend: AgentSettings['codingBackend'], size = 14): React.JSX.Element {
-  if (backend === 'quota') return <img src={modmindLogo} alt="" width={size} height={size} style={{ flexShrink: 0, objectFit: 'contain' }} />
-  return <AgentBrandIcon kind={backend} size={size} />
-}
-
-const conversationTitleSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-
 function formatTime(value: string): string {
   const date = new Date(value)
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(date) : ''
 }
-
-const preparationTitles = new Set([
-  '正在检查开发工具', '正在检查开发工具配置', '正在准备开发工具', '正在验证开发工具', '开发工具已准备好',
-  'Codex 正在接管任务', '托管任务已启动', '正在准备工具', 'Codex 已恢复会话', 'Codex 正在分析项目',
-  '检查项目工具连接', '正在准备任务'
-])
 
 function groupTimeline(items: AgentWorkbenchTimelineItem[]): TimelineRow[] {
   const rows: TimelineRow[] = []
@@ -214,27 +206,29 @@ function groupTimeline(items: AgentWorkbenchTimelineItem[]): TimelineRow[] {
     || (item.kind === 'warning' && item.terminal !== true)
   for (const item of items) {
     if (droppedNotices.has(item.id)) continue
+    if (item.activity?.tool === 'workbench_workflow' && !item.notice && item.activity.status !== 'failed' && item.kind === 'tool') continue
     if (item.kind === 'user' || isTurnCompletion(item)) {
       specialistGroup = undefined
       preparationGroup = undefined
+      preparationTurn = undefined
     }
     if (item.kind === 'tool' || item.kind === 'thinking' || item.kind === 'start') {
       const title = item.content.split('\n', 1)[0]
       if (item.kind === 'tool' && !item.activity && title === 'Codex 本轮结束') continue
-      if (item.activity?.tool === 'modmind_mcp_probe' || (!item.activity && preparationTitles.has(title))) {
-        const turn = item.turnId ?? item.runId
-        if (!preparationGroup || preparationTurn !== turn) {
+      if (isPreparationStep(item)) {
+        const turn = item.timing?.runId ?? item.turnId ?? item.runId
+        if (!preparationGroup || preparationGroup !== rows.at(-1) || (turn && preparationTurn && preparationTurn !== turn)) {
           preparationGroup = { id: 'preparation-' + item.id, kind: 'tool-group', items: [], preparation: true }
           rows.push(preparationGroup)
-          preparationTurn = turn
         }
+        preparationTurn = turn ?? preparationTurn
         preparationGroup.items.push(item)
         continue
       }
     }
     if (item.activity?.tool === 'workbench_specialist') {
-      const turn = item.turnId ?? item.runId
-      if (!specialistGroup || specialistTurn !== turn) {
+      const turn = item.timing?.runId ?? item.turnId ?? item.runId
+      if (!specialistGroup || specialistGroup !== rows.at(-1) || specialistTurn !== turn) {
         specialistGroup = { id: 'specialists-' + item.id, kind: 'tool-group', items: [] }
         rows.push(specialistGroup)
         specialistTurn = turn
@@ -255,7 +249,7 @@ function groupTimeline(items: AgentWorkbenchTimelineItem[]): TimelineRow[] {
     if (item.kind === 'thinking' && item.status !== 'running') {
       if (!visibleThinking.has(item.id)) {
         const previous = rows.at(-1)
-        if (previous?.kind === 'tool-group' && previous !== specialistGroup && !previous.preparation) previous.items.push({ ...item, kind: 'tool' })
+        if (previous?.kind === 'tool-group' && previous !== specialistGroup && !previous.preparation && previous.items[0].timing?.runId === item.timing?.runId) previous.items.push({ ...item, kind: 'tool' })
         else rows.push({ id: `tool-group-${item.id}`, kind: 'tool-group', items: [{ ...item, kind: 'tool' }] })
         visibleThinking.add(item.id)
       }
@@ -266,7 +260,7 @@ function groupTimeline(items: AgentWorkbenchTimelineItem[]): TimelineRow[] {
       continue
     }
     const previous = rows.at(-1)
-    if (previous?.kind === 'tool-group' && previous !== specialistGroup && !previous.preparation) previous.items.push(item)
+    if (previous?.kind === 'tool-group' && previous !== specialistGroup && !previous.preparation && previous.items[0].timing?.runId === item.timing?.runId) previous.items.push(item)
     else rows.push({ id: `tool-group-${item.id}`, kind: 'tool-group', items: [item] })
   }
   return rows
@@ -287,17 +281,17 @@ function FailureDetails({ content, notice }: { content: string; notice?: AiNotic
 }
 
 export function ReasoningItem({ item }: { item: AgentWorkbenchTimelineItem }): React.JSX.Element {
-  return <AgentReasoning reasoning={item.reasoning} running={item.status === 'running'} startedAt={item.time} expandWhileRunning />
+  return <AgentReasoning reasoning={item.reasoning} running={item.status === 'running'} timing={item.timing} expandWhileRunning />
 }
 
-function TimelineItem({ item, humanizeActivity, onEdit, onDelete, onRewind, onOpenFile }: { item: AgentWorkbenchTimelineItem & { separateAnswer?: boolean }; humanizeActivity: (value: string) => string; onEdit?: (id: string, content: string) => void; onDelete?: (id: string) => void; onRewind?: (id: string) => void; onOpenFile?: (path: string) => void }): React.JSX.Element | null {
+function TimelineItem({ item, humanizeActivity, onEdit, onDelete, onRewind, onOpenFile, projectPath }: { projectPath: string; item: AgentWorkbenchTimelineItem & { separateAnswer?: boolean }; humanizeActivity: (value: string) => string; onEdit?: (id: string, content: string) => void; onDelete?: (id: string) => void; onRewind?: (id: string) => void; onOpenFile?: (path: string) => void }): React.JSX.Element | null {
   const content = useMemo(() => humanizeActivity(item.kind === 'answer' || item.kind === 'response' ? splitDiscussionChoices(item.content).content : item.content), [item.kind, item.content, humanizeActivity])
-  if (item.kind === 'user') return <AgentMessage role="user" content={content} time={item.time} onEdit={onEdit ? () => onEdit(item.id, item.content) : undefined} onDelete={onDelete ? () => onDelete(item.id) : undefined} onRewind={onRewind ? () => onRewind(item.id) : undefined} />
+  if (item.kind === 'user') return <AgentMessage role="user" content={content} time={item.time} replay={item.replay} projectPath={projectPath} onEdit={onEdit ? () => onEdit(item.id, item.content) : undefined} onDelete={onDelete ? () => onDelete(item.id) : undefined} onRewind={onRewind ? () => onRewind(item.id) : undefined} />
   if (item.kind === 'thinking') return <ThinkingItem item={item} content={content} />
   if (item.kind === 'reasoning') return <ReasoningItem item={item} />
   if (item.kind === 'start' || item.kind === 'retry' || item.kind === 'history') return <div className="agent-event-muted"><Clock3 size={13} /><span>{content}</span></div>
   if (item.kind === 'diff') return <AgentActivityList onOpenFile={onOpenFile} items={(item.diff ?? []).map(file => ({ ...item, id: item.id + ':' + file.path, kind: 'tool', activity: { kind: 'file', title: '编辑文件', status: 'completed', startedAt: item.time, files: [{ path: file.path, operation: 'edit', added: file.added, removed: file.removed }], output: [...file.additions.map(line => '+ ' + line), ...file.removals.map(line => '- ' + line)].join('\n') } }))} />
-  if (item.kind === 'answer' || item.kind === 'response') return content ? <AgentMessage role="assistant" time={item.time} separateAnswer={item.kind === 'answer' && item.separateAnswer} onDelete={item.kind === 'answer' && onDelete ? () => onDelete(item.id) : undefined} onRewind={item.kind === 'answer' && onRewind ? () => onRewind(item.id) : undefined}><MarkdownMessage content={content} /></AgentMessage> : null
+  if (item.kind === 'answer' || item.kind === 'response') return content ? <AgentMessage role="assistant" time={item.time} separateAnswer={item.kind === 'answer' && item.separateAnswer} onDelete={item.kind === 'answer' && onDelete ? () => onDelete(item.id) : undefined} onRewind={item.kind === 'answer' && onRewind ? () => onRewind(item.id) : undefined}><ReplyBuildArtifact.Provider value={item.replyArtifact}><MarkdownMessage content={content} /></ReplyBuildArtifact.Provider></AgentMessage> : null
   if (item.kind === 'error' || item.kind === 'warning') {
     if (item.terminal !== true) return <div className="agent-event-muted"><CircleAlert size={13} /><span>{content}</span></div>
     // A failure report can carry an entire internal investigation. Only its headline
@@ -321,23 +315,15 @@ function PlanBar({ todo }: { todo: TodoItem[] }): React.JSX.Element | null {
   </section>
 }
 
-function ProcessingBar({ label, startedAt }: { label: string; startedAt?: string }): React.JSX.Element {
-  const [elapsed, setElapsed] = useState(0)
-  useEffect(() => {
-    const fallbackStarted = Date.now()
-    const update = (): void => setElapsed(workbenchElapsedSeconds(startedAt, Date.now()) ?? Math.max(0, Math.floor((Date.now() - fallbackStarted) / 1_000)))
-    update()
-    const timer = window.setInterval(update, 1000)
-    return () => window.clearInterval(timer)
-  }, [startedAt])
-  return <div className="agent-processing-bar"><LoaderCircle className="spin" size={14} /><span>{label}</span><small>({elapsed}s)</small></div>
+function ProcessingBar({ label, sessionId }: { label: string; sessionId?: string }): React.JSX.Element {
+  return <div className="agent-processing-bar"><LoaderCircle className="spin" size={14} /><span>{label}</span><small><RunElapsed sessionId={sessionId} /></small></div>
 }
 
 
 function HistoryLoadingState({ historyState, historyMessage, onRetryHistory, onNewConversation }: Pick<AgentWorkbenchProps, 'historyState' | 'historyMessage' | 'onRetryHistory' | 'onNewConversation'>): React.JSX.Element {
   if (historyState === 'loading') return <section className="agent-history-state loading">
     <span className="visually-hidden" role="status">正在打开聊天记录</span>
-    <HistorySkeleton surface="workbench" />
+    <HistorySkeleton />
   </section>
   return <section className="agent-history-state error">
     <div className="agent-history-status" role="alert">
@@ -363,14 +349,21 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
   const attachmentInput = useAiAttachments({ attachments: props.attachments, onChange: props.setAttachments, projectPath: project.path, conversationId: props.activeConversationId, disabled: inputLocked, onError: props.onAttachmentError })
   const hasFollowup = Boolean(props.prompt.trim() || props.attachments.length)
   const enqueueBusy = useRef(false)
+  const composerValue = useRef(props)
+  composerValue.current = props
   const enqueueScope = useRef(props.activeConversationId)
   enqueueScope.current = props.activeConversationId
-  const enqueue = async () => {
+  const enqueue = async (steer = false) => {
     if (!queueEnabled || !hasFollowup || attachmentInput.isBusy() || enqueueBusy.current) return
     enqueueBusy.current = true
     try {
-      await followups.enqueue(props.prompt.trim(), props.attachments)
-      if (enqueueScope.current === props.activeConversationId) { props.setPrompt(''); props.setAttachments([]) }
+      if (steer) {
+        const turn = [...aiTimeline].reverse().find(item => item.kind === 'user' && item.turnId)?.turnId
+        if (!turn) throw new Error('当前轮次暂未就绪，补充内容已保留')
+        const result = await window.modmind.ai.steer(project.path, props.activeConversationId!, props.queueGeneration!, { expectedTurnId: turn, text: props.prompt.trim(), attachments: props.attachments })
+        if (result.historyWarning) props.onAttachmentError?.(result.historyWarning)
+      } else await followups.enqueue(props.prompt.trim(), props.attachments)
+      if (enqueueScope.current === props.activeConversationId) { if (composerValue.current.prompt === props.prompt) props.setPrompt(''); props.setAttachments(composerValue.current.attachments.filter(file => !props.attachments.some(sent => sent.id === file.id))) }
     } catch (error) { props.onAttachmentError?.(String(error)) } finally { enqueueBusy.current = false }
   }
   const recovery = recoveryBelongsToConversation(props.aiRecovery, props.activeConversationId) ? props.aiRecovery : null
@@ -381,23 +374,13 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
   const recoveryReady = Boolean(recovery) && historyReady && !composerLocked
   const resumeInComposer = recoveryReady && !props.prompt.trim() && !props.attachments.length
   const effectiveBackend: AgentSettings['codingBackend'] = props.runningBackend ?? props.backend
-  const alternateBackend = effectiveBackend === 'quota' ? 'codex' : 'quota'
   // Legacy simplified-mode threads keep the reduced toolbar they were created with.
   const activeConversation = props.conversations.find(item => item.id === props.activeConversationId)
   const conversationTitle = activeConversation?.title ?? '选择对话'
-  const headingTitle = useMemo(() => {
-    let characters = 0
-    for (const { index } of conversationTitleSegmenter.segment(conversationTitle)) {
-      if (characters++ === 20) return conversationTitle.slice(0, index)
-    }
-    return conversationTitle
-  }, [conversationTitle])
   const legacyBeginnerConversation = activeConversation?.agentMode === 'beginner'
   const [skillsOpen, setSkillsOpen] = useState(false)
-  const [agentPickerOpen, setAgentPickerOpen] = useState(false)
   const [conversationPickerOpen, setConversationPickerOpen] = useState(false)
   useWorkbenchPopover(workbenchRef, conversationPickerOpen, setConversationPickerOpen, '.agent-conversation-menu', '.agent-conversation-picker > button')
-  useWorkbenchPopover(workbenchRef, agentPickerOpen, setAgentPickerOpen, '.agent-picker > .agent-picker-menu', '.agent-picker > button')
   useLayoutEffect(() => {
     const textarea = composerRef.current
     if (!textarea) return
@@ -416,7 +399,6 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
     return () => observer.disconnect()
   }, [props.prompt])
   useEffect(() => {
-    setAgentPickerOpen(false)
     setConversationPickerOpen(false)
   }, [props.activeConversationId, planning])
   const { confirm: confirmConversationDelete, dialog: conversationDeleteDialog } = useConfirmDialog()
@@ -434,12 +416,69 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
   // Keep the complete persisted projection. Disclosure groups are presentation
   // only and must never remove historical items from the model.
   const displayedTimeline = useMemo(() => aiTimeline, [aiTimeline])
-  const groupedRows = useMemo(() => groupTimeline(displayedTimeline), [displayedTimeline])
-  // Sub-agents keep a docked panel at the bottom of the conversation while they
-  // work, so they stay in view when the main agent scrolls the log. Once every
-  // sub-agent settles the panel goes back to being an ordinary log entry.
-  const dockedSpecialists = useMemo(() => displayedTimeline.filter(isLiveSpecialist), [displayedTimeline])
-  const timelineRows = useMemo(() => dockedSpecialists.length ? withoutDockedSpecialists(groupedRows) : groupedRows, [groupedRows, dockedSpecialists.length])
+  const [artifactIndex, setArtifactIndex] = useState<{ project: string; conversation?: string; links: BuildArtifactLink[] }>()
+  const artifactRevision = useRef(0)
+  const projectPath = project?.path
+  const artifactConversation = props.activeConversationId
+  useEffect(() => {
+    if (!projectPath || !historyReady || !window.modmind.project.buildArtifacts) return
+    let active = true
+    let checking = false
+    let hasArtifacts = false
+    const refresh = async () => {
+      if (checking || document.hidden) return
+      checking = true
+      const revision = artifactRevision.current
+      try {
+        const links = await window.modmind.project.buildArtifacts(projectPath)
+        if (!active || revision !== artifactRevision.current) return
+        hasArtifacts = links.length > 0
+        setArtifactIndex(prior => prior?.project === projectPath && prior.conversation === artifactConversation
+          && prior.links.length === links.length && links.every((link, i) => link.id === prior.links[i].id && link.sha256 === prior.links[i].sha256 && link.path === prior.links[i].path)
+          ? prior : { project: projectPath, conversation: artifactConversation, links })
+      } catch {
+        if (active) setArtifactIndex(undefined)
+      } finally {
+        checking = false
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    const timer = window.setInterval(() => { if (hasArtifacts) void refresh() }, 5000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [projectPath, historyReady, planning, artifactConversation, props.building, props.aiOutputStatus, props.starDelivery])
+  const removeArtifact = (id: string) => {
+    artifactRevision.current += 1
+    setArtifactIndex(prior => prior?.project === projectPath && prior.conversation === artifactConversation
+      ? { ...prior, links: prior.links.filter(link => link.id !== id) } : prior)
+  }
+  const timelineRows = useMemo(() => groupTimeline(withBuildArtifactRows(displayedTimeline,
+    artifactIndex && artifactIndex.project === projectPath && artifactIndex.conversation === artifactConversation ? artifactIndex.links : [])), [displayedTimeline, artifactIndex, projectPath, artifactConversation])
+  const [starArtifactId, setStarArtifactId] = useState<string>()
+  const { starDelivery, onOfferDeliveryStar } = props
+  const browsingHistory = Boolean(props.historyPage?.browsing)
+  useLayoutEffect(() => { setStarArtifactId(undefined) }, [projectPath, props.activeConversationId])
+  useEffect(() => {
+    if (!starDelivery || !onOfferDeliveryStar || !historyReady || browsingHistory || planning) return
+    let latestUserIndex = displayedTimeline.length - 1
+    while (latestUserIndex >= 0 && displayedTimeline[latestUserIndex].kind !== 'user') latestUserIndex -= 1
+    const latestTurnId = displayedTimeline[latestUserIndex]?.turnId
+    if (latestTurnId && latestTurnId !== starDelivery.turnId) return
+    const row = timelineRows.find(row => row.kind !== 'tool-group' && row.buildArtifact && buildArtifactMatchesDelivery(row.buildArtifact, starDelivery))
+    if (row && onOfferDeliveryStar(starDelivery)) setStarArtifactId(row.id)
+  }, [starDelivery, onOfferDeliveryStar, historyReady, browsingHistory, planning, displayedTimeline, timelineRows])
+  const renderBuildArtifact = (artifact: BuildArtifactLink, rowId: string): React.JSX.Element => <>
+    <BuildArtifactResult artifact={artifact} projectPath={project.path} onUnavailable={removeArtifact} />
+    {starArtifactId === rowId && !browsingHistory ? <div className="workbench-star-invite">
+      <ModMindStarInvite onDismiss={() => setStarArtifactId(undefined)} />
+    </div> : null}
+  </>
   const latestReply = useMemo(() => {
     for (let index = displayedTimeline.length - 1; index >= 0; index -= 1) {
       const item = displayedTimeline[index]
@@ -456,10 +495,8 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
   const contextModel = props.beginnerAiPreferences?.model ?? props.contextModel
   const latestUsage = useMemo(() => latestWorkbenchUsage(aiTimeline, { model: contextModel, backend: effectiveBackend }), [aiTimeline, contextModel, effectiveBackend])
   return <div ref={workbenchRef} className="agent-workbench">
-    <header className="agent-workbench-header">
-      {props.conversationRail ? <h1 className="agent-conversation-title" aria-label={conversationTitle} title={conversationTitle}>
-        <span dir="auto" data-truncated={headingTitle !== conversationTitle || undefined}>{headingTitle}</span>
-      </h1> : <>
+    <header className="agent-workbench-header conversation-page-header">
+      {props.conversationRail ? <ConversationPageTitle title={conversationTitle} /> : <>
         <h1 className="visually-hidden">工作台</h1>
         <div className="agent-conversation-picker">
           <button type="button" className="agent-conversation-title" aria-label="切换对话" aria-expanded={conversationPickerOpen} title={conversationTitle} disabled={props.preparing} onClick={() => setConversationPickerOpen((value) => !value)}>{conversationTitle}</button>
@@ -481,12 +518,8 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
       <div className="agent-workbench-actions">
 
         {props.persistenceState === 'saving' || props.persistenceState === 'error' ? <span className={`agent-persistence-status ${props.persistenceState ?? 'ready'}`} title={props.persistenceMessage}>{props.persistenceState === 'saving' ? <LoaderCircle className="spin" size={12} /> : props.persistenceState === 'error' ? <CircleAlert size={12} /> : <Check size={12} />}<span>{props.persistenceMessage ?? '已保存'}</span></span> : null}
-        {props.independent ? <div className="agent-picker"><button type="button" className="agent-picker-trigger" aria-label={`开发引擎：${backendLabel(effectiveBackend)}`} disabled={Boolean(props.switchingBackend)} aria-expanded={agentPickerOpen} onClick={() => setAgentPickerOpen((value) => !value)}>{props.switchingBackend ? <LoaderCircle className="spin" size={14} /> : backendIcon(effectiveBackend)}<span>{props.switchingBackend ? `正在切换到 ${backendLabel(props.switchingBackend)}` : backendLabel(effectiveBackend)}</span><ChevronDown size={12} /></button>{agentPickerOpen ? <div className="agent-picker-menu">{(['quota', 'codex'] as const).map((backend) => <button type="button" className={effectiveBackend === backend ? 'active' : ''} key={backend} onClick={() => { props.onBackendChange(backend); setAgentPickerOpen(false) }}>{backendIcon(backend)}<span>{backendLabel(backend)}</span>{effectiveBackend === backend ? <Check size={13} /> : null}</button>)}</div> : null}</div> : <>
-          <MoreActions label={props.switchingBackend ? `正在切换到 ${backendLabel(props.switchingBackend)}` : '工作台更多操作'}
-            icon={props.switchingBackend ? <LoaderCircle className="spin" size={15} /> : undefined}>
-            <button type="button" disabled={Boolean(props.switchingBackend)} onClick={() => props.onBackendChange(alternateBackend)}>
-              {backendIcon(alternateBackend)}切换到 {backendLabel(alternateBackend)}
-            </button>
+        {!props.independent && <>
+          <MoreActions label="工作台更多操作">
             <button type="button" onClick={props.onSnapshot}><History size={15} />保存版本</button>
             <button type="button" onClick={() => setSkillsOpen(true)}><BookOpen size={15} />Skills</button>
             {modpack ? <button type="button" disabled={props.projectWriting || props.building} onClick={props.onExportServerPack}><Archive size={15} />导出服务端包</button> : null}
@@ -498,22 +531,11 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
             </button>
           </span>
         </>}
-        {props.conversationRail ? <button
-          type="button"
-          className="agent-icon-button agent-conversation-rail-toggle"
-          title={props.conversationRail.expanded ? '收起工作台侧栏' : '展开工作台侧栏'}
-          aria-label={props.conversationRail.expanded ? '收起工作台侧栏' : '展开工作台侧栏'}
-          aria-expanded={props.conversationRail.expanded}
-          aria-controls="workbench-panel"
-          onClick={props.conversationRail.onToggle}
-        ><PanelLeft size={15} /></button> : null}
+        {props.conversationRail ? <ConversationRailToggle {...props.conversationRail} /> : null}
       </div>
     </header>
 
-    {historyReady && timelineRows.length ? <WorkbenchConversation history={props.historyPage} projectPath={project.path} key={`${project.path}:${props.activeConversationId}`} rows={timelineRows} isUserRow={row => row.kind === 'user'} renderRow={(row) => row.kind !== 'tool-group' && isTurnCompletion(row) ? <TurnCompletionCard item={row} onOpenFile={props.onOpenChangedFile} /> : row.kind === 'tool-group' ? <AgentActivityList projectPath={project.path} items={row.items} preparation={row.preparation} humanizeActivity={props.humanizeActivity} onOpenFile={props.onOpenChangedFile} onOpenSpecialist={props.onOpenSpecialist} /> : <><TimelineItem onOpenFile={props.onOpenChangedFile} item={row} humanizeActivity={props.humanizeActivity} onEdit={!composerLocked && historyReady ? props.onEditTimelineItem : undefined} onDelete={!composerLocked && historyReady ? props.onDeleteTimelineItem : undefined} onRewind={!composerLocked && historyReady ? props.onRewindTimelineTo : undefined} />{row.id === choiceAnswer?.id && props.onDiscussionChoice ? <DiscussionChoiceCards choices={splitDiscussionChoices(row.content).choices} disabled={choiceDisabled} onSelect={props.onDiscussionChoice} /> : null}</>} footer={taskState === 'success' && aiPlan && aiPlan.intent !== 'informational' ? <div className="agent-conversation-row"><div className="agent-result-actions">{aiPlan.itemEditorIds?.length && props.onOpenItems ? <button type="button" className="agent-secondary-button" onClick={() => props.onOpenItems?.(aiPlan.itemEditorIds![aiPlan.itemEditorIds!.length - 1])}>在物品与装备中打开</button> : null}<button type="button" className="agent-secondary-button" onClick={props.onTest}><Gamepad2 size={14} />{project.kind === 'server-plugin' ? '进入测试' : '进入游戏测试'}</button>{props.canExportArtifact ? <button type="button" className="agent-secondary-button" onClick={props.onExport}><Download size={14} />导出</button> : null}</div></div> : null} /> : !historyReady ? <HistoryLoadingState key={`${project.path}:${props.activeConversationId}`} historyState={props.historyState} historyMessage={props.historyMessage} onRetryHistory={props.onRetryHistory} onNewConversation={props.onNewConversation} /> : props.emptyState ?? <ChatWelcome key={`${project.path}:${props.activeConversationId}`} mode="workbench" project={project} disabled={composerLocked} onSelect={(prompt) => { props.setPrompt(prompt); composerRef.current?.focus() }} />}
-    {dockedSpecialists.length ? <div className="agent-docked-specialists">
-      <AgentActivityList projectPath={project.path} items={dockedSpecialists} humanizeActivity={props.humanizeActivity} onOpenFile={props.onOpenChangedFile} onOpenSpecialist={props.onOpenSpecialist} />
-    </div> : null}
+    {historyReady && (timelineRows.length > 0 || Boolean(props.historyPage?.outline?.length)) ? <WorkbenchConversation describe={describeWorkRow} conversationId={props.activeConversationId} onOpenFile={props.onOpenChangedFile} history={props.historyPage} projectPath={project.path} key={`${project.path}:${props.activeConversationId}`} rows={timelineRows} isUserRow={row => row.kind === 'user'} renderRow={(row) => row.kind !== 'tool-group' && row.buildArtifact ? renderBuildArtifact(row.buildArtifact, row.id) : row.kind !== 'tool-group' && row.buildPending ? <div className="build-pending" role="status"><Clock3 size={14} />{row.content}</div> : row.kind !== 'tool-group' && isTurnCompletion(row) ? <TurnCompletionCard item={row} onOpenFile={props.onOpenChangedFile} /> : row.kind === 'tool-group' ? <AgentActivityList projectPath={project.path} items={row.items} preparation={row.preparation} humanizeActivity={props.humanizeActivity} onOpenFile={props.onOpenChangedFile} onOpenSpecialist={props.onOpenSpecialist} /> : <><TimelineItem projectPath={project.path} onOpenFile={props.onOpenChangedFile} item={row} humanizeActivity={props.humanizeActivity} onEdit={!composerLocked && historyReady ? props.onEditTimelineItem : undefined} onDelete={!composerLocked && historyReady ? props.onDeleteTimelineItem : undefined} onRewind={!composerLocked && historyReady ? props.onRewindTimelineTo : undefined} />{row.id === choiceAnswer?.id && props.onDiscussionChoice ? <DiscussionChoiceCards choices={splitDiscussionChoices(row.content).choices} disabled={choiceDisabled} onSelect={props.onDiscussionChoice} /> : null}</>} footer={taskState === 'success' && aiPlan && aiPlan.intent !== 'informational' ? <div className="agent-conversation-row"><div className="agent-result-actions">{aiPlan.itemEditorIds?.length && props.onOpenItems ? <button type="button" className="agent-secondary-button" onClick={() => props.onOpenItems?.(aiPlan.itemEditorIds![aiPlan.itemEditorIds!.length - 1])}>在物品与装备中打开</button> : null}<button type="button" className="agent-secondary-button" onClick={props.onTest}><Gamepad2 size={14} />{project.kind === 'server-plugin' ? '进入测试' : '进入游戏测试'}</button>{props.canExportArtifact ? <button type="button" className="agent-secondary-button" onClick={props.onExport}><Download size={14} />导出</button> : null}</div></div> : null} /> : !historyReady ? <HistoryLoadingState key={`${project.path}:${props.activeConversationId}`} historyState={props.historyState} historyMessage={props.historyMessage} onRetryHistory={props.onRetryHistory} onNewConversation={props.onNewConversation} /> : props.emptyState ?? <ChatWelcome key={`${project.path}:${props.activeConversationId}`} mode="workbench" project={project} disabled={composerLocked} onSelect={(prompt) => { props.setPrompt(prompt); composerRef.current?.focus() }} />}
 
     <div className="agent-composer-stack">
       {queueEnabled && followups.entries.length > 0 && <div className="workflow-queue" aria-live="polite">
@@ -522,11 +544,12 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
       <WorkbenchApprovalDialog projectPath={project.path} conversationId={props.activeConversationId} />
       <WorkbenchQuestions key={`${project.path}:${props.activeConversationId}`} projectPath={project.path} conversationId={props.activeConversationId} onDraft={text => props.setPrompt([props.prompt, text].filter(Boolean).join('\n\n'))} />
       <footer className={`agent-composer ai-attachment-dropzone${attachmentInput.dragging ? ' is-dragging' : ''}`} {...(props.independent ? {} : attachmentInput.handlers)}>
-        {planning && !hasLiveThinking ? <ProcessingBar label="正在处理" startedAt={props.processingStartedAt} /> : null}
+        {planning && !hasLiveThinking ? <ProcessingBar label="正在处理" sessionId={props.processingSessionId} /> : null}
         {planning ? <PlanBar todo={aiTodo} /> : null}
         {attachmentInput.dragging ? <div className="ai-attachment-drop-hint" role="status">松开即可添加文件、图片或文件夹</div> : null}
-        <textarea ref={composerRef} aria-label="发送给 AI 的消息" value={props.prompt} onChange={(event) => props.setPrompt(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && (!historyReady || attachmentInput.isBusy())) { event.preventDefault(); return }; if (event.key === 'Enter' && event.shiftKey) return; if (props.savingAiPreferences && event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); return } if (event.ctrlKey || event.metaKey) { if (event.key === 'Enter' && !planning) { event.preventDefault(); const textarea = event.currentTarget; const start = textarea.selectionStart; const end = textarea.selectionEnd; props.setPrompt(`${props.prompt.slice(0, start)}\n${props.prompt.slice(end)}`); window.requestAnimationFrame(() => textarea.setSelectionRange(start + 1, start + 1)) } return } if (event.key === 'Enter' && planning && queueEnabled) { event.preventDefault(); enqueue(); return } if (event.key === 'Enter' && !planning && (props.prompt.trim() || props.attachments.length)) { event.preventDefault(); props.onStart() } }} placeholder={planning && queueEnabled ? '追加要求，当前任务完成后发送' : props.placeholder} disabled={inputLocked} rows={2} />
-        <div className="agent-composer-toolbar"><div className="agent-composer-tools">{!props.independent && !legacyBeginnerConversation ? <WorkbenchFeatureControls value={props.workbenchFeatures} disabled={planning} onChange={props.onWorkbenchFeaturesChange} /> : null}{!props.independent ? <>{props.onOpenProjectKnowledge ? <ProjectKnowledgeButton onOpen={props.onOpenProjectKnowledge} disabled={attachmentInput.busy} /> : null}{props.composerActions}<AiAttachmentPicker attachments={props.attachments} onChange={props.setAttachments} disabled={inputLocked} controller={attachmentInput} /></> : null}</div><div className="agent-composer-actions">{props.beginnerAiPreferences ? <QuotaPreferenceControls managedModel={props.managedModel && { ...props.managedModel, disabled: planning || props.managedModel.disabled }} managedCodex preferences={props.beginnerAiPreferences} models={props.beginnerAvailableModels ?? []} connectedProviders={props.beginnerModelProviders} scanning={props.scanningBeginnerModels} disabled={Boolean(props.savingAiPreferences)} switching={props.modelSwitching} message={props.modelSwitchMessage} onCancelWaiting={props.onCancelModelWaiting} onRefresh={props.onScanBeginnerModels} onModelChange={props.onModelChange} onReasoningLevelChange={props.onReasoningLevelChange} onReset={props.onResetAiSelection} /> : null}<ContextUsage usage={latestUsage} />{planning && queueEnabled && hasFollowup && <button type="button" className="agent-mode-pill" onClick={enqueue}>加入队列</button>}{planning ? <button type="button" className="agent-send-button stop" title="停止任务" aria-label="停止任务" onClick={props.onCancel}><Square size={14} fill="currentColor" /></button> : <>{recoveryReady ? <button type="button" className={`agent-send-button resume${resumeInComposer ? '' : ' compact'}`} title="继续未完成的任务" aria-label="继续未完成的任务" onClick={props.onResume}><Play size={resumeInComposer ? 16 : 13} fill="currentColor" strokeWidth={0} /></button> : null}{resumeInComposer ? null : <button type="button" className="agent-send-button" title="发送" aria-label="发送" disabled={!historyReady || attachmentInput.busy || Boolean(props.savingAiPreferences) || (!props.prompt.trim() && !props.attachments.length)} onClick={() => { if (historyReady && !attachmentInput.isBusy()) props.onStart() }}><ArrowUp size={17} strokeWidth={2.7} /></button>}</>}</div></div>
+        {!props.independent && <AttachmentImages attachments={props.attachments} projectPath={project.path} onRemove={id => props.setAttachments(props.attachments.filter(item => item.id !== id))} disabled={inputLocked} />}
+        <textarea ref={composerRef} aria-label="发送给 AI 的消息" value={props.prompt} onChange={(event) => props.setPrompt(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && (!historyReady || attachmentInput.isBusy())) { event.preventDefault(); return }; if (event.key === 'Enter' && event.shiftKey) return; if (props.savingAiPreferences && event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); return } if (event.ctrlKey || event.metaKey) { if (event.key === 'Enter' && !planning) { event.preventDefault(); const textarea = event.currentTarget; const start = textarea.selectionStart; const end = textarea.selectionEnd; props.setPrompt(`${props.prompt.slice(0, start)}\n${props.prompt.slice(end)}`); window.requestAnimationFrame(() => textarea.setSelectionRange(start + 1, start + 1)) } return } if (event.key === 'Enter' && planning && queueEnabled) { event.preventDefault(); void enqueue(true); return } if (event.key === 'Enter' && !planning && (props.prompt.trim() || props.attachments.length)) { event.preventDefault(); props.onStart() } }} placeholder={planning && queueEnabled ? '补充当前任务，或加入队列' : props.placeholder} disabled={inputLocked} rows={2} />
+        <div className="agent-composer-toolbar"><div className="agent-composer-tools">{!props.independent && !legacyBeginnerConversation ? <WorkbenchFeatureControls smartWorkflow={props.smartWorkflow} onSmartWorkflowChange={props.onSmartWorkflowChange} value={props.workbenchFeatures} disabled={planning} onChange={props.onWorkbenchFeaturesChange} /> : null}{!props.independent ? <>{props.onOpenProjectKnowledge ? <ProjectKnowledgeButton onOpen={props.onOpenProjectKnowledge} disabled={attachmentInput.busy} /> : null}{props.approvalControl}{props.composerActions}<AiAttachmentPicker attachments={props.attachments} onChange={props.setAttachments} disabled={inputLocked} controller={attachmentInput} /></> : null}</div><div className="agent-composer-actions">{props.beginnerAiPreferences ? <QuotaPreferenceControls codexProfileId={props.codexProfileId} managedModel={props.managedModel && { ...props.managedModel, disabled: planning || props.managedModel.disabled }} managedCodex preferences={props.beginnerAiPreferences} models={props.beginnerAvailableModels ?? []} connectedProviders={props.beginnerModelProviders} scanning={props.scanningBeginnerModels} catalogLoading={props.catalogLoading} disabled={Boolean(props.savingAiPreferences)} switching={props.modelSwitching} message={props.modelSwitchMessage} onCancelWaiting={props.onCancelModelWaiting} onRefresh={props.onScanBeginnerModels} onModelChange={props.onModelChange} onReasoningLevelChange={props.onReasoningLevelChange} onReset={props.onResetAiSelection} /> : null}{planning && queueEnabled && hasFollowup && <button type="button" className="agent-mode-pill" onClick={() => void enqueue()}>加入队列</button>}{planning && queueEnabled && hasFollowup && <button type="button" className="agent-mode-pill" onClick={() => void enqueue(true)}>发送补充</button>}{!planning && recoveryReady && !resumeInComposer ? <button type="button" className="agent-send-button resume compact" title="继续未完成的任务" aria-label="继续未完成的任务" onClick={props.onResume}><Play size={13} fill="currentColor" strokeWidth={0} /></button> : null}<ContextUsage usage={latestUsage} projectPath={project.path} conversationId={props.activeConversationId} busy={planning}>{planning ? <button type="button" className="agent-send-button stop" title="停止任务" aria-label="停止任务" onClick={props.onCancel}><Square size={14} fill="currentColor" /></button> : resumeInComposer ? <button type="button" className="agent-send-button resume" title="继续未完成的任务" aria-label="继续未完成的任务" onClick={props.onResume}><Play size={16} fill="currentColor" strokeWidth={0} /></button> : <button type="button" className="agent-send-button" title="发送" aria-label="发送" disabled={!historyReady || attachmentInput.busy || Boolean(props.savingAiPreferences) || (!props.prompt.trim() && !props.attachments.length)} onClick={() => { if (historyReady && !attachmentInput.isBusy()) props.onStart() }}><ArrowUp size={17} strokeWidth={2.7} /></button>}</ContextUsage></div></div>
       </footer>
       {props.aiOutputStatus === 'error' && !planning ? <div className="agent-error-footer"><CircleAlert size={14} /><span>任务没有完成，详细信息已保留</span><button type="button" className="agent-text-button" onClick={props.onExportLogs}>{props.independent ? '查看开发日志' : '导出诊断'}</button></div> : null}
     </div>

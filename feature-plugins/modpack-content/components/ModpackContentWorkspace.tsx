@@ -29,6 +29,7 @@ import {
   WandSparkles
 } from 'lucide-react'
 import type { ModpackContentInventory, ModpackContentItem, ModpackContentKind, ModpackContentScope, ModpackManifest, ProjectInfo, ServerPackManifest } from '../../../src/shared/types'
+import { ModMindStarInvite, useProjectStarInvite } from '../../../src/renderer/src/components/ModMindStar'
 import { useConfirmDialog } from '../../../src/renderer/src/components/InteractionDialogs'
 import { cachedModpackContent, loadModpackContent } from '../../../src/renderer/src/modpackContentCache'
 import ContentTextEditor, { type ContentEditorHandle } from '../../../src/renderer/src/components/ContentTextEditor'
@@ -109,7 +110,11 @@ function isEditableContent(item: ModpackContentItem): boolean {
   return Boolean(extension && editableExtensions.has(extension))
 }
 
-export default function ModpackContentWorkspace({ project, section, onOpenEditor, onCreateFile, inventoryMode = false, darkMode = false }: { project: ProjectInfo; section: ModpackContentSection; onOpenEditor: (contentPath?: string) => void; onCreateFile: (contentPath: string, content?: string) => void; inventoryMode?: boolean; darkMode?: boolean }): React.JSX.Element {
+function readServerPackManifest(projectPath: string): Promise<ServerPackManifest | null> {
+  return window.modmind.featurePlugins.invoke('modpack-content', 'serverPackManifest', {}, projectPath) as Promise<ServerPackManifest | null>
+}
+
+export default function ModpackContentWorkspace({ project, active, section, onOpenEditor, onCreateFile, inventoryMode = false, darkMode = false }: { project: ProjectInfo; active: boolean; section: ModpackContentSection; onOpenEditor: (contentPath?: string) => void; onCreateFile: (contentPath: string, content?: string) => void; inventoryMode?: boolean; darkMode?: boolean }): React.JSX.Element {
   const info = inventoryMode ? { label: '文件清单', description: 'MRPack 远程来源与本地覆盖内容', icon: ListTree, path: '', targets: [{ label: '自定义位置', path: '' }, { label: '全局资源', path: 'global_packs' }], starters: [{ label: '说明文件', path: 'README.txt' }], mode: 'editor', scopeOptions: ['common', 'client', 'server'], tone: 'utility', addLabel: '添加内容', emptyTitle: '暂无内容', emptyDescription: '新建或导入文件后，可直接在代码编辑器中继续编辑' } satisfies SectionInfo : sectionInfo[section]
   const Icon = info.icon
   const editorRef = useRef<ContentEditorHandle | null>(null)
@@ -120,6 +125,7 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
   const [inventory, setInventory] = useState<ModpackContentInventory>({ version: 1, items: [] })
   const [manifest, setManifest] = useState<ModpackManifest | null>(null)
   const [serverPackManifest, setServerPackManifest] = useState<ServerPackManifest | null>(null)
+  const [serverPackError, setServerPackError] = useState('')
   const [serverPackModsExpanded, setServerPackModsExpanded] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
@@ -134,6 +140,7 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
   const [initialLoading, setInitialLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  const { showStarInvite, offerAfterExport, dismissStarInvite } = useProjectStarInvite(active && section === 'server' ? project.path : undefined)
   const [url, setUrl] = useState('')
   const [targetPath, setTargetPath] = useState('')
   const [targetIndex, setTargetIndex] = useState(0)
@@ -147,16 +154,26 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
   const { confirm: requestConfirm, dialog: confirmDialog } = useConfirmDialog()
 
   const load = async (isCurrent: () => boolean = () => true, refresh = false): Promise<void> => {
-    const [nextInventory, nextManifest, nextServerPack] = await Promise.all([
+    const [nextInventory, nextManifest] = await Promise.all([
       loadModpackContent(project.path, refresh),
-      window.modmind.modpack.get(),
-      section === 'server' ? window.modmind.modpack.getServerPackManifest() : Promise.resolve(null)
+      window.modmind.modpack.get()
     ])
     if (!isCurrent()) return
     setInventory(nextInventory)
     setManifest(nextManifest)
-    setServerPackManifest(nextServerPack)
   }
+
+  useEffect(() => {
+    let current = true
+    setServerPackManifest(null)
+    setServerPackError('')
+    if (active && section === 'server') {
+      void readServerPackManifest(project.path)
+        .then(value => { if (current) setServerPackManifest(value) })
+        .catch(error => { if (current) setServerPackError(reportClientFailure(error)) })
+    }
+    return () => { current = false }
+  }, [active, project.path, section])
 
   useEffect(() => {
     let current = true
@@ -171,15 +188,8 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
     if (cached) {
       setInventory(cached)
       setInitialLoading(false)
-      void Promise.all([
-        window.modmind.modpack.get(),
-        section === 'server' ? window.modmind.modpack.getServerPackManifest() : Promise.resolve(null)
-      ])
-        .then(([nextManifest, nextServerPack]) => {
-          if (!current) return
-          setManifest(nextManifest)
-          setServerPackManifest(nextServerPack)
-        })
+      void window.modmind.modpack.get()
+        .then(nextManifest => { if (current) setManifest(nextManifest) })
         .catch((error) => { if (current) setNotice(reportClientFailure(error)) })
     } else {
       setInitialLoading(true)
@@ -271,27 +281,31 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
 
   const run = (key: string, action: () => Promise<void>): void => {
     if (busy) return
+    dismissStarInvite()
     setBusy(key)
     setNotice('')
     void action().catch((error) => setNotice(reportClientFailure(error))).finally(() => setBusy(''))
   }
 
   const addServerPackMods = (): void => run('server-mod-add', async () => {
-    const updated = await window.modmind.modpack.addServerPackMods()
+    const updated = await window.modmind.featurePlugins.invoke('modpack-content', 'addServerPackMods', {}, project.path) as ServerPackManifest | null
     if (!updated) return
     setServerPackManifest(updated)
     setNotice(`服务端 Mod 已更新：${updated.mods.length} 个`)
   })
 
   const exportServerPack = (): void => run('server-export', async () => {
-    const target = await window.modmind.modpack.exportServerPack()
-    if (target) setNotice(`服务端包已导出：${target}`)
+    const target = await window.modmind.featurePlugins.invoke('modpack-content', 'exportServerPack', {}, project.path) as string | null
+    if (target) {
+      setNotice(`服务端包已导出：${target}`)
+      offerAfterExport()
+    }
   })
 
   const removeServerPackModFile = async (fileName: string): Promise<void> => {
     if (busy || !await requestConfirm({ title: `移除“${fileName}”`, message: '该 Mod 将从当前服务端包删除', confirmLabel: '移除 Mod', tone: 'danger' })) return
     run(`server-mod-remove:${fileName}`, async () => {
-      const updated = await window.modmind.modpack.removeServerPackMod(fileName)
+      const updated = await window.modmind.featurePlugins.invoke('modpack-content', 'removeServerPackMod', { fileName }, project.path) as ServerPackManifest
       setServerPackManifest(updated)
       setNotice(`服务端 Mod 已更新：${updated.mods.length} 个`)
     })
@@ -343,7 +357,7 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
     const rows = serverPackManifest?.mods ?? []
     return <section className={`server-pack-config-panel${serverPackModsExpanded ? ' expanded' : ''}`}>
       <div className="server-pack-config-heading">
-        <div className="server-pack-config-title"><span><ServerCog size={18} /></span><div><h2>服务端 Mod</h2><p>{serverPackManifest ? `${rows.length} 个已同步 Mod` : '尚未同步服务端包'}</p></div></div>
+        <div className="server-pack-config-title"><span><ServerCog size={18} /></span><div><h2>服务端 Mod</h2><p>{serverPackManifest ? `${rows.length} 个已同步 Mod` : serverPackError || '尚未同步服务端包'}</p></div></div>
         <div className="server-pack-config-actions"><button className="secondary-button compact" type="button" disabled={Boolean(busy) || !serverPackManifest} onClick={addServerPackMods}>{busy === 'server-mod-add' ? <LoaderCircle className="spin" size={14} /> : <Upload size={14} />}添加 Mod</button><button className="primary-button compact" type="button" disabled={Boolean(busy) || !serverPackManifest} onClick={exportServerPack}>{busy === 'server-export' ? <LoaderCircle className="spin" size={14} /> : <Archive size={14} />}导出 ZIP</button><button className={`icon-button server-pack-config-toggle${serverPackModsExpanded ? ' expanded' : ''}`} type="button" title={serverPackModsExpanded ? '收起服务端 Mod 清单' : '展开服务端 Mod 清单'} aria-label={serverPackModsExpanded ? '收起服务端 Mod 清单' : '展开服务端 Mod 清单'} aria-expanded={serverPackModsExpanded} disabled={!serverPackManifest} onClick={() => setServerPackModsExpanded((expanded) => !expanded)}><ChevronDown size={16} /></button></div>
       </div>
       {serverPackModsExpanded ? <div className="server-pack-config-list">{rows.length ? rows.map((fileName) => <div className="server-pack-config-row" key={fileName}><span className="server-pack-config-mod-icon"><PackageOpen size={16} /></span><div><strong title={fileName}>{fileName}</strong><small>服务端 Mod</small></div><button className="icon-button danger" type="button" title={`移除 ${fileName}`} aria-label={`移除 ${fileName}`} disabled={Boolean(busy)} onClick={() => void removeServerPackModFile(fileName)}>{busy === `server-mod-remove:${fileName}` ? <LoaderCircle className="spin" size={15} /> : <Trash2 size={15} />}</button></div>) : <div className="server-pack-config-empty">当前服务端包没有 Mod</div>}</div> : null}
@@ -412,6 +426,7 @@ export default function ModpackContentWorkspace({ project, section, onOpenEditor
       </section>
     </div>
     {notice || busy ? <div className="resource-pack-notice" role="status">{busy ? <LoaderCircle className="spin" size={15} /> : null}{notice || '处理中…'}</div> : null}
+    {showStarInvite && notice && !busy ? <ModMindStarInvite onDismiss={dismissStarInvite} /> : null}
     {confirmDialog}
   </div>
 }

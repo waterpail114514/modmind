@@ -1,5 +1,6 @@
 import type { LinkSpaceView } from './deviceLink'
 
+export const CLOUD_DOWNLOAD_STEPS_MAX = 10
 export type CloudKind = 'private' | 'backup'
 export interface CloudSpec { kind: CloudKind; basePeriods: number; storageSteps: number; downloadSteps: number }
 export interface CloudPrices { basePeriods: number; storageSteps: number; downloadSteps: number }
@@ -15,6 +16,8 @@ export interface CloudOrder {
   paidAt?: string
 }
 export interface CloudOverview {
+  managedRecovery?: boolean
+  legacyMigration?: boolean
   accountId?: string
   deviceId?: string
   enrollment?: { userCode: string; expiresAt?: string }
@@ -54,6 +57,14 @@ export function cloudSpace(value: unknown): LinkSpaceView {
     expiresAt: typeof item.expiresAt === 'string' ? item.expiresAt : undefined,
     retrieveUntil: typeof item.retrieveUntil === 'string' ? item.retrieveUntil : undefined
   }
+}
+
+export const CLOUD_BASE_PERIOD_REQUIRED = '请至少选择 1 份基础期'
+
+export function cloudBasePeriodRequired(spaces: readonly LinkSpaceView[] | undefined, kind: CloudKind, storageSteps: number, now = Date.now()): boolean {
+  if (!spaces) return false
+  const space = spaces.find(space => space.kind === kind)
+  return !space || Date.parse(space.retrieveUntil ?? '') <= now || (storageSteps > 0 && Date.parse(space.expiresAt ?? '') <= now)
 }
 
 export const cloudBytes = (value?: number): string => {

@@ -13,14 +13,14 @@ const quests: FeaturePageDefinition = { id: 'ftb-quests', label: 'FTB 任务书'
 const ids = (value: ReturnType<typeof buildNavigationDefinitions>) => value.entries.map(item => item.id)
 describe('feature plugin navigation', () => {
   it('retains building previews from older resource manifests in the tool directory', () => {
-    const manifest = catalog.find(entry => entry.id === 'mc-preview') as FeaturePluginDefinition
+    const manifest = catalog.find(entry => entry.id === 'mc-building') as FeaturePluginDefinition
     expect(manifest.views?.[0].group).toBe('资源')
     const featurePages = resolveFeatureModule({ id: manifest.id, name: manifest.name, version: manifest.version, enabled: true, manifest }, { PreviewWorkspace: () => null }).pages
     // An already-installed package can still declare the former group.
     for (const group of ['资源', '创作']) {
       const value = buildNavigationDefinitions({ project, uiMode: 'advanced', plugins: [], featurePages: featurePages.map(page => ({ ...page, group })) })
       expect(ids(value).slice(0, 2)).toEqual(['workspace', 'inspiration'])
-      expect(ids(value)).toContain('preview')
+      expect(value.entries).toContainEqual(expect.objectContaining({ id: 'building', featureId: 'mc-building' }))
     }
   })
   it('shows installed quest and guide pages in an empty modpack', () => {
@@ -36,11 +36,11 @@ describe('feature plugin navigation', () => {
   it('uses studio-declared delivery navigation while preserving both AI surfaces and the editor', () => {
     const value = buildNavigationDefinitions({ project: { ...project, kind: 'shader', studioId: 'minecraft-shader', loader: 'iris' }, uiMode: 'advanced', plugins: [], studio: { navigation: { hideCoreViews: ['build'] } } as import('../../shared/studios').StudioDefinition })
     expect(ids(value)).not.toContain('build')
-    expect(ids(value)).toEqual(['workspace', 'inspiration', 'code', 'features', 'settings', 'plugins'])
+    expect(ids(value)).toEqual(['workspace', 'inspiration', 'code', 'features', 'settings'])
   })
   it('keeps only core surfaces when no feature modules are installed', () => {
-    expect(ids(buildNavigationDefinitions({ project, uiMode: 'advanced', plugins: [] }))).toEqual(['workspace', 'inspiration', 'code', 'build', 'features', 'settings', 'plugins'])
-    expect(ids(buildNavigationDefinitions({ project: null, uiMode: 'advanced', plugins: [] }))).toEqual(['workspace', 'features', 'settings', 'plugins'])
+    expect(ids(buildNavigationDefinitions({ project, uiMode: 'advanced', plugins: [] }))).toEqual(['workspace', 'inspiration', 'code', 'build', 'features', 'settings'])
+    expect(ids(buildNavigationDefinitions({ project: null, uiMode: 'advanced', plugins: [] }))).toEqual(['workspace', 'features', 'settings'])
   })
   it('keeps a feature out of the sidebar until a project is selected when declared', () => {
     const featurePages = [{ ...image, id: 'collaboration', group: '项目' }]
@@ -67,5 +67,18 @@ describe('feature plugin navigation', () => {
     first.entries.pop()
     expect(buildNavigationDefinitions(input)).toEqual(second)
     expect(JSON.stringify(input)).toBe(before)
+  })
+  it('groups publishing, platform migration and backups under the same labels for mods and modpacks', () => {
+    const pages: FeaturePageDefinition[] = [
+      { ...image, id: 'snapshots', label: '版本与备份', group: '项目' },
+      { ...image, id: 'production', label: '版本与导出', group: '运行' },
+      { ...image, id: 'project-migration', label: '版本迁移', group: '项目', supports: value => value?.kind === 'mod' },
+      { ...image, id: 'modpack-migration', label: '版本迁移', group: '运行', supports: value => value?.kind === 'modpack' },
+      { ...image, id: 'project-git', label: 'Git', group: '开发' }
+    ]
+    for (const kind of ['mod', 'modpack'] as const) {
+      const value = buildNavigationDefinitions({ project: { ...project, kind }, uiMode: 'advanced', plugins: [], featurePages: pages })
+      expect(value.entries.filter(item => ['发布', '版本迁移', '备份', 'Git'].includes(item.label)).map(item => item.label)).toEqual(['发布', '版本迁移', '备份'])
+    }
   })
 })

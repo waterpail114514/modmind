@@ -5,7 +5,8 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 // Run only after both sequential game matrices and independent evidence audits.
-const main = process.cwd(), branch = path.resolve(process.argv[2] || 'D:/Codex/UserData/worktrees/modmind-1-4-14/modmind')
+if (!process.argv[2]) throw new Error('Pass the target 1.4 checkout as the first argument')
+const main = process.cwd(), branch = path.resolve(process.argv[2])
 const read = file => fs.readFile(file, 'utf8').then(JSON.parse)
 const doc = 'docs/game-control-compatibility'
 assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: branch, encoding: 'utf8' }).trim(), '1.4')

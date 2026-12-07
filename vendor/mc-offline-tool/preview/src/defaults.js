@@ -19,7 +19,7 @@
 //   互相冲突的 part 自然不命中 —— 这正是"默认态"的样子（栅栏=只有柱子，控制器=offline/block）。
 // 解析出的属性会**回传给前端**，前端带着它放置 ⇒ 与打包时选中的模型严格一致。
 const PREFER = {
-  facing: 'north', half: 'bottom', shape: 'straight', axis: 'y',
+  facing: 'north', half: 'bottom', type: 'bottom', shape: 'straight', axis: 'y',
   part: 'foot', attachment: 'floor', rotation: '0', orientation: 'north_up',
   tilt: 'none', mode: 'compare', thickness: 'base', hinge: 'left', axisDirection: 'positive',
 };

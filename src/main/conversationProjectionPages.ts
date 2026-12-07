@@ -3,13 +3,19 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { JSONParser } from '@streamparser/json'
 import type { WorkbenchDataStore } from './workbenchDataStore'
-import type { ConversationDocument, WorkbenchDataWriteResult } from '../shared/types'
+import type { ConversationDocument, ConversationTurnAnchor, ConversationTurnPreview, WorkbenchDataWriteResult } from '../shared/types'
 import { normalizeAiTurnReplay, replayUserText } from '../shared/aiReplay'
+import { isWorkbenchInternalPrompt } from '../shared/aiPrompt'
+import { titleQuestion } from './conversationTitle'
 import { splitDiscussionChoices } from '../shared/discussionChoices'
 
-type Offset = { start: number; bytes: number }
-type Snapshot = { signature: string; token: string; document: ConversationDocument; rows: Offset[]; embeddedEvents: number; file: string }
-const fields = ['id', 'surface', 'title', 'createdAt', 'updatedAt', 'generation', 'schemaVersion', 'lastSequence', 'checkpointSequence', 'native', 'nativeTurns', 'nativeTurnStarts', 'nativeForkPending', 'parent', 'agentMode', 'pinned', 'titleSource', 'archived', 'archiving']
+type Offset = { start: number; bytes: number; questionId?: string; reply?: true; excerptRow?: number; previewBytes?: number }
+type Snapshot = { signature: string; token: string; document: ConversationDocument; rows: Offset[]; turns: ConversationTurnAnchor[]; embeddedEvents: number; firstEmbeddedQuestion?: { sequence: number; text: string }; file: string }
+const fields = ['id', 'surface', 'title', 'createdAt', 'updatedAt', 'generation', 'schemaVersion', 'lastSequence', 'checkpointSequence', 'native', 'nativeTurns', 'nativeTurnStarts', 'nativeForkPending', 'parent', 'agentMode', 'pinned', 'titleSource', 'archived', 'archiving', 'projectMove', 'outgoingMove', 'movedTo']
+
+export function isBeyondConversationSequence(sequence: unknown, lastSequence: number): boolean {
+  return typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence > lastSequence
+}
 
 /** Disposable JSONL/offset projection. Original snapshots and journals remain authoritative. */
 export class ConversationProjectionPages {
@@ -45,15 +51,47 @@ export class ConversationProjectionPages {
       const result = await this.data.streamDocument(project, key, async chunks => {
         const handle = await fs.open(temporary, 'w', 0o600)
         const document: Record<string, unknown> = {}, rows: Offset[] = []
+        const timelineKeys: Array<{ id?: string; sequence?: number }> = []
+        const embeddedQuestions = new Map<number, { sequence: number; text: string }>()
         let offset = 0, embeddedEvents = 0, pending: string[] = []
         const viewHash = createHash('sha256')
         const parser = new JSONParser({ paths: [...fields.map(name => `$.${name}`), '$.view.timeline.*', '$.view.messages.*', '$.events.*'], keepStack: false, stringBufferSize: 64 * 1024 })
         parser.onValue = ({ value, key: property, stack }) => {
           if (stack.length === 1 && typeof property === 'string') { Object.defineProperty(document, property, { value, enumerable: true, configurable: true }); return }
-          if (stack.length === 2 && stack[1]?.key === 'events') { embeddedEvents++; return }
+          if (stack.length === 2 && stack[1]?.key === 'events') {
+            embeddedEvents++
+            const event = value as { conversationId?: string; generation: number; sequence: number; kind?: string; payload?: unknown } | null
+            if (event?.kind === 'user' && event.conversationId === id && Number.isSafeInteger(event.generation) && Number.isSafeInteger(event.sequence)
+              && event.sequence < (embeddedQuestions.get(event.generation)?.sequence ?? Infinity)) {
+              const text = titleQuestion(event.payload)
+              if (text) embeddedQuestions.set(event.generation, { sequence: event.sequence, text })
+            }
+            return
+          }
           if (stack.length !== 3 || stack[1]?.key !== 'view') return
           const line = JSON.stringify(value) + '\n', bytes = Buffer.byteLength(line)
-          rows.push({ start: offset, bytes }); offset += bytes; pending.push(line); viewHash.update(line)
+          const row: Offset = { start: offset, bytes }
+          let preview: string | undefined
+          if (stack[2]?.key === 'timeline') {
+            const item = value as { id?: string; sequence?: number; kind?: string; content?: string; time?: string } | null
+            if (typeof item?.id === 'string' && typeof item.content === 'string' && typeof item.time === 'string') {
+              if (item.kind === 'user' && !isWorkbenchInternalPrompt(item.content)) {
+                row.questionId = item.id
+                preview = (item.content || '提问').slice(0, 160)
+              } else if ((item.kind === 'answer' || item.kind === 'response') && item.content) {
+                row.reply = true
+                preview = item.content.slice(0, 240)
+              }
+            }
+            timelineKeys.push({ id: item?.id, sequence: item?.sequence })
+          }
+          rows.push(row); offset += bytes; pending.push(line); viewHash.update(line)
+          if (preview !== undefined) {
+            const encoded = JSON.stringify(preview) + '\n'
+            row.previewBytes = Buffer.byteLength(encoded)
+            pending.push(encoded)
+            offset += row.previewBytes
+          }
         }
         try {
           for await (const chunk of chunks) {
@@ -63,8 +101,39 @@ export class ConversationProjectionPages {
           if (!parser.isEnded) parser.end()
           if (pending.length) await handle.write(pending.join(''))
         } finally { await handle.close() }
+        if (document.id === id && typeof document.movedTo === 'string') return null
         if (document.id !== id || !['workspace', 'inspiration'].includes(String(document.surface)) || !Number.isSafeInteger(document.generation) || !Number.isSafeInteger(document.lastSequence)) throw new Error('对话数据无法通过完整性校验')
-        return { signature, token: viewHash.digest('hex'), document: { ...document, events: [], view: {}, native: document.native ?? {}, nativeTurns: document.nativeTurns ?? {} } as unknown as ConversationDocument, rows, embeddedEvents, file: temporary }
+        // Inherited rows have no branch sequence. A stale copy can carry a
+        // parent sequence that happens to fall inside the branch's range.
+        if (document.parent && document.surface === 'workspace' && timelineKeys.length === rows.length) {
+          const positions = new Map<string, { index: number; sequence?: number }>()
+          const unique: Offset[] = []
+          timelineKeys.forEach(({ id, sequence }, index) => {
+            if (isBeyondConversationSequence(sequence, Number(document.lastSequence))) return
+            const prior = id ? positions.get(id) : undefined
+            if (prior) {
+              if (prior.sequence !== undefined && sequence !== undefined
+                && sequence >= prior.sequence && sequence <= Number(document.lastSequence)) {
+                unique[prior.index] = rows[index]
+                prior.sequence = sequence
+              }
+              return
+            }
+            if (id) positions.set(id, { index: unique.length, sequence })
+            unique.push(rows[index])
+          })
+          rows.length = 0
+          for (const row of unique) rows.push(row)
+        }
+        const turns: ConversationTurnAnchor[] = []
+        let question: Offset | undefined
+        for (const [offset, row] of rows.entries()) {
+          if (row.questionId) {
+            turns.push({ id: row.questionId, offset })
+            question = row
+          } else if (question && row.reply) question.excerptRow = offset
+        }
+        return { signature, token: viewHash.digest('hex'), document: { ...document, events: [], view: {}, native: document.native ?? {}, nativeTurns: document.nativeTurns ?? {} } as unknown as ConversationDocument, rows, turns, embeddedEvents, firstEmbeddedQuestion: embeddedQuestions.get(Number(document.generation)), file: temporary }
       })
       if (!result) { await fs.rm(temporary, { force: true }); return null }
       if (signature !== await this.data.documentSignature(project, key)) throw new Error('对话保存状态已变化，请重新载入')
@@ -88,6 +157,24 @@ export class ConversationProjectionPages {
         yield { index, item: JSON.parse(buffer.toString('utf8')) }
       }
     } finally { await handle.close() }
+  }
+
+  async turnPreviews(snapshot: Snapshot, anchors: ConversationTurnAnchor[]): Promise<ConversationTurnPreview[]> {
+    const previews: ConversationTurnPreview[] = []
+    const handle = await fs.open(snapshot.file, 'r')
+    async function snippet(row: Offset): Promise<string> {
+      const buffer = Buffer.allocUnsafe(row.previewBytes!)
+      if ((await handle.read(buffer, 0, buffer.length, row.start + row.bytes)).bytesRead !== buffer.length) throw new Error('对话缓存不完整，请重新载入')
+      return JSON.parse(buffer.toString('utf8')) as string
+    }
+    try {
+      for (const { offset, id } of anchors) {
+        const row = snapshot.rows[offset]
+        if (row?.questionId !== id) continue
+        previews.push({ id, title: await snippet(row), excerpt: row.excerptRow === undefined ? '' : await snippet(snapshot.rows[row.excerptRow]) })
+      }
+    } finally { await handle.close() }
+    return previews
   }
 
   async dialoguePrefix(snapshot: Snapshot, end: number): Promise<string> {

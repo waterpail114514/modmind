@@ -108,3 +108,26 @@ it('keeps sparse blocks bounded during thousands of one-event appends', async ()
     expect((await reopened.get(target))?.blocks.length).toBe(9)
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 }, 60_000)
+
+
+it('reopens dense offsets from a bounded sidecar without rebuilding the source', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-dense-offsets-'))
+  const target = path.join(root, 'events.jsonl'), index = new ConversationJournalIndex()
+  try {
+    const count = 120_000
+    await fs.writeFile(target, Buffer.alloc(count, 10))
+    const entry = (await index.get(target))!
+    const blocks = Array.from({ length: count }, (_, i) => ({
+      start: i, end: i + 1, lines: 1, min: 0, max: 0, generation: null, conversationId: null
+    }))
+    const internal = index as unknown as { persist: (target: string, offsets: typeof entry) => Promise<void> }
+    await internal.persist(target, { ...entry, blocks })
+    const reopened = new ConversationJournalIndex()
+    const build = vi.spyOn(reopened as unknown as { build: () => Promise<unknown> }, 'build')
+    const restored = (await reopened.get(target))!
+    expect(build).not.toHaveBeenCalled()
+    expect(restored.blocks.length).toBeLessThan(count)
+    expect(restored.blocks.reduce((sum, block) => sum + block.lines, 0)).toBe(count)
+    expect(restored.blocks.at(-1)?.end).toBe(count)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})

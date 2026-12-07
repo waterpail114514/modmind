@@ -14,9 +14,9 @@ extract.py — 从用户本地 Minecraft 实例提取「资源包三件套」（
 import zipfile, json, os, sys, time
 from collections import Counter
 
-MC  = "E:/mc/.minecraft"
+MC = os.environ.get("PREVIEW_MC") or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), ".minecraft")
 VER = os.path.join(MC, "versions/GregTech Leisure")
-OUT = "E:/mc/.work/dl-demo/extracted"
+OUT = os.path.join(os.path.dirname(__file__), ".work", "extracted")
 
 t0 = time.time()
 

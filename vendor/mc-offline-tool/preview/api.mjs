@@ -344,7 +344,7 @@ export function createPreviewApi({ root } = {}) {
       const fp = (p) => { const s = fsMod.statSync(p); return `${s.size}:${Math.floor(s.mtimeMs)}`; };
       sceneFingerprint = ['scene-assets.mjs', 'src/defaults.js', 'src/png.mjs'].map((f) => fp(pathMod.join(here, f))).join('|');
     } catch { /* 取不到指纹就退回固定值 */ }
-    const mcDir = opt('MC_ROOT');   // ★ B2：走统一解析器（原来是写死的 'E:/mc/.minecraft'）
+    const mcDir = opt('MC_ROOT');   // ★ B2：走统一解析器（原来是写死的 '<minecraft-directory>'）
     const instanceDir = process.env.PREVIEW_INSTANCE || findInstanceDir(mcDir);
     console.log('[api] 按需打包实例：' + instanceDir);
     sceneAssets = createSceneAssets({ instanceDir, mcDir, log: (m) => console.log('[scene] ' + m) });

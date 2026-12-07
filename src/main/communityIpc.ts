@@ -26,6 +26,7 @@ export async function archiveCommunityArtifact(service: CommunityService, artifa
 }
 export function registerCommunityIpc(host: CommunityIpcHost): void {
   const handle = (name: string, run: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) => ipcMain.handle('community:' + name, (event, ...args) => { host.assertWindow(event); return run(event, ...args) })
+  handle('installedExtensions', () => host.service().installedExtensions())
   handle('overview', () => host.service().overview())
   handle('terms', () => host.service().terms())
   handle('acceptTerms', (_event, version) => host.service().acceptTerms(version))

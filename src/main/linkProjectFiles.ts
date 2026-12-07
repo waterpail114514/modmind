@@ -65,7 +65,7 @@ function sortFiles(files: LinkFile[]): LinkFile[] {
   return files.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)))
 }
 
-function versionOf(files: LinkFile[]): ProjectVersion {
+export function versionOf(files: LinkFile[]): ProjectVersion {
   const hash = createHash('sha256').update('modmind-project-revision-v1\0')
   let sizeBytes = 0
   for (const file of sortFiles(files)) {
@@ -75,7 +75,7 @@ function versionOf(files: LinkFile[]): ProjectVersion {
   return { files, sizeBytes, revision: 'sha256-' + hash.digest('hex') }
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']'
   if (value && typeof value === 'object') {
     return '{' + Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
@@ -110,7 +110,9 @@ async function linkFileHash(target: string, stat: Awaited<ReturnType<typeof fs.l
   return value
 }
 
-export async function projectVersion(root: string, signal?: AbortSignal, archivedManifest = false): Promise<ProjectVersion> {
+export type ProjectExclusion = (relative: string, directory: boolean) => boolean
+
+export async function projectVersion(root: string, signal?: AbortSignal, archivedManifest = false, exclude?: ProjectExclusion): Promise<ProjectVersion> {
   const actualRoot = await fs.realpath(root)
   const files: LinkFile[] = []
   const keys = new Set<string>()
@@ -121,8 +123,9 @@ export async function projectVersion(root: string, signal?: AbortSignal, archive
     const directory = await fs.opendir(dir)
     for await (const entry of directory) {
       signal?.throwIfAborted()
-      if (++entries > MAX_FILES) throw new LinkError('PROJECT_TOO_LARGE', '工程文件数量超出联动限制')
       const name = relative ? relative + '/' + entry.name : entry.name
+      if (exclude?.(name, entry.isDirectory())) continue
+      if (++entries > MAX_FILES) throw new LinkError('PROJECT_TOO_LARGE', '工程文件数量超出联动限制')
       if (!included(name, entry.isDirectory())) continue
       if (!safeRelative(name)) throw new LinkError('INVALID_PROJECT_PATH', '工程含有不兼容的文件名')
       const key = name.normalize('NFC').toLowerCase()

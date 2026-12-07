@@ -47,7 +47,7 @@ export function AssetPickerDialog({ open, onOpenChange, title, onSelect, accept,
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="open-canvas-modal max-h-[85dvh] overflow-y-auto border-white/10 bg-[#141619] text-white sm:max-w-2xl">
       <DialogTitle>{title || '本机素材库'}</DialogTitle>
-      <DialogDescription className="text-zinc-400">选择本账号在当前浏览器中上传或生成的素材。</DialogDescription>
+      <DialogDescription className="text-zinc-400">选择本机导入或生成的素材。</DialogDescription>
       {loading ? <p className="oc-help" role="status">正在读取素材…</p> : error ? <p className="oc-error" role="alert">{error}</p> : assets.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {assets.map(asset => <button key={asset.id} className="overflow-hidden rounded-xl border border-white/15 bg-white/5 text-left hover:border-emerald-200/60" onClick={() => { onSelect?.([asset]); onOpenChange(false); }}>
           {asset.type === 'image' ? <img src={asset.url} alt={asset.title} className="h-32 w-full object-cover" /> : <div className="flex h-32 items-center justify-center"><Video size={30} /></div>}

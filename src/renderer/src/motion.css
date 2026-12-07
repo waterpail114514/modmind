@@ -1,0 +1,619 @@
+/* ==========================================================================
+   ModMind Shared Motion System
+   GPU-composited transitions for view switching, tabs, floating surfaces,
+   disclosures, controls, and theme transitions. Uses only semantic tokens.
+   ========================================================================== */
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-press: 130ms;
+  --duration-fast: 150ms;
+  --duration-ui: 190ms;
+  --duration-panel: 240ms;
+}
+
+/* --------------------------------------------------------------------------
+   1. View & panel switching
+   Settled state uses transform: none so fixed descendants keep viewport bounds.
+   -------------------------------------------------------------------------- */
+.project-launcher,
+.developer-workbench,
+.specialist-session,
+.project-knowledge-page,
+.community-browser,
+.main-content > :not(.keep-alive-route):not(.studio-availability):not(.project-export-star-result),
+.main-content > .keep-alive-route:not([hidden]) > *,
+.workspace-tab-panel:not([hidden]),
+.settings-category-content > div:not([hidden]),
+.developer-editor,
+.developer-preview,
+.developer-debug {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-ui) var(--ease-out),
+    transform var(--duration-ui) var(--ease-out);
+}
+
+@starting-style {
+  .project-launcher,
+  .developer-workbench,
+  .specialist-session,
+  .project-knowledge-page,
+  .community-browser,
+  .main-content > :not(.keep-alive-route):not(.studio-availability):not(.project-export-star-result),
+  .main-content > .keep-alive-route:not([hidden]) > *,
+  .workspace-tab-panel:not([hidden]),
+  .settings-category-content > div:not([hidden]),
+  .developer-editor,
+  .developer-preview,
+  .developer-debug {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+/* Feature store content swaps (tabs / categories / bundles) */
+.feature-store-list > div,
+.feature-store-empty,
+.feature-bundle-band {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+@starting-style {
+  .feature-store-list > div,
+  .feature-store-empty,
+  .feature-bundle-band {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Sliding tab underline indicators
+   -------------------------------------------------------------------------- */
+.mm-tab-bar {
+  position: relative;
+}
+
+.mm-tab-indicator {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--theme-accent);
+  transform-origin: left bottom;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    transform 220ms var(--ease-in-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.mm-tab-indicator[data-instant='true'] {
+  transition-duration: 0ms;
+}
+
+.settings-categories .mm-tab-indicator {
+  background: var(--theme-detail, var(--mm-accent));
+  top: -1px;
+}
+
+.settings-categories[data-tab-indicator='ready'] button[aria-current='page']::after {
+  opacity: 0;
+}
+
+.workspace-tabs-nav[data-tab-indicator='ready'] button.active,
+.feature-store-tabs[data-tab-indicator='ready'] button[aria-selected='true'],
+.developer-tabs[data-tab-indicator='ready'] > button[aria-selected='true'] {
+  border-bottom-color: transparent;
+}
+
+.settings-categories button,
+.feature-store-tabs button,
+.feature-store-categories button,
+.feature-store-filters button,
+.feature-store-scope button,
+.feature-bundle-picker button,
+.developer-tabs > button,
+.developer-file-list > button,
+.local-test-console-tabs button,
+.theme-preset-options button,
+.appearance-background-presets button,
+.composer-model-filters button {
+  transition:
+    color var(--duration-fast) ease,
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    transform var(--duration-press) var(--ease-out);
+}
+
+/* --------------------------------------------------------------------------
+   3. Floating popovers, dropdowns, context menus, tooltips & dialogs
+   -------------------------------------------------------------------------- */
+.more-actions-panel,
+.agent-picker-menu,
+.agent-settings-popover,
+.backend-switch-menu,
+.project-context-menu,
+.minimal-project-dropdown,
+.model-provider-menu,
+.ftb-ctx-menu,
+.image-workflow-menu-panel,
+.image-workflow-picker-popover,
+.feature-store-menu > div,
+.rail-context {
+  opacity: 1;
+  transform: none;
+  transform-origin: top right;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.ftb-ctx-menu,
+.rail-context,
+.agent-workbench-header > .agent-conversation-picker .agent-conversation-menu {
+  transform-origin: top left;
+}
+
+.composer-ai-panel,
+.composer-permission-menu,
+.agent-settings-popover {
+  opacity: 1;
+  transform: none;
+  transform-origin: bottom right;
+  transition:
+    opacity var(--duration-ui) var(--ease-out),
+    transform var(--duration-ui) var(--ease-out);
+}
+
+.agent-composer-tools .composer-permission-menu {
+  transform-origin: bottom left;
+}
+
+.agent-picker-menu.workbench-feature-menu {
+  transform-origin: bottom left;
+}
+
+@starting-style {
+  .more-actions-panel,
+  .agent-picker-menu,
+  .backend-switch-menu,
+  .project-context-menu,
+  .minimal-project-dropdown,
+  .model-provider-menu,
+  .ftb-ctx-menu,
+  .image-workflow-menu-panel,
+  .image-workflow-picker-popover,
+  .feature-store-menu > div,
+  .rail-context {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+
+  .composer-ai-panel,
+  .composer-permission-menu,
+  .agent-settings-popover,
+  .agent-picker-menu.workbench-feature-menu {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+
+/* Override static transition: none on context usage popover */
+.agent-context-popover {
+  transform: translateY(6px) scale(0.96);
+  transform-origin: bottom right;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    visibility 0s linear var(--duration-fast);
+}
+
+.agent-context-control.open .agent-context-popover {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+/* Global icon button hint popover with smooth enter, exit, and instant switch */
+.icon-button-hint {
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 125ms var(--ease-out),
+    transform 125ms var(--ease-out),
+    display 125ms allow-discrete,
+    overlay 125ms allow-discrete;
+}
+
+.icon-button-hint:popover-open {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@starting-style {
+  .icon-button-hint:popover-open {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.icon-button-hint[data-instant='true'] {
+  transition-duration: 0ms;
+}
+
+/* Inline prompt cards, status bars, floating action buttons & banners */
+.workbench-questions,
+.feature-selection-bar,
+.feature-store-notice,
+.feature-store-job,
+.navigation-error,
+.project-export-star-result,
+.agent-scroll-latest {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-ui) var(--ease-out),
+    transform var(--duration-ui) var(--ease-out),
+    background-color var(--duration-fast) ease;
+}
+
+.agent-scroll-latest:active {
+  transform: scale(0.94);
+}
+
+@starting-style {
+  .workbench-questions,
+  .feature-selection-bar,
+  .feature-store-job,
+  .navigation-error {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+
+  .agent-scroll-latest {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+
+  .feature-store-notice,
+  .project-export-star-result {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Dialog modals & native <dialog> top-layer modals */
+.modal-backdrop {
+  transition: opacity 200ms var(--ease-out);
+}
+
+.dialog {
+  transition:
+    opacity 220ms var(--ease-out),
+    transform 220ms var(--ease-out);
+}
+
+@starting-style {
+  .dialog {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+dialog:not(.detail-drawer):not(.moko-onboarding) {
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+dialog:not(.detail-drawer):not(.moko-onboarding)[open] {
+  opacity: 1;
+  transform: none;
+}
+
+dialog:not(.detail-drawer):not(.moko-onboarding)::backdrop {
+  opacity: 0;
+  transition:
+    opacity 200ms var(--ease-out),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+dialog:not(.detail-drawer):not(.moko-onboarding)[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog:not(.detail-drawer):not(.moko-onboarding)[open] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+
+  dialog:not(.detail-drawer):not(.moko-onboarding)[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   4. Disclosures, chevrons & collapsible sections
+   -------------------------------------------------------------------------- */
+.agent-activity-chevron,
+.agent-activity-file-disclosure svg,
+.specialist-step[data-phase] > summary > svg,
+.composer-ai-pill > svg:last-child,
+.composer-ai-model > svg {
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) ease;
+}
+
+.composer-ai-pill[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.agent-activity-detail,
+.agent-disclosure-body,
+.agent-tool-group-body,
+.agent-diff-body,
+.specialist-detail {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+@starting-style {
+  .agent-activity-detail,
+  .agent-disclosure-body,
+  .agent-tool-group-body,
+  .agent-diff-body,
+  .specialist-detail {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Interactive control feedback (toggles, rows, cards, press states)
+   -------------------------------------------------------------------------- */
+.toggle {
+  transition:
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out);
+}
+
+.toggle span,
+.switch-control > span::after {
+  transition: transform 200ms var(--ease-out);
+}
+
+.switch-control > span {
+  transition: background-color 200ms var(--ease-out);
+}
+
+.theme-preset-check,
+.appearance-background-presets svg {
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.feature-store-row,
+.feature-studio-card,
+.model-catalog-option,
+.more-actions > summary,
+.app-shell .more-actions-panel > button,
+.agent-picker-menu button,
+.composer-ai-pill,
+.composer-permission-trigger,
+.composer-permission-menu button,
+.agent-icon-button,
+.agent-primary-button,
+.agent-secondary-button,
+.agent-send-button,
+.specialist-step-row,
+.specialist-crumb-parent,
+.agent-workbench-header button.agent-conversation-title,
+.window-control,
+.detached-pin,
+.account-link,
+.appearance-icon-button,
+.addon-search-results > button,
+.keybind-binding-button,
+.developer-recent-list > button,
+.workbench-question-options label {
+  transition:
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    transform var(--duration-press) var(--ease-out);
+}
+
+.composer-ai-slider input::-webkit-slider-thumb {
+  transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) ease;
+}
+
+.composer-ai-slider input:active::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+/* Consistent press feedback across clickable surfaces */
+:is(
+  .agent-primary-button,
+  .agent-secondary-button,
+  .agent-send-button,
+  .agent-icon-button,
+  .composer-ai-pill,
+  .composer-permission-trigger,
+  .more-actions > summary,
+  .account-ghost,
+  .appearance-icon-button,
+  .theme-preset-options button,
+  .feature-store-tabs button,
+  .feature-store-categories button,
+  .feature-store-filters button,
+  .feature-store-scope button,
+  .settings-categories button,
+  .developer-tabs > button,
+  .window-control,
+  .detached-pin
+):not(:disabled):active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .feature-store-row:hover {
+    background: color-mix(in srgb, var(--theme-selected) 52%, transparent);
+  }
+
+  .feature-store-row.selected:hover {
+    background: var(--theme-selected);
+  }
+
+  .feature-studio-card:hover {
+    border-color: var(--theme-strong-line);
+  }
+
+  .feature-studio-card.selected:hover {
+    border-color: var(--theme-accent);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   6. Smooth light / dark / preset theme transition
+   Active only briefly during explicit user theme changes.
+   -------------------------------------------------------------------------- */
+:root[data-theme-transitioning='true'] :is(
+  body,
+  .app-shell,
+  .titlebar,
+  .main-content,
+  .tool-rail,
+  .workbench-panel,
+  .content-toolbar,
+  .project-launcher,
+  .settings-page,
+  .settings-navigation,
+  .features-page,
+  .feature-store-topbar,
+  .feature-store-categories,
+  .account-page,
+  .agent-workbench,
+  .agent-composer,
+  .conversation-page-header,
+  .production-tabs
+) {
+  transition:
+    background-color 200ms ease,
+    color 200ms ease,
+    border-color 200ms ease !important;
+}
+
+/* --------------------------------------------------------------------------
+   7. Reduced motion — preserve gentle opacity/color cues, remove movement
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .project-launcher,
+  .developer-workbench,
+  .specialist-session,
+  .project-knowledge-page,
+  .community-browser,
+  .main-content > :not(.keep-alive-route):not(.studio-availability):not(.project-export-star-result),
+  .main-content > .keep-alive-route:not([hidden]) > *,
+  .workspace-tab-panel:not([hidden]),
+  .settings-category-content > div:not([hidden]),
+  .developer-editor,
+  .developer-preview,
+  .developer-debug,
+  .feature-store-list > div,
+  .feature-store-empty,
+  .feature-bundle-band,
+  .more-actions-panel,
+  .agent-picker-menu,
+  .agent-settings-popover,
+  .agent-context-popover,
+  .composer-ai-panel,
+  .composer-permission-menu,
+  .backend-switch-menu,
+  .project-context-menu,
+  .minimal-project-dropdown,
+  .model-provider-menu,
+  .ftb-ctx-menu,
+  .image-workflow-menu-panel,
+  .image-workflow-picker-popover,
+  .feature-store-menu > div,
+  .rail-context,
+  .workbench-questions,
+  .feature-selection-bar,
+  .feature-store-notice,
+  .feature-store-job,
+  .navigation-error,
+  .project-export-star-result,
+  .agent-scroll-latest,
+  .agent-activity-detail,
+  .agent-disclosure-body,
+  .agent-tool-group-body,
+  .agent-diff-body,
+  .specialist-detail,
+  .dialog,
+  dialog:not(.detail-drawer):not(.moko-onboarding),
+  .icon-button-hint {
+    transform: none !important;
+    transition-property: opacity, background-color, border-color, color, visibility, display, overlay;
+    transition-duration: 120ms;
+  }
+
+  .mm-tab-indicator {
+    transition: opacity 120ms ease;
+  }
+
+  :is(
+    .primary-button,
+    .secondary-button,
+    .send-button,
+    .icon-button,
+    .titlebar-icon,
+    .agent-primary-button,
+    .agent-secondary-button,
+    .agent-send-button,
+    .agent-icon-button,
+    .composer-ai-pill,
+    .composer-permission-trigger,
+    .more-actions > summary,
+    .account-ghost,
+    .appearance-icon-button,
+    .theme-preset-options button,
+    .feature-store-tabs button,
+    .feature-store-categories button,
+    .feature-store-filters button,
+    .feature-store-scope button,
+    .settings-categories button,
+    .developer-tabs > button,
+    .window-control,
+    .detached-pin,
+    .project-launcher-action,
+    .recent-project-main,
+    .recent-project-remove
+  ):is(:hover, :active) {
+    transform: none !important;
+  }
+}

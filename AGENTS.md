@@ -20,6 +20,10 @@
 
 完整规则以链接文档为准。更新规范时保持此入口简短，避免复制整份规范形成两套来源。
 
+每次交付图像工坊更新时，递增 `feature-plugins/image-studio/manifest.json` 的版本号，常规修复递增补丁号。更新说明只写入 `feature-plugins/release-notes.json` 的 `image-studio` 条目。
+
+工作台 AI 报告项目工具未接入、未挂载或疑似掉工具时，使用[工作台 MCP 排障技能](resources/codex-skills/modmind-mcp-troubleshooting/SKILL.md)。分析用户发来的压缩包时直接查[诊断包核对方法](resources/codex-skills/modmind-mcp-troubleshooting/references/diagnostics.md)。
+
 审计任务开始前读取 [审计索引与长期记录约定](docs/audits/README.zh-CN.md)，沿用稳定问题编号和已有纠错记录。每轮审计结束前保存结果并更新覆盖矩阵；全应用审计须覆盖各业务域，明确检查深度、复现证据和未验证范围，不能用对话摘要代替持久记录。用户仅要求审计时，不修改业务源码、配置、测试或项目数据。
 
 ## 公开源码与本机运维边界

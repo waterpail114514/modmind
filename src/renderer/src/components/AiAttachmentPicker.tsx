@@ -1,4 +1,4 @@
-import { FileText, Folder, Image as ImageIcon, LoaderCircle, X } from 'lucide-react'
+import { FileText, Folder, LoaderCircle, X } from 'lucide-react'
 import type { AiAttachment } from '../../../shared/types'
 
 import type { AiAttachmentController } from '../useAiAttachments'
@@ -25,10 +25,6 @@ export default function AiAttachmentPicker({ attachments, onChange, disabled = f
       </button>
     </span>
     {controller.busy ? <span className="ai-attachment-status" role="status"><LoaderCircle className="spin" size={13} />正在添加附件…</span> : null}
-    {attachments.map((attachment) => <span className="ai-attachment-chip" key={attachment.id} title={`${attachment.path} · ${formatBytes(attachment.size)}`}>
-      {attachment.isDirectory ? <Folder size={13} /> : attachment.isImage ? <ImageIcon size={13} /> : <FileText size={13} />}<span>{attachment.name}</span>
-      <button type="button" title={`移除 ${attachment.name}`} aria-label={`移除 ${attachment.name}`} disabled={disabled || controller.busy} onClick={() => onChange(attachments.filter((item) => item.id !== attachment.id))}><X size={12} /></button>
-    </span>)}
     {controller.error ? <span className="ai-attachment-error" role="alert">无法添加附件：{controller.error}</span> : null}
   </div>
 }

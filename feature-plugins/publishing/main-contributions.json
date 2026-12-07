@@ -5,12 +5,24 @@
       "handler": "modpack_export",
       "permission": "write",
       "projectRequired": true,
-      "studioIds": ["minecraft-modpack"],
-      "surfaces": ["workbench"],
+      "studioIds": [
+        "minecraft-modpack"
+      ],
+      "surfaces": [
+        "workbench"
+      ],
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": { "mode": { "type": "string", "enum": ["bundled", "download"] } }
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "bundled",
+              "download"
+            ]
+          }
+        }
       }
     },
     {
@@ -240,6 +252,20 @@
         "type": "object",
         "properties": {}
       }
+    },
+    {
+      "id": "exportServerPack",
+      "handler": "exportServerPack",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "studioIds": [
+        "minecraft-modpack"
+      ]
     }
   ],
   "tools": [

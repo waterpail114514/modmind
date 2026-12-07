@@ -3,25 +3,41 @@
   "apiVersion": 2,
   "hostVersion": "1.5.0-plugintest",
   "id": "versions",
-  "name": "版本记录",
-  "version": "1.5.6",
+  "name": "备份",
+  "version": "1.5.8",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [
     {
       "id": "snapshots",
-      "label": "版本记录",
+      "label": "备份",
       "component": "snapshots",
       "icon": "History",
       "group": "项目",
       "order": 50
+    },
+    {
+      "id": "project-migration",
+      "label": "版本迁移",
+      "component": "project-migration",
+      "icon": "ArrowRightLeft",
+      "group": "项目",
+      "order": 46
+    },
+    {
+      "id": "project-git",
+      "label": "Git",
+      "component": "project-git",
+      "icon": "GitBranch",
+      "group": "开发"
     }
   ],
   "capabilities": [
     {
       "id": "versions",
-      "name": "版本记录",
+      "name": "备份",
       "description": "创建、查看、恢复和删除项目快照，管理 Git 版本以及 Java 与服务端插件迁移。安装并启用后才可使用；能力目录不代表当前工具已经开放。"
     }
   ],

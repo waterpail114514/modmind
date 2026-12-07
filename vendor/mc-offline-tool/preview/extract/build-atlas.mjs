@@ -7,7 +7,7 @@
 // 用法：
 //   node preview/extract/build-atlas.mjs --all                  # 全量（= 旧的预打包，写入 preview/data）
 //   node preview/extract/build-atlas.mjs --states "minecraft:grass_block[snowy=false],…" --out <目录>
-//   node preview/extract/build-atlas.mjs --all --instance "E:/mc/.minecraft/versions/GregTech Leisure"
+//   node preview/extract/build-atlas.mjs --all --instance "<minecraft-directory>/versions/GregTech Leisure"
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +20,7 @@ const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] :
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PREV = path.resolve(here, '..')
 const OUT = arg('--out', path.join(PREV, 'data'))
-const MC = arg('--mc', 'E:/mc/.minecraft')
+const MC = arg('--mc', process.env.PREVIEW_MC || path.join(process.env.APPDATA || process.env.HOME || '.', '.minecraft'))
 
 function findInstance() {
   const explicit = arg('--instance')

@@ -28,7 +28,12 @@ describe('quota model preferences', () => {
     const migrated = parseStoredQuotaModelPreferences(legacy, defaults)
     expect(migrated.current.reasoningLevel).toBe('medium')
     expect(parseStoredQuotaModelPreferences(JSON.parse(JSON.stringify(migrated)), defaults)).toEqual(migrated)
-    expect(parseStoredQuotaModelPreferences(null, { ...defaults, reasoningLevel: 'auto' }).current.reasoningLevel).toBe('auto')
+    expect(parseStoredQuotaModelPreferences(null, defaults).current.reasoningLevel).toBe('medium')
+    const key = quotaPreferenceKey('https://relay.example', 'fixture')
+    const oldPreference = { ...defaults, reasoningLevel: 'auto' }
+    const restored = parseStoredQuotaModelPreferences({ version: 3, current: oldPreference, profiles: { [key]: oldPreference } }, defaults)
+    expect(restored.current.reasoningLevel).toBe('medium')
+    expect(restored.profiles[key].reasoningLevel).toBe('medium')
   })
   it('persists context overrides per model and route and supports restoring automatic limits', () => {
     const first = quotaProfileKey('https://site.example', 'alice', 'https://first.example/v1')
@@ -61,7 +66,7 @@ describe('quota model preferences', () => {
     expect(selectedReasoningEfforts('sol', activeQuotaModelPreferences(reloaded, first).reasoningEffortOptions)).toEqual(options.sol)
     expect(activeQuotaModelPreferences(reloaded, second).reasoningEffortOptions).toBeUndefined()
     expect(selectedReasoningEfforts('terra', activeQuotaModelPreferences(reloaded, second).reasoningEffortOptions)).toEqual(DEFAULT_CODEX_REASONING_EFFORTS)
-    expect(normalizeQuotaModelPreferences({ ...preference, reasoningLevel: 'xhigh' }, defaults).reasoningLevel).toBe('auto')
+    expect(normalizeQuotaModelPreferences({ ...preference, reasoningLevel: 'xhigh' }, defaults).reasoningLevel).toBe('medium')
     expect(normalizeQuotaModelPreferences({ ...preference, reasoningLevel: 'max' }, defaults).reasoningLevel).toBe('max')
   })
 

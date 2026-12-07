@@ -31,7 +31,7 @@ async function fixture(options: Parameters<typeof gameControlMcpFixture>[2] = {}
   const server = { getState: () => ({ projectPath: root, running: true, sessionId: 'shared-test', port: 25565 }), modClientSnapshot: () => snapshot, playerJoinCursor: () => 47, waitForTestPlayer: vi.fn(async () => {}), stop: vi.fn() }
   const launch = vi.fn()
   const service = new BackgroundMinecraftTestService({ currentProject: () => project, build: async () => { throw new Error('fixture must not build') }, server: () => server as never,
-    modpackInstanceDirectory: () => path.join(root, '.modmind/minecraft'),
+    instanceRoot: () => path.join(root, '.modmind/minecraft'),
     createRuntime: () => {
       let running = false
       return { getState: () => ({ running }), launch: async (options: unknown) => { launch(options); running = true }, stop: async () => { running = false }, getBackgroundGameControl: () => transport } as never

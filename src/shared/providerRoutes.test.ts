@@ -12,6 +12,15 @@ describe('upstream provider routes', () => {
     const groups = parseProviderGroups([{ id: 'Gemini', models: [] }, { id: '74', label: 'Grok', models: ['new-model'] }])
     expect(providerModelGroups('secondary', groups).map(g => g.models)).toEqual([[], ['new-model']])
   })
+  it('filters dedicated endpoints while keeping text replies from multimodal and new models', () => {
+    expect(parseProviderModels([
+      'grok-imagine-video-1.5', { id: 'xai/grok-imagine-image-2.0' }, 'grok-2-image-1212',
+      'google/gemini-3-pro-image-preview', 'gemini-2.5-flash-preview-tts', 'gemini-live-2.5-flash-preview',
+      'google/veo-3.1-generate-preview', 'openai/chatgpt-image-latest', 'black-forest-labs/FLUX.2-klein-4B',
+      'bytedance/seedance-2.5', 'seedream-5.0-pro', 'baai/bge-m3', 'jina-reranker-v2',
+      'grok-4.7', 'grok-2-vision-1212', 'google/gemini-4-carbon', 'gpt-4o-audio-preview', 'vendor/new-model'
+    ])).toEqual(['grok-4.7', 'grok-2-vision-1212', 'google/gemini-4-carbon', 'gpt-4o-audio-preview', 'vendor/new-model'])
+  })
   it('only applies the old supplier-two mapping to supplier two', () => {
     const groups = parseProviderGroups([{ id: 'Gemini' }, { id: '75', label: 'Kimi' }])
     expect(providerModelGroups('secondary', groups)[0].models).toContain('gemini-3.8-flash')

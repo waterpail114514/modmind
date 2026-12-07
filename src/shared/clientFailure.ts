@@ -5,6 +5,9 @@ export function describeClientFailure(error: unknown): string {
   const raw = error instanceof Error ? error.message
     : error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error ?? '')
   const message = raw.replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/i, '').replace(/^(?:\w*Error:\s*)+/, '').trim()
+  const rolledBack = '快照恢复失败，已自动回滚到操作前状态：'
+  if (message.startsWith(rolledBack)) return '已回滚到恢复前的状态。' + describeClientFailure(message.slice(rolledBack.length))
+  if (message.startsWith('快照恢复失败，自动回滚也失败。')) return rawErrorText(message)
   if (/已取消|已停止|\babort(?:ed)?\b|\bcancel(?:led|ed)\b/i.test(message)) return '操作已停止。'
   if (/ENOSPC|no space left|磁盘空间不足/i.test(message)) return '磁盘空间不足，请清理后重试。'
   if (/EACCES|EPERM|permission denied|access denied/i.test(message)) return '没有操作权限，请检查文件或目录权限。'

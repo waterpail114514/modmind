@@ -4,39 +4,74 @@ import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
 import type { AgentSettings, AiModelInfo, ExternalAgentConfiguration, LocalCodexScan } from '../shared/types'
 import { sameApiBaseUrl } from '../shared/apiConnection'
+import { LOCAL_CODEX_ACCOUNT } from '../shared/aiSelection'
 import { validateCodexAutoCompactTokenLimit } from './codexModelCatalog'
 
 // Run the same functions used by settings refresh and workbench model discovery.
-function fixture(configuration: ExternalAgentConfiguration = {}) {
+function fixture(configuration: ExternalAgentConfiguration = {}, activeCodexProfileId?: string) {
   const source = readFileSync('src/main/index.ts', 'utf8')
   const ast = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true)
   const native = { home: '/native', model: 'gpt-native', models: ['gpt-native'], hasApiKey: false, baseUrl: undefined as string | undefined }
   const state = {
-    Error,
+    Error, LOCAL_CODEX_ACCOUNT,
     sameApiBaseUrl,
     validateCodexAutoCompactTokenLimit,
     publicAgentSettings: (settings: AgentSettings) => ({ ...settings, externalAgents: { codex: { ...settings.externalAgents?.codex, apiKey: '' } } }),
     app: { getPath: () => '/modmind' },
-    readSettings: vi.fn(async () => ({ codingBackend: 'quota', externalAgents: { codex: configuration } })),
+    readSettings: vi.fn(async () => ({ codingBackend: 'quota', externalAgents: { codex: configuration }, activeCodexProfileId })),
     saveAgentSettings: vi.fn(async (settings: any): Promise<AgentSettings> => typeof settings === 'function' ? settings(await state.readSettings()) : settings),
     reasoningSelectionEffort: vi.fn(), modelReasoningFor: vi.fn(), selectedReasoningEfforts: vi.fn(),
     readLocalCodexConfig: vi.fn(async () => native),
     readLocalCodexApiKey: vi.fn(async () => 'native-key'),
-    detectInstalledCodex: vi.fn(async () => ({ installed: true, kind: 'codex', executable: 'codex' })),
+    ensureAppCodex: vi.fn(async () => '/managed/codex'),
+    configuredCodexServerConfig: vi.fn(async () => ({ apiKey: 'fixture-key', baseUrl: 'https://fixture.example/v1', model: 'm' })),
+    prepareManagedCodex: vi.fn(async () => ({ executable: '/managed/codex' })),
+    prepareConfiguredCodex: undefined as unknown as (project: { path: string }, scope: string, input: ExternalAgentConfiguration) => Promise<{ executable: string }>,
+    getManagedCodexStatus: vi.fn(async () => ({ installed: true, kind: 'codex', executable: '/managed/codex' })),
     listLocalCodexModels: vi.fn(async () => ['gpt-default']),
+    listCodexAccountModels: vi.fn(async () => ['gpt-6.2-sol', 'gpt-6.2-astra']),
     modelReasoningCatalog: { refresh: vi.fn(), enrich: (models: unknown) => models },
     normalizeApiBaseUrl: (url: string) => new URL(url).toString().replace(/\/$/, ''),
     fetchAvailableModels: vi.fn(async (_base?: string, _key?: string, _error?: string): Promise<AiModelInfo[]> => [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }]),
     discoverAvailableModels: vi.fn(async (baseUrl: string, apiKey: string, error: string) => ({ baseUrl, models: await state.fetchAvailableModels(baseUrl, apiKey, error) })),
-    scanConfiguredCodex: undefined as unknown as () => Promise<LocalCodexScan>,
+    scanConfiguredCodex: undefined as unknown as (readOnly?: boolean) => Promise<LocalCodexScan>,
     listAvailableAgentModels: undefined as unknown as (kind: string, input: ExternalAgentConfiguration) => Promise<unknown>,
     configureExternalAgentConnection: undefined as unknown as (kind: string, input: ExternalAgentConfiguration) => Promise<{ settings: AgentSettings }>
   }
-  const names = ['adoptDeclaredContextWindow', 'listAvailableAgentModels', 'scanConfiguredCodex', 'configureExternalAgentConnection']
+  const names = ['adoptDeclaredContextWindow', 'listAvailableAgentModels', 'scanConfiguredCodex', 'configureExternalAgentConnection', 'prepareConfiguredCodex']
   const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ''))
   vm.runInNewContext(ts.transpileModule(functions.map(node => node.getText(ast)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, state)
   return { state, native }
 }
+
+it('scans the subscription with its own runtime and only lists models it returns', async () => {
+  const configuration = { mode: 'local', model: 'old-model', executable: '/old/global/codex' } as const
+  const { state } = fixture(configuration, LOCAL_CODEX_ACCOUNT)
+  const scan = await state.scanConfiguredCodex()
+  expect(state.ensureAppCodex).toHaveBeenCalledOnce()
+  expect(state.listCodexAccountModels).toHaveBeenCalledWith('/managed/codex')
+  expect(scan).toMatchObject({ model: 'gpt-6.2-sol', models: ['gpt-6.2-sol', 'gpt-6.2-astra'] })
+})
+
+it('browses hosted model metadata without saving it or installing a missing local runtime', async () => {
+  const hosted = fixture({ mode: 'hosted', model: 'm', apiKey: 'fixture-key', baseUrl: 'https://fixture.example/v1' }).state
+  hosted.fetchAvailableModels.mockResolvedValueOnce([{ id: 'm', declaredContextWindow: 64_000 }])
+  expect((await hosted.scanConfiguredCodex(true)).models).toEqual(['m'])
+  expect(hosted.saveAgentSettings).not.toHaveBeenCalled()
+  const local = fixture({ mode: 'local' }, LOCAL_CODEX_ACCOUNT).state
+  local.getManagedCodexStatus.mockResolvedValueOnce({ installed: false, kind: 'codex', executable: '' })
+  expect((await local.scanConfiguredCodex(true)).modelsError).toContain('运行时')
+  expect(local.ensureAppCodex).not.toHaveBeenCalled()
+})
+
+it('prepares a custom connection with its service configuration and ignores a saved CLI path', async () => {
+  const { state } = fixture()
+  const project = { path: '/project' }
+  const connection = { mode: 'hosted', executable: '/old/codex' } as const
+  await expect(state.prepareConfiguredCodex(project, 'workspace', connection)).resolves.toMatchObject({ executable: '/managed/codex' })
+  expect(state.configuredCodexServerConfig).toHaveBeenCalledWith(connection)
+  expect(state.prepareManagedCodex).toHaveBeenCalledWith(project, 'workspace', { apiKey: 'fixture-key', baseUrl: 'https://fixture.example/v1', model: 'm' }, 'local-settings', undefined, undefined, 'workbench')
+})
 
 it('refreshes the saved DeepSeek connection without importing native GPT models or secrets', async () => {
   const configuration: ExternalAgentConfiguration = { mode: 'hosted', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'saved-key', model: 'gpt-stale' }
@@ -99,7 +134,7 @@ it('saves a connection with no model without waiting for provider discovery or C
   expect(saved.settings).toMatchObject({ codingBackend: 'codex', externalAgents: { codex: { mode: 'hosted', baseUrl: 'https://api.example', model: '', apiKey: '' } } })
   expect(state.saveAgentSettings).toHaveBeenCalledOnce()
   expect(state.discoverAvailableModels).not.toHaveBeenCalled()
-  expect(state.detectInstalledCodex).not.toHaveBeenCalled()
+  expect(state.ensureAppCodex).not.toHaveBeenCalled()
   expect(state.readLocalCodexConfig).not.toHaveBeenCalled()
 })
 

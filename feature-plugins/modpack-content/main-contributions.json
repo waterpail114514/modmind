@@ -272,6 +272,75 @@
       }
     },
     {
+      "id": "modpack_content_query",
+      "handler": "modpack_content_query",
+      "permission": "read",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "manifest",
+              "content",
+              "keybinds"
+            ]
+          },
+          "refresh": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "id": "modpack_content_manage",
+      "handler": "modpack_content_manage",
+      "permission": "write",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "remove-content",
+              "remove-mod",
+              "sync"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "confirmed": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
       "id": "modpack_apply_keybinds",
       "handler": "modpack_apply_keybinds",
       "permission": "write",
@@ -293,9 +362,75 @@
           "preset"
         ]
       }
+    },
+    {
+      "id": "exportServerPack",
+      "handler": "exportServerPack",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "studioIds": [
+        "minecraft-modpack"
+      ]
+    },
+    {
+      "id": "serverPackManifest",
+      "handler": "serverPackManifest",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "addServerPackMods",
+      "handler": "addServerPackMods",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "removeServerPackMod",
+      "handler": "removeServerPackMod",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "fileName"
+        ]
+      }
     }
   ],
   "tools": [
+    {
+      "name": "modmind_modpack_content_query",
+      "action": "modpack_content_query",
+      "description": "Read the current modpack manifest (operation=manifest), tracked content inventory (operation=content, optional refresh=true), or current keybind state and conflicts (operation=keybinds) using the same service as the UI."
+    },
+    {
+      "name": "modmind_modpack_content_manage",
+      "action": "modpack_content_manage",
+      "description": "Manage modpack content entries, mods, and test instance sync: operation=sync synchronizes pack mods and overrides to the test instance; operation=remove-content (requires id and confirmed=true) and operation=remove-mod (requires fileName and confirmed=true) permanently remove entries and must ONLY be called when the user explicitly requests removing them."
+    },
     {
       "name": "modmind_modpack_download_content",
       "action": "modpack_download_content",

@@ -40,7 +40,7 @@ describe('workbench Codex preparation', () => {
       if (connection.kind === 'paid') throw new Error('无法读取供应商模型列表')
       return (connection.models ?? []).map(id => ({ id }))
     })
-    const selection = { backend: 'quota', model: 'qwen3.8-flash', account: 'trial:two', billing: 'free', reasoningLevel: 'auto' }
+    const selection = { backend: 'quota', model: 'qwen3.8-flash', account: 'trial:two', billing: 'free', reasoningLevel: 'medium' }
     h.readConfig.mockImplementation(async input => {
       const resolved = await f.service.resolve(input as Parameters<typeof f.service.resolve>[0])
       return { ...h.serverConfig, baseUrl: resolved.connection.inferenceBaseUrl, model: resolved.model }

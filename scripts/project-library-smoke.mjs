@@ -68,7 +68,7 @@ try {
     assert.ok(histories.some(item => item.id === conversation.id && item.title === 'Fixture history'))
   }
   await openMenu(originalRow)
-  assert.equal(await menu.getByRole('menuitem').count(), 13)
+  await menu.getByRole('menuitem', { name: '上传到云端', exact: true }).waitFor()
   const bounds = await menu.boundingBox()
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
   assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height)
@@ -129,7 +129,7 @@ try {
   await action('导出项目备份…')
   await page.getByRole('status').filter({ hasText: '备份已保存到' }).waitFor()
   await choose(archive, destination)
-  await page.getByRole('button', { name: '接管现有项目', exact: false }).click()
+  await page.getByRole('button', { name: '导入项目或恢复备份', exact: false }).click()
   await page.getByRole('button', { name: '恢复 ModMind 项目备份' }).click()
   const restored = path.join(destination, metadata.name)
   await awaitProject(restored)

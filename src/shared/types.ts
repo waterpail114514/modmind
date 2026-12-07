@@ -600,7 +600,17 @@ export interface ExistingModpackAnalysis {
   unresolvedDependencyCount: number
 }
 
+export interface AdoptionProgress {
+  id: string
+  phase: 'checking' | 'scanning' | 'copying' | 'finishing'
+  files?: number
+  totalFiles?: number
+  bytes?: number
+  totalBytes?: number
+}
+
 export interface ExistingProjectAnalysis {
+  copyPreview?: {files:number; bytes:number}
   minecraftVersions?: string[]
   loaders?: JavaLoaderKind[]
   studio?: { id: string; name: string; pluginId: string; available: boolean }
@@ -628,6 +638,7 @@ export interface ExistingProjectInspectionProgress {
 }
 
 export interface ExistingProjectAdoptInput extends ProjectCreateInput {
+  adoptionId?: string
   sourcePath: string
   namespace: string
 }
@@ -702,6 +713,7 @@ export type UiMode = 'advanced'
 export type BeginnerTaskState = 'idle' | 'working' | 'success' | 'error'
 
 export interface PipelineEvent {
+  timing?: import('./aiRunTiming').AiRunTiming
   /** Files changed during this completed turn; empty for an ordinary reply. */
   changedFiles?: string[]
   notice?: AiNotice
@@ -762,6 +774,13 @@ export interface SnapshotRestoreResult {
   project: ProjectInfo
 }
 
+export interface AiRecoveryRequest {
+  requestId: string
+  snapshotId: string
+  contextRevision: number
+  automatic: boolean
+}
+
 export interface AiRecoveryInfo {
   pending: boolean
   snapshot: SnapshotInfo | null
@@ -790,6 +809,7 @@ export interface BeginnerTaskStatus {
 export type BeginnerCodexStage = 'checking' | 'downloading' | 'verifying' | 'configuring' | 'ready' | 'error'
 
 export interface BeginnerCodexProgress {
+  conversationId?: string
   stage: BeginnerCodexStage
   title: string
   detail: string
@@ -819,6 +839,8 @@ export interface DeviceConnectionState extends AccountAppearance {
   siteUrl?: string
   username?: string
   balanceCents?: string
+  walletBalanceCents?: string
+  balanceCheckedAt?: string
   keyStatus?: DeviceKeyStatus
   frozenReason?: string | null
   checkedAt?: string
@@ -872,6 +894,7 @@ export type AppUpdatePhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 
 
 export interface AppUpdateState {
   phase: AppUpdatePhase
+  upgradeToStable20?: boolean
   operation?: 'update' | 'reinstall'
   installAfterDownload?: boolean
   currentVersion: string
@@ -896,7 +919,7 @@ export interface DeviceUsage extends AccountAppearance {
 }
 
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
-export type BeginnerReasoningLevel = 'auto' | ReasoningEffort
+export type BeginnerReasoningLevel = ReasoningEffort
 export type AiExecutionProfile = 'standard' | 'beginner-unlimited'
 export type ExternalAgentKind = 'codex'
 export type CodingBackend = 'quota' | ExternalAgentKind
@@ -1008,6 +1031,8 @@ export interface AgentSettings {
   smartWorkflow?: boolean
   workbenchModelMode?: import('./smartWorkflow').WorkbenchModelMode
   workbenchTier?: import('./smartWorkflow').WorkbenchTier
+  workbenchManagedExplicit?: boolean
+  inspirationManagedTier?: import('./smartWorkflow').WorkbenchTier | null
   codingBackend: CodingBackend
   /** Unset allows automatic installation on both desktop AI surfaces. */
   allowAutomaticFeatureInstall?: boolean | 'beginner'
@@ -1081,6 +1106,8 @@ export interface ExternalAgentProviderSetup {
 }
 
 export interface AiModelInfo {
+  codexProfileId?: string
+  policyDisplay?: boolean
   id: string
   name?: string
   family?: string
@@ -1092,6 +1119,8 @@ export interface AiModelInfo {
   groupLabel?: string
   routeCurrent?: boolean
   modelEvidence?: 'verified' | 'unknown'
+  /** Last successful website catalog used by this route. Null means the timestamp is unavailable. */
+  cachedCatalogUpdatedAt?: string | null
   billing?: 'quota' | 'free'
   available?: boolean
   unavailableReason?: string
@@ -1167,6 +1196,11 @@ export interface GradleInstallation {
   version?: string
 }
 
+export interface RecentReplyRate {
+  count: number
+  tps: number | null
+}
+
 export interface AiTokenUsage {
   inputTokens?: number
   cachedInputTokens?: number
@@ -1188,6 +1222,7 @@ export interface AiNotice {
 }
 
 export interface AiOutputEvent {
+  timing?: import('./aiRunTiming').AiRunTiming
   inspirationArtifact?: import('./inspirationSubmission').InspirationArtifact
   activity?: import('./aiActivity').AiActivity
   inspirationFeatures?: import('./inspirationFeatures').InspirationFeatures
@@ -1227,6 +1262,8 @@ export type AiReasoningUpdate =
 export interface AgentReasoningContent { summary: string[]; text: string[] }
 
 export interface InspirationChatMessage {
+  timing?: import('./aiRunTiming').AiRunTiming
+  projectMoveNotice?: boolean
   /** Native text identity; progress never becomes a tool receipt. */
   itemId?: string
   streamId?: string
@@ -1302,7 +1339,7 @@ export interface ConversationSummary {
   updatedAt: string
   generation: number
   pinned?: boolean
-  titleSource?: 'ai' | 'manual'
+  titleSource?: 'ai' | 'manual' | 'local'
   archived?: boolean
   archiving?: boolean
   parent?: ConversationBranchPoint
@@ -1310,6 +1347,8 @@ export interface ConversationSummary {
 
 export interface ConversationDocument extends ConversationSummary {
   schemaVersion: 2
+  outgoingMove?: { id: string; target: string }
+  projectMove?: { id: string; from: string; to: string; message: string; priorNotices?: Partial<Record<CodingBackend, string[]>>; delivered?: Partial<Record<CodingBackend, boolean>> }
   lastSequence: number
   checkpointSequence: number
   events: ConversationEventRecord[]
@@ -1328,10 +1367,15 @@ export interface ConversationCreateInput {
   id?: string
   surface: AiSurface
   title?: string
+  titleSource?: ConversationSummary['titleSource']
   view?: ConversationDocument['view']
 }
 
+export interface ConversationTurnAnchor { id: string; offset: number }
+export interface ConversationTurnPreview { id: string; title: string; excerpt: string }
+
 export interface ConversationHistoryPageInput {
+  includeTurnOutline?: boolean
   before?: number
   after?: number
   limit?: number
@@ -1347,6 +1391,8 @@ export interface ConversationHistoryPage {
   total: number
   token: string
   nextBefore: number | null
+  /** User turns before start. The renderer derives the editable tail from its live timeline. */
+  turnOutline?: ConversationTurnAnchor[]
   /** Bounded dialogue from rows before the visible window, for provider fallback. */
   dialoguePrefix?: string
   writeResult?: WorkbenchDataWriteResult
@@ -1374,9 +1420,15 @@ export interface ConversationEventsPage {
   nextSequence: number | null
 }
 
+export interface ActiveTurnInput {
+  text: string
+  attachments?: AiAttachment[]
+  expectedTurnId?: string
+}
+
 export interface WorkbenchQueuedTurn {
   /** Captured by the main process from the owning run. */
-  route?: Pick<AiCreateCodeOptions, 'workbenchPhase' | 'modelSelection' | 'workbenchFeatures'> & { backend: CodingBackend; profile: AiExecutionProfile }
+  route?: Pick<AiCreateCodeOptions, 'workbenchPhase' | 'modelSelection' | 'workbenchFeatures' | 'managedTier'> & { backend: CodingBackend; profile: AiExecutionProfile }
   id: string
   text: string
   attachments?: AiAttachment[]
@@ -1385,6 +1437,7 @@ export interface WorkbenchQueuedTurn {
 }
 
 export interface AiCreateCodeOptions {
+  managedTier?: import('./smartWorkflow').WorkbenchTier
   requestId?: string
   displayPrompt?: string
   draftRequest?: { message: string; initialize: boolean }
@@ -1394,6 +1447,8 @@ export interface AiCreateCodeOptions {
   routingRequest?: string
   /** Fixed host guidance for the first inspiration exchange and its retries. */
   onboarding?: 'moko-inspiration'
+  /** Optional goal/task labels chosen during onboarding to keep the first reply contextual. */
+  onboardingContext?: { goalName?: string; taskName?: string }
   /** Conversation guidance, not a separate execution lane or permission mode. */
   agentMode?: 'beginner'
   modelSelection?: import('./aiSelection').AiModelSelection
@@ -1503,6 +1558,7 @@ export interface AiPlan {
 }
 
 export interface CodingResult extends AiPlan {
+  inspirationArtifact?: import('./inspirationSubmission').InspirationArtifact
   snapshot: SnapshotInfo
   changedFiles: string[]
   intent?: 'engineering' | 'informational'
@@ -1555,6 +1611,7 @@ export type SidebarViewId =
   | 'production'
   | 'settings'
   | 'features'
+  | 'account'
   | 'plugins'
   | `plugin:${string}`
   | 'decompile'
@@ -1566,8 +1623,11 @@ export interface DetachedWindowState {
 }
 
 export type DownloadActivityStatus = 'downloading' | 'completed' | 'failed' | 'cancelled'
+export type TransferDirection = 'upload' | 'download' | 'sync'
 
 export interface DownloadActivity {
+  direction?: TransferDirection
+  progressUnit?: 'bytes' | 'files'
   id: string
   label: string
   detail?: string
@@ -1644,6 +1704,9 @@ export interface ModMindApi {
     resolveClose: (choice: 'tray' | 'quit' | 'cancel', remember: boolean) => Promise<void>
     minimize: () => Promise<void>
     maximize: () => Promise<void>
+    getFullScreen: () => Promise<boolean>
+    setFullScreen: (value: boolean) => Promise<void>
+    onFullScreenChanged: (listener: (value: boolean) => void) => () => void
     close: () => Promise<void>
     openDetachedWindow: (target: DetachedWindowTarget, title: string) => Promise<DetachedWindowState>
     getDetachedWindowState: () => Promise<DetachedWindowState | null>
@@ -1661,6 +1724,7 @@ export interface ModMindApi {
   project: {
     getDirectory: () => Promise<string>
     chooseDirectory: () => Promise<string | null>
+    resetDirectory: () => Promise<string>
     relocate: (projectPath: string) => Promise<ProjectInfo | null>
     relocateTo: (projectPath: string) => Promise<ProjectInfo | null>
     relink: (projectPath: string) => Promise<ProjectInfo | null>
@@ -1684,11 +1748,14 @@ export interface ModMindApi {
     deleteProjectPermanent: (projectPath: string) => Promise<ProjectInfo[]>
     inspectExisting: (sourceType?: 'folder' | 'zip') => Promise<ExistingProjectInspection | null>
     onInspectionProgress: (listener: (progress: ExistingProjectInspectionProgress) => void) => () => void
+    onAdoptionProgress: (listener: (progress: AdoptionProgress) => void) => () => void
+    cancelAdoption: (id: string) => Promise<boolean>
     adoptExisting: (input: ExistingProjectAdoptInput) => Promise<ProjectInfo | null>
     current: () => Promise<ProjectInfo | null>
+    listChildren: (projectPath: string, relative: string) => Promise<FileNode[]>
     listFiles: (projectPath?: string) => Promise<FileNode[]>
     listImageAssets: () => Promise<ProjectImageAsset[]>
-    readImageAsset: (relativePath: string, projectPath?: string) => Promise<string>
+    readImageAsset: (relativePath: string, projectPath?: string, rendition?: 'thumbnail' | 'preview') => Promise<string>
     readModelAsset: (relativePath: string, projectPath: string) => Promise<import('./projectModels').ProjectModelPreview>
     readFile: (relativePath: string, projectPath?: string) => Promise<string>
     writeFile: (relativePath: string, content: string, projectPath?: string) => Promise<void>
@@ -1704,6 +1771,8 @@ export interface ModMindApi {
     /** Removes only ModMind-owned workbench data files under .modmind. */
     deleteWorkbenchData: (relativePath: string, projectPath?: string) => Promise<void>
     reveal: (relativePath?: string, projectPath?: string) => Promise<void>
+    buildArtifacts: (projectPath: string) => Promise<import('./creationFeedback').BuildArtifactLink[]>
+    fileLinkAction: (projectPath: string, target: import('./projectFileLinks').ProjectFileTarget, action: 'reveal' | 'menu') => Promise<void | 'unavailable'>
     hasExportArtifact: (projectPath?: string) => Promise<boolean>
     exportArtifact: (input?: { existing: true; projectPath: string }) => Promise<string | null>
     prepareIde: () => Promise<string[]>
@@ -1842,10 +1911,12 @@ export interface ModMindApi {
     authorize: () => Promise<DeviceConnectionState>
     cancelAuthorization: () => Promise<DeviceConnectionState>
     disconnectLocal: () => Promise<DeviceConnectionState>
-    refreshUsage: (options?: { force?: boolean; account?: string }) => Promise<DeviceConnectionState>
+    refreshUsage: (options?: { force?: boolean; account?: string; balanceOnly?: boolean }) => Promise<DeviceConnectionState>
     getAiPreferences: () => Promise<BeginnerAiPreferences>
     saveAiPreferences: (preferences: BeginnerAiPreferences) => Promise<BeginnerAiPreferences>
     listModels: (force?: boolean) => Promise<AiModelInfo[]>
+    getModelPolicy: () => Promise<import('./modelPolicy').ModelPolicy>
+    onModelPolicy: (listener: (value: import('./modelPolicy').ModelPolicy) => void) => () => void
     getModelCatalog: (force?: boolean, cached?: boolean) => Promise<import('./quotaModels').QuotaModelCatalog>
     discoverModels: () => Promise<import('./quotaModels').QuotaModelCatalog>
     refreshConnections: () => Promise<import('./quotaModels').QuotaModelCatalog>
@@ -1858,6 +1929,12 @@ export interface ModMindApi {
     onState: (listener: (state: DeviceConnectionState) => void) => () => void
   }
   remote: {
+    collaborationInvite: {
+      current(): Promise<string | null>
+      advance(id: string, login: boolean): Promise<{ phase: 'login' } | {phase: 'ready'; path: string; warning?: string}>
+      finish(id: string): Promise<void>
+      onChanged(listener: () => void): () => void
+    }
     getState: () => Promise<RemoteConnectionState>
     start: () => Promise<RemoteConnectionState>
     stop: () => Promise<RemoteConnectionState>
@@ -1873,8 +1950,11 @@ export interface ModMindApi {
       orders: (cursor?: string) => Promise<{ items: import('./cloudStorage').CloudOrder[]; nextCursor?: string | null }>
       order: (id: string) => Promise<import('./cloudStorage').CloudOrder>
       openOrder: (id: string) => Promise<void>
-      openSite: (destination: 'storage' | 'redeem') => Promise<void>
+      openSite: (destination: 'storage' | 'redeem' | 'drive') => Promise<void>
       rememberKey: (projectId: string, recoveryKey: string, versionId?: string) => Promise<void>
+      migrateLegacyKeys: (approve?: boolean) => Promise<{ enabled: boolean; migrated: number }>
+      uploadProject: (path: string) => Promise<import('./deviceLink').LinkCloudProjectUpload>
+      openProject: (id: string, key?: string) => Promise<import('./deviceLink').LinkCloudProjectOpen>
     }
     exchange: {
       activePhoneTransfer: () => Promise<LinkProjectTransfer | null>
@@ -1883,16 +1963,19 @@ export interface ModMindApi {
       overview: () => Promise<LinkExchangeView>
       progress: () => Promise<LinkExchangeView['progress']>
       projects: () => Promise<{ id: string; name: string }[]>
+      projectId: (path: string) => Promise<string>
       conversations: (projectId: string) => Promise<{ id: string; title: string }[]>
       prepare: (projectId: string, conversations: string[], baseRevision?: string) => Promise<LinkPackagePreview>
       localPackages: () => Promise<Pick<LinkExchangeView, 'packages' | 'received'>>
-      previewReceived: (id: string) => Promise<LinkReceivedPreview>
+      previewReceived: (id: string, projectPath?: string) => Promise<LinkReceivedPreview>
       removeLocal: (id: string) => Promise<void>
       pause: () => Promise<void>
       saveStorage: (packageId: string, kind: 'backup' | 'private', recoveryKey: string, retentionDays?: number) => Promise<LinkStorageVersionView>
-      restoreStorage: (id: string, recoveryKey: string) => Promise<LinkReceivedPreview>
+      restoreStorage: (id: string, recoveryKey?: string, projectPath?: string) => Promise<LinkReceivedPreview>
       installCopy: (id: string) => Promise<{ name: string; projectId: string }>
       apply: (id: string, localRevision: string) => Promise<{ name: string; recovery: string }>
+      applyStorage: (id: string, localRevision: string, projectPath: string) => Promise<{ name: string; recovery: string; project: ProjectInfo }>
+      deleteStorageVersion: (id: string) => Promise<void>
       openStorage: () => Promise<void>
     }
   }
@@ -1915,12 +1998,14 @@ export interface ModMindApi {
     validateAttachments: (attachments: AiAttachment[], projectPath?: string) => Promise<AiAttachment[]>
     cancelCode: (sessionId?: string, projectPath?: string, conversationId?: string, expectedRunId?: string) => Promise<AiCancellationResult>
     clearQuotaCredentials: () => Promise<void>
-    onTaskStateChanged?: (listener: (projectPath: string, revision: number) => void) => () => void
+    onRunElapsed?: (listener: (values: import('./aiRunTiming').LiveRunElapsed[]) => void) => () => void
+    onTaskStateChanged?: (listener: (projectPath: string, revision: number, conversationId?: string) => void) => () => void
     getRecovery: (projectPath?: string, conversationId?: string) => Promise<AiRecoveryInfo>
+    steer: (projectPath: string, conversationId: string, generation: number, input: ActiveTurnInput) => Promise<{ historyWarning?: string }>
     followups: (projectPath: string, conversationId: string, generation: number, action: 'list' | 'add' | 'remove' | 'send', value?: WorkbenchQueuedTurn | string) => Promise<WorkbenchQueuedTurn[]>
     getProjectTaskState: (projectPath?: string, conversationId?: string) => Promise<AiProjectTaskState>
     updateModelSelection: (selection: import('./aiSelection').SurfaceAiSelection, target: { projectPath: string; surface: 'workspace' | 'inspiration'; conversationId: string }) => Promise<{ updated: boolean }>
-    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('./workbenchFeatures').WorkbenchFeatures, modelSelection?: import('./aiSelection').SurfaceAiSelection) => Promise<CodingResult>
+    resumeRecovery: (projectPath?: string, conversationId?: string, features?: import('./workbenchFeatures').WorkbenchFeatures, modelSelection?: import('./aiSelection').SurfaceAiSelection, request?: AiRecoveryRequest) => Promise<CodingResult>
     switchBackend: (backend: CodingBackend, projectPath?: string, sessionScope?: string, switchId?: number, modelSelection?: import('./aiSelection').SurfaceAiSelection) => Promise<AiBackendSwitchResult>
     onBackendReady: (listener: (event: AiBackendReadyEvent) => void) => () => void
     restoreRecovery: (conversationId?: string, projectPath?: string) => Promise<SnapshotInfo | null>
@@ -1931,10 +2016,12 @@ export interface ModMindApi {
     /** Read-only trajectory of one specialist receipt, paged by event offset. */
     specialistSession?: (projectPath: string, taskId: string, offset?: number, limit?: number) => Promise<import('./specialistSession').SpecialistSessionPage>
     onRemoteUser?: (listener: (event: { projectPath: string; surface?: AiSurface; record: ConversationEventRecord }) => void) => () => void
+    onTitleUpdated?: (listener: (event: { projectPath: string; conversationId: string; surface?: AiSurface; title: string; titleSource?: 'ai' | 'manual' | 'local' }) => void) => () => void
     list: (projectPath: string, surface?: AiSurface, includeArchived?: boolean) => Promise<ConversationSummary[]>
     read: (projectPath: string, conversationId: string) => Promise<ConversationDocument | null>
     readProjection?: (projectPath: string, conversationId: string) => Promise<ConversationDocument | null>
     historyPage?: (projectPath: string, conversationId: string, input?: ConversationHistoryPageInput) => Promise<ConversationHistoryPage | null>
+    turnPreviews?: (projectPath: string, conversationId: string, generation: number, anchors: ConversationTurnAnchor[]) => Promise<ConversationTurnPreview[]>
     saveHistoryWindow?: (projectPath: string, conversationId: string, generation: number, token: string, start: number, items: unknown[]) => Promise<ConversationHistoryPage | null>
     deleteHistoryItem?: (projectPath: string, conversationId: string, generation: number, itemId: string) => Promise<ConversationDocument>
     create: (projectPath: string, input: ConversationCreateInput) => Promise<ConversationDocument>
@@ -1942,22 +2029,24 @@ export interface ModMindApi {
     saveView: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view'], title?: string) => Promise<ConversationDocument>
     saveProjection?: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view'], title?: string) => Promise<ConversationDocument>
     replaceView: (projectPath: string, conversationId: string, generation: number, view: ConversationDocument['view']) => Promise<ConversationDocument>
+    recentReplyRate: (projectPath: string, conversationId: string) => Promise<RecentReplyRate>
     eventsSince: (projectPath: string, conversationId: string, generation: number, afterSequence?: number, limit?: number) => Promise<ConversationEventsPage>
     fork: (projectPath: string, input: ConversationForkInput) => Promise<ConversationDocument>
+    move: (source: string, target: string, conversationId: string) => Promise<ConversationSummary>
     archive: (projectPath: string, conversationId: string, archived: boolean) => Promise<ConversationDocument>
     rename: (projectPath: string, conversationId: string, title: string) => Promise<ConversationDocument>
     pin: (projectPath: string, conversationId: string, pinned: boolean) => Promise<ConversationDocument>
-    generateTitle: (projectPath: string, conversationId: string, userText: string, answer: string, backend: CodingBackend, modelSelection?: import('./aiSelection').AiModelSelection) => Promise<ConversationDocument>
+    generateTitle: (projectPath: string, conversationId: string, userText: string, answer: string, backend: CodingBackend, modelSelection?: import('./aiSelection').AiModelSelection) => Promise<ConversationSummary>
     delete: (projectPath: string, conversationId: string) => Promise<void>
     flush: () => Promise<void>
   }
   beginnerCodex: {
-    prepare: (projectPath?: string, selection?: import('./aiSelection').AiModelSelection) => Promise<BeginnerCodexPreparationResult>
+    prepare: (projectPath?: string, selection?: import('./aiSelection').AiModelSelection, conversationId?: string) => Promise<BeginnerCodexPreparationResult>
     onProgress: (listener: (progress: BeginnerCodexProgress) => void) => () => void
   }
   externalAgents: {
     detect: () => Promise<ExternalAgentStatus[]>
-    scanLocal: () => Promise<LocalCodexScan>
+    scanLocal: (readOnly?: boolean) => Promise<LocalCodexScan>
     configure: (kind: ExternalAgentProvider, settings: ExternalAgentConfiguration) => Promise<ExternalAgentProviderSetup>
     history: (kind: ExternalAgentKind) => Promise<string>
     install: (kind: ExternalAgentKind) => Promise<ExternalAgentStatus>
@@ -2020,7 +2109,7 @@ export interface ModMindApi {
   inspiration: {
     readWorkflow: (projectPath: string, identity: { conversationId: string; turnId: string; generation: number }) => Promise<import('./inspirationKnowledge').InspirationWorkflowRecord | null>
     commitWorkflow: (projectPath: string, identity: { conversationId: string; turnId: string; generation: number }, edits: Array<{ index: number; title: string; content: string }>, undo?: boolean) => Promise<import('./inspirationKnowledge').InspirationWorkflowRecord>
-    listModels: (backend: CodingBackend) => Promise<AiModelInfo[]>
+    listModels: (backend: CodingBackend, codexProfileId?: string) => Promise<AiModelInfo[]>
     readEvidence: (projectPath: string, input: import('./inspirationEvidence').InspirationEvidenceRequest) => Promise<import('./inspirationEvidence').InspirationEvidence>
     readKnowledge: (projectPath: string) => Promise<import('./inspirationKnowledge').InspirationNote[]>
     onKnowledgeChanged: (listener: (event: { projectPath: string; notes: import('./inspirationKnowledge').InspirationNote[] }) => void) => () => void
@@ -2044,7 +2133,7 @@ export interface ModMindApi {
   imageStudio: {
     getSettings: () => Promise<ImageStudioSettings>
     saveSettings: (settings: ImageStudioSettingsInput) => Promise<ImageStudioSettings>
-    capabilities: () => Promise<ImageStudioCapabilities>
+    capabilities: (canvasRoute?: string) => Promise<ImageStudioCapabilities>
     cancelGeneration?: (id: string) => Promise<void>
     generate: (request: ImageGenerationRequest) => Promise<ImageGenerationResult>
     process: (operation: 'perfect-pixel' | 'remove-background', dataUrl: string, options?: ImageProcessingOptions) => Promise<ImageProcessingResult>
@@ -2055,7 +2144,7 @@ export interface ModMindApi {
   plugins: {
     list: () => Promise<import('./plugins').PluginSnapshot>
     setEnabled: (pluginId: string, enabled: boolean) => Promise<import('./plugins').PluginSnapshot>
-    importZip: (scope: 'global' | 'project', confirm: (preview: import('./plugins').PluginImportPreview) => Promise<boolean>) => Promise<{ imported: string } | { cancelled: true }>
+    importZip: (scope: 'global' | 'project' | 'auto', confirm: (preview: import('./plugins').PluginImportPreview) => Promise<boolean>) => Promise<{ imported: string } | { cancelled: true }>
     reload: () => Promise<import('./plugins').PluginSnapshot>
     openDirectory: () => Promise<void>
     invokeTool: (pluginId: string, toolName: string, input?: unknown) => Promise<unknown>

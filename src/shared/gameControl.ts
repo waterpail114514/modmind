@@ -27,6 +27,12 @@ export interface GameControlView {
   ownership?: 'ai' | 'paused' | 'human'; revision?: string; currentAction?: { requestId: string; status: string }; captures?: GameCaptureView[]
 }
 
+export interface DualClientState {
+  active: boolean
+  message?: string
+  error?: string
+}
+
 const number = { type: 'number' }, integer = { type: 'integer' }, text = { type: 'string' }
 const duration = { type: 'integer', minimum: 1, maximum: 5000 }
 const actionProperties = {
@@ -87,7 +93,7 @@ export function validateGameTestInput(category: string, input: unknown): void {
   check(rule, input, category)
 }
 export const GAME_TEST_DESCRIPTIONS = {
-  session: "Manage owned game sessions. For Java Mod multiplayer, start modmind_local_server first, then start two rendered players with distinct usernames and its serverSessionId. Poll each player's sessionId until ready and joinVerified, and address actions and stop by player sessionId. Without a server, rendered starts at the title screen. Capabilities reports backend limits. Pause/resume AI input or takeover for human input. Velocity 4.3.1 supports a loopback Paper 26.3 world.",
+  session: "Java Mod projects can run two visible Minecraft clients at the same time on one local test server. Call capabilities for maxPlayers and localModServer. Start modmind_local_server once and use its sessionId as serverSessionId in two separate modmind_test_session calls with operation=start, mode=rendered, backend=background, and distinct usernames such as PlayerA and PlayerB. Keep the first client running while starting the second. Poll each returned player sessionId for ready=true and joinVerified=true, then use that ID to capture, act, take over, or stop. A rendered session without a server can start at the title screen. Velocity 4.3.1 supports a loopback Paper 26.3 world.",
   observe: 'Read current background input/render state or bounded client logs. operation=result with requestId checks an earlier action without repeating it. Background observations do not invent GUI, inventory or world semantics. Use test_capture for visible evidence.',
   action: 'Operate the game through virtual keyboard/mouse: click/double_click, move, look(dx,dy relative pixels), drag(x,y,toX,toY), scroll, text, key/key_down/key_up, button_down/button_up, combo(keys), wait or batch(steps). Screenshot pixel coordinates require revision from latest test_capture; resizing/recreating invalidates it. Hold leases <=5000ms; batch <=32 steps and 10s. requestId deduplicates retries; query observe result after uncertainty. capture=true returns a later real image. release/cancel clear owned input. inventory/close use E/Escape; command types chat and needs in-game permissions. Completion means input and later render processed, never gameplay success.',
   capture: 'Capture a fresh real framebuffer image, returned as MCP image content with frameId, timestamp, dimensions and revision. Click/drag/move use pixels of this returned image, not desktop coordinates. Paused/human sessions remain observable. No stale frames or headless images are presented as current visuals.',

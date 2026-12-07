@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
+    build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), journalIndexWorker: resolve('src/main/journalIndexWorker.ts') } } },
     plugins: [externalizeDepsPlugin({ exclude: ['jfxr'] })]
   },
   preload: {

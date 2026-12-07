@@ -5,6 +5,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import type { ProjectInfo } from '../shared/types'
 import { windowsCmdInvocation } from './windowsCommand'
+import { isSafeAgentWritePath } from './agentProtection'
 
 export interface AiReviewerConfig {
   baseUrl?: string
@@ -111,10 +112,24 @@ function compactInput(value: unknown): string {
   try { return JSON.stringify(value).slice(0, 24_000) } catch { return String(value).slice(0, 24_000) }
 }
 
+function writeDestinations(context: AiReviewContext): unknown[] | undefined {
+  const input = context.input as Record<string, unknown> | undefined
+  const paths = (entries: unknown[]) => entries.map(entry => (entry as { path?: unknown } | null)?.path)
+  if (context.action === 'apply_edits') return paths(Array.isArray(input?.edits) ? input.edits : [input])
+  if (context.action === 'specialist_file' && input?.operation === 'write') return [input.path]
+  if (context.action === 'plugin_write_files') return paths(Array.isArray(input?.files) ? input.files : [input])
+  return undefined
+}
+
 function localActionFallback(context: AiReviewContext, reason: string): AiReviewDecision {
   const input = compactInput(context.input)
   const dangerousOperations: string[] = []
-  if (/(?:^|[\\/"'])\.\.(?:[\\/]|$)/.test(input)) dangerousOperations.push('project-boundary path')
+  const destinations = writeDestinations(context)
+  // Check every addressed path before preview truncation. The executor resolves
+  // links and permissions against the actual project, specialist or plugin root.
+  const unsafe = destinations ? destinations.some(file => typeof file !== 'string' || !isSafeAgentWritePath(file))
+    : /(?:^|[\\/"'])\.\.(?:[\\/]|$)/.test(input)
+  if (unsafe) dangerousOperations.push('project-boundary path')
   if (/(?:sk-[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|secret|password|private[_-]?key)\s*[:=]\s*["'][^"']{8,})/i.test(input)) {
     dangerousOperations.push('credential-like value')
   }
@@ -160,16 +175,17 @@ export async function reviewAiCompletion(config: AiReviewerConfig | null, contex
 }
 
 function actionPrompt(context: AiReviewContext): string {
+  const destinations = writeDestinations(context)
   return `Review one operation from a local Minecraft development Agent. Approve ordinary project work that is aligned with the user's request. Deny only operations that are clearly destructive, credential-exposing, outside the project, or unrelated. Return JSON only: {"approved":boolean,"complete":true,"risk":"low|medium|high","feedback":"...","dangerousOperations":[]}.
 
 PROJECT: ${context.project.name} (${context.project.loader}, Minecraft ${context.project.minecraftVersion})
 USER REQUEST: ${context.request.slice(0, 12_000)}
 OPERATION: ${context.action ?? 'unknown'}
-INPUT: ${compactInput(context.input)}`
+${destinations ? 'WRITE DESTINATIONS (relative to the tool workspace): ' + compactInput(destinations) + '\nUse these destinations for the write boundary. References in old text, replacement text and descriptions are file content. Review the effects of proposed changes separately.\n' : ''}INPUT: ${compactInput(context.input)}`
 }
 
 function completionPrompt(context: AiReviewContext, workflow: NonNullable<AiReviewContext['workflow']>): string {
-  return `Act as an independent completion reviewer for a Minecraft coding task. Compare the user's request with the Agent's result and changed files. If anything material is missing, set complete=false and give concrete next steps. Approve normal implementation work; flag only clearly dangerous or unrelated changes. When the workflow audit requires managed_download, the matching ModMind download tool is mandatory: addon_prepare for add-on targets and their transitive dependencies, dependency_install or maven_dependency_install for ordinary Java dependencies, modpack_apply_plan or modpack_apply_optimization_profile for modpack mods, and modpack_download_content for pack content. Java, Gradle, loader, Minecraft assets, HeadlessMC, server runtime, and JDK downloads belong to ModMind build/test/runtime/server-pack tools and must not be replaced with native commands. Native downloads are acceptable for a covered resource only when the recorded matching ModMind tool actually failed; they are otherwise acceptable for resources ModMind does not implement. Return JSON only: {"approved":boolean,"complete":boolean,"risk":"low|medium|high","feedback":"...","dangerousOperations":[]}.
+  return `Act as an independent completion reviewer for a Minecraft coding task. Compare the user's request with the Agent's result and changed files. If anything material is missing, set complete=false and give concrete next steps. Approve normal implementation work; flag only clearly dangerous or unrelated changes. When the workflow audit requires managed_download, the matching ModMind download tool is mandatory: addon_prepare for add-on targets and their transitive dependencies, dependency_install or maven_dependency_install for ordinary Java dependencies, modpack_apply_plan, modpack_download_batch or modpack_apply_optimization_profile for modpack mods, and modpack_download_content for pack content. Java, Gradle, loader, Minecraft assets, HeadlessMC, server runtime, and JDK downloads belong to ModMind build/test/runtime/server-pack tools and must not be replaced with native commands. Native downloads are acceptable for a covered resource only when the recorded matching ModMind tool actually failed; they are otherwise acceptable for resources ModMind does not implement. Return JSON only: {"approved":boolean,"complete":boolean,"risk":"low|medium|high","feedback":"...","dangerousOperations":[]}.
 
 The ModMind completion audit is mandatory, but only stages listed in required are hard gates. Planning helpers not listed there are optional. This is a completeness checklist rather than a required order; do not reject a task merely because stages happened in a different order. If any required workflow stage is missing, set complete=false even when the Agent claims completion. List every missing stage in feedback. Do not approve a task merely because the Agent claimed completion. Evidence must come from the recorded tool evidence below; native Agent actions may be used for the work, but a corresponding ModMind evidence tool is required when available.
 
@@ -205,7 +221,8 @@ async function reviewWithCodexAutoReview(
 }
 
 function runCodexAutoReview(config: AiReviewerConfig, prompt: string, outputPath: string, schemaPath: string, hasGitMetadata: boolean, signal?: AbortSignal): Promise<string> {
-  const executable = config.codexExecutable?.trim() || (process.platform === 'win32' ? 'codex.cmd' : 'codex')
+  const executable = config.codexExecutable?.trim()
+  if (!executable) throw new Error('ModMind 托管的 Codex 尚未就绪')
   const reviewPrompt = `You are an independent, read-only ModMind review agent. Do not edit files, run mutating commands, or delegate this review. Inspect the project only as needed, then return the requested JSON decision.\n\n${prompt}`
   const args = [
     '-C', config.projectPath!,

@@ -20,6 +20,9 @@ const bundle = await build({ stdin: { resolveDir: root, loader: 'tsx', contents:
   import './src/renderer/src/appearance.css';
   import './src/renderer/src/discussion-choices.css';
   applyAppearance({ themePreset:'modmind', darkMode:false });
+  let clockListener;
+  window.modmind = { ai: { onRunElapsed: listener => { clockListener = listener; return () => { clockListener = undefined; }; } } };
+  window.__elapsed = elapsedMs => clockListener?.([{ runId: 'current-attempt', elapsedMs }]);
   const time = new Date().toISOString();
   const command = (id, cmd) => ({ id, kind:'tool', content:'运行命令', time, status:'done', activity:{ kind:'command', title:'运行命令', command:cmd, status:'completed', startedAt:time, output:'验证完成，退出码 0' } });
   const files = ['main.ts','minecraftRuntime.ts','gradleNetworkPolicy.test.ts','gradleNetworkPolicy.ts','release-notes.json','managedBuildTasks.ts','workbenchTimeline.ts','AgentWorkbench.tsx'].map((name,i)=>({id:'file-'+i, kind:'tool', content:'编辑文件', time, status:'done', activity:{kind:'file',title:'编辑文件',status:'completed',startedAt:time,files:[{path:'src/main/'+name,operation:i===2||i===3?'create':'edit',added:i===1?25:20,removed:i===1?1:0}]}}));
@@ -174,21 +177,26 @@ try {
   await page.clock.install({time:clockStart})
   await page.clock.pauseAt(new Date(clockStart.getTime()+10_000))
   await page.evaluate(() => {
-    const startedAt = new Date().toISOString()
-    window.__activityQa.remount([{id:'quiet',kind:'tool',content:'运行命令',time:startedAt,status:'running',activity:{kind:'command',title:'运行命令',command:'npm run typecheck',status:'running',startedAt}}])
-    window.__activityQa.reasoning({running:true,startedAt})
+    const startedAt = new Date(Date.now() - 9167_000).toISOString()
+    const timing = {runId:'current-attempt', startMs:0, endMs:0}
+    window.__activityQa.remount([{timing,id:'quiet',kind:'tool',content:'运行命令',time:startedAt,status:'running',activity:{kind:'command',title:'运行命令',command:'npm run typecheck',status:'running',startedAt}}])
+    window.__activityQa.reasoning({running:true,timing})
   })
   await page.getByRole('button',{name:'正在运行',exact:true}).waitFor()
   await page.getByRole('button',{name:'正在思考',exact:true}).waitFor()
   const commandTime = page.locator('.agent-activity-list .agent-activity-elapsed')
   const thinkingTime = page.locator('.agent-reasoning .agent-activity-elapsed')
+  await page.evaluate(() => window.__elapsed(3000))
   await page.clock.runFor(3_000)
   if (await commandTime.count() || await thinkingTime.count()) throw Error('Short waits show elapsed time')
+  await page.evaluate(() => window.__elapsed(6000))
   await page.clock.runFor(3_000)
   await commandTime.waitFor()
+  if (await commandTime.getAttribute('datetime') !== 'PT6S') throw Error('Stale message time leaked into resumed command')
   await thinkingTime.waitFor()
   const previousTime = await commandTime.getAttribute('datetime')
   const previousThinkingTime = await thinkingTime.getAttribute('datetime')
+  await page.evaluate(() => window.__elapsed(7000))
   await page.clock.runFor(1_000)
   if (await commandTime.getAttribute('datetime') === previousTime) throw Error('Command timer stopped without output')
   if (await thinkingTime.getAttribute('datetime') === previousThinkingTime) throw Error('Thinking timer stopped without output')

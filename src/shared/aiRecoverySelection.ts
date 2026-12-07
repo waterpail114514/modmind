@@ -1,17 +1,18 @@
 import { normalizeAiModelSelection, type AiModelSelection, type SurfaceAiSelection } from './aiSelection'
+import { isWorkbenchTier, type WorkbenchTier } from './smartWorkflow'
 import type { CodingBackend } from './types'
 
-/** Resolve a user-initiated resume once; automatic retries keep their frozen choice. */
-export async function resolveRecoveryAiSelection(
-  backend: CodingBackend,
+/** With no override the runner restores the checkpoint's own model and route. */
+export function resolveRecoveryAiSelection(
+  savedBackend: CodingBackend | undefined,
   requested: SurfaceAiSelection | undefined,
-  readCurrent: () => Promise<AiModelSelection | undefined>,
-  saved?: AiModelSelection
-): Promise<AiModelSelection | undefined> {
-  if (requested !== undefined) {
-    if (!requested || requested.backend !== backend) throw new Error('当前模型所属的 AI 内核与未完成任务不同，请切换回原内核后继续任务')
-    return normalizeAiModelSelection(requested)
+  automatic = false
+): { backend: CodingBackend; modelSelection?: AiModelSelection; managedTier?: WorkbenchTier } {
+  if (automatic || requested === undefined) return { backend: savedBackend === 'quota' ? 'quota' : 'codex' }
+  if (!requested || !['quota', 'codex'].includes(requested.backend)) throw new Error('模型连接无效')
+  if (requested.managedTier !== undefined) {
+    if (requested.backend !== 'quota' || !isWorkbenchTier(requested.managedTier)) throw new Error('模型档位无效')
+    return { backend: 'quota', managedTier: requested.managedTier }
   }
-  const current = await readCurrent()
-  return normalizeAiModelSelection(current ?? saved)
+  return { backend: requested.backend, modelSelection: normalizeAiModelSelection(requested) }
 }

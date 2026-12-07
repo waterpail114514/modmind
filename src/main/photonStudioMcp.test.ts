@@ -87,6 +87,26 @@ it('edits and exports the same timed Photon beams over workbench MCP with revisi
     expect((await call('query',{operation:'read',id,projectPath:path.dirname(root)})).isError).toBe(true)
     const reader = await client(true)
     expect((await reader('tools/call',{name:'modmind_photon_save',arguments:{id,trail,revision:doc.revision}})).isError).toBe(true)
+    const presetList=await result('project_query',{operation:'list'})
+    expect(Object.keys(presetList.presets).sort()).toEqual(['crescent-trail','crystal-seal','sky-pillar'])
+    for(const preset of Object.keys(presetList.presets)) {
+      const file='photon/'+preset+'.fxproj'
+      const created=await result('project_edit',{operation:'create',file,preset})
+      const {revision}=created
+      const exported=await result('project_edit',{operation:'export',file,revision,id:preset,outputRevision:null})
+      const projectData=decode(await fs.readFile(path.join(root,file))).value as any
+      const gameData=decode(gunzipSync(await fs.readFile(path.join(root,exported.file)))).value as any
+      expect(gameData.fxData).toEqual(projectData.data.fx.fxData)
+      const objects=gameData.fxData.fxObjects as Array<{type:string;data:any}>
+      const layers=objects.filter(o=>o.type==='empty').map(o=>o.data.transform.id)
+      const beams=objects.filter(o=>o.type==='beam_emitter')
+      expect(layers.length).toBeGreaterThanOrEqual(2)
+      expect(beams.every(b=>layers.includes(b.data.transform._parentId) && Number(b.data.config.duration)>0 && !Number(b.data.config.looping))).toBe(true)
+      expect(new Set(beams.map(b=>Number(b.data.config.startDelay))).size).toBeGreaterThan(1)
+      expect((await call('project_edit',{operation:'create',file,preset})).isError).toBe(true)
+    }
+    expect((await call('project_edit',{operation:'create',file:'photon/wrong.fxproj',preset:'typo'})).isError).toBe(true)
+    expect((await reader('tools/call',{name:'modmind_photon_project_edit',arguments:{operation:'create',file:'photon/readonly.fxproj',preset:'crystal-seal'}})).isError).toBe(true)
     const file='photon/mixed.fxproj'
     const original=encode('',{meta:{name:'fx_project',version_num:new Int(5)},data:{fx:{fxData:{fxObjects:[
       {type:'unknown_emitter',data:{name:'Original',unknown:{seed:9223372036854775806n,bytes:Buffer.from([9,0,255]),texture:'sample:textures/star.png',other:new Byte(-4)}}}

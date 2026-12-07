@@ -1,3 +1,5 @@
+import { conversationMemoryTight } from './conversationMemory'
+import { compactJournalLines, packReplayLines, expandJournalLine } from './conversationJournalCodec'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -264,15 +266,16 @@ export class WorkbenchDataStore {
   private readonly lanes = new Map<string, WriteLane>()
   private readonly revisions = new Map<string, number>()
   private readonly journalLanes = new Map<string, Promise<unknown>>()
-  private readonly journalIndex = new ConversationJournalIndex()
+  private readonly journalIndex: ConversationJournalIndex
   private readonly readCache = new Map<string, { fingerprint: string; result: WorkbenchDataReadResult; bytes: number }>()
   private readonly snapshotNames = new Map<string, string>()
   private readCacheBytes = 0
 
   constructor(
     private readonly userDataPath: string,
-    private readonly diagnostic: WorkbenchStoreDiagnostic = () => undefined
-  ) {}
+    private readonly diagnostic: WorkbenchStoreDiagnostic = () => undefined,
+    rebuildJournalIndex?: (target: string) => Promise<void>
+  ) { this.journalIndex = new ConversationJournalIndex(rebuildJournalIndex) }
 
   private journalRoots(projectPath: string, relativePath: string): { project: string; mirror: string; compatibility: string } {
     const projectIdentity = sha256(normalizedProjectIdentity(projectPath)).slice(0, 24)
@@ -292,11 +295,12 @@ export class WorkbenchDataStore {
     const previous = this.journalLanes.get(laneKey) ?? Promise.resolve()
     const current = previous.catch(() => undefined).then(async () => {
       const roots = this.journalRoots(path.resolve(projectPath), key)
+      const content = key.endsWith('/index-updates.jsonl') ? line : await packReplayLines(compactJournalLines(line.trimEnd().split('\n')))
       const copies = { project: false, mirror: false, compatibility: false }
       const results = await Promise.allSettled([
-        appendDurable(path.join(roots.project, 'events.jsonl'), line, this.journalIndex).then(() => 'project' as const),
-        appendDurable(path.join(roots.mirror, 'events.jsonl'), line, this.journalIndex).then(() => 'mirror' as const),
-        appendDurable(roots.compatibility, line, this.journalIndex).then(() => 'compatibility' as const)
+        appendDurable(path.join(roots.project, 'events.jsonl'), content, this.journalIndex).then(() => 'project' as const),
+        appendDurable(path.join(roots.mirror, 'events.jsonl'), content, this.journalIndex).then(() => 'mirror' as const),
+        appendDurable(roots.compatibility, content, this.journalIndex).then(() => 'compatibility' as const)
       ])
       const errors: unknown[] = []
       for (const result of results) {
@@ -314,24 +318,40 @@ export class WorkbenchDataStore {
   }
 
   async readJournal(projectPath: string, relativePath: string, strict = false): Promise<string[]> {
+    const unique = new Set<string>()
+    await this.visitJournal(projectPath, relativePath, row => unique.add(row + '\n'), strict)
+    return [...unique]
+  }
+
+  async visitJournal(projectPath: string, relativePath: string, visit: (line: string) => void, strict = false): Promise<void> {
     const key = normalizeJournalKey(relativePath)
     const laneKey = `${this.laneKey(projectPath, key)}\njournal`
     const pending = this.journalLanes.get(laneKey)
     if (pending) await pending
     const roots = this.journalRoots(path.resolve(projectPath), key)
     const targets = [path.join(roots.project, 'events.jsonl'), path.join(roots.mirror, 'events.jsonl'), roots.compatibility]
-    const unique = new Set<string>()
+    let received = false
+    let consumerError: { error: unknown } | undefined
     const failures: unknown[] = []
     for (const target of targets) {
       await withJournalLock(target, () => retryTransientFileLock(async () => {
         const input = createReadStream(target, { encoding: 'utf8' })
         const reader = createInterface({ input, crlfDelay: Infinity })
-        try { for await (const line of reader) if (line.trim()) unique.add(`${line}\n`) }
-        finally { reader.close(); input.destroy() }
-      })).catch((error) => { if (!isMissingFileError(error)) failures.push(error) })
+        try {
+          for await (const line of reader) {
+            if (!line.trim()) continue
+            for (const row of expandJournalLine(line)) {
+              try { visit(row) } catch (error) { consumerError = { error }; throw error }
+              received = true
+            }
+          }
+        } finally { reader.close(); input.destroy() }
+      })).catch(error => {
+        if (consumerError) throw consumerError.error
+        if (!isMissingFileError(error)) failures.push(error)
+      })
     }
-    if (failures.length && (strict || !unique.size)) throw new AggregateError(failures, 'Conversation journal replicas could not be read')
-    return [...unique]
+    if (failures.length && (strict || !received)) throw new AggregateError(failures, 'Conversation journal replicas could not be read')
   }
 
   async conversationJournalTail(projectPath: string, relativePath: string, conversationId: string, generation: number): Promise<number> {
@@ -378,7 +398,7 @@ export class WorkbenchDataStore {
     return sizes.reduce((maximum, size) => Math.max(maximum, size), 0)
   }
 
-  async conversationJournalPage(projectPath: string, relativePath: string, conversationId: string, generation: number, afterSequence: number, limit: number): Promise<ConversationEventRecord[]> {
+  async conversationJournalPage(projectPath: string, relativePath: string, conversationId: string, generation: number, afterSequence: number, limit: number, onLimit?: (count: number) => void): Promise<ConversationEventRecord[]> {
     const versions = await this.indexedJournalRead(projectPath, relativePath, target => this.journalIndex.versions(target, conversationId, generation, afterSequence), value => value !== null)
     const versionCache = new Map<string, number>()
     const latest = (eventId: string): number => {
@@ -395,22 +415,31 @@ export class WorkbenchDataStore {
       versionCache.set(eventId, maximum)
       return maximum
     }
+    let effectiveLimit = limit
+    const shrink = (count: number): void => { effectiveLimit = Math.min(effectiveLimit, count) }
     const pages = await this.indexedJournalRead(projectPath, relativePath,
-      target => this.journalIndex.page(target, conversationId, generation, afterSequence, limit, latest), value => value.length > 0)
+      target => this.journalIndex.page(target, conversationId, generation, afterSequence, limit, latest, shrink), value => value.length > 0)
     const records = new Map<string, ConversationEventRecord>()
     for (const event of pages.flat()) {
       const prior = records.get(event.eventId)
       if (!prior || event.sequence >= prior.sequence) records.set(event.eventId, event)
     }
-    return [...records.values()].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId)).slice(0, limit + 1)
+    onLimit?.(effectiveLimit)
+    return [...records.values()].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId)).slice(0, effectiveLimit + 1)
   }
 
   private async indexedJournalRead<T>(projectPath: string, relativePath: string, read: (target: string) => Promise<T>, hasData: (value: T) => boolean, strict = false): Promise<T[]> {
     const key = normalizeJournalKey(relativePath)
     await this.journalLanes.get(`${this.laneKey(projectPath, key)}\njournal`)
     const roots = this.journalRoots(path.resolve(projectPath), key)
-    const results = await Promise.allSettled([path.join(roots.project, 'events.jsonl'), path.join(roots.mirror, 'events.jsonl'), roots.compatibility]
-      .map(target => withJournalLock(target, () => read(target))))
+    const targets = [path.join(roots.project, 'events.jsonl'), path.join(roots.mirror, 'events.jsonl'), roots.compatibility]
+    const inspect = (target: string) => withJournalLock(target, () => read(target))
+    const results: PromiseSettledResult<T>[] = []
+    if (conversationMemoryTight()) {
+      for (const target of targets) results.push(...await Promise.allSettled([inspect(target)]))
+    } else {
+      results.push(...await Promise.allSettled(targets.map(inspect)))
+    }
     const values: T[] = []
     for (const result of results) if (result.status === 'fulfilled') values.push(result.value)
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
@@ -572,6 +601,12 @@ export class WorkbenchDataStore {
     const target = path.join(path.resolve(projectPath), '.modmind', 'workbench-store', `.conversation-${sha256(conversationId).slice(0, 24)}`)
     // All store instances in this process take turns before acquiring the inter-process file lock.
     return withProjectMutation(target, () => withJournalLock(target, operation))
+  }
+
+  releaseReadCaches(): void {
+    this.readCache.clear()
+    this.readCacheBytes = 0
+    this.journalIndex.clear()
   }
 
   private dropReadCache(key: string): void {

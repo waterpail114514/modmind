@@ -1,47 +1,47 @@
 {
-  "version": "0.154.0",
+  "version": "0.172.0",
   "targets": [
     {
       "id": "darwin-arm64",
-      "archiveName": "codex-0.154.0-darwin-arm64.tgz",
+      "archiveName": "codex-0.172.0-darwin-arm64.tgz",
       "executableRelativePath": "package/vendor/aarch64-apple-darwin/bin/codex",
-      "integrity": "sha512-HP/vJCH/t2hB9Kg6hotN9UglClJ6/z584fal5lEP14C9gNAgAQS4/kTQC7l5V+BA3TqwDPwINSjul28cX8AYXg==",
-      "sha512": "1cffef2421ffb76841f4a83a868b4df548250a527aff3e7ce1f6a5e6510fd780bd80d0200104b8fe44d00bb97957e040dd3ab00cfc083528ee976f1c5fc0185e"
+      "integrity": "sha512-B239wE7pGeOmjylfqLymDIwuL4QgQR7pQZc5phHpZ3t8UVkno9AS3dNPEprm7AzZHw3kf2I6Uf+uOFfjGegELQ==",
+      "sha512": "076dfdc04ee919e3a68f295fa8bca60c8c2e2f8420411ee9419739a611e9677b7c515927a3d012ddd34f129ae6ec0cd91f0de47f623a51ffae3857e319e8042d"
     },
     {
       "id": "darwin-x64",
-      "archiveName": "codex-0.154.0-darwin-x64.tgz",
+      "archiveName": "codex-0.172.0-darwin-x64.tgz",
       "executableRelativePath": "package/vendor/x86_64-apple-darwin/bin/codex",
-      "integrity": "sha512-2aqz+72Hop8PF2RYglQ4JnGjm3OlRIrTykJIT0hyLeUgM6NCFy09RgTmqRCoWliKQZjEn9jjZqUEp7QujAj77g==",
-      "sha512": "d9aab3fbbd87a29f0f1764588254382671a39b73a5448ad3ca42484f48722de52033a342172d3d4604e6a910a85a588a4198c49fd8e366a504a7b42e8c08fbee"
+      "integrity": "sha512-hrL9NQwH9E0WqK8Yofqe6fipE1XDSXx/C2fwSOagXdTRcjYXOrfQ9fSCKaKZXr/xm43ATdsRSjGGAn8IJhGmhA==",
+      "sha512": "86b2fd350c07f44d16a8af18a1fa9ee9f8a91355c3497c7f0b67f048e6a05dd4d17236173ab7d0f5f48229a2995ebff19b8dc04ddb114a3186027f082611a684"
     },
     {
       "id": "win32-x64",
-      "archiveName": "codex-0.154.0-win32-x64.tgz",
+      "archiveName": "codex-0.172.0-win32-x64.tgz",
       "executableRelativePath": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-      "integrity": "sha512-Stg2KEJPIKVqPPR1wCverGOR4ey3RR3cvakR07w7FNKQUMzmHaOZomRsP2bR1qOT/67yHsks9rB+MCMfIWXcRA==",
-      "sha512": "4ad83628424f20a56a3cf475c02bdeac6391e1ecb7451ddcbda911d3bc3b14d29050cce61da399a2646c3f66d1d6a393ffaef21ec92cf6b07e30231f2165dc44"
+      "integrity": "sha512-48pULjlTwpBZ/TfbOnpnmloHaTQAYELbaiKHEX7qmrtLFIcnPigaNN3omyetPdAuvrRXrmNFRlKfvQme19ZmRA==",
+      "sha512": "e3ca542e3953c29059fd37db3a7a679a5a076934006042db6a2287117eea9abb4b1487273e281a34dde89b27ad3dd02ebeb457ae634546529fbd099ed7d66644"
     },
     {
       "id": "win32-arm64",
-      "archiveName": "codex-0.154.0-win32-arm64.tgz",
+      "archiveName": "codex-0.172.0-win32-arm64.tgz",
       "executableRelativePath": "package/vendor/aarch64-pc-windows-msvc/bin/codex.exe",
-      "integrity": "sha512-CRUmZnE0Y/a8aLMrrA681EytOGaPaF659wJAiI4I3hsbQjaeYBSPV7PkCjy4Qn5LR/fmwIUORVH+6JaBNQL+tw==",
-      "sha512": "09152666713463f6bc68b32bac0ebcd44cad38668f685eb9f70240888e08de1b1b42369e60148f57b3e40a3cb8427e4b47f7e6c0850e4551fee896813502feb7"
+      "integrity": "sha512-lO+hS8rLV3xS5ZZZCBVfPTAqpI1VENId12qhzZ1jNPUBSzKQBOGKs+GHNplak1RHXXXpgK9UHkPQ3A2IvQ8lJg==",
+      "sha512": "94efa14bcacb577c52e5965908155f3d302aa48d5510d21dd76aa1cd9d6334f5014b329004e18ab3e18736995a9354475d75e980af541e43d0dc0d88bd0f2526"
     },
     {
       "id": "linux-x64",
-      "archiveName": "codex-0.154.0-linux-x64.tgz",
+      "archiveName": "codex-0.172.0-linux-x64.tgz",
       "executableRelativePath": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
-      "integrity": "sha512-a4FI3A8sGtwGrOqltrPbrS2hajrHQG591EwmRfiRoLMb10VxdBtUGW4gu6IJVYENiYGA7k3P4jlRHEoCZU/s9Q==",
-      "sha512": "6b8148dc0f2c1adc06aceaa5b6b3dbad2da16a3ac7406e7dd44c2645f891a0b31bd74571741b54196e20bba20955810d898180ee4dcfe239511c4a02654fecf5"
+      "integrity": "sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==",
+      "sha512": "609aba5b3dcf1575792d9d0e41cdffa3e829337a4b990ffc9fcb8cdb317f9b43bff33103fae48f4fc2e7d4a191aea47c43a7a89fd61d5a586e780ba755367e7a"
     },
     {
       "id": "linux-arm64",
-      "archiveName": "codex-0.154.0-linux-arm64.tgz",
+      "archiveName": "codex-0.172.0-linux-arm64.tgz",
       "executableRelativePath": "package/vendor/aarch64-unknown-linux-musl/bin/codex",
-      "integrity": "sha512-KmTCB6ST484zeYlPpKP/K5P/gRaYmt6TihVD+zotoe6O9q0JSBP+FYvCz4A/zZXR7xDOHURTSjHp0sD8wWS0YQ==",
-      "sha512": "2a64c207a493e3ce3379894fa4a3ff2b93ff8116989ade938a1543fb3a2da1ee8ef6ad094813fe158bc2cf803fcd95d1ef10ce1d44534a31e9d2c0fcc164b461"
+      "integrity": "sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==",
+      "sha512": "a8b1f955d79390f9649d680a914d7522518ccb2c4a5e9f6f723eb99626d3dd9a783f72adee011b2b86035e50c1a96b40d3df9f1a7214a56111b3a05a368f3a0c"
     }
   ]
 }

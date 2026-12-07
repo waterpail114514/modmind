@@ -25,12 +25,10 @@ const TOOL = path.resolve(PKG, '..')
 const DIST = path.join(PKG, 'dist')
 
 // esbuild 从既有依赖里借（本工具没有 npm 工程）。
-// 注：2026-10-10 归档后，交接源码树挪到了 `E:\AI工作台\归档\2026-10-10-旧项目归档\` 下，所以路径跟着改。
 const CANDIDATES = [
+  path.resolve(TOOL, '../../package.json'),
   path.join(TOOL, 'tools/node_modules/esbuild/package.json'),
   path.join(TOOL, 'app/package.json'),
-  'E:/AI工作台/归档/2026-10-10-旧项目归档/旧项目/ModMind-1.5.0-新交接包/源码/modmind-src/package.json',
-  'E:/AI工作台/旧项目/ModMind-1.5.0-新交接包/源码/modmind-src/package.json',
 ]
 let esbuild = null
 for (const c of CANDIDATES) {

@@ -1,0 +1,32 @@
+.build-artifact-result {
+  min-width: 0;
+  border: 1px solid var(--agent-fill-3);
+  border-radius: 10px;
+  background: var(--agent-surface);
+  color: var(--agent-text-1);
+  font-size: 13px;
+}
+.build-artifact-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+}
+.build-artifact-file button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.build-artifact-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; text-align: left; border-radius: 9px; }
+.build-artifact-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 8px; color: var(--theme-accent); background: color-mix(in srgb, var(--theme-accent) 10%, transparent); }
+.build-artifact-caption { display: grid; gap: 2px; min-width: 0; }
+.build-artifact-caption strong { font-size: 14px; font-weight: 600; line-height: 19px; }
+.build-artifact-caption strong, .build-artifact-directory { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.build-artifact-meta { display: flex; align-items: baseline; min-width: 0; gap: 8px; color: var(--agent-text-2); font-size: 12px; line-height: 16px; }
+.build-artifact-size { flex: none; font-variant-numeric: tabular-nums; }
+.build-artifact-size::before { content: ''; display: inline-block; height: 9px; margin-right: 8px; border-left: 1px solid var(--agent-fill-3); }
+.build-artifact-menu { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 6px; }
+.build-artifact-open:hover strong { text-decoration: underline; text-underline-offset: 2px; }
+.build-artifact-menu:hover { background: var(--agent-fill-2); }
+.build-artifact-file button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.build-pending { display: flex; align-items: center; gap: 9px; }
+.build-artifact-feedback, .build-pending { color: var(--agent-text-2); font-size: 13px; }
+.build-artifact-result > .build-artifact-feedback { margin: 0 12px 8px; }
+.agent-markdown a.build-file-link { color: var(--theme-accent); text-decoration: underline; text-underline-offset: 2px; }

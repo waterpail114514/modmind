@@ -9,4 +9,7 @@ export function activate(options?: {
     dataVersion?: number
   }>
   createItemSearch: typeof createItemSearch
-}): Record<string, unknown>
+}): Record<string, unknown> & {
+  preview_scene(input: {projectPath: string; states: string[]}): Promise<{dataVersion?: number; resourceSource?: string}>
+  preview_export(input: {format: string; build?: unknown; allowLossy?: boolean}): {filename: string; dataBase64: string; materials: unknown[]}
+}

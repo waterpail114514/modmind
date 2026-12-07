@@ -20,6 +20,7 @@ import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { listEntries } from '../src/zipread.mjs'
 import { decode, encodeRGBA } from '../src/png.mjs'
+import { specialTextures, previewTexture, schematicShape } from './special-assets.mjs'
 import { defaultPropsOf } from './src/defaults.js'
 // 状态推断（连接/附着/朝向）——打包侧也要用：**会被推断改状态的方块必须把模型收全**，
 // 否则推断出的 state 在资源里没有模型（Deepslate 静默跳过 ⇒ "放了看不见"）。见 buildForStates。
@@ -50,7 +51,7 @@ const nsOf = (id) => id.split(':', 1)[0]
 const withNs = (v, ns) => (v.includes(':') ? v : `${ns}:${v}`)
 
 /** 自动找一个可用实例：versions 下"含 mods/ 且有客户端 jar"的目录，优先 GregTech */
-// ★ B2：默认值改走解析器（原来是写死的 'E:/mc/.minecraft'）。
+// ★ B2：默认值改走解析器（原来是写死的 '<minecraft-directory>'）。
 //   默认参数是**每次调用时**求值的 ⇒ 这里必须调函数、不能缓存成常量。
 export function findInstanceDir(mcDir = mcRoot()) {
   const versions = path.join(mcDir, 'versions')
@@ -298,20 +299,32 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
   }
 
   /** 打包：给定贴图路径集合 → { png, uv, size, missing, failed, alpha } */
-  function pack(needTex, models) {
+  function pack(needTex, fallbacks) {
     const S = load()
     const imgs = [], missing = []
-    const alpha = new Map()          // 贴图路径 → 是否含"非全不透明"像素（决定方块走不走半透明通道）
+    const alpha = new Map()          // Any transparent pixel excludes a texture from opaque face culling.
+    const blended = new Set()        // Binary alpha belongs to the cutout pass.
     for (const p of [...needTex].sort()) {
       const b = S.tex.get(p)
-      if (!b) { missing.push(p); continue }
+      let im
       try {
-        const im = decode(typeof b === 'function' ? b() : b)
-        imgs.push({ p, im })
-        let hasAlpha = false
-        for (let i = 3; i < im.data.length; i += 4) if (im.data[i] < 255) { hasAlpha = true; break }
-        alpha.set(p, hasAlpha)
-      } catch { missing.push(p + ' (PNG 解码失败)') }
+        if (b) im = decode(typeof b === 'function' ? b() : b)
+      } catch { /* Report the missing texture below, including decode failures. */ }
+      if (!im) {
+        missing.push(b ? p + ' (PNG 解码失败)' : p)
+        const glass = glassMaterial(p.replace(/^minecraft:block\//, 'minecraft:').replace(/_pane_top$/, ''))
+        if (glass && p.startsWith('minecraft:block/')) im = glassImage(glass)
+        else if (fallbacks?.has(p)) im = previewTexture(p)
+        else continue
+      }
+      imgs.push({ p, im })
+      let hasAlpha = false
+      for (let i = 3; i < im.data.length; i += 4) {
+        if (im.data[i] === 255) continue
+        hasAlpha = true
+        if (im.data[i] > 0) { blended.add(p); break }
+      }
+      alpha.set(p, hasAlpha)
     }
     imgs.sort((a, b) => (b.im.width * b.im.height) - (a.im.width * a.im.height))
     const area = imgs.reduce((s, x) => s + (x.im.width + pad * 2) * (x.im.height + pad * 2), 0)
@@ -331,7 +344,7 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
       }
       if (!failed.length) break
     }
-    return { png: encodeRGBA(size, size, canvas), uv, size, missing, failed, alpha, images: imgs.length }
+    return { png: encodeRGBA(size, size, canvas), uv, size, missing, failed, alpha, blended, images: imgs.length }
   }
 
   /** 按需：只给一组方块状态 */
@@ -341,29 +354,86 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
     const defaults = {}                       // 裸名 → 推出来的默认属性（回传前端，放置时带上）
     const blockTex = new Map()                // blockId → 它引用到的贴图集合（用来算半透明标志）
     const simplified = new Map()
+    const schematicIds = new Set(), fallbackTex = new Set(), frameItems = {}
+    const builtins = new Map()
+    const fluidTextures = ['minecraft:block/water_still','minecraft:block/water_flow']
+    function frameItem(id) {
+      if (!/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) || Object.hasOwn(frameItems,id)) return
+      const [ns,name] = id.split(':')
+      const model = [ns+':item/'+name, ns+':block/'+name].find(key=>S.models.has(key))
+      const layers = []
+      if (model) {
+        collectModel(model,S.models,needModel,needTex)
+        const map = mergedMap(chainOf(model,S.models), S.models)
+        for (let i=0;i<5 && map['layer'+i];i++) {
+          const tex = deref(map,map['layer'+i],ns)
+          if (tex) { layers.push(tex); needTex.add(tex) }
+        }
+      } else if (S.tex.has(ns+':item/'+name)) {
+        layers.push(ns+':item/'+name); needTex.add(layers[0])
+      }
+      frameItems[id] = {model,layers}
+    }
     function addSchematicBlock(id) {
+      schematicIds.add(id)
+      const glass = glassMaterial(id)
+      if (glass) {
+        const { definition, models, texture } = schematicGlass(id, glass, S)
+        needBs.add(id)
+        models.forEach(model => needModel.add(model))
+        needTex.add(texture)
+        blockTex.set(id, new Set([texture]))
+        simplified.set(id, definition)
+        return
+      }
       const model = schematicModel(id, S)
       needBs.add(id)
       needModel.add(model)
       needTex.add(model)
       blockTex.set(id, new Set([model]))
-      simplified.set(id, { variants: { '': { model } } })
+      const shape = schematicShape(id,model,(suffix,value)=>{
+        const key=model+'_'+suffix
+        needModel.add(key); S.models.set(key,value)
+        return key
+      })
+      simplified.set(id, shape || { variants: { '': { model } } })
+      if (shape) {
+        defaults[id] = defaultPropsOf(shape)
+        if (id.endsWith('_wall')) defaults[id]={north:'none',south:'none',east:'none',west:'none',up:'true'}
+      }
     }
     for (const s of states) {
       const { id, props: given } = parseState(s)
       const bs = S.blockstates.get(id)
-      if (!bs) {
-        if (catalogBlocks?.has(id)) addSchematicBlock(id)
+      const frame = /^minecraft:(glow_)?item_frame$/.test(id)
+      if (frame && given.preview_item) frameItem(given.preview_item)
+      if (!builtins.has(id)) builtins.set(id,specialTextures(id))
+      const special = builtins.get(id)
+      const wet = given.waterlogged === 'true'
+      if (special.length || wet) {
+        const paths = new Set([...special,...(wet ? fluidTextures : [])])
+        if (given.type === 'left' || given.type === 'right') {
+          // The native chest mesh faces north here, with +X on the LEFT half's join.
+          for (const tex of special) if (tex.includes('entity/chest/')) paths.add(tex+(given.type==='left'?'_right':'_left'))
+        }
+        if (wet || special.includes(fluidTextures[0])) needBs.add('minecraft:water')
+        for (const tex of paths) {
+          needTex.add(tex); fallbackTex.add(tex)
+          if (!S.tex.has(tex)) schematicIds.add(id)
+        }
+        if (special.length) blockTex.set(id,new Set([...(blockTex.get(id) || []),...special]))
+      }
+      if (!bs && !special.length) {
+        if (catalogBlocks?.has(id) || frame) addSchematicBlock(id)
         continue
       }
       needBs.add(id)
       const ns = nsOf(id)
-      // ★ 关键：裸名（无属性）按"默认态"处理 —— 否则纯 multipart 的方块（如 ae2:controller）
-      //   会一个 part 都不匹配，模型与贴图全收不到，放上去就是"材质全丢"。
-      const bare = Object.keys(given).length === 0
-      // 默认态：**注册表优先**（权威、含 mod），没有才近似推导
-      const props = bare ? ((registry() || {})[id] || defaultPropsOf(bs)) : given
-      if (bare) defaults[id] = props
+      const base = {...(special.some(t=>t.includes('entity/chest/')) ? {facing:'north',type:'single'} : {}),
+        ...(id.endsWith('_bed') ? {facing:'north',part:'foot'} : {}),...((registry() || {})[id] || defaultPropsOf(bs))}
+      defaults[id] = base
+      const props = {...base,...given}
+      if (!bs) continue
       const addModel = (mid) => {
         const own = collectModel(pickNs(mid, ns, 'model'), S.models, needModel, needTex)
         const set = blockTex.get(id) || new Set()
@@ -386,15 +456,42 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
       }
       if (catalogBlocks && !blockTex.get(id)?.size) addSchematicBlock(id)
     }
-    const out = finish(needBs, needModel, needTex, states, blockTex)
+    const out = finish(needBs, needModel, needTex, states, blockTex, false, fallbackTex)
     if (simplified.size) {
       Object.assign(out.blockstates, Object.fromEntries(simplified))
-      out.simplifiedBlocks = [...simplified.keys()]
+      // Synthetic definitions are local to this request.
       out.unknownStates = out.unknownStates.filter(state => !simplified.has(parseState(state).id))
       out.stats.unknownStates = out.unknownStates.length
     }
+    // Vanilla special blocks can have no JSON definition at all.
+    for (const id of needBs) out.blockstates[id] ??= {variants:{}}
+    out.unknownStates = out.unknownStates.filter(s=>!builtins.get(parseState(s).id)?.length)
+    out.flags.noModel = out.flags.noModel.filter(id=>id!=='minecraft:water' && !builtins.get(id)?.length)
+    const fluid = 'minecraft:water'
+    if (needBs.has(fluid) && !out.flags.transparent.includes(fluid)) out.flags.transparent.push(fluid)
+    out.flags.transparent = out.flags.transparent.filter(id=>id===fluid || !builtins.get(id)?.length)
+    out.flags.nonSelfCulling = [...needBs].filter(id=>!onlyFullCubes(out.blockstates[id],nsOf(id)))
+    out.stats.transparent = out.flags.transparent.length
+    out.stats.unknownStates = out.unknownStates.length
+    out.stats.noModel = out.flags.noModel.length
+    out.simplifiedBlocks = [...schematicIds]
+    out.flags.chestTextures = Object.fromEntries([...builtins].filter(([,paths])=>paths.some(t=>t.includes('entity/chest/'))).map(([id,paths])=>[id,paths[0]]))
+    out.flags.frameItems = frameItems
+    out.flags.defaults = defaults
     out.defaults = defaults
     return out
+  }
+
+  function onlyFullCubes(definition,ns) {
+    if (!definition?.variants) return false
+    const models=[...new Set(allModelsOf(definition))]
+    return models.length>0 && models.every(ref=>{
+      const chain=chainOf(pickNs(ref,ns,'model'),load().models)
+      const elements=chain.reverse().map(id=>load().models.get(id)?.elements).find(Boolean)
+      const e=elements?.[0]
+      return elements?.length===1 && e.from?.every(v=>v===0) && e.to?.every(v=>v===16) &&
+        !e.rotation?.angle && Object.keys(e.faces || {}).length===6
+    })
   }
 
   /** 全量：所有 blockstates 的**全部** variant/multipart 模型（不判属性） */
@@ -473,19 +570,16 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
     return out
   }
 
-  function finish(needBs, needModel, needTex, requested, blockTex, forceCompute) {
+  function finish(needBs, needModel, needTex, requested, blockTex, forceCompute, fallbackTex) {
     const S = load()
-    const packed = pack(needTex, S.models)
+    const packed = pack(needTex, fallbackTex)
     const blockstates = {}, models = {}
     for (const k of needBs) blockstates[k] = S.blockstates.get(k)
     for (const k of needModel) { const m = S.models.get(k); if (m) models[k] = m }
     // 请求了但实例里**没有 blockstate 定义**的状态 ⇒ 多半是"物品不是方块"或实例里不存在。
     // 必须回报，否则前端只能"点了没反应"（这是"模组方块放不下"的一半原因）。
     const unknownStates = requested.filter((s) => !S.blockstates.has(parseState(s).id))
-    // ★ 半透明标志：该方块引用到的**任一**贴图含"非全不透明"像素 ⇒ 交给 Deepslate 走透明通道。
-    //   实测语义（vendor/deepslate.umd.cjs）：`getBlockFlags(...).semi_transparent` 决定这块合进
-    //   transparentMesh 还是不透明 mesh。不设它时 AE2 框架/玻璃这类方块会被当不透明、**写深度** ⇒
-    //   彼此错误遮挡、看上去"贴图消失"（用户实测）。
+    // Prefer the registered render layer. Without it, only partial alpha needs blending.
     const transparent = []
     const noModel = []                 // 资源包里**没有烘焙模型**的方块（多半靠 mod 自定义渲染器 ⇒ 本工具画不出来）
     const LAY = layers()
@@ -494,7 +588,7 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
       if (!set || !set.size) { noModel.push(id); continue }   // 一个面贴图都没收到 = 模型是空的
       const lay = LAY && LAY[id]
       if (lay) { if (lay === 'translucent') transparent.push(id); continue }   // ★ 权威：只有 translucent 走混合通道
-      for (const t of set) if (packed.alpha.get(t)) { transparent.push(id); break }  // 注册表没有该方块时才退回启发式
+      for (const t of set) if (packed.blended.has(t)) { transparent.push(id); break }
     }
     // O1：开面剔除候选表（三层判据，见 computeOpaque 头注释）。只用于隐面剔除，宁可少剔也不错剔。
     const opaque = computeOpaque(needBs, packed.alpha, forceCompute)
@@ -512,6 +606,60 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
   }
 
   return { load, buildForStates, buildAll, texCount: () => load().tex.size }
+}
+
+const glassColors = {
+  clear: 0xbcd9df, tinted: 0x494454, white: 0xffffff, orange: 0xd87f33,
+  magenta: 0xb24cd8, light_blue: 0x6699d8, yellow: 0xe5e533, lime: 0x7fcc19,
+  pink: 0xf27fa5, gray: 0x4c4c4c, light_gray: 0x999999, cyan: 0x4c7f99,
+  purple: 0x7f3fb2, blue: 0x334cb2, brown: 0x664c33, green: 0x667f33,
+  red: 0x993333, black: 0x191919,
+}
+
+function glassMaterial(id) {
+  if (id === 'minecraft:tinted_glass') return 'tinted'
+  if (id === 'minecraft:glass' || id === 'minecraft:glass_pane') return 'clear'
+  const color = /^minecraft:([a-z_]+)_stained_glass(?:_pane)?$/.exec(id)?.[1]
+  return Object.hasOwn(glassColors, color) ? color : null
+}
+
+function glassImage(material) {
+  const color = glassColors[material], data = Buffer.alloc(16 * 16 * 4)
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    const glint = x + y === 9 && x >= 3 && x <= 5
+    const alpha = material === 'clear' ? (border || glint ? 255 : 0) : (border || glint ? 166 : 96)
+    data.writeUInt32BE(color * 256 + alpha, (y * 16 + x) * 4)
+  }
+  return { width: 16, height: 16, data }
+}
+
+// A local substitute for vanilla glass when the matching client model is unavailable.
+function schematicGlass(id, material, assets) {
+  const texture = 'modmind_preview:block/glass_' + material
+  if (!assets.tex.has(texture)) assets.tex.set(texture, encodeRGBA(16, 16, glassImage(material).data))
+  const models = []
+  function part(suffix, from, to) {
+    const model = texture + suffix
+    models.push(model)
+    if (!assets.models.has(model)) {
+      const faces = {}
+      for (const [axis, low, high] of [[0,'west','east'], [1,'down','up'], [2,'north','south']]) {
+        faces[low] = from[axis] === 0 ? { texture: '#all', cullface: low } : { texture: '#all' }
+        faces[high] = to[axis] === 16 ? { texture: '#all', cullface: high } : { texture: '#all' }
+      }
+      assets.models.set(model, { textures: { all: texture }, elements: [{ from, to, faces }] })
+    }
+    return { model }
+  }
+  if (id.endsWith('_pane')) {
+    const post = part('_post', [7,0,7], [9,16,9])
+    const arm = part('_side', [7,0,0], [9,16,7])
+    const multipart = [{ apply: post }, ...['north','east','south','west'].map((side, i) =>
+      ({ when: { [side]: 'true' }, apply: { ...arm, y: i * 90 } }))]
+    return { definition: { multipart }, models, texture }
+  }
+  return { definition: { variants: { '': part('', [0,0,0], [16,16,16]) } }, models, texture }
 }
 
 // A hatched cube marks occupied cells when the exact model is unavailable. Only its

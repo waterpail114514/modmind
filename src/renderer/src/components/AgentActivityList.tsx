@@ -1,7 +1,9 @@
+import { preparationLabel } from '../preparationSteps'
 import { useEffect, useRef, useState } from 'react'
-import { Brain, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, FilePlus2, FlaskConical, GitFork, Hammer, icons, Images, LoaderCircle, Pencil, ScanLine, Search, ShieldCheck, SquareTerminal, Wrench } from 'lucide-react'
+import { Box, Brain, Check, ChevronDown, ChevronRight, CircleAlert, Clock3, FilePlus2, FlaskConical, GitFork, Hammer, Images, Layers, LoaderCircle, Pencil, ScanLine, Search, Shapes, ShieldCheck, SquareTerminal, Sun, Wrench } from 'lucide-react'
 import { ReplyModelCard, ReplyModelDialog, type ReplyModelSelection } from './ReplyModels'
 import { PROVIDER_RETRY_WARNING_KEY } from '../../../shared/aiNotice'
+import { INSPIRATION_REVIEW_ACTIVITY } from '../../../shared/inspirationFeatures'
 import type { WorkbenchTimelineItem } from '../workbenchTimeline'
 import ActivityElapsed from './ActivityElapsed'
 import { AiNoticeDetails } from './AiNoticeDetails'
@@ -10,12 +12,12 @@ import { splitSpecialistDetail } from '../workbenchNotices'
 import './agent-activity.css'
 
 const toolFamilies = [
-  { prefix: 'modmind_modpack_', icon: 'Layers', title: '处理整合包' },
-  { prefix: 'modmind_asset_', icon: 'Shapes', title: '处理模型素材' },
-  { prefix: 'modmind_blockbench_', icon: 'Box', title: '操作模型' },
-  { prefix: 'modmind_test_', icon: 'FlaskConical', title: '运行游戏测试' },
-  { prefix: 'modmind_image_', icon: 'Images', title: '处理图像' },
-  { prefix: 'modmind_shader_', icon: 'Sun', title: '处理光影' }
+  { prefix: 'modmind_modpack_', icon: Layers, title: '处理整合包' },
+  { prefix: 'modmind_asset_', icon: Shapes, title: '处理模型素材' },
+  { prefix: 'modmind_blockbench_', icon: Box, title: '操作模型' },
+  { prefix: 'modmind_test_', icon: FlaskConical, title: '运行游戏测试' },
+  { prefix: 'modmind_image_', icon: Images, title: '处理图像' },
+  { prefix: 'modmind_shader_', icon: Sun, title: '处理光影' }
 ] as const
 
 function toolFamily(tool?: string) {
@@ -38,7 +40,7 @@ function legacyActivityIcon(item: WorkbenchTimelineItem, title: string) {
   return item.kind === 'thinking' ? Brain : item.kind === 'tool' ? Wrench : Clock3
 }
 
-function activityIcon(item: WorkbenchTimelineItem, title = item.content.split('\n')[0]) {
+export function activityIcon(item: WorkbenchTimelineItem, title = item.content.split('\n')[0]) {
   const activity = item.activity
   if (!activity) return legacyActivityIcon(item, title)
   if (activity.kind === 'command') return SquareTerminal
@@ -50,7 +52,7 @@ function activityIcon(item: WorkbenchTimelineItem, title = item.content.split('\
   return /(?:图像|图片)/u.test(activity.title) ? Images : Wrench
 }
 
-function activityTitle(item: WorkbenchTimelineItem, legacyTitle: string, Icon = activityIcon(item, legacyTitle), family = toolFamily(item.activity?.tool)): string {
+export function activityTitle(item: WorkbenchTimelineItem, legacyTitle: string, Icon = activityIcon(item, legacyTitle), family = toolFamily(item.activity?.tool)): string {
   const running = item.status === 'running'
   if (family && item.activity) return /^调用 (?:mcp__modmind__)?modmind_\w+$/u.test(item.activity.title) ? family.title : item.activity.title
   if (Icon === SquareTerminal) return running ? '正在运行' : '运行命令'
@@ -66,7 +68,7 @@ function activityPercent(progress: NonNullable<WorkbenchTimelineItem['activity']
   return Math.max(0, Math.min(100, Math.round(progress.current / progress.total * 100)))
 }
 
-function ActivityRow({ item, normalize, onOpenFile }: { item: WorkbenchTimelineItem; normalize: (value: string) => string; onOpenFile?: (path: string) => void }) {
+export function ActivityRow({ item, normalize, onOpenFile }: { item: WorkbenchTimelineItem; normalize: (value: string) => string; onOpenFile?: (path: string) => void }) {
   const activity = item.activity
   const [expanded, setExpanded] = useState(false)
   const running = item.status === 'running'
@@ -75,7 +77,7 @@ function ActivityRow({ item, normalize, onOpenFile }: { item: WorkbenchTimelineI
   const [legacyTitle, ...legacyDetail] = content.split('\n')
   const actionIcon = activityIcon(item, legacyTitle)
   const family = toolFamily(activity?.tool)
-  const Icon = family ? icons[family.icon] : running ? LoaderCircle : actionIcon
+  const Icon = family ? family.icon : running ? LoaderCircle : actionIcon
   const title = activityTitle(item, legacyTitle, actionIcon, family)
   const outcome = activity?.status === 'cancelled' ? '已取消'
     : activity?.status === 'interrupted' ? '结果未确认'
@@ -92,7 +94,7 @@ function ActivityRow({ item, normalize, onOpenFile }: { item: WorkbenchTimelineI
       <span className="agent-activity-label">{title}</span>
       {label ? <span className="agent-activity-context" title={label}>{label}</span> : null}
       {percent !== null ? <span className="agent-activity-meta">{percent}%</span> : null}
-      {running ? <ActivityElapsed startedAt={activity?.startedAt ?? item.time} /> : null}
+      {running ? <ActivityElapsed timing={item.timing} /> : null}
       {hasDetails ? <ChevronRight size={12} className={`agent-activity-chevron${expanded ? ' expanded' : ''}`} aria-hidden="true" /> : null}
     </button> : null}
     {activity?.files?.map((file, index) => <div className="agent-activity-file" key={`${file.path}:${index}`}>
@@ -108,7 +110,7 @@ function ActivityRow({ item, normalize, onOpenFile }: { item: WorkbenchTimelineI
   </div>
 }
 
-function summary(items: WorkbenchTimelineItem[]): { title: string; Icon: typeof Pencil } {
+export function summarizeActivity(items: WorkbenchTimelineItem[]): { title: string; Icon: typeof Pencil } {
   const icons = new Set(items.map(item => activityIcon(item)))
   const ranCommands = icons.has(SquareTerminal)
   if (icons.has(Pencil) || icons.has(FilePlus2)) return {
@@ -123,7 +125,7 @@ type ActivityListProps = { projectPath?: string; items: WorkbenchTimelineItem[];
 
 // The route sentence ("智能工作流 · 主代理协调，按需分派") only restated the
 // header, so it is not rendered. The row is still filtered out of the step list.
-export function SpecialistProgress({ items, onOpenFile, onOpenSpecialist }: ActivityListProps) {
+export function SpecialistProgress({ items, onOpenFile, onOpenSpecialist, label = '专项协作' }: ActivityListProps & { label?: string }) {
   const tasks = items.map(item => {
     const activity = item.activity!
     const receipt = activity.specialist
@@ -133,32 +135,36 @@ export function SpecialistProgress({ items, onOpenFile, onOpenSpecialist }: Acti
     const title = receipt?.request || activity.title
     return { item, activity, phase, title, label: labels[phase] }
   })
-  return <section className="specialist-panel" aria-label="专项协作">
-    <header><GitFork size={15} aria-hidden="true" /><strong>专项协作</strong><small>{tasks.filter(task => task.phase === 'completed').length} / {tasks.length} 项完成</small></header>
-    {tasks.map(({ item, activity, phase, title, label }) => {
-      const detail = splitSpecialistDetail(activity.detail ?? '')
-      const taskId = activity.specialist?.taskId
-      // Records written before trajectories existed keep their inline disclosure.
-      if (!onOpenSpecialist || !taskId) return <details className="specialist-step" key={item.id} data-phase={phase}>
-        <summary><span className="specialist-state">{phase === 'running' ? <LoaderCircle size={13} className="spin" /> : phase === 'completed' ? <Check size={13}/> : <CircleAlert size={13}/>}</span><span className="specialist-title" title={title}>{title}</span><small>{activity.specialist?.peer ? '专员 ' + activity.specialist.peer + ' · ' : ''}{label}</small><ChevronRight size={13}/></summary>
-        <div className="specialist-detail">
+  return <details className="chat-process-step specialist-process" aria-label={label}>
+    <summary><GitFork size={14} aria-hidden="true" /><span>{label}</span><small>{tasks.length === 1 ? tasks[0].label : tasks.filter(task => task.phase === 'completed').length + ' / ' + tasks.length}</small><ChevronRight size={12} /></summary>
+    <div className="chat-step-details">
+      {tasks.map(({ item, activity, phase, title, label }) => {
+        const detail = activity.tool === INSPIRATION_REVIEW_ACTIVITY
+          ? { meta: activity.detail, report: activity.output }
+          : splitSpecialistDetail(activity.detail ?? '')
+        const taskId = activity.specialist?.taskId
+        // Records written before trajectories existed keep their inline disclosure.
+        if (!onOpenSpecialist || !taskId) return <details className="specialist-step" key={item.id} data-phase={phase}>
+          <summary><span className="specialist-state">{phase === 'running' ? <LoaderCircle size={13} className="spin" /> : phase === 'completed' ? <Check size={13}/> : <CircleAlert size={13}/>}</span><span className="specialist-title" title={title}>{title}</span><small>{activity.specialist?.peer ? '专员 ' + activity.specialist.peer + ' · ' : ''}{label}</small><ChevronRight size={13}/></summary>
+          <div className="specialist-detail">
+            {detail.meta ? <p className="specialist-meta">{detail.meta}</p> : null}
+            {detail.report ? <div className="specialist-report"><ReplyMarkdown content={detail.report} className="agent-markdown" /></div> : null}
+            {activity.files?.filter(file => !/\.bbmodel$/i.test(file.path)).map(file => <button key={file.path} type="button" className="agent-activity-path" disabled={!onOpenFile || file.operation === 'delete' || /^(?:[\\/]|[a-z]:[\\/]|\.\.(?:[\\/]|$))/i.test(file.path)} onClick={() => onOpenFile?.(file.path)}>{file.path}</button>)}
+          </div>
+        </details>
+        // A receipt-backed row opens its own trajectory page; nothing expands in place.
+        return <div className="specialist-step" key={item.id} data-phase={phase}>
+          <button type="button" className="specialist-step-row" aria-label={`${title} · ${label}，查看工作记录`} onClick={() => onOpenSpecialist(taskId, title)}>
+            <span className="specialist-state">{phase === 'running' ? <LoaderCircle size={13} className="spin" /> : phase === 'completed' ? <Check size={13}/> : <CircleAlert size={13}/>}</span>
+            <span className="specialist-title" title={title}>{title}</span>
+            <small>{activity.specialist?.peer ? '专员 ' + activity.specialist.peer + ' · ' : ''}{label}</small>
+            <ChevronRight size={13}/>
+          </button>
           {detail.meta ? <p className="specialist-meta">{detail.meta}</p> : null}
-          {detail.report ? <div className="specialist-report"><ReplyMarkdown content={detail.report} className="agent-markdown" /></div> : null}
-          {activity.files?.filter(file => !/\.bbmodel$/i.test(file.path)).map(file => <button key={file.path} type="button" className="agent-activity-path" disabled={!onOpenFile || file.operation === 'delete' || /^(?:[\\/]|[a-z]:[\\/]|\.\.(?:[\\/]|$))/i.test(file.path)} onClick={() => onOpenFile?.(file.path)}>{file.path}</button>)}
         </div>
-      </details>
-      // A receipt-backed row opens its own trajectory page; nothing expands in place.
-      return <div className="specialist-step" key={item.id} data-phase={phase}>
-        <button type="button" className="specialist-step-row" aria-label={`${title} · ${label}，查看工作记录`} onClick={() => onOpenSpecialist(taskId, title)}>
-          <span className="specialist-state">{phase === 'running' ? <LoaderCircle size={13} className="spin" /> : phase === 'completed' ? <Check size={13}/> : <CircleAlert size={13}/>}</span>
-          <span className="specialist-title" title={title}>{title}</span>
-          <small>{activity.specialist?.peer ? '专员 ' + activity.specialist.peer + ' · ' : ''}{label}</small>
-          <ChevronRight size={13}/>
-        </button>
-        {detail.meta ? <p className="specialist-meta">{detail.meta}</p> : null}
-      </div>
-    })}
-  </section>
+      })}
+    </div>
+  </details>
 }
 
 export default function AgentActivityList({ items, preparation, humanizeActivity = value => value, onOpenFile, projectPath, onOpenSpecialist }: ActivityListProps) {
@@ -167,10 +173,12 @@ export default function AgentActivityList({ items, preparation, humanizeActivity
   const models = [...new Set(items.flatMap(item => item.activity?.tool === 'workbench_specialist' ? (item.activity.files ?? []).map(file => file.path).filter(file => /\.bbmodel$/i.test(file)) : []))]
   const warnings = items.filter(item => item.notice?.key === PROVIDER_RETRY_WARNING_KEY)
   const specialistItems = items.filter(item => item.activity?.tool === 'workbench_specialist')
-  const workflow = items.find(item => item.activity?.tool === 'workbench_workflow')
-  const steps = items.filter(item => item.notice?.key !== PROVIDER_RETRY_WARNING_KEY && item.activity?.tool !== 'workbench_specialist' && item !== workflow)
+  const reviewItems = items.filter(item => item.activity?.tool === INSPIRATION_REVIEW_ACTIVITY)
+  const steps = items.filter(item => item.notice?.key !== PROVIDER_RETRY_WARNING_KEY && item.activity?.tool !== 'workbench_specialist' && item.activity?.tool !== INSPIRATION_REVIEW_ACTIVITY &&
+    (item.activity?.tool !== 'workbench_workflow' || item.notice || item.activity.status === 'failed' || item.kind === 'warning' || item.kind === 'error'))
   return <>
     <ActivitySteps items={steps} preparation={preparation} humanizeActivity={humanizeActivity} onOpenFile={onOpenFile} />
+    {reviewItems.length > 0 && <SpecialistProgress items={reviewItems} label="多角色评审" />}
     {specialistItems.length > 0 && <SpecialistProgress items={specialistItems} onOpenFile={onOpenFile} onOpenSpecialist={onOpenSpecialist} />}
     {projectPath && models.map(file => <div key={file} className="workflow-model-output">
       <button type="button" className="agent-text-button" aria-expanded={open === file} onClick={() => setOpen(open === file ? undefined : file)}>
@@ -200,9 +208,9 @@ function ActivitySteps({ items, preparation, humanizeActivity, onOpenFile }: Act
   if (!items.length) return null
   const preparationFailed = preparation && items.at(-1)?.status === 'error'
   const family = toolFamily(current?.activity?.tool)
-  const { title, Icon } = current
-    ? { title: activityTitle(current, current.content.split('\n')[0]), Icon: family ? icons[family.icon] : LoaderCircle }
-    : preparation ? { title: preparationFailed ? '项目工具连接失败' : '任务准备', Icon: preparationFailed ? CircleAlert : Wrench } : summary(items)
+  const { title, Icon } = preparation
+    ? { title: preparationFailed ? '项目工具连接失败' : preparationLabel(items, running), Icon: preparationFailed ? CircleAlert : running ? LoaderCircle : Wrench }
+    : current ? { title: activityTitle(current, current.content.split('\n')[0]), Icon: family ? family.icon : LoaderCircle } : summarizeActivity(items)
   const currentDetail = current?.activity?.detail || current?.activity?.command || current?.content.split('\n')[1] || '正在执行'
   const percent = activityPercent(current?.activity?.progress)
   return <section className={`agent-activity-list${preparation ? ' is-preparation' : ''}`} aria-label={preparation ? '任务准备' : '执行过程'}>
@@ -213,7 +221,7 @@ function ActivitySteps({ items, preparation, humanizeActivity, onOpenFile }: Act
       </button>
       {current && !expanded ? <>
         {percent !== null ? <span className="agent-activity-meta">{percent}%</span> : null}
-        <ActivityElapsed key={current.id} startedAt={current.activity?.startedAt ?? current.time} />
+        <ActivityElapsed key={current.id} timing={current.timing} />
       </> : null}
     </div>
     {expanded ? <div className="agent-activity-scroll" ref={scroll} onScroll={() => { const e = scroll.current; if (e) follow.current = e.scrollHeight - e.scrollTop - e.clientHeight < 28 }}>

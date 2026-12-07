@@ -1,17 +1,28 @@
-.moko-inspiration-stage { position: fixed; inset: 0; z-index: 1100; overflow: hidden; outline: none; background: transparent; }
-.moko-inspiration-portrait { position: absolute; bottom: -150px; left: 28px; height: min(85vh, 820px); aspect-ratio: 1 / 2; opacity: .1; background: url('../assets/onboarding/moko-poses.png') no-repeat 0 0 / 300% 100%; pointer-events: none; transition: opacity 180ms ease; }
+.moko-inspiration-stage { position: fixed; inset: 42px 0 0; z-index: 1100; overflow: hidden; outline: none; background: transparent; }
+.moko-inspiration-portrait { position: absolute; bottom: -150px; left: 28px; height: min(85vh, 820px); aspect-ratio: 1 / 2; opacity: .1; background: url('../assets/onboarding/moko-poses.webp') no-repeat 0 0 / 300% 100%; pointer-events: none; transition: opacity 180ms ease; }
 .moko-inspiration-ai { position: absolute; bottom: -160px; right: 16px; height: min(95vh, 940px); width: auto; opacity: .14; pointer-events: none; transition: opacity 180ms ease, transform 240ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 .moko-inspiration-stage[data-exiting=true] :is(.moko-inspiration-portrait,.moko-inspiration-ai) { opacity: 0; }
 .moko-inspiration-stage[data-exiting=true] .moko-inspiration-ai { transform: translateX(100%); }
+.moko-inspiration-skip { position: fixed; top: 54px; right: 20px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--theme-line); border-radius: 999px; color: var(--theme-text); background: var(--theme-raised); font: inherit; font-size: 13px; cursor: pointer; pointer-events: auto; }
+.moko-inspiration-skip:hover { border-color: var(--theme-accent); color: var(--theme-accent); }
 .moko-script-message[data-speaker=茉可] > span { color: var(--theme-accent); background: var(--theme-selected); }
 .moko-script-message p { font-size: var(--type-body, 14px); }
 .moko-script-cursor { color: var(--theme-muted); }
 .moko-script-hint { display: block; margin-top: 8px; color: var(--theme-muted); font-size: 12px; }
 .moko-inspiration-stage[data-mode=input][data-input-ready=true] { pointer-events: none; }
-.moko-input-outline { position: absolute; box-sizing: border-box; border: 2px solid var(--theme-accent); border-radius: 14px; box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--theme-shadow) 56%, transparent); pointer-events: none; }
-.moko-input-blocker { position: absolute; pointer-events: auto; }
+.moko-input-outline { position: fixed; box-sizing: border-box; border: 2px solid var(--theme-accent); border-radius: 14px; box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--theme-shadow) 56%, transparent); pointer-events: none; }
+.moko-input-blocker { position: fixed; pointer-events: auto; }
+.moko-inspiration-starters { position: fixed; z-index: 4; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border: 1px solid var(--theme-line); border-radius: 10px; background: var(--theme-raised); color: var(--theme-text); pointer-events: auto; box-sizing: border-box; }
+.moko-inspiration-starters > span { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-accent); font-size: 12px; font-weight: 600; }
+.moko-inspiration-starters > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.moko-inspiration-starters button { padding: 6px 11px; border: 1px solid var(--theme-line); border-radius: 8px; background: var(--theme-surface); color: var(--theme-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.moko-inspiration-starters button:hover { border-color: var(--theme-accent); background: var(--theme-selected); }
+.moko-inspiration-unconnected { position: fixed; left: 50%; bottom: 36px; z-index: 4; transform: translateX(-50%); width: min(560px, calc(100vw - 48px)); padding: 18px 20px; border: 1px solid var(--theme-line); border-radius: 12px; background: var(--theme-raised); color: var(--theme-text); pointer-events: auto; display: flex; flex-direction: column; gap: 14px; }
+.moko-inspiration-unconnected p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--theme-text); }
+.moko-inspiration-unconnected > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.moko-inspiration-unconnected .primary-button, .moko-inspiration-unconnected .secondary-button { display: inline-flex; align-items: center; gap: 7px; }
 body[data-moko-intro-input] .inspiration-page:not([hidden]) .inspiration-composer [inert] { opacity: .4; }
-.moko-inspiration-recovery { position: absolute; top: 80px; left: 35%; right: 28px; padding: 20px; color: var(--theme-text); background: var(--theme-raised); }
+.moko-inspiration-recovery { position: absolute; top: 80px; left: 35%; right: 28px; padding: 20px; color: var(--theme-text); background: var(--theme-raised); pointer-events: auto; }
 .moko-inspiration-recovery p { color: var(--theme-danger); }
 @media (prefers-reduced-motion: reduce) {
   .moko-inspiration-ai, .moko-inspiration-stage[data-exiting=true] .moko-inspiration-ai { transform: none; transition: opacity 180ms ease; }

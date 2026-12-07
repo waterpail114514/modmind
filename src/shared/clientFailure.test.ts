@@ -4,6 +4,10 @@ import { presentClientResult } from './clientResult'
 import { diagnosticErrorPayload } from './diagnostics'
 
 describe('client failure presentation', () => {
+  it('keeps the snapshot rollback outcome and safety backup visible alongside filesystem errors', () => {
+    expect(describeClientFailure('快照恢复失败，已自动回滚到操作前状态：ENOENT')).toBe('已回滚到恢复前的状态。找不到文件，请确认文件仍然存在。')
+    expect(describeClientFailure('快照恢复失败，自动回滚也失败。安全备份 backup-42 已保留。\n回滚错误：EPERM')).toContain('安全备份 backup-42 已保留')
+  })
   it('removes IPC wrappers and keeps useful validation messages', () => {
     expect(describeClientFailure(new Error("Error invoking remote method 'project:rename': Error: 项目名称不能为空"))).toBe('项目名称不能为空')
     expect(describeClientFailure(new Error('ENOENT: no such file or directory C:\\private\\project.json'))).toBe('找不到文件，请确认文件仍然存在。')

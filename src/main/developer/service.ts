@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
 import { fork, spawn, type ChildProcess, type ForkOptions } from 'node:child_process'
 import type { DeveloperBuild, DeveloperConversation, DeveloperDebugInput, DeveloperDebugResult, DeveloperFile, DeveloperPreview, DeveloperProject, DeveloperState, DeveloperText } from '../../shared/developerWorkbench'
+import { DEVELOPER_PACKAGE_MAX_BYTES } from '../../shared/developerWorkbench'
 import { developerTemplate } from './templates'
 import { prepareFeaturePlugin } from '../featurePluginPackage'
 import { themeCssVariables, type AppAppearance } from '../../shared/appTheme'
@@ -33,8 +34,8 @@ export class DeveloperService {
   private previewListeners = new Set<(channel: string, args: unknown[]) => void>()
   onPreviewEvent(callback: (channel: string, args: unknown[]) => void): () => void { this.previewListeners.add(callback); return () => this.previewListeners.delete(callback) }
   constructor(readonly kit: string, readonly userData: string, private application?: { path: string; packaged: boolean; dependencyRoots: string[] }) {}
-  private get fileLimit(): number { return (this.project?.sourceMode === 'package' ? 128 : 4) * 1024 * 1024 }
-  private get totalLimit(): number { return (this.project?.sourceMode === 'package' ? 128 : 32) * 1024 * 1024 }
+  private get fileLimit(): number { return this.project?.sourceMode === 'package' ? DEVELOPER_PACKAGE_MAX_BYTES : 4 * 1024 ** 2 }
+  private get totalLimit(): number { return this.project?.sourceMode === 'package' ? DEVELOPER_PACKAGE_MAX_BYTES : 32 * 1024 ** 2 }
 
   assert(session: string): DeveloperProject {
     if (!this.project || session !== this.project.session) throw new Error('开发工程已切换，请在工程列表重新打开')
@@ -91,10 +92,10 @@ export class DeveloperService {
     files.set('sdk/index.d.ts', await fs.readFile(path.join(this.kit, 'sdk.d.ts')))
     files.set('README.md', Buffer.from(`# ${manifest.name}\n\n从发布包导入的独立副本。编辑 main.cjs、renderer.js、renderer.css 和 manifest.json，然后预览、调试和导出。\n\n包内的 JavaScript 已编译；原始 TypeScript/TSX 未包含在发布包中，不会自动还原。导入包使用独立 Electron 兼容宿主预览；依赖包需要先安装，外部游戏数据与服务凭据需另行准备。\n`))
     for (const name of ['developer-workbench.zh-CN.md', 'extensions-development.zh-CN.md', 'mmfeature-development.zh-CN.md', 'mmstudio-development.zh-CN.md', 'design-spec.zh-CN.md', 'theme-system.zh-CN.md']) files.set('reference/' + name, await fs.readFile(path.join(this.kit, name)))
-    if (files.size + 1 > 512 || [...files.values()].reduce((size, bytes) => size + bytes.length, 0) > 128 * 1024 * 1024) throw new Error('导入内容超过开发工程限制：512 个文件、合计 128 MiB')
+    if (files.size + 1 > 512 || [...files.values()].reduce((size, bytes) => size + bytes.length, 0) > DEVELOPER_PACKAGE_MAX_BYTES) throw new Error('导入内容超过开发工程限制：512 个文件、合计 128 MiB')
     for (const [name, bytes] of files) {
       this.relative(name)
-      if (bytes.length > 128 * 1024 * 1024) throw new Error('导入文件超过 128 MiB：' + name)
+      if (bytes.length > DEVELOPER_PACKAGE_MAX_BYTES) throw new Error('导入文件超过 128 MiB：' + name)
     }
     const directory = await fs.realpath(parent)
     let root = ''
@@ -106,7 +107,7 @@ export class DeveloperService {
     const project: Omit<DeveloperProject, 'session'> = { format: 'modmind-developer', version: 1, id: manifest.id, name: manifest.name, kind: manifest.studios?.length ? 'studio' : 'feature', sourceMode: 'package', createdAt: new Date().toISOString(), root }
     files.set('modmind.dev.json', Buffer.from(JSON.stringify(project, null, 2) + '\n'))
     try {
-      if ([...files.values()].reduce((size, bytes) => size + bytes.length, 0) > 128 * 1024 * 1024) throw new Error('导入内容超过开发工程限制：合计 128 MiB')
+      if ([...files.values()].reduce((size, bytes) => size + bytes.length, 0) > DEVELOPER_PACKAGE_MAX_BYTES) throw new Error('导入内容超过开发工程限制：合计 128 MiB')
       for (const [file, bytes] of files) { const target = path.join(root, ...file.split('/')); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, bytes, { flag: 'wx' }) }
     } catch (error) {
       const relative = path.relative(directory, root)

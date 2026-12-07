@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
+import { DEFAULT_REASONING_EFFORT } from '../shared/modelReasoning'
 import { modelCatalogFields, modelCatalogPath, parseDeviceModelCatalog, type DeviceModelCatalogFields } from './deviceModelCatalogApi'
 import { normalizeRelayBaseUrl, normalizeSiteUrl } from './deviceIntegration'
 import { networkFetch } from './networkRequest'
-import { isSelectableQuotaModel, quotaModelMetadata, quotaModelDisplayMetadata, quotaModelOptionKey, validateQuotaModelSelection } from '../shared/quotaModels'
+import { isSelectableQuotaModel, isValidQuotaModelId, quotaModelMetadata, quotaCatalogLabels, quotaModelOptionKey, validateQuotaModelSelection } from '../shared/quotaModels'
 import type { QuotaModelCatalog, QuotaModelSelection, QuotaModelSwitchResult } from '../shared/quotaModels'
 import type { AiModelSelection, PaidTaskRoute } from '../shared/aiSelection'
 import type { AiModelInfo, BeginnerAiPreferences } from '../shared/types'
@@ -42,11 +43,11 @@ export function parseProviderSnapshot(value: unknown): ProviderSnapshot {
     accounts.add(c.account)
     if (typeof c.apiKey !== 'string' || !c.apiKey.trim() || c.apiKey.length > 4096 || /[\r\n\0]/.test(c.apiKey)) throw new Error('供应商凭据无效')
     if (c.models !== undefined && (!Array.isArray(c.models) || c.models.length > 16_384 || c.models.some(id => typeof id !== 'string'))) throw new Error('供应商模型列表无效')
-    if (c.model !== null && c.model !== undefined && (typeof c.model !== 'string' || !isSelectableQuotaModel(c.model))) throw new Error('供应商默认模型无效')
+    if (c.model != null && !isValidQuotaModelId(c.model)) throw new Error('供应商默认模型无效')
     if ((c.group != null && typeof c.group !== 'string') || (c.node != null && typeof c.node !== 'string')) throw new Error('供应商线路无效')
     const baseUrl = normalizeRelayBaseUrl(typeof c.baseUrl === 'string' ? c.baseUrl : '')
     const inferenceBaseUrl = normalizeRelayBaseUrl(typeof c.inferenceBaseUrl === 'string' ? c.inferenceBaseUrl : `${baseUrl}${baseUrl.endsWith('/v1') ? '' : '/v1'}`)
-    return { account: c.account, label: typeof c.label === 'string' ? c.label.slice(0, 256) : c.account, kind: c.kind, baseUrl, inferenceBaseUrl, apiKey: c.apiKey.trim(), model: typeof c.model === 'string' ? c.model : null,
+    return { account: c.account, label: typeof c.label === 'string' ? c.label.slice(0, 256) : c.account, kind: c.kind, baseUrl, inferenceBaseUrl, apiKey: c.apiKey.trim(), model: c.model != null && isSelectableQuotaModel(c.model) ? c.model : null,
       ...modelCatalogFields(c), ...(Array.isArray(c.models) ? { models: [...new Set((c.models as string[]).filter(isSelectableQuotaModel))].slice(0, 512) } : {}), group: typeof c.group === 'string' ? c.group : null, node: typeof c.node === 'string' ? c.node : null } as ProviderConnection
   })
   if (connections.filter(c => c.kind === 'paid').length > 1 || typeof data.defaultAccount !== 'string' || !accounts.has(data.defaultAccount)) throw new Error('供应商默认选择或付费组合无效')
@@ -82,10 +83,18 @@ export function reconcileProviderSync(previous: ProviderSnapshot, next: Provider
 }
 export interface ProviderOwner { siteUrl: string; username: string; sync: ProviderSnapshot; authorizationKey?: string; refreshBeforeSelection?: boolean }
 export const providerOwnerKey = (c: Pick<ProviderOwner, 'siteUrl' | 'username'>): string => createHash('sha256').update(`${normalizeSiteUrl(c.siteUrl)}\0${c.username}`).digest('hex')
+interface LearnedCatalog {
+  credential: string; at: number; models: AiModelInfo[]; cachedCatalogUpdatedAt?: string | null
+}
+
+function catalogDate(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : null
+}
+
 export interface ProviderModelDiscovery {
   version: 1
   owner: string
-  entries: Array<{ account: string; group: string | null; credential: string; at: number; models: AiModelInfo[] }>
+  entries: Array<LearnedCatalog & { account: string; group: string | null }>
   directory?: DirectoryState
 }
 const parseDirectoryProviders = (value: unknown): DirectoryProvider[] => (Array.isArray(value) ? value : []).slice(0, 32).flatMap(raw => {
@@ -109,17 +118,33 @@ interface Dependencies {
   readDiscovery?: () => Promise<ProviderModelDiscovery | null>
   writeDiscovery?: (value: ProviderModelDiscovery) => Promise<void>
   fetcher?: typeof fetch; now?: () => number
+  switchCooldownMs?: number
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  if (signal?.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('操作已取消'))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal!.reason instanceof Error ? signal!.reason : new Error('操作已取消'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 export class ProviderSyncService {
   private cache = new Map<string, { at: number; models: AiModelInfo[] }>()
   private routes = new Map<string, { at: number; state: DirectoryState }>()
-  private learned = new Map<string, { at: number; models: AiModelInfo[]; credential: string }>()
+  private learned = new Map<string, LearnedCatalog>()
   private discoveryOwner?: string
   private discoveryTask?: Promise<void>
   private discoveryWrites: Promise<unknown> = Promise.resolve()
   private catalogDirectory?: DirectoryState
   private savedDiscovery?: string
-  private modelWarnings = new Map<string, string>()
   private catalogRetries = new Map<string, number>()
   private modelTasks = new Map<string, Promise<AiModelInfo[]>>()
   private directoryTasks = new Map<string, Promise<DirectoryState>>()
@@ -129,12 +154,19 @@ export class ProviderSyncService {
   private mutation = false
   private localSwitch = 0
   private lastLocalRoute?: PaidTaskRoute
+  private lastPaidSwitchAt = 0
   get busy(): boolean { return this.mutation || Boolean(this.refreshTask) }
   private cooldownUntil = 0
   private readonly now: () => number
-  constructor(private deps: Dependencies) { this.now = deps.now ?? Date.now }
+  private readonly switchCooldownMs: number
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  constructor(private deps: Dependencies) {
+    this.now = deps.now ?? Date.now
+    this.switchCooldownMs = Math.max(0, deps.switchCooldownMs ?? 0)
+    this.sleep = deps.sleep ?? abortableSleep
+  }
   private paidBusy(): boolean { return PAID_PROVIDER_ACCOUNTS.some(account => this.deps.paidBusy(account)) }
-  invalidate(): void { this.cache.clear(); this.routes.clear(); this.modelWarnings.clear() }
+  invalidate(): void { this.cache.clear(); this.routes.clear() }
   async initializeSession(): Promise<void> { const owner = await this.deps.read(); if (owner) await this.session(owner) }
   async routingToken(): Promise<string> {
     const owner = await this.deps.read(); if (!owner) throw new Error('请先同步供应商连接')
@@ -267,7 +299,6 @@ export class ProviderSyncService {
     this.discoveryTask = (async () => {
       const value = await this.deps.readDiscovery?.().catch(() => null)
       this.learned.clear()
-      this.modelWarnings.clear()
       this.catalogDirectory = undefined
       this.savedDiscovery = undefined
       if (value?.version === 1 && value.owner === key && Array.isArray(value.entries)) {
@@ -283,7 +314,10 @@ export class ProviderSyncService {
           if (c ? !validProviderKind(entry.account, c.kind) || c.kind === 'free' && entry.group !== null : !validProviderKind(entry.account, 'paid')) continue
           const models = entry.models.slice(0, 512).flatMap(m => { const clean = cleanModel(m); return clean ? [clean] : [] })
           total += models.length; if (total > 51_200) break
-          this.learned.set(this.learnedKey(owner, entry.account, entry.group), { at: entry.at, credential: entry.credential, models })
+          this.learned.set(this.learnedKey(owner, entry.account, entry.group), {
+            at: entry.at, credential: entry.credential, models,
+            ...(entry.cachedCatalogUpdatedAt !== undefined ? { cachedCatalogUpdatedAt: catalogDate(entry.cachedCatalogUpdatedAt) } : {})
+          })
         }
       }
       // Older cache files stored exact route memberships without a directory.
@@ -318,7 +352,7 @@ export class ProviderSyncService {
         if (c ? !validProviderKind(account, c.kind) : !validProviderKind(account, 'paid')) continue
         const models = value.models.flatMap(m => { const clean = cleanModel(m); return clean ? [clean] : [] }).slice(0, 512)
         if (entries.length >= 256 || total + models.length > 51_200) throw new Error('线路模型目录超过缓存容量，请减少目录范围后重试')
-        total += models.length; entries.push({ account, group, credential: value.credential, at: value.at, models })
+        total += models.length; entries.push({ ...value, account, group, models })
       }
       const discovery: ProviderModelDiscovery = { version: 1, owner: providerOwnerKey(current), entries, ...(this.catalogDirectory ? { directory: this.catalogDirectory } : {}) }
       const serialized = JSON.stringify(discovery)
@@ -338,9 +372,10 @@ export class ProviderSyncService {
       if (this.now() < this.cooldownUntil) throw new Error('操作过于频繁，请稍后刷新模型列表')
       const embedded = !force && !saved && !this.learnedModels(owner, c.account, c.group) && c.models !== undefined && c.modelsReady !== false
       let models: AiModelInfo[]
+      let cachedCatalogUpdatedAt: string | null | undefined
       if (embedded) {
         models = c.models!.map(id => ({ id }))
-        if (c.modelsStale) this.modelWarnings.set(key, '官网暂未更新模型列表，正在显示最近成功的列表')
+        if (c.modelsStale) cachedCatalogUpdatedAt = catalogDate(c.modelsUpdatedAt)
       } else {
         const path = modelCatalogPath(owner.siteUrl, c.account, c.modelsUrl, explicitGroup && c.group !== null ? c.group : undefined)
         const active = owner.sync.connections.find(connection => connection.account === c.account)
@@ -355,8 +390,7 @@ export class ProviderSyncService {
         const catalog = parseDeviceModelCatalog(data, c.account, explicitGroup && c.group !== null ? c.group : undefined)
         if (catalog.group !== c.group) throw new Error('官网分组已变化，请重新选择模型；已保留当前设置')
         models = catalog.models
-        if (catalog.stale) this.modelWarnings.set(key, '官网暂未更新模型列表，正在显示最近成功的列表')
-        else this.modelWarnings.delete(key)
+        if (catalog.stale) cachedCatalogUpdatedAt = catalog.updatedAt
       }
       const filtered = [...new Map(models.filter(m => isSelectableQuotaModel(m.id)).map(m => [m.id, m])).values()].slice(0, 512)
       if (this.cache.size >= 256) this.cache.delete(this.cache.keys().next().value!)
@@ -364,7 +398,7 @@ export class ProviderSyncService {
       if (remember) {
         const route = this.learnedKey(owner, c.account, c.group)
         if (!this.learned.has(route) && this.learned.size >= 256) this.learned.delete(this.learned.keys().next().value!)
-        this.learned.set(route, { at: this.now(), models: filtered, credential: this.credentialKey(c) })
+        this.learned.set(route, { at: this.now(), models: filtered, credential: this.credentialKey(c), cachedCatalogUpdatedAt })
       }
       return filtered
     })().finally(() => this.modelTasks.delete(key))
@@ -372,10 +406,13 @@ export class ProviderSyncService {
   }
   private learnedKey(owner: ProviderOwner, account: string, group: string | null): string { return JSON.stringify([providerOwnerKey(owner), account, group]) }
   private credentialKey(c: ProviderConnection): string { return createHash('sha256').update(JSON.stringify([c.apiKey, c.inferenceBaseUrl])).digest('hex') }
-  private learnedModels(owner: ProviderOwner, account: string, group: string | null, display = false): AiModelInfo[] | undefined {
+  private learnedCatalog(owner: ProviderOwner, account: string, group: string | null, display = false): LearnedCatalog | undefined {
     const saved = this.learned.get(this.learnedKey(owner, account, group))
     const connection = owner.sync.connections.find(c => c.account === account)
-    return saved && (display || !connection || saved.credential === this.credentialKey(connection)) ? saved.models : undefined
+    return saved && (display || !connection || saved.credential === this.credentialKey(connection)) ? saved : undefined
+  }
+  private learnedModels(owner: ProviderOwner, account: string, group: string | null, display = false): AiModelInfo[] | undefined {
+    return this.learnedCatalog(owner, account, group, display)?.models
   }
   private rebindDiscovery(owner: ProviderOwner, account: string, previousCredential?: string): void {
     const connection = owner.sync.connections.find(c => c.account === account && c.kind === 'paid')
@@ -464,7 +501,7 @@ export class ProviderSyncService {
     let catalogWarning: string | undefined
     const current = new Map<string, { models: AiModelInfo[]; available: boolean }>()
     const loadConnection = async (connection: ProviderConnection) => {
-      const previous = this.learnedModels(owner, connection.account, connection.group, true) ?? (connection.models ?? []).map(id => ({ id }))
+      const previous = this.learnedModels(owner, connection.account, connection.group, true) ?? (connection.models ?? []).filter(isSelectableQuotaModel).map(id => ({ id }))
       if (cached) { current.set(connection.account, { models: previous, available: true }); return }
       try { current.set(connection.account, { models: await this.models(owner, connection, force), available: true }) }
       catch (error) { stale = true; catalogWarning = error instanceof Error ? error.message : '无法读取官网模型列表'; current.set(connection.account, { models: previous, available: false }) }
@@ -496,7 +533,6 @@ export class ProviderSyncService {
       }
       directory.providers = directory.providers.filter(p => p.groups.length || owner.sync.connections.some(c => c.account === p.account))
     }
-    if (!cached && this.modelWarnings.size) { stale = true; catalogWarning ??= this.modelWarnings.values().next().value }
     if (!cached && directory) {
       const allowed = new Set(directory.providers.flatMap(p => p.groups.map(g => this.learnedKey(owner, p.account, g.id))))
       for (const key of this.learned.keys()) {
@@ -510,19 +546,27 @@ export class ProviderSyncService {
     const routes: NonNullable<QuotaModelCatalog['routes']> = []
     const models: QuotaModelCatalog['models'] = []
     const optionKeys = new Set<string>()
-    const add = (model: AiModelInfo, account: string, group: string | null, label: string, groupLabel: string | undefined, kind: 'free' | 'paid', available: boolean, verified: boolean, routeCurrent: boolean, reason?: string, candidate = false) => {
+    const cachedCatalogDate = (account: string, group: string | null, connection?: ProviderConnection) => {
+      const saved = this.learnedCatalog(owner, account, group, true)
+      if (saved) return saved.cachedCatalogUpdatedAt
+      if (connection?.modelsStale && connection.modelsReady !== false && connection.models?.length) return catalogDate(connection.modelsUpdatedAt)
+      return undefined
+    }
+    const add = (model: AiModelInfo, account: string, group: string | null, label: string, groupLabel: string | undefined, kind: 'free' | 'paid', available: boolean, verified: boolean, routeCurrent: boolean, cachedCatalogUpdatedAt: string | null | undefined, reason?: string) => {
       const billing = kind === 'free' ? 'free' as const : 'quota' as const
       const key = quotaModelOptionKey(model.id, billing, account, kind === 'paid' ? group : undefined)
       if (optionKeys.has(key) || models.length >= 4096) return
       optionKeys.add(key)
-      models.push({ ...model, ...quotaModelDisplayMetadata(model), account, billing, providerLabel: label, ...(kind === 'paid' ? { group, groupLabel, routeCurrent } : {}), optionKey: key, modelEvidence: verified ? 'verified' : 'unknown', available,
+      models.push({ ...model, ...quotaCatalogLabels(model), account, billing, providerLabel: label, ...(kind === 'paid' ? { group, groupLabel, routeCurrent } : {}), optionKey: key, modelEvidence: verified ? 'verified' : 'unknown', available,
+        ...(cachedCatalogUpdatedAt !== undefined ? { cachedCatalogUpdatedAt } : {}),
         ...(groupLabel && /无缓存|\bno[\s-]+cache\b/i.test(groupLabel) ? { noCache: true as const } : {}), ...(!available ? { unavailableReason: reason ?? '模型列表暂不可用，请稍后重试' } : {}) })
     }
     for (const connection of [...owner.sync.connections].sort((a, b) => Number(b.account === currentAccount) - Number(a.account === currentAccount))) {
       const result = current.get(connection.account)!
       const provider = directory?.providers.find(p => p.account === connection.account)
       const groupLabel = provider?.groups.find(g => g.id === connection.group)?.label ?? connection.group ?? undefined
-      for (const model of result.models) add(model, connection.account, connection.group, connection.label, groupLabel, connection.kind, result.available, true, true)
+      const cachedAt = cachedCatalogDate(connection.account, connection.group, connection)
+      for (const model of result.models) add(model, connection.account, connection.group, connection.label, groupLabel, connection.kind, result.available, true, true, cachedAt)
       if (connection.kind === 'free') routes.push({ account: connection.account, group: null, label: connection.label, providerLabel: connection.label, kind: 'free', current: true, available: result.available, models: result.models.map(m => m.id) })
     }
     for (const provider of [...(directory?.providers ?? [])].sort((a, b) => Number(b.account === actualPaid?.account) - Number(a.account === actualPaid?.account))) {
@@ -531,26 +575,29 @@ export class ProviderSyncService {
         const isCurrent = actualPaid?.account === provider.account && actualPaid.group === group.id
         const available = isCurrent || (this.now() >= this.cooldownUntil && (provider.account === actualPaid?.account ? directory!.canSwitch : directory!.canSwitchProvider))
         const learned = this.learnedModels(owner, provider.account, group.id, true)
+        const cachedAt = cachedCatalogDate(provider.account, group.id, isCurrent ? actualPaid : undefined)
         const candidates = (group.models !== undefined ? group.models.map(id => known.find(m => m.id === id) ?? { id }) : learned ?? [])
         routes.push({ account: provider.account, group: group.id, label: group.label, providerLabel: provider.label, kind: 'paid', current: isCurrent, available, ...(group.models || learned ? { models: candidates.map(m => m.id) } : {}) })
         if (isCurrent) {
-          for (const model of candidates) add(model, provider.account, group.id, provider.label, group.label, 'paid', current.get(provider.account)?.available ?? false, true, true)
+          for (const model of candidates) add(model, provider.account, group.id, provider.label, group.label, 'paid', current.get(provider.account)?.available ?? false, true, true, cachedAt)
           continue
         }
-        for (const model of candidates) add(model, provider.account, group.id, provider.label, group.label, 'paid', available, Boolean(group.models?.includes(model.id) || learned?.some(m => m.id === model.id)), false, '当前线路暂不可切换', true)
+        for (const model of candidates) add(model, provider.account, group.id, provider.label, group.label, 'paid', available, Boolean(group.models?.includes(model.id) || learned?.some(m => m.id === model.id)), false, cachedAt, '当前线路暂不可切换')
       }
     }
     const saved = await this.deps.readSession(), pending = saved?.owner === providerOwnerKey(owner) ? saved.pending : undefined
-    const currentOptionKey = quotaModelOptionKey(preferences.model, billing, currentAccount, billing === 'quota' ? preferences.group ?? c?.group : undefined)
-    const selectionRequired = !stale && !optionKeys.has(currentOptionKey)
+    const selectedGroup = billing === 'quota' ? preferences.group ?? c?.group : undefined
+    const currentOptionKey = quotaModelOptionKey(preferences.model, billing, currentAccount, selectedGroup)
+    const selectedCachedAt = cachedCatalogDate(currentAccount, selectedGroup ?? null, selectedGroup === c?.group ? c : undefined)
+    const selectionRequired = !stale && selectedCachedAt === undefined && !optionKeys.has(currentOptionKey)
     const providers = [...new Map([...owner.sync.connections.map(c => ({ account: c.account, label: c.label, kind: c.kind })), ...(directory?.providers.filter(p => p.kind === 'paid').map(p => ({ account: p.account, label: p.label, kind: p.kind })) ?? [])].map(p => [p.account, p])).values()]
     const activeOwner = await this.deps.read()
     if (!activeOwner || providerOwnerKey(activeOwner) !== providerOwnerKey(owner)) throw new Error('账号已切换，请重新读取模型列表')
     let cacheWarning: string | undefined
     if (!cached && !this.mutation) try { await this.saveDiscovery(owner) } catch { cacheWarning = '模型列表已更新，但未能保存到本地；下次启动将使用上次保存的列表' }
-    return { models, routes, providers, currentModel: preferences.model, currentOptionKey, billing, connected: true, canSwitch: !this.busy && this.now() >= this.cooldownUntil, stale, checkedAt: this.now(), protocolVersion: 2, bindings: owner.sync.bindings, recoveryRequired: Boolean(pending), selectionRequired,
+    return { models, routes, providers, currentModel: preferences.model, currentOptionKey, billing, connected: true, canSwitch: !this.busy && this.now() >= this.cooldownUntil, stale: stale || selectedCachedAt !== undefined, checkedAt: this.now(), protocolVersion: 2, bindings: owner.sync.bindings, recoveryRequired: Boolean(pending), selectionRequired,
       ...(c ? { currentRoute: { account: c.account, group: c.group, label: c.label } } : {}),
-      ...(cacheWarning ? { message: cacheWarning } : stale ? { message: catalogWarning ?? '模型列表更新失败，已保留上次列表，请稍后重试' } : {}),
+      ...(cacheWarning ? { message: cacheWarning } : stale && catalogWarning ? { message: catalogWarning } : {}),
       ...(selectionRequired && !stale ? { message: '所选线路或模型已变化，请重新选择；消息已保留' } : {}),
       ...(pending ? { pendingModel: pending.model, pendingSelection: { billing: 'quota' as const, account: pending.route.account, ...(pending.route.group !== null ? { group: pending.route.group } : {}) }, message: '发送时会再次检查所选模型。' } : {}) }
   }
@@ -616,9 +663,83 @@ export class ProviderSyncService {
     return result.selection
   }
 
-  async select(model: string, option: QuotaModelSelection): Promise<QuotaModelSwitchResult> {
+  async select(model: string, option: QuotaModelSelection, options?: { deferRouteSwitch?: boolean }): Promise<QuotaModelSwitchResult> {
+    if (options?.deferRouteSwitch) {
+      const staged = await this.stageSelection(model, option, true)
+      return { status: staged.status, message: staged.message, selection: staged.selection, ...(staged.preferences ? { preferences: staged.preferences } : {}), catalog: await this.catalog(false, true) }
+    }
     const result = await this.applySelection(model, option)
     return { ...result, catalog: await this.catalog() }
+  }
+
+  /**
+   * Stage a model/route choice locally without firing POST /api/device/group.
+   * When the user later sends a message, resolve(..., restoreForSend=true) performs
+   * a single upstream route activation for the final chosen route.
+   */
+  async stageSelection(model: string, option: QuotaModelSelection, persist = false): Promise<Omit<QuotaModelSwitchResult, 'catalog'> & { selection: AiModelSelection; deferredSwitch: boolean }> {
+    if (this.refreshTask) await this.refreshTask
+    if (this.deps.authorizationBusy?.()) throw new Error('账号正在同步，请完成后再选择模型')
+    if (this.mutation || this.refreshTask) throw new Error('连接正在更新，请稍后选择')
+    if (!isSelectableQuotaModel(model)) throw new Error('请选择有效模型')
+    option = validateQuotaModelSelection(option)
+    this.mutation = true
+    try {
+      const owner = await this.deps.read(); if (!owner) throw new Error('请先连接 ModMind 账号')
+      await this.loadDiscovery(owner)
+      if (option.billing === 'free' && option.account !== undefined && !owner.sync.connections.some(c => c.account === option.account && c.kind === 'free')) {
+        throw new Error('这个免费供应商尚未同步，请重新同步连接')
+      }
+      const kind = option.billing === 'free' ? 'free' : 'paid'
+      const preferences = owner.sync.defaults ?? await this.deps.readPreferences()
+      const oldPaid = owner.sync.connections.find(c => c.kind === 'paid')
+      const requestedAccount = option.account ?? (kind === 'free' ? undefined : oldPaid?.account)
+      const targetAccount = requestedAccount ?? owner.sync.connections.find(c => c.account === preferences.account && c.kind === kind)?.account ?? owner.sync.connections.find(c => c.kind === kind)?.account
+      if (!targetAccount) throw new Error(kind === 'paid' ? '这个账号目前只能使用免费模型，请选择免费模型。' : '请在官网勾选所需供应商并同步连接')
+      const connection = owner.sync.connections.find(c => c.account === targetAccount)
+      if (connection && connection.kind !== kind) throw new Error('模型计费版本与供应商不匹配')
+
+      let resolvedGroup: string | null = null
+      let deferredSwitch = false
+      if (kind === 'free') {
+        if (!connection) throw new Error('这个免费供应商尚未同步，请重新同步连接')
+        let list = this.learnedModels(owner, connection.account, connection.group, true) ?? (connection.models ?? []).map(id => ({ id }))
+        if (!list.some(m => m.id === model)) list = await this.models(owner, connection)
+        if (!list.some(m => m.id === model)) throw new Error('这个免费供应商不支持所选模型')
+      } else {
+        if (!oldPaid) throw new Error('这个账号目前只能使用免费模型，请选择免费模型。')
+        let currentModels: AiModelInfo[] = []
+        if (connection && (option.group === undefined || option.group === connection.group)) {
+          currentModels = this.learnedModels(owner, connection.account, connection.group, true) ?? (connection.models ?? []).map(id => ({ id }))
+          if (!currentModels.length) currentModels = await this.models(owner, connection)
+        }
+        if (connection && (option.group === undefined || option.group === connection.group) && currentModels.some(m => m.id === model)) {
+          resolvedGroup = connection.group
+        } else {
+          const state = this.catalogDirectory ?? await this.directory(owner)
+          const provider = state.providers.find(p => p.account === targetAccount && p.kind === 'paid')
+          const matchingGroups = provider?.groups.filter(g => g.models?.includes(model) || this.learnedModels(owner, targetAccount, g.id, true)?.some(m => m.id === model)) ?? []
+          const target = option.group !== undefined ? provider?.groups.find(g => g.id === option.group) : matchingGroups.length === 1 ? matchingGroups[0] : undefined
+          if (!target) throw new Error(option.group ? '这条线路已下线，请选择其他线路。' : '请选择该模型的具体线路。')
+          let knownModels = target.models ?? this.learnedModels(owner, targetAccount, target.id, true)?.map(m => m.id)
+          if (!knownModels) knownModels = (await this.models(owner, { ...(connection ?? oldPaid), account: targetAccount, group: target.id, modelsUrl: undefined }, false, true, true)).map(m => m.id)
+          if (!knownModels.includes(model)) throw new Error('这条线路暂不支持所选模型，请选择其他模型。')
+          const crossProvider = oldPaid.account !== targetAccount
+          if (crossProvider ? !state.canSwitchProvider : !state.canSwitch) throw new Error('当前账号暂时不能切换这条线路')
+          if (connection?.group === target.id) throw new Error('当前分组没有返回所选模型，请选择本组实际模型')
+          resolvedGroup = target.id
+          deferredSwitch = true
+        }
+      }
+
+      const selection: AiModelSelection = { model, account: targetAccount, billing: kind === 'free' ? 'free' : 'quota', reasoningLevel: DEFAULT_REASONING_EFFORT, ...(kind === 'paid' && resolvedGroup ? { group: resolvedGroup } : {}) }
+      let applied: BeginnerAiPreferences | undefined
+      if (persist) {
+        if (option.scope === 'workspace' || option.scope === 'inspiration') await this.deps.write(owner, { ...owner.sync, bindings: { ...owner.sync.bindings, [option.scope]: selection } })
+        else { applied = await this.deps.applyDefaults(selection, owner); await this.deps.write(owner, { ...owner.sync, defaults: selection, bindings: {} }) }
+      }
+      return { status: 'ok', message: '已选择 ' + quotaModelMetadata(model).name + (deferredSwitch ? '（将在发送时切换线路）' : ''), selection, deferredSwitch, ...(applied ? { preferences: applied } : {}) }
+    } finally { this.mutation = false }
   }
   private async applySelection(model: string, option: QuotaModelSelection, activation?: RouteActivation): Promise<Omit<QuotaModelSwitchResult, 'catalog'>> {
     if (this.refreshTask) await this.refreshTask
@@ -687,31 +808,52 @@ export class ProviderSyncService {
         const crossProvider = oldPaid.account !== targetAccount
         if (crossProvider ? !state.canSwitchProvider : !state.canSwitch) throw new Error(activation ? '当前账号暂时无法使用这条付费线路。' : '当前账号暂时不能切换这条线路')
         if (connection?.group === target.id) throw new Error('当前分组没有返回所选模型，请选择本组实际模型')
-        // Pin old paid bindings before a shared credential changes its group.
-        await this.deps.write(owner, this.pinPreviousSelections(owner, preferences))
-        const pinned = await this.deps.read()
-        if (!pinned || providerOwnerKey(pinned) !== providerOwnerKey(owner)) throw new Error('账号已切换，请重新选择线路')
-        owner = pinned
-        let session = await this.session(owner)
-        if (this.paidBusy()) throw new Error('付费任务已经开始，请在任务结束后切换线路')
-        if (activation) throwIfAborted(activation.signal)
-        session = await this.storeSession({ ...session, pending: { model, route: { account: targetAccount, group: target.id } } })
-        let failure: unknown
-        try { await this.request(owner, '/api/device/group', crossProvider ? session.token : oldPaid.apiKey, { ...(crossProvider ? { account: targetAccount } : {}), group: target.id, expectedAccount: state.account, expectedGroup: state.group, expectedSelectionRevision: state.selectionRevision ?? owner.sync.selectionRevision }) }
-        catch (error) { failure = error }
-        if (failure instanceof ProviderRequestError && failure.requiresProviderSync) {
-          await this.storeSession({ ...session, pending: undefined })
-          await this.syncConnections(owner)
-          return { status: 'error', message: failure.message, requiresProviderSync: true }
+        const waitMs = this.switchCooldownMs > 0 && this.lastPaidSwitchAt > 0
+          ? this.lastPaidSwitchAt + this.switchCooldownMs - this.now()
+          : 0
+        let alreadySwitched = false
+        if (waitMs > 0) {
+          await this.sleep(waitMs, activation?.signal)
+          if (activation) throwIfAborted(activation.signal)
+          const latestOwner = await this.deps.read()
+          if (!latestOwner || providerOwnerKey(latestOwner) !== providerOwnerKey(owner)) throw new Error('账号已切换，请重新选择线路')
+          owner = latestOwner
+          if (this.paidBusy()) throw new Error('付费任务已经开始，请在任务结束后切换线路')
+          state = await this.directory(owner, true)
+          if (state.account === targetAccount && state.group === target.id) {
+            owner = await this.syncConnections(owner)
+            connection = owner.sync.connections.find(c => c.account === targetAccount)
+            alreadySwitched = Boolean(connection && connection.group === target.id)
+          }
         }
-        owner = await this.syncConnections(owner)
-        connection = owner.sync.connections.find(c => c.account === targetAccount)
-        if (!connection || connection.group !== target.id) throw failure ?? new Error('暂时无法确认切换结果，请稍后重试。')
-        const actual = await this.directory(owner, true)
-        if (actual.account !== targetAccount || actual.group !== target.id) throw new Error('暂时无法确认切换结果，请稍后重试。')
-        this.localSwitch++
-        this.lastLocalRoute = this.taskRoute(owner, connection)
-        list = await this.models(owner, connection, true)
+        if (!alreadySwitched) {
+          // Pin old paid bindings before a shared credential changes its group.
+          await this.deps.write(owner, this.pinPreviousSelections(owner, preferences))
+          const pinned = await this.deps.read()
+          if (!pinned || providerOwnerKey(pinned) !== providerOwnerKey(owner)) throw new Error('账号已切换，请重新选择线路')
+          owner = pinned
+          let session = await this.session(owner)
+          if (this.paidBusy()) throw new Error('付费任务已经开始，请在任务结束后切换线路')
+          if (activation) throwIfAborted(activation.signal)
+          session = await this.storeSession({ ...session, pending: { model, route: { account: targetAccount, group: target.id } } })
+          let failure: unknown
+          this.lastPaidSwitchAt = this.now()
+          try { await this.request(owner, '/api/device/group', crossProvider ? session.token : oldPaid.apiKey, { ...(crossProvider ? { account: targetAccount } : {}), group: target.id, expectedAccount: state.account, expectedGroup: state.group, expectedSelectionRevision: state.selectionRevision ?? owner.sync.selectionRevision }) }
+          catch (error) { failure = error }
+          if (failure instanceof ProviderRequestError && failure.requiresProviderSync) {
+            await this.storeSession({ ...session, pending: undefined })
+            await this.syncConnections(owner)
+            return { status: 'error', message: failure.message, requiresProviderSync: true }
+          }
+          owner = await this.syncConnections(owner)
+          connection = owner.sync.connections.find(c => c.account === targetAccount)
+          if (!connection || connection.group !== target.id) throw failure ?? new Error('暂时无法确认切换结果，请稍后重试。')
+          const actual = await this.directory(owner, true)
+          if (actual.account !== targetAccount || actual.group !== target.id) throw new Error('暂时无法确认切换结果，请稍后重试。')
+          this.localSwitch++
+          this.lastLocalRoute = this.taskRoute(owner, connection)
+        }
+        list = await this.models(owner, connection!, true)
         if (!list.some(m => m.id === model)) throw new Error(activation ? '这条线路暂不支持这个模型，请选择其他模型。' : '已切换线路，但本组不支持所选模型；请选择本组模型')
         // Only our verified mutation can carry learned membership over a Key rotation.
         // An unrelated website refresh or replacement Key continues to invalidate that evidence.
@@ -724,7 +866,7 @@ export class ProviderSyncService {
         if (!(await this.models(owner, connection, true)).some(m => m.id === model)) throw new Error('所选模型暂时不可用，请稍后重试。')
         await this.storeSession({ ...pending, pending: undefined })
       }
-      const selection: AiModelSelection = { model, account: connection.account, billing: kind === 'free' ? 'free' : 'quota', reasoningLevel: 'auto', ...(kind === 'paid' && connection.group ? { group: connection.group } : {}) }
+      const selection: AiModelSelection = { model, account: connection.account, billing: kind === 'free' ? 'free' : 'quota', reasoningLevel: DEFAULT_REASONING_EFFORT, ...(kind === 'paid' && connection.group ? { group: connection.group } : {}) }
       let applied: BeginnerAiPreferences | undefined
       if (!activation) {
         if (option.scope === 'workspace' || option.scope === 'inspiration') await this.deps.write(owner, { ...owner.sync, bindings: { ...owner.sync.bindings, [option.scope]: selection } })

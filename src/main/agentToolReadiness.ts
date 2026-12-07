@@ -20,7 +20,7 @@ export function agentProbeResultReady(value: unknown): boolean {
 }
 
 export function agentReportsMissingTools(answer: string): boolean {
-  const unavailable = /(?:没有|缺少|未提供|无法使用|不可用|未连接|连接已中断|缺失).{0,24}(?:工具|接口)|(?:tools? (?:are |is )?(?:unavailable|missing|not provided|not connected))|(?:no (?:available|callable) tools?)/i
+  const unavailable = /(?:没有|缺少|未提供|无法使用|不可用|未连接|未接入|未挂载|连接已中断|缺失).{0,24}(?:工具|接口)|(?:项目工具|MCP 工具)(?:仍然|仍|尚)?未(?:接入|挂载)|(?:tools? (?:are |is )?(?:unavailable|missing|not provided|not connected))|(?:no (?:available|callable) tools?)/i
   const taskBlocked = /(?:无法|不能|暂时无法|尚未|未能).{0,30}(?:读取|读写|修改|编辑|构建|执行|操作|访问)|(?:unable|cannot|can't).{0,40}(?:read|write|edit|build|access|execute|modify)/i
   return unavailable.test(answer) && taskBlocked.test(answer)
 }

@@ -34,6 +34,17 @@ it('allows a fresh installation without a config file', async () => {
   expect(await readLocalCodexConfig(root)).toMatchObject({ model: '', models: [], hasApiKey: false })
 })
 
+it.each([
+  'openai_base_url = "https://openai.example"',
+  'profile = "managed"\n[profiles.managed]\nchatgpt_base_url = "https://chatgpt.example"',
+  '[model_providers.openai]\nbase_url = "https://custom.example"'
+])('preserves explicit subscription endpoints in native configuration: %s', async config => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-local-codex-'))
+  roots.push(root)
+  await fs.writeFile(path.join(root, 'config.toml'), config)
+  expect((await readLocalCodexConfig(root)).hasSubscriptionEndpointOverride).toBe(true)
+})
+
 it('uses the selected Codex profile as the effective default', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-local-codex-'))
   roots.push(root)

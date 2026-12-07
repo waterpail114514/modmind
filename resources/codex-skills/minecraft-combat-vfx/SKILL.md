@@ -1,9 +1,11 @@
 ---
 name: minecraft-combat-vfx
-description: Design, explain, implement, or tune Java Minecraft combat visuals from characters, projectiles, and the environment. Use for weapon trails, shields, area warnings, beams, impact frames, and kill flashes.
+description: Design, implement and tune Minecraft effects, including Photon projects, weapon trails, pixel flames, cinematic cues, arcane seals, glitch materials and impact feedback.
 ---
 
 # Minecraft 战斗特效
+
+用户说“双层刀光”“冰晶法阵”“先亮地面再落下光柱”时，可直接从特效工程的同名模板起步。通过 `modmind_photon_project_query` 的 `list` 读取当前版本提供的模板，用 `modmind_photon_project_edit` 的 `create` 同时传入 `file` 和 `preset`，再按用户要求改颜色、时间或位置。空白工程省略 `preset`。像素附焰、故障材质、秘法和大型演出按需读[分层制作方法](references/layered-effects.md)。
 
 先讲清四件事：效果从哪里产生，跟随谁或固定在哪里，谁要看见，哪个事件让它变化或结束。来源可以是角色、投射物或场景机关。用户只问设计时，用他描述的招式串起这四件事，说明画面变化会让观察者读懂什么。要求实现时，再查项目版本、渲染入口及可用工具。
 

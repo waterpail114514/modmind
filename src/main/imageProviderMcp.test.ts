@@ -47,11 +47,12 @@ it('uses independent image leases through packaged feature discovery and actual 
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const getHostedLease = vi.fn(async () => ({ baseUrl: `${origin}/v1`, apiKey: 'temporary-image-only', model: 'lease-image-model', provider: 'ls' as const, jobId: 'lease-job', reservedCredits: 1 }))
-  const getHostedImageProvider = vi.fn(async () => ({ available: true, model: 'lease-image-model', provider: 'ls' }))
+  const getHostedImageProvider = vi.fn(async () => ({ available: true, models: ['lease-image-model'], model: 'lease-image-model', provider: 'ls' }))
+  const confirmConnectionChange = vi.fn(async () => true)
   const runtime = { networkRequest, downloadActivityService }
   const plugins = new FeaturePluginService(path.join(root, 'features'), {
     requireFrom: path.resolve('package.json'), capabilities: { runtime, downloadActivities: downloadActivityService.downloadActivities },
-    options: () => ({ userDataDir: path.join(root, 'settings'), projectRoot: () => activeProject.path, getHostedLease, getHostedImageProvider, host: { requireProject: () => activeProject, event: () => ({}) } }),
+    options: () => ({ userDataDir: path.join(root, 'settings'), projectRoot: () => activeProject.path, getHostedLease, getHostedImageProvider, confirmConnectionChange, host: { requireProject: () => activeProject, event: () => ({}) } }),
     busy: () => false, changed: () => {}, project: () => activeProject, projectRoot: () => activeProject.path
   })
   const bridges: ModMindBridge[] = [], children: ChildProcessWithoutNullStreams[] = []
@@ -81,18 +82,37 @@ it('uses independent image leases through packaged feature discovery and actual 
     await plugins.initialize([{ id: 'image-studio', directory }])
     expect(plugins.catalog().find(entry => entry.id === 'image-studio')?.available).toBe(true)
     const child = await connect(), readOnly = await connect(true)
-    expect(JSON.stringify(await rpc(child, ++id, 'tools/list'))).toContain('modmind_image_generate')
+    const listed = JSON.stringify(await rpc(child, ++id, 'tools/list'))
+    expect(listed).toContain('modmind_image_generate')
+    expect(listed).toContain('modmind_image_select_connection')
+    expect(listed).not.toContain('configure-custom-api')
+    expect(JSON.stringify(await rpc(readOnly, ++id, 'tools/list'))).not.toContain('modmind_image_select_connection')
     const call = (name: string, args: object) => rpc(child, ++id, 'tools/call', { name, arguments: args })
-    const info = await call('modmind_image_studio_info', { includeModels: true })
-    expect(JSON.stringify(info)).toContain('lease-image-model'); expect(getHostedImageProvider).toHaveBeenCalledOnce(); expect(getHostedLease).not.toHaveBeenCalled()
+    const info = await call('modmind_image_studio_info', { includeModels: true, imageProvider: 'ls' })
+    expect(JSON.stringify(info)).toContain('lease-image-model'); expect(getHostedImageProvider).toHaveBeenCalledWith('ls'); expect(getHostedLease).not.toHaveBeenCalled()
+    const unpack = (value: any) => JSON.parse(value.result.content[0].text)
+    const select = { connection: 'hosted', imageProvider: 'ls', model: 'lease-image-model', expectedRevision: unpack(info).selection.revision }
+    const deniedSelection = await rpc(readOnly, ++id, 'tools/call', {name:'modmind_image_select_connection', arguments:select})
+    expect(deniedSelection.result.isError).toBe(true)
+    expect(confirmConnectionChange).not.toHaveBeenCalled()
+    confirmConnectionChange.mockResolvedValueOnce(false)
+    expect((await call('modmind_image_select_connection', select)).result.isError).toBe(true)
+    expect(unpack(await call('modmind_image_studio_info', {})).selection.saved).toBe(false)
+    expect((await call('modmind_image_select_connection', {...select, model:'fabricated'})).result.isError).toBe(true)
+    expect((await call('modmind_image_select_connection', select)).result.isError).not.toBe(true)
+    expect(unpack(await call('modmind_image_studio_info', {})).selection).toMatchObject({ saved: true, model: select.model, imageProvider:'ls' })
+    expect((await call('modmind_image_select_connection', select)).result.isError).toBe(true)
+    expect((await call('modmind_image_generate', {prompt:'test', imageProvider:'ls', model:'absent'})).result.isError).toBe(true)
+    expect(getHostedLease).not.toHaveBeenCalled()
     const referenceImage = `data:image/png;base64,${png.toString('base64')}`
-    const output = await call('modmind_image_generate', { prompt: 'edit original', model: 'stale-model', referenceImage })
+    const output = await call('modmind_image_generate', { prompt: 'edit original', referenceImage })
     expect(output.result.isError).not.toBe(true)
     const result = JSON.parse(output.result.content[0].text)
     expect(result.success).toBe(true); expect(result.files).toHaveLength(1)
     expect(await fs.readFile(path.join(root, result.files[0]))).toEqual(png)
     expect(received[0]).toMatchObject({ path: '/v1/images/edits', auth: 'Bearer temporary-image-only' })
     expect(received[0].form.get('model')).toBe('lease-image-model'); expect(received[0].form.get('stream')).toBe('true')
+    expect(getHostedLease).toHaveBeenCalledWith(expect.objectContaining({ imageProvider:'ls', model: select.model }), undefined, undefined)
     expect(Buffer.from(await (received[0].form.get('image') as File).arrayBuffer())).toEqual(png)
     expect(JSON.parse(await fs.readFile(path.join(root, 'settings/image-studio-history.json'), 'utf8'))[0].model).toBe('lease-image-model')
     const invalid = await call('modmind_image_generate', { prompt: 'invalid', referenceImage: 'invalid' })

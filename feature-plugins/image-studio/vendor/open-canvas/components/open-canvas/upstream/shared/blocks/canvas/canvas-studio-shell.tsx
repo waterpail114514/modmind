@@ -3,6 +3,7 @@ import './canvas-shell.css';
 /* eslint-disable @next/next/no-img-element -- Canvas media is stored in this browser as data/blob URLs. */
 
 import { canvasFetch } from '../../../../../../lib/open-canvas/runtime';
+import { TextPresetSelect } from '../../../../text-preset-select';
 import { ImageComposer } from '../../../../image-composer';
 import { StudioControls } from '../../../../studio-controls';
 import { CanvasCommandMenu } from '../../../../canvas-command-menu';
@@ -44,6 +45,7 @@ import {
   Download,
   Expand,
   ExternalLink,
+  FolderPlus,
   Headphones,
   Image as ImageIcon,
   ImagePlus,
@@ -68,7 +70,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { canvasTextModels } from '../../../../../../lib/open-canvas/catalog';
+import { canvasImageModel, canvasTextModels } from '../../../../../../lib/open-canvas/catalog';
 import { AIMediaType } from '../../../extensions/ai/types';
 import { CanvasMediaControl } from './canvas-media-control';
 import { LazyVideo } from '../common/lazy-video';
@@ -3580,16 +3582,40 @@ function CanvasStudioInner({
   const [rightSelectionRect, setRightSelectionRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [canvasViewportWidth, setCanvasViewportWidth] = useState(800);
   const [canvasViewportHeight, setCanvasViewportHeight] = useState(600);
+  const frameNode = useCallback((node: CanvasFlowNode) => {
+    const view = canvasViewportRef.current;
+    if (!view?.clientHeight || !view.clientWidth) return;
+    const current = reactFlow.getViewport();
+    const width = node.measured?.width || node.width || 340;
+    const height = node.measured?.height || node.height || 260;
+    const header = node.data.nodeType === 'image' ? 116 : 84;
+    const footer = node.data.nodeType === 'text' ? Math.min(340, view.clientHeight * .53) : Math.min(270, view.clientHeight * .44);
+    const zoom = Math.max(.25, Math.min(current.zoom, (view.clientHeight - header - footer) / height, (view.clientWidth - 48) / width));
+    const center = current.x + (node.position.x + width / 2) * current.zoom;
+    const left = Math.max(24, Math.min(center - width * zoom / 2, view.clientWidth - width * zoom - 24));
+    const top = Math.max(header, Math.min(node.position.y * current.zoom + current.y, view.clientHeight - footer - height * zoom));
+    const x = left - node.position.x * zoom, y = top - node.position.y * zoom;
+    if (Math.abs(x - current.x) > .5 || Math.abs(y - current.y) > .5 || zoom !== current.zoom) {
+      void reactFlow.setViewport({ x, y, zoom });
+    }
+  }, [reactFlow]);
   useEffect(() => {
     const element = canvasViewportRef.current;
     if (!element) return;
+    let previousWidth = 0, previousHeight = 0;
     const observer = new ResizeObserver(entries => {
-      setCanvasViewportWidth(entries[0]?.contentRect.width || 800);
-      setCanvasViewportHeight(entries[0]?.contentRect.height || 600);
+      const { width, height } = entries[0].contentRect;
+      if (!width || !height || (width === previousWidth && height === previousHeight)) return;
+      previousWidth = width;
+      previousHeight = height;
+      setCanvasViewportWidth(width);
+      setCanvasViewportHeight(height);
+      const selection = useCanvasStore.getState().nodes.filter(node => node.selected);
+      if (selection.length === 1) frameNode(selection[0]);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [frameNode]);
   const dragDepthRef = useRef(0);
   const graph = useMemo(() => buildCanvasGraphFromFlow({
     nodes,
@@ -3603,7 +3629,19 @@ function CanvasStudioInner({
     : null;
   const selectedNodes = nodes.filter((node) => node.selected);
   const selectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
-  const selectedNodeData = selectedNode?.data || null;
+  const lastMeasured = useRef<{ id: string; height?: number } | null>(null);
+  useLayoutEffect(() => {
+    const previous = lastMeasured.current;
+    lastMeasured.current = selectedNode ? { id: selectedNode.id, height: selectedNode.measured?.height } : null;
+    if (selectedNode && previous?.id === selectedNode.id && previous.height !== selectedNode.measured?.height && !selectedNode.dragging && !selectedNode.resizing) frameNode(selectedNode);
+  }, [selectedNode, frameNode]);
+  const storedNodeData = selectedNode?.data || null;
+  const imageModel = storedNodeData?.nodeType === 'image' ? canvasImageModel(storedNodeData.model) : '';
+  const selectedNodeData = useMemo(() =>
+    storedNodeData?.nodeType === 'image' && storedNodeData.model !== imageModel
+      ? { ...storedNodeData, model: imageModel }
+      : storedNodeData,
+  [storedNodeData, imageModel]);
   const selectedDescriptor =
     selectedNode && selectedNode.data.nodeType !== 'note'
       ? buildCanvasNodeTaskDescriptor(graph, selectedNode.id)
@@ -4710,6 +4748,10 @@ function CanvasStudioInner({
     }
 
     useCanvasStore.getState().endHistory();
+    if (result.ok) requestAnimationFrame(() => {
+      const created = useCanvasStore.getState().nodes.find(node => node.id === result.nodeId && node.selected);
+      if (created) frameNode(created);
+    });
     return result;
   };
 
@@ -5877,6 +5919,12 @@ function CanvasStudioInner({
               nodeType: getCanvasNodeTypeLabel(t, selectedNodeData.nodeType),
             })
     : '';
+  function changeTextInput(plainText: string, presetId?: string) {
+    const hasFixedPrompt = plainText.trim() && selectedNodeData?.errorMessage &&
+      translateCanvasRuntimeMessage(t, selectedNodeData.errorMessage) === canvasT(t, 'runtime.promptRequired');
+    handleSelectedNodeChange({ plainText, prompt: '', ...(presetId === undefined ? {} : { presetId }),
+      ...(hasFixedPrompt ? { errorMessage: null, status: 'idle' } : {}) });
+  }
   const selectedNodeEditorOverlay = (() => {
     if (!selectedNode || !selectedNodeData || nodeInteracting || isPanning || selectedNodes.some(node => node.dragging || node.resizing)) {
       return null;
@@ -5885,7 +5933,7 @@ function CanvasStudioInner({
     const nodeWidth = selectedNode.measured?.width || selectedNode.width || 340;
     const nodeHeight =
       selectedNode.measured?.height || selectedNode.height || 260;
-    const overlayWidth = Math.min(selectedNodeData.nodeType === 'image' ? 760 : 680, Math.max(260, canvasViewportWidth - 32));
+    const overlayWidth = Math.min(selectedNodeData.nodeType === 'image' ? 920 : 820, Math.max(260, canvasViewportWidth - 32));
     const centerX =
       selectedNode.position.x * liveViewport.zoom +
       liveViewport.x +
@@ -5898,10 +5946,11 @@ function CanvasStudioInner({
     if (nodeBottom + 16 >= canvasViewportHeight || nodeBottom < 0 || centerX + nodeWidth * liveViewport.zoom / 2 < 0 || centerX - nodeWidth * liveViewport.zoom / 2 > canvasViewportWidth) return null;
     return {
       left: Math.max(overlayWidth / 2 + 16, Math.min(centerX, canvasViewportWidth - overlayWidth / 2 - 16)),
-      top: Math.max(16, Math.min(nodeBottom + 16, canvasViewportHeight - 330)),
+      top: nodeBottom + 16,
       width: overlayWidth,
     };
-  })();  const selectedEditableImage =
+  })();
+  const selectedEditableImage =
     selectedNode && selectedNodeData?.nodeType === 'image'
       ? (() => {
           const selectedMedia = selectedNodeData.image;
@@ -5919,6 +5968,12 @@ function CanvasStudioInner({
           return getEditableCanvasImage(t, selectedNodeData);
         })()
       : null;
+  function openImageAction(action: 'edit' | 'process' | 'save' | 'project') {
+    if (!selectedEditableImage) return;
+    window.dispatchEvent(new CustomEvent('modmind-canvas-image-action', {
+      detail: { action, nodeId: selectedNode?.id, canvasId: useCanvasStore.getState().canvasId, url: selectedEditableImage.media.url, model: selectedNodeData?.model, title: selectedEditableImage.title }
+    }));
+  }
   const selectedNodeActionOverlay = (() => {
     if (
       !selectedNode ||
@@ -5936,7 +5991,7 @@ function CanvasStudioInner({
       liveViewport.x +
       (nodeWidth * liveViewport.zoom) / 2;
 
-    if (nodeTop < 122 || nodeTop > canvasViewportHeight || centerX + nodeWidth * liveViewport.zoom / 2 < 0 || centerX - nodeWidth * liveViewport.zoom / 2 > canvasViewportWidth) return null;
+    if (nodeTop < 72 || nodeTop > canvasViewportHeight || centerX + nodeWidth * liveViewport.zoom / 2 < 0 || centerX - nodeWidth * liveViewport.zoom / 2 > canvasViewportWidth) return null;
     return {
       left: Math.max(170, Math.min(centerX, canvasViewportWidth - 170)),
       top: nodeTop - 36,
@@ -6084,6 +6139,7 @@ function CanvasStudioInner({
           nodesDraggable={!panMode}
           deleteKeyCode={null}
           panActivationKeyCode={null}
+          onNodeClick={(event, node) => { if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !(event.target as HTMLElement).closest("input,select,textarea,.canvas-node-handle,.react-flow__resize-control")) frameNode(node); }}
           onNodeDoubleClick={handleNodeDoubleClick}
           onNodeContextMenu={handleNodeContextMenu}
           onEdgeContextMenu={handleEdgeContextMenu}
@@ -6130,25 +6186,12 @@ function CanvasStudioInner({
               }}
             >
               <div className="oc-image-actions rounded-2xl border border-white/10 bg-[#111111]/95 p-1.5 shadow-[0_20px_56px_rgba(0,0,0,0.42)] backdrop-blur-xl">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    if (!selectedEditableImage) {
-                      return;
-                    }
-
-                    window.dispatchEvent(new CustomEvent('modmind-canvas-image-action', {detail:{action:'process',url:selectedEditableImage.media.url,model:selectedNodeData?.model,title:selectedEditableImage.title}}));
-                  }}
-                  className="h-9 w-[104px] rounded-xl text-white/82 hover:bg-white/10 hover:text-white"
-                >
-                  <Pencil className="size-4" />
-                  送去处理
-                </Button>
-                <button onClick={() => updateNodeData(selectedNode.id, { referenceImage: selectedEditableImage.media })}><ImagePlus size={14} />用作参考图</button>
-                <button aria-label="预览图片" onClick={() => setImagePreview({ images: [selectedEditableImage.media], activeIndex: 0, title: selectedEditableImage.title })}><Expand size={14} /></button>
-                <a href={selectedEditableImage.media.url} download="canvas-image.png" aria-label="下载图片"><Download size={14} /></a>
+                <button title="编辑图片" onClick={() => openImageAction('edit')}><Pencil size={14} />编辑</button>
+                <button aria-label="送去处理" title="送去处理" onClick={() => openImageAction('process')}><SlidersHorizontal size={14} />处理</button>
+                <button aria-label="用作参考图" title="用作参考图" onClick={() => updateNodeData(selectedNode.id, { referenceImage: selectedEditableImage.media })}><ImagePlus size={14} /></button>
+                <button aria-label="预览图片" title="预览图片" onClick={() => setImagePreview({ images: [selectedEditableImage.media], activeIndex: 0, title: selectedEditableImage.title })}><Expand size={14} /></button>
+                <button aria-label="另存为" title="另存为" onClick={() => openImageAction('save')}><Download size={14} /></button>
+                <button aria-label="加入项目" title="加入项目" onClick={() => openImageAction('project')}><FolderPlus size={14} /></button>
               </div>
             </Panel>
           ) : null}
@@ -6174,7 +6217,10 @@ function CanvasStudioInner({
                     busy={conflictDetected || executingNodeId === selectedNode.id || selectedNodeData.status === 'queued' || selectedNodeData.status === 'running'} canGenerate={!!selectedDescriptor && 'kind' in selectedDescriptor}
                     onChange={handleSelectedNodeChange} onModelChange={handleSelectedImageModelChange} onRemoveReference={handleRemoveReference} onGenerate={() => void handleExecuteSelectedNode()} />
                 ) : selectedNodeData.nodeType === 'text' ? (
-                  <label className="oc-field">提示词文本<Textarea aria-label="提示词文本" value={selectedNodeData.plainText} onChange={event => handleSelectedNodeChange({plainText:event.target.value,prompt:''})} rows={5} /></label>                ) : selectedNodeData.nodeType === 'note' ? (
+                  <div className="oc-text-composer"><label className="oc-field">提示词文本<Textarea aria-label="提示词文本" value={selectedNodeData.plainText} onChange={event => changeTextInput(event.target.value)} rows={5} /></label>
+                    <TextPresetSelect presetId={selectedNodeData.presetId} text={selectedNodeData.plainText} onChange={(presetId, plainText) => changeTextInput(plainText, presetId)} />
+                  </div>
+                ) : selectedNodeData.nodeType === 'note' ? (
                   <div className="rounded-[22px] border border-amber-200/12 bg-amber-200/[0.05] p-3 text-sm leading-6 text-white/70">
                     {canvasT(t, 'studio.noteEditorHint')}
                   </div>
@@ -6879,14 +6925,14 @@ function CanvasStudioInner({
                 )}
 
                 {executionError ? (
-                  <div className="mt-3 flex items-start gap-2 rounded-2xl border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                  <div className="oc-node-notice" role="status">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                     <p>{executionError}</p>
                   </div>
                 ) : null}
 
                 {selectedNodeData.errorMessage ? (
-                  <div className="mt-3 flex items-start gap-2 rounded-2xl border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+                  <div className="oc-node-notice oc-node-error" role="alert">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                     <p>
                       {translateCanvasRuntimeMessage(

@@ -86,7 +86,7 @@ function PromptDialog({ request, onResolve }: { request: PromptDialogOptions; on
         <div><h2 id={`${id}-title`}>{request.title}</h2>{request.message ? <p>{request.message}</p> : null}</div>
         <button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={() => onResolve(null)}><X size={16} /></button>
       </div>
-      <label className="interaction-dialog-field"><span>{request.inputLabel ?? '内容'}</span><input ref={inputRef} value={value} placeholder={request.placeholder} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); submit() } }} /></label>
+      <label className="interaction-dialog-field"><span>{request.inputLabel ?? '内容'}</span><input ref={inputRef} value={value} placeholder={request.placeholder} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (value.trim()) submit() } }} /></label>
       <div className="dialog-footer interaction-dialog-footer">
         <button className="secondary-button" type="button" onClick={() => onResolve(null)}>取消</button>
         <button className="primary-button" type="button" disabled={!value.trim()} onClick={submit}><Pencil size={15} />{request.confirmLabel ?? '确定'}</button>

@@ -1,4 +1,5 @@
 // main.js —— 产品装配：资源 → 视口 → 编辑栈 → 物品栏 → 工具栏/鼠标/键盘 → 导入导出。
+import { structureFrom, statesOfBuild, sceneWarnings } from './structure-scene.js';
 import { buildResources } from './resources.js';
 import { createViewport, lineCells, CHUNK_SIZE } from './viewport.js';
 import { createInventory } from './inventory.js';
@@ -11,6 +12,7 @@ import { BLOCK_DEFAULTS } from './block-defaults.generated.js';   // 构建时�
 import { loadRegistryDefaults } from './registry.js';
 import { importBuilding, exportBuilding, download, materialRows, materialsCsv, structureToBuildJson } from './io.js';
 import { createViewCube } from './viewcube.js';
+import { bindFirstPerson } from './first-person.js';
 import * as projects from './document-projects.js';
 import { hostPrompt, hostConfirm } from './host.js';
 
@@ -112,6 +114,8 @@ function on(target, type, fn, opts) {
 }
 /** 供功能包入口在组件卸载时调用（独立网页模式没人调也无害） */
 export function shutdown() {
+  state.firstPerson?.exit();
+  state.firstPerson = null;
   for (const f of TEARDOWN.splice(0)) f();
   const saved = flushSave();
   dismissToast();
@@ -153,23 +157,6 @@ function syncBackdrop() {
   } catch { /* 取不到就保持默认底色 */ }
 }
 
-// ---------------------------------------------------------------- 由 build.json 建 Structure
-function structureFrom(build, D) {
-  const [sx, sy, sz] = build.size;
-  const st = new D.Structure([sx, sy, sz]);
-  const isAir = (id) => /(^|:)air$|cave_air$|void_air$/.test(id);
-  // ★ 三个计数器**分开**（审核员 B5/B6）：出界丢弃、调色板越界（数据损坏）、空气，三者含义完全不同，
-  //   合在一个数里用户就会"查错方向"。以前这里 `catch { /* 忽略 */ }`、`if (!p) continue` 全是静默的。
-  let placed = 0, skippedAir = 0, skippedBadRef = 0, skippedOutOfBounds = 0;
-  for (const b of build.blocks) {
-    const p = build.palette[b.state];
-    if (!p) { skippedBadRef++; continue; }
-    if (isAir(p.Name)) { skippedAir++; continue; }
-    try { st.addBlock(b.pos, p.Name, p.Properties || {}); placed++; } catch { skippedOutOfBounds++; }
-  }
-  return { st, placed, skippedAir, skippedBadRef, skippedOutOfBounds };
-}
-
 /**
  * 应用一次「切到 target 层」—— **2026-10-12 重构：只设一个上限，零重建**。
  *
@@ -202,6 +189,7 @@ function mergeChunks(a, b) {
 
 // ---------------------------------------------------------------- 载入建筑
 function loadBuild(build, label) {
+  state.firstPerson?.exit();
   state.build = build;
   const { st, placed, skippedAir, skippedBadRef, skippedOutOfBounds } = structureFrom(build, D);
   state.source = st;
@@ -570,11 +558,7 @@ async function ensureBlockDefaults(id) {
   return p;
 }
 
-function statesOfBuild(build) {
-  const out = new Set();
-  for (const p of build?.palette || []) if (p && p.Name) out.add(stateStringOf(p.Name, p.Properties || {}));
-  return [...out];
-}
+
 function setStat(res) {
   const el = $('stat');
   if (!el) return;                    // 状态行已收敛为一条，资源统计不再是必备字段
@@ -608,13 +592,7 @@ async function applyScene(scene, want) {
   return { ...r, onDemand: true };
 }
 function reportScene(scene,resources) {
-  const notes=[];
-  if(scene.simplifiedBlocks?.length)notes.push(`${scene.simplifiedBlocks.length} 种方块使用简化外观`);
-  if(scene.unknownStates?.length)notes.push(`${scene.unknownStates.length} 种方块状态在当前实例中不存在`);
-  if(scene.flags?.noModel?.length)notes.push(`${scene.flags.noModel.length} 种方块没有静态模型`);
-  if(scene.stats?.missingTextures)notes.push(`缺少 ${scene.stats.missingTextures} 张贴图`);
-  if(scene.stats?.atlasFull)notes.push(`${scene.stats.atlasFull} 张贴图超出图集容量`);
-  if(resources?.skipped?.length)notes.push(`${resources.skipped.length} 条模型定义无法解析`);
+  const notes = sceneWarnings(scene,resources);
   const warning=$('resourceStatus');
   if(warning){warning.hidden=!notes.length;warning.textContent=notes.join('；');}
   if(rootNode().host){rootNode().host.dataset.renderWarnings=JSON.stringify(notes);rootNode().host.dataset.sceneReady='true';}
@@ -750,7 +728,7 @@ const emptyBuild = (name) => ({
 });
 function snapshotOf() {
   if (!state.source || !state.edit) return null;
-  return { ...state.build, ...structureToBuildJson(state.source, {
+  return { ...state.build, ...(state.source.previewFrames && {frames:state.source.previewFrames}), ...structureToBuildJson(state.source, {
     name: (state.build && state.build.name) || '编辑会话', format: 'autosave', source: 'autosave',
   }), dataVersion:state.build?.dataVersion || state.resourceDataVersion, stats:{blocks:state.source.getBlocks().length} };
 }
@@ -1060,6 +1038,7 @@ function shiftWorld(dx, dy, dz, target) {
   const [sx, sy, sz] = st.size;
   const nsize = target || [sx + dx, sy + dy, sz + dz];
   const next = new D.Structure(nsize, st.palette.slice(), []);
+  next.previewFrames = (st.previewFrames || []).map(f=>({...f,pos:[f.pos[0]+dx,f.pos[1]+dy,f.pos[2]+dz]}));
   for (const b of st.getBlocks()) {
     next.addBlock([b.pos[0] + dx, b.pos[1] + dy, b.pos[2] + dz], b.state.getName().toString(), b.state.getProperties() || {});
   }
@@ -1439,7 +1418,7 @@ export async function boot() {
       feel: FEEL,                        // ★ 手感实验室（无 ?feel=1 时 damping=0 / 全 false，行为与旧版一致）
     });
     state.vp.startLoop();                // 持续帧循环（不再按需重绘，避免闪屏）
-    if (state.vp.setFrameCallback) state.vp.setFrameCallback(updateAxisGizmo);   // 坐标轴指示器（每帧更新）
+    state.vp.setFrameCallback(() => { state.firstPerson?.tick(); updateAxisGizmo(); });
     mountFeelPanel();                    // ★ 手感实验室面板（仅 ?feel=1；幂等）
     startFeelTicks();                    // ★ WASD 平滑移动的每帧推进（仅 ?feel=1）
     syncBackdrop();                      // 视口底色跟随宿主主题
@@ -1608,6 +1587,20 @@ function bindViewportInput(canvas) {
     canvas.style.cursor=state.mode==='pan'?'grab':'crosshair';
     updateStatus();
   }
+  const firstPersonButton = $('firstPersonBtn');
+  if (firstPersonButton) {
+    state.firstPerson = bindFirstPerson({
+      canvas, button:firstPersonButton, hint:$('firstPersonHint'), vp, on,
+      onEnter() {
+        finishDrag(null, true);
+        keysDown.clear();
+        state.hoverPos = null;
+        vp.setGhost(null);
+        vp.setOutline(null);
+      },
+      onError:message => setMsg(message, 'warn')
+    });
+  }
   // E2（P0）：**单次点击最多 1 次编辑**。actAt 是 async 的（放置可能先按需补资源），重复投递的
   // pointerdown（驱动重复注入、双击第二击、触摸+鼠标合成事件）会在极短时间内并发提交 ⇒ 编辑数无端跃升。
   // 120ms 去重窗口：窗口内的第二次"起手"直接丢弃。变异测试：去掉这层去重 ⇒ 闸门 E2 断言必须变红。
@@ -1620,6 +1613,7 @@ function bindViewportInput(canvas) {
     return true;
   };
   on(canvas, 'pointerdown', (e) => {
+    if (state.firstPerson?.active) return;
     if(drag || e.isPrimary===false || ![0,1,2].includes(e.button))return;
     // 手势路由（2026-10-12 按用户要求对齐参考站 mcblock.top）：**右键拖=平移、中键拖=旋转**。
     // 参考站是「左键 旋转 · 右键 平移 · 滚轮 缩放」；我们的左键必须留给工具（摆放/删除/拾取/框选）
@@ -1658,6 +1652,7 @@ function bindViewportInput(canvas) {
     }
   });
   on(window, 'pointermove', (e) => {
+    if (state.firstPerson?.active) return;
     if (drag) {
       if(e.pointerId!==drag.pointerId)return;
       if(!(e.buttons & drag.mask)){finishDrag(e);return;}
@@ -1839,6 +1834,7 @@ function bindViewportInput(canvas) {
     selPreviewAB, syncSelPreview };
   on(canvas, 'wheel', (e) => {
     e.preventDefault();
+    if (state.firstPerson?.active) return;
     if(drag)return; // Keep a drag's camera plane stable until the initiating button is released.
     // 1.12/档，clamp [0.02, 60]（2026-10-11 按用户"不要放大限制"放宽，见 viewport.js）；带上光标坐标 —— feel.zoomCursor 时按"朝光标"缩放
     vp.zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY);
@@ -2173,6 +2169,7 @@ function bindToolbar() {
   state.syncMirrorHead = syncMirrorHead;
   syncMirrorHead();
   on(document, 'keydown', (e) => {
+    if (state.firstPerson?.active) return;
     if (isFeature() && (document.querySelector('[aria-modal="true"]') || !e.composedPath().some(node=>node?.classList?.contains('mcp-host')))) return;
     if($('dlg')?.classList.contains('on')){if(e.key==='Escape'){$('dlg').classList.remove('on');$('matBtn').focus();e.preventDefault();}return;}
     if(e.key==='Escape' && syncGroupOpen)syncGroupOpen(null);

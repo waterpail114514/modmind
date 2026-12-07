@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Save, ShieldCheck, Trash2, WandSparkles } from 'lucide-react'
 import type { ImageStudioSettings } from '../../src/shared/imageStudio'
+import { scannedImageModel } from '../../src/shared/imageStudio'
 import type { DeviceConnectionState } from '../../src/shared/types'
 import { SecretInput } from '../../src/renderer/src/components/SecretInput'
 import { useConfirmDialog } from '../../src/renderer/src/components/InteractionDialogs'
@@ -10,30 +11,38 @@ export default function ImageStudioSettingsPanel({ deviceState, setNotice, onOpe
   const [imageStudioSettings, setImageStudioSettings] = useState<ImageStudioSettings>({ baseUrl: '', model: '', hasStoredKey: false, allowAgentImages: true, autoApproveAgentImages: true, manualHostedConsent: true })
   const [imageModels, setImageModels] = useState<string[]>([])
   const [imageModelsLoading, setImageModelsLoading] = useState(false)
+  const scanId = useRef(0)
   const [imageModelsError, setImageModelsError] = useState('')
   const [imageApiKey, setImageApiKey] = useState('')
   const [imageSettingsSaving, setImageSettingsSaving] = useState(false)
   const imageSettingsSavingRef = useRef(false)
   const [imageSettingsFeedback, setImageSettingsFeedback] = useState('')
-  useEffect(() => { void window.modmind.imageStudio.getSettings().then(setImageStudioSettings).catch(error => setImageSettingsFeedback(errorMessage(error))) }, [deviceState])
   const refreshImageModels = async (): Promise<void> => {
+    const id = ++scanId.current
+    setImageModels([])
     setImageModelsLoading(true)
     setImageModelsError('')
     try {
       const capabilities = await window.modmind.imageStudio.capabilities()
+      if (scanId.current !== id) return
       setImageModels(capabilities.models)
       if (!capabilities.models.length) setImageModelsError('服务未返回模型，请检查图像服务配置。')
     } catch (error) {
-      setImageModels([])
+      if (scanId.current !== id) return
       setImageModelsError(`模型列表加载失败：${errorMessage(error)}`)
     } finally {
-      setImageModelsLoading(false)
+      if (scanId.current === id) setImageModelsLoading(false)
     }
   }
 
   useEffect(() => {
+    let active = true
+    void window.modmind.imageStudio.getSettings().then(saved => {
+      if (active) setImageStudioSettings(saved)
+    }).catch(error => { if (active) setImageSettingsFeedback(errorMessage(error)) })
     void refreshImageModels()
-  }, [])
+    return () => { active = false; scanId.current++ }
+  }, [deviceState.status, deviceState.siteUrl, deviceState.username, deviceState.account, deviceState.providerId, deviceState.modelCatalogRevision])
 
   const saveImageSettings = async (patch: Partial<ImageStudioSettings> & { apiKey?: string; clearApiKey?: boolean }): Promise<void> => {
     if (imageSettingsSavingRef.current) return
@@ -62,15 +71,17 @@ export default function ImageStudioSettingsPanel({ deviceState, setNotice, onOpe
   }
 
   const clearImageApiKey = async (): Promise<void> => {
-    if (!await requestConfirm({ title: '删除已保存的图片 API Key？', message: '删除后图像服务将改用 ModMind 托管额度', confirmLabel: '删除 Key', tone: 'danger' })) return
+    if (!await requestConfirm({ title: '删除已保存的图片 API Key？', message: '使用这把 Key 的项目需要重新配置图片 API，或在画布右上角选择账号额度线路。', confirmLabel: '删除 Key', tone: 'danger' })) return
     await saveImageSettings({ apiKey: '', clearApiKey: true })
   }
 
   return <>
                     <div className="settings-heading"><h2>图像服务</h2></div>
-                    {imageStudioSettings.hasStoredKey && deviceState.provider !== 'custom' ? <div className="settings-actions"><button className="secondary-button compact" type="button" disabled={imageSettingsSaving} onClick={() => void clearImageApiKey()}>切换为额度图像服务</button></div> : null}
                     <div className="image-service-form">
-                      <label className="field-label">图片模型<select value={imageStudioSettings.model} disabled={imageModelsLoading || imageSettingsSaving || imageStudioSettings.syncedFromDevice} onChange={(event) => void saveImageSettings({ model: event.target.value })}>{!imageModels.includes(imageStudioSettings.model) && <option value={imageStudioSettings.model}>{imageStudioSettings.model ? imageStudioSettings.model + '（当前设置）' : '请选择图片模型'}</option>}{imageModels.map((model) => <option key={model} value={model}>{model}</option>)}</select></label>
+                      <label className="field-label">图片模型<select value={scannedImageModel(imageModels, imageStudioSettings.model)} disabled={!imageModels.length || imageModelsLoading || imageSettingsSaving || imageStudioSettings.syncedFromDevice} onChange={(event) => void saveImageSettings({ model: event.target.value })}>
+                        {!imageModels.length && <option value="">{imageModelsLoading ? '正在读取模型…' : '暂无可用模型'}</option>}
+                        {imageModels.map(model => <option key={model} value={model}>{model}</option>)}
+                      </select></label>
                       <div className="settings-actions"><button className="secondary-button compact" type="button" disabled={imageModelsLoading || imageSettingsSaving} onClick={() => void refreshImageModels()}>{imageModelsLoading ? '正在加载模型…' : '刷新模型列表'}</button></div>
                     </div>
                     <div className="settings-connection-status" role="status">{imageSettingsFeedback}</div>

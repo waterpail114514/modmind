@@ -9,68 +9,19 @@ import { OwnedTestPreparation } from '../../../../src/main/ownedTestPreparation'
 import { sameProjectPath } from '../../../../src/main/projectPath'
 import { SerialState } from '../../../../src/main/liveConfiguration'
 import { diagnosticJournal } from '../../../../src/main/diagnosticLog'
-import { assertContentTarget } from '../../../../src/main/contentInstallTransaction'
-import { isSafeModJarFileName } from '../../../../src/main/modpackFilename'
-import { copyNativeTestInstance } from './nativeMinecraftTestService'
+import { copyNativeTestInstance, copySyncedTestInstance } from './testInstanceCopy'
 import { GameControlActions } from './gameControlActions'
+import { loaderFailure, readClientLaunchLog, waitForClientControl } from './clientLaunchLogs'
 import { gameDirectoryForLaunch } from './minecraftLaunchPreferences'
 import type { MinecraftRuntimeManager } from './minecraftRuntime'
 import type { LocalServerManager } from './localServerService'
 import { serverTestClientProject } from './serverCoreService'
 
-const modpackSyncReceipt = 'modmind-pack-sync.json'
-const excludedModpackPaths = new Set([
-  modpackSyncReceipt, '.modmind-game-control', 'runtime.json', 'options.txt', 'servers.dat', 'session.lock',
-  'saves', 'logs', 'crash-reports', 'screenshots', 'launcher-console.log', 'last-clean-exit'
-])
-const invalidOverrideSegment = /[\\:*?"<>|\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
-
-async function copySyncedModpack(projectRoot: string, source: string, directory: string, signal: AbortSignal): Promise<void> {
-  const sourceReceipt = path.join(source, modpackSyncReceipt)
-  const targetReceipt = path.join(directory, modpackSyncReceipt)
-  await assertContentTarget(projectRoot, sourceReceipt)
-  await assertContentTarget(projectRoot, targetReceipt)
-  const receiptText = await fs.readFile(sourceReceipt, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error
-    throw new Error('整合包同步未生成 modmind-pack-sync.json，无法准备隔离测试实例')
-  })
-  const receipt = JSON.parse(receiptText) as { files?: unknown; overrides?: unknown } | null
-  if (!receipt || !Array.isArray(receipt.files) || !receipt.files.every(isSafeModJarFileName) || !Array.isArray(receipt.overrides)) {
-    throw new Error('整合包同步清单无效，无法准备隔离测试实例')
-  }
-
-  const files = new Set(receipt.files.map(name => 'mods/' + name))
-  for (const relative of receipt.overrides) {
-    if (typeof relative !== 'string') throw new Error('整合包同步清单包含无效的客户端覆盖路径')
-    const segments = relative.split('/')
-    if (segments.some(part => !part || invalidOverrideSegment.test(part))) {
-      throw new Error('整合包同步清单包含无效的客户端覆盖路径')
-    }
-    if (!excludedModpackPaths.has(segments[0].toLowerCase())) files.add(relative)
-  }
-
-  for (const relative of files) {
-    signal.throwIfAborted()
-    const from = path.join(source, relative)
-    const to = path.join(directory, relative)
-    await assertContentTarget(source, from)
-    await assertContentTarget(directory, to)
-    await fs.mkdir(path.dirname(to), { recursive: true })
-    await fs.copyFile(from, to).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      throw new Error('整合包同步实例缺少文件：' + relative)
-    })
-  }
-  signal.throwIfAborted()
-  await fs.mkdir(directory, { recursive: true })
-  await fs.writeFile(targetReceipt, receiptText, { flag: 'wx' })
-}
-
 type Runtime = Pick<MinecraftRuntimeManager, 'getState' | 'launch' | 'stop' | 'getBackgroundGameControl'>
 interface Dependencies {
   currentProject: () => ProjectInfo | null
   build: (project: ProjectInfo, signal?: AbortSignal) => Promise<MinecraftManagedMod>
-  modpackInstanceDirectory: (project: ProjectInfo) => string
+  instanceRoot: (project: ProjectInfo) => string
   createRuntime: (project: ProjectInfo, directory: string, vanilla: boolean) => Runtime | Promise<Runtime>
   server?: () => LocalServerManager
   withResources?: (operation: () => Promise<unknown>, signal: AbortSignal) => Promise<unknown>
@@ -139,7 +90,8 @@ export class BackgroundMinecraftTestService {
       player = available[0] ?? matching.at(-1)
     }
     if (!player) throw new Error('测试会话已过期，请读取当前会话')
-    if (signal && !player.owns(signal) && !(category === 'session' && input.operation === 'state')) throw new Error('该玩家由其他任务持有')
+    const readOnly = category === 'session' && input.operation === 'state' || category === 'observe' && input.operation === 'logs'
+    if (signal && !player.owns(signal) && !readOnly) throw new Error('该玩家由其他任务持有')
     return player.execute(project, category, input, signal)
   }
 }
@@ -148,6 +100,7 @@ class BackgroundPlayer {
   private preparation = new OwnedTestPreparation()
   private lane = new SerialState()
   private session?: Session
+  private lastLogs?: { id: string; directory: string }
   private stopping?: Promise<void>
   constructor(private readonly dependencies: Dependencies) {}
   private username?: string
@@ -190,6 +143,9 @@ class BackgroundPlayer {
       if (preparing) { void stopping.catch(() => undefined); return { sessionId: this.preparation.id, status: 'cancelling', stopped: false } }
       await stopping; return { status: 'stopped', stopped: true }
     }
+    if (category === 'observe' && input.operation === 'logs' && this.lastLogs && this.lastLogs.id === input.sessionId) {
+      return { sessionId: this.lastLogs.id, logs: await readClientLaunchLog(this.lastLogs.directory, input.after) }
+    }
     const session = this.require(project, input.sessionId)
     const combined = signal ? AbortSignal.any([signal, session.controller.signal]) : session.controller.signal
     if (!session.actions || !session.runtime.getState().running) throw new Error('后台客户端尚未就绪或已退出')
@@ -203,7 +159,6 @@ class BackgroundPlayer {
     if (category === 'action') return { sessionId: session.id, ...await session.actions.action(input, combined) }
     if (category === 'observe') {
       if (input.operation === 'result') return { sessionId: session.id, ...session.actions.result(input.requestId) }
-      if (input.operation === 'logs') return this.logs(session, input.after)
       return { sessionId: session.id, observation: await this.state(combined), semanticGui: false, instruction: 'Use test_capture to inspect the actual screen.' }
     }
     if (category === 'scenario') throw new Error('后台桥不生成游戏语义断言；请使用 test_action 的 batch，再读取真实截图判断')
@@ -238,6 +193,7 @@ class BackgroundPlayer {
     const launchDirectory = gameDirectoryForLaunch(directory, !vanilla && input.withoutProjectMod === true)
     const session: Session = { id, project: { ...project }, directory: launchDirectory, runtime, controller, owner, phase: 'preparing' }
     this.session = session
+    this.lastLogs = { id, directory: launchDirectory }
     const abort = () => { controller.abort(); void this.stop().catch(() => undefined) }
     owner?.addEventListener('abort', abort, { once: true }); session.releaseAbort = () => owner?.removeEventListener('abort', abort)
     try {
@@ -248,13 +204,9 @@ class BackgroundPlayer {
             await copyNativeTestInstance(modServer.modClientSnapshot(target), directory)
             return
           }
-          const artifact = await this.dependencies.build(project, combined)
+          await this.dependencies.build(project, combined)
           combined.throwIfAborted()
-          if (project.kind === 'modpack') {
-            await copySyncedModpack(project.path, this.dependencies.modpackInstanceDirectory(project), directory, combined)
-          } else {
-            await copyNativeTestInstance(path.dirname(path.dirname(artifact.path)), directory)
-          }
+          await copySyncedTestInstance(project, this.dependencies.instanceRoot(project), directory, combined)
         }
         if (this.dependencies.withResources) await this.dependencies.withResources(prepare, combined); else await prepare()
       }
@@ -297,7 +249,7 @@ class BackgroundPlayer {
       await this.phase(session, 'connecting')
       combined.throwIfAborted()
       const bridge = runtime.getBackgroundGameControl()
-      await bridge.waitUntilReady(combined, Number(input.readyTimeoutMs ?? 300_000))
+      await waitForClientControl(launchDirectory, combined, signal => bridge.waitUntilReady(signal, Number(input.readyTimeoutMs ?? 300_000)))
       bridge.assertProject(project.path)
       if (modServer && joinCursor !== undefined) {
         await this.phase(session, 'joining')
@@ -309,7 +261,13 @@ class BackgroundPlayer {
       session.heartbeat = setInterval(() => { if (!controller.signal.aborted) void bridge.status().catch(() => undefined) }, 2000); session.heartbeat.unref()
       await this.phase(session, 'ready')
       return this.snapshot()
-    } catch (error) { await this.phase(session, combined.aborted ? 'cancelled' : 'failed'); await this.cleanup(); throw error }
+    } catch (error) {
+      const detail = !combined.aborted && ['launching', 'connecting'].includes(session.phase)
+        ? await loaderFailure(launchDirectory).catch(() => undefined) : undefined
+      await this.phase(session, combined.aborted ? 'cancelled' : 'failed')
+      await this.cleanup()
+      throw detail ? new Error(detail) : error
+    }
   }
   stop(): Promise<void> {
     if (this.stopping) return this.stopping
@@ -326,15 +284,5 @@ class BackgroundPlayer {
     await session.runtime.stop()
     if (session.serverOwned && this.dependencies.server) { const server = this.dependencies.server(); if (server.getState().sessionId === session.serverId) await server.stop() }
     session.releaseAbort?.(); this.session = undefined
-  }
-  private async logs(session: Session, after: unknown) {
-    if (after !== undefined && (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)) throw new Error('日志游标无效')
-    const file = path.join(session.directory, 'logs', 'latest.log')
-    const handle = await fs.open(file, 'r').catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return fs.open(path.join(session.directory, 'launcher-console.log'), 'r')
-    })
-    try { const stat = await handle.stat(); const start = Math.max(0, Math.min(Number(after ?? 0), stat.size), stat.size - 65536); const bytes = Buffer.alloc(Math.min(65536, stat.size - start)); const read = await handle.read(bytes, 0, bytes.length, start); return { sessionId: session.id, logs: { text: bytes.subarray(0, read.bytesRead).toString('utf8'), cursor: start + read.bytesRead, truncated: start > Number(after ?? 0) } } }
-    finally { await handle.close() }
   }
 }

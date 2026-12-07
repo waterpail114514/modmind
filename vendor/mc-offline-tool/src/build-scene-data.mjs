@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = 'e:/AI工作台/mc-offline-tool';
+const ROOT = path.resolve(import.meta.dirname, '..');
 const VIEWER = path.join(ROOT, '.work/viewer');
 const TEXSRC = path.join(ROOT, '.work/probe-01/.modmind/voxel-capture/textures');
 const OUT = path.join(ROOT, 'scene-data');

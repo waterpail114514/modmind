@@ -4,7 +4,7 @@
 // 设计约束：不改动用户原实例；所有可写内容都落在 --game-dir 指向的隔离目录。
 //
 // 用法：
-//   node launch.mjs --mc-root <E:\mc\.minecraft> --version-json <...json> \
+//   node launch.mjs --mc-root <<minecraft-directory>> --version-json <...json> \
 //                   --game-dir <隔离目录> --java <javaw.exe路径> \
 //                   [--inject <采集器jar>] [--capture] [--dry-run] [--username <名>]
 //

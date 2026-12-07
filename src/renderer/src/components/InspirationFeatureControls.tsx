@@ -44,12 +44,12 @@ export default function InspirationFeatureControls({ value, disabled, onChange }
     }
   }, [open])
   return <div ref={root} className="workbench-feature-controls inspiration-feature-controls">
-    <button ref={trigger} type="button" className={`agent-icon-button workbench-feature-trigger inspiration-feature-trigger${open ? ' active' : ''}`} title={`分析功能（已选 ${selected}/${availableFeatures.length}）`} aria-label="分析功能" aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled} onClick={() => setOpen(current => !current)}><SlidersHorizontal size={15} /><ChevronDown size={10} /></button>
+    <button ref={trigger} type="button" data-tour="inspiration-feature-trigger" className={`agent-icon-button workbench-feature-trigger inspiration-feature-trigger${open ? ' active' : ''}`} title={`分析功能（已选 ${selected}/${availableFeatures.length}${value.multiRoleReview ? '，多角色评审按需使用' : ''}）`} aria-label="分析功能" aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled} onClick={() => setOpen(current => !current)}><SlidersHorizontal size={15} /><ChevronDown size={10} /></button>
     {open ? <div ref={panel} id={panelId} className="agent-picker-menu workbench-feature-menu inspiration-feature-menu" role="group" aria-label="分析功能">
 
 
       {availableFeatures.map(({ id, label, description }) => {
-        return <button type="button" role="checkbox" title={description} aria-checked={value[id]} className={value[id] ? 'selected' : ''} key={id} disabled={disabled} onClick={() => onChange({ ...value, [id]: !value[id] })}><span>{label}</span><span className="workbench-feature-check" aria-hidden="true">{value[id] ? <Check size={15} strokeWidth={2.4} /> : null}</span></button>
+        return <button type="button" data-tour={id === 'multiRoleReview' ? 'multi-role-review-toggle' : undefined} role="checkbox" title={description} aria-checked={value[id]} className={value[id] ? 'selected' : ''} key={id} disabled={disabled} onClick={() => onChange({ ...value, [id]: !value[id] })}><span>{label}</span><span className="workbench-feature-check" aria-hidden="true">{value[id] ? <Check size={15} strokeWidth={2.4} /> : null}</span></button>
       })}
     </div> : null}
   </div>

@@ -3,15 +3,12 @@ import path from 'node:path'
 import type { CreationCheck, CreationTargetRecord, CreationTaskRecord } from '../shared/creationFeedback'
 import type { CodingResult } from '../shared/types'
 
-export const workbenchCompletionGuidance = (taskId: string): string =>
-  `本轮任务 ID：${taskId}。多项交付先用 modmind_update_todo 分项列全并逐项回读验收。授权范围内继续到整单完成。无人值守工程收尾用 modmind_creation_context(operation=delivery) 记录本任务状态、remaining、evidenceIds。阶段成果记 partial。已有产物满足要求时，先登记 target，再用 artifacts 回读对应文件。受阻时记 blocked，用 blocker.kind、attempt、nextAction 说明原因、已尝试的操作和解锁办法。普通问答与只要方案的请求直接回答。`
-
 /** A pause message names the blocker, so the sentence stays within one screen line budget. */
 const noticeHeadline = (text: string, limit = 140): string => (text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text)
 
 export class WorkbenchTaskPausedError extends Error {
-  constructor(reason: string, readonly needsUser = false) {
-    super('任务已暂停：' + reason)
+  constructor(reason: string | { message: string }, readonly needsUser = false) {
+    super(typeof reason === 'string' ? '任务已暂停：' + reason : reason.message)
     this.name = 'WorkbenchTaskPausedError'
   }
 }
@@ -72,6 +69,11 @@ export class WorkbenchCompletionGate {
   readonly needsBuild: boolean
   readonly needsRuntime: boolean
 
+  guidance(engineering = false): string {
+    if (!engineering && !this.requestsEdit && !this.requireDelivery && !this.needsBuild && !this.needsRuntime && !this.outputFiles.length) return ''
+    return '多项交付用 modmind_update_todo 分项记录并逐项回读。无人值守工程用 modmind_creation_context(operation=delivery) 记录状态、remaining 和 evidenceIds。阶段成果记 partial，已有产物先登记 target 再用 artifacts 回读。受阻时记 blocked，填写 blocker.kind、attempt、nextAction。delivery、target 和 hypothesis 自动关联当前任务。'
+  }
+
   constructor(request: string) {
     this.planOnly = planningOnly.test(request)
     this.onlyFirstPhase = /(?:只|仅)(?:需|做|完成|要做)*第(?:一|1)阶段|only (?:do )?phase (?:one|1)/i.test(request)
@@ -107,7 +109,7 @@ export class WorkbenchCompletionGate {
   recordToolResult(action: string, input: Record<string, unknown> | undefined, result: unknown): void {
     // Planning and polling do not advance delivery. Keep only a digest of a
     // successful managed action, so repeating an identical receipt buys no retry.
-    if (!/^(?:dependency_install|maven_dependency_install|modpack_apply_plan|modpack_migration_apply|modpack_apply_keybinds|modpack_apply_optimization_profile|set_app_setting|project_knowledge_save|test_scenario)$/.test(action)) return
+    if (!/^(?:dependency_install|maven_dependency_install|modpack_apply_plan|modpack_download_batch|modpack_migration_apply|modpack_apply_keybinds|modpack_apply_optimization_profile|set_app_setting|project_knowledge_save|test_scenario)$/.test(action)) return
     if (!result || typeof result !== 'object') return
     const receipt = result as Record<string, unknown>
     if (receipt.success === false || receipt.success !== true && !['applied', 'installed', 'passed'].includes(String(receipt.status))) return
@@ -120,6 +122,8 @@ export class WorkbenchCompletionGate {
     task: CreationTaskRecord
     targets: Omit<CreationTargetRecord, 'before'>[]
     checks: CreationCheck[]
+    changedFiles?: string[]
+    pendingModelReviews?: string[]
     before: Map<string, string>
     current: Map<string, string>
     buildVerified: boolean
@@ -134,14 +138,14 @@ export class WorkbenchCompletionGate {
     const { task, targets, before, current, buildVerified, runtimeVerified } = input
     const evidence = new Set(task.delivery?.evidenceIds)
     const checks = input.checks.filter(check => evidence.has(check.id) && check.createdAt >= task.createdAt)
-    const files = [...new Set([...before.keys(), ...current.keys()])].filter(file => before.get(file) !== current.get(file)).sort()
+    const files = (input.changedFiles?.slice() ?? [...new Set([...before.keys(), ...current.keys()])].filter(file => before.get(file) !== current.get(file))).sort()
     // This turn wrote files. Finishing there is a completed delivery, not a stop:
     // the diff list is the receipt, and the completion gate exists only to catch a
     // turn that claims work it never performed.
     const wrote = files.length > 0 || targets.some(target => (target.changedFiles?.length ?? 0) > 0)
     const artifacts = targets.flatMap(target => target.artifacts ?? [])
     const changedTargets = targets.flatMap(target => (target.changedFiles ?? []).map(file => [target.path, file]))
-    const missing = targets.flatMap(target => target.missing ?? [])
+    const missing = [...(input.pendingModelReviews ?? []), ...targets.flatMap(target => target.missing ?? [])]
     const latestChecks = new Map(checks.map(check => [[check.sessionId, check.stage].join('/'), check]))
     for (const check of latestChecks.values()) if (!check.passed) missing.push('验收未通过：' + check.detail)
     // Three states, not two: not attempted, attempted and green, attempted and

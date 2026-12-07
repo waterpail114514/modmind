@@ -5,7 +5,8 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
 import { normalizeModelAutoCompactTokenLimits, normalizeModelContextWindows, normalizeDeclaredModelContextWindows } from '../shared/modelContext'
-import { isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts } from '../shared/modelReasoning'
+import { workflowPreferences } from '../shared/smartWorkflow'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts } from '../shared/modelReasoning'
 import { mergeAgentSettingsPatch } from '../shared/agentSettingsPatch'
 
 function fixture() {
@@ -13,7 +14,7 @@ function fixture() {
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'saveAgentSettings')!
   let stored: any = { externalAgents: { codex: { mode: 'hosted', baseUrl: 'invalid-old-url', model: 'manual', modelAutoCompactTokenLimits: { manual: 99999999 } } }, encryptedAgentKeys: { codex: 'old-encrypted-key' } }
   const state: any = {
-    Promise, JSON, Error, console, Buffer, sameApiBaseUrl, synchronizeCodexProfiles,
+    workflowPreferences, DEFAULT_REASONING_EFFORT, Promise, JSON, Error, console, Buffer, sameApiBaseUrl, synchronizeCodexProfiles,
     activeAiRuns: new Map(), agentSettingsWriteTail: Promise.resolve(),
     fs: { readFile: async () => JSON.stringify(stored) }, settingsFile: () => 'settings.json',
     normalizeAgentApprovalMode: (value: any) => value, normalizeNetworkProxyUrl: (value: any) => value,
@@ -107,5 +108,5 @@ it('keeps the running model override on catalog metadata refresh and applies an 
   expect(liveSelection.update).not.toHaveBeenCalled()
   expect(liveSelection.refresh).toHaveBeenCalledOnce()
   await state.saveAgentSettings({ ...readStored(), externalAgents: { codex: { ...readStored().externalAgents.codex, model: 'chosen-model' } } }, false)
-  expect(liveSelection.update).toHaveBeenCalledWith({ model: 'chosen-model', reasoningLevel: 'auto' })
+  expect(liveSelection.update).toHaveBeenCalledWith({ model: 'chosen-model', reasoningLevel: 'medium' })
 })

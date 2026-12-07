@@ -21,13 +21,14 @@ async function fixture(code = 'exports.activate = () => ({ hello: () => "ready" 
   return { files, manifest }
 }
 describe('native application feature lifecycle', () => {
-  it('hides withdrawn default entries but keeps local imports manageable', async () => {
+  it('lists building preview and its resource dependency before install and after uninstall', async () => {
     const { manager: service } = await manager()
-    expect(service.catalog().some(entry => ['mc-preview', 'mc-pull'].includes(entry.id))).toBe(false)
-    await service.install(await fixture(undefined, { id: 'mc-pull', name: '本地采集副本' }))
-    expect(service.catalog().find(entry => entry.id === 'mc-pull')).toMatchObject({ installed: true, available: true })
-    await service.uninstall('mc-pull')
-    expect(service.catalog().some(entry => entry.id === 'mc-pull')).toBe(false)
+    expect(service.catalog().find(entry => entry.id === 'mc-building')).toMatchObject({ installed: false, manifest: { dependencies: ['mc-game-assets'], views: [{ group: '资源' }] } })
+    expect(service.catalog().find(entry => entry.id === 'mc-game-assets')).toMatchObject({ installed: false })
+    await service.install(await fixture(undefined, { id: 'mc-game-assets', name: '本地采集副本' }))
+    expect(service.catalog().find(entry => entry.id === 'mc-game-assets')).toMatchObject({ installed: true, available: true })
+    await service.uninstall('mc-game-assets')
+    expect(service.catalog().find(entry => entry.id === 'mc-game-assets')).toMatchObject({ installed: false })
   })
   it('updates the exact local feature while keeping disabled state and rejects mismatched replacement packages', async () => {
     const { manager: service } = await manager()

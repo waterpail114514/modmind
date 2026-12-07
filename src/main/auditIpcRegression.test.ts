@@ -1,4 +1,6 @@
 import { normalizeAiModelSelection } from '../shared/aiSelection'
+import { resolveRecoveryAiSelection } from '../shared/aiRecoverySelection'
+import { isWorkbenchTier } from '../shared/smartWorkflow'
 import { sameApiBaseUrl } from '../shared/apiConnection'
 import { synchronizeCodexProfiles } from './codexProfiles'
 import { readFileSync, promises as fs } from 'node:fs'
@@ -29,6 +31,7 @@ function original(name: string, dependencies: Record<string, unknown>, channel: 
   let selected: ts.Node | undefined
   const visit = (node: ts.Node): void => {
     if (!channel && ts.isFunctionDeclaration(node) && node.name?.text === name) selected = node
+    if (!channel && ts.isVariableDeclaration(node) && node.name.getText(source) === name && node.initializer && ts.isArrowFunction(node.initializer)) selected = node.initializer
     if (channel && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'diagnosticHandle'
       && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) selected = node.arguments[1]
     if (channel === 'property' && ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === selectedName) selected = node.initializer
@@ -55,6 +58,40 @@ function original(name: string, dependencies: Record<string, unknown>, channel: 
   const call = vm.runInContext(code, state, { filename: `production-${name}.js` })
   return { call: name === 'imageGenerate' ? (input) => call(input, { signal: dependencies.signal, projectPath: (dependencies.project as { path: string }).path }) : call, state }
 }
+describe('workbench checkpoint dispatch', () => {
+  const paid = { backend: 'quota', model: 'test-model', reasoningLevel: 'high', billing: 'quota', account: 'ls', group: '25' } as const
+  const local = { backend: 'codex', codexProfileId: '@local', model: 'test-model', reasoningLevel: 'low' } as const
+  const custom = { ...local, codexProfileId: 'custom-2' } as const
+  const managed = { backend: 'quota', model: 'craft', managedTier: 'craft', reasoningLevel: 'medium' } as const
+  it.each([
+    [paid, local, false], [local, paid, false], [local, custom, false], [custom, managed, false],
+    [paid, local, true], [local, managed, true]
+  ] as const)('passes the selected route and original progress to the runner', async (saved, clicked, automatic) => {
+    const checkpoint = { taskId: 'task', conversationId: 'chat', snapshotId: 'snapshot', contextRevision: 3,
+      prompt: 'finish building', backend: saved.backend, modelSelection: normalizeAiModelSelection(saved),
+      executionProfile: 'beginner-unlimited', changedFiles: ['finished.json'], state: { todo: ['check output'] } }
+    const execute = vi.fn().mockResolvedValue('done')
+    const withAiRun = vi.fn((_run, _controller, operation) => operation())
+    const { call } = original('resumeRecovery', { preparingAiRequests: [], resolveRecoveryAiSelection,
+      requireProject: () => ({ path: '/fixture' }), readActiveAiTask: async () => checkpoint, aiConversationIdForSession: () => 'chat',
+      runsForProject: () => [], canAutomaticallyRecover: () => true, conversationStore: { readContext: async () => ({ generation: 2 }) },
+      withAiRun, aiRunId: () => 'run', runExternalCodingAgent: execute })
+    const event = { sender: { id: 1 } }, controller = new AbortController()
+    const request = { requestId: 'attempt', snapshotId: 'snapshot', contextRevision: 3, automatic }
+    await expect(call(event, controller, undefined, 'chat', undefined, clicked, request)).resolves.toBe('done')
+    const backend = automatic ? saved.backend : clicked.backend
+    const tier = !automatic && 'managedTier' in clicked ? clicked.managedTier : undefined
+    expect(withAiRun.mock.calls[0][0]).toMatchObject({ backend, conversationId: 'chat', snapshotTaskId: 'task' })
+    expect(execute).toHaveBeenCalledExactlyOnceWith(event, checkpoint.prompt, 'attempt', backend,
+      backend === 'quota' ? 'beginner-unlimited' : 'standard', checkpoint, expect.objectContaining({
+        conversationId: 'chat', generation: 2, turnId: 'turn-task', managedTier: tier,
+        modelSelection: automatic || tier ? undefined : normalizeAiModelSelection(clicked)
+      }), controller.signal)
+    await expect(call(event, controller, undefined, 'chat', undefined, clicked, { ...request, contextRevision: 2 })).rejects.toThrow('恢复状态已变更')
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+})
+
 function deferred<T = void>() {
   let resolve!: (value: T) => void; let reject!: (reason: unknown) => void
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
@@ -195,10 +232,10 @@ describe('production IPC audit regressions', () => {
     expect(fixture.settings()).toMatchObject({ codingBackend: 'quota', notificationsEnabled: true, marker: 'concurrent' })
   })
 
-  it.each(['app-setting', 'workbench-model-mode', 'workbench-tier'])('AUD034 preserves queued concurrent changes at the %s entry', async entry => {
+  it.each(['app-setting', 'workbench-model-mode', 'workbench-tier', 'inspiration-managed-tier'])('AUD034 preserves queued concurrent changes at the %s entry', async entry => {
     let settings: any = { codingBackend: 'codex', notificationsEnabled: false, darkMode: false, marker: 'old', externalAgents: { codex: { model: 'old', apiKey: 'old' } } }
     const deps = {
-      activeAiRuns: new Map(), readSettings: async () => structuredClone(settings), APP_SETTING_KEYS: ['darkMode', 'notificationsEnabled', 'workbenchModelMode', 'workbenchTier'],
+      activeAiRuns: new Map(), readSettings: async () => structuredClone(settings), isWorkbenchTier, APP_SETTING_KEYS: ['darkMode', 'notificationsEnabled', 'workbenchModelMode', 'workbenchTier', 'inspirationManagedTier'],
       saveAgentSettings: async (input: any) => {
         // Another accepted write finishes while this operation is queued.
         settings = { ...settings, marker: 'new', externalAgents: { codex: { model: 'old', apiKey: 'new' } } }
@@ -208,12 +245,13 @@ describe('production IPC audit regressions', () => {
     }
     const input = entry === 'app-setting' ? { key: 'darkMode', value: true }
       : entry === 'workbench-model-mode' ? { key: 'workbenchModelMode', value: 'manual' }
-        : { key: 'workbenchTier', value: 'craft' }
+        : entry === 'workbench-tier' ? { key: 'workbenchTier', value: 'craft' } : { key: 'inspirationManagedTier', value: 'gemini' }
     await original('applyAppSettingWrite', deps).call(input)
     expect(settings.marker).toBe('new')
     expect(settings.externalAgents.codex.apiKey).toBe('new')
     if (entry === 'workbench-model-mode') expect(settings.workbenchModelMode).toBe('manual')
     if (entry === 'workbench-tier') expect(settings.workbenchTier).toBe('craft')
+    if (entry === 'inspiration-managed-tier') expect(settings.inspirationManagedTier).toBe('gemini')
   })
 
   it('keeps direct-remote control wiring out of the app-setting test surface', () => {
@@ -237,6 +275,50 @@ describe('production IPC audit regressions', () => {
     await expect(call()).rejects.toThrow()
     expect(await fs.readFile(path.join(root, 'keep.txt'), 'utf8')).toBe('current user data')
     expect(clear).not.toHaveBeenCalled()
+  })
+
+  it('retires interrupted snapshot checkpoints together after validation and leaves them resumable on rollback', async () => {
+    const root = await temporary(), project = { path: root }
+    const checkpoints = path.join(root, 'active-ai-tasks'), backup = path.join(root, 'backup')
+    await fs.mkdir(checkpoints)
+    await Promise.all(['a.json', 'b.json'].map(name => fs.writeFile(path.join(checkpoints, name), name)))
+    await fs.mkdir(path.join(backup, 'files'), { recursive: true })
+    const restoreTree = vi.fn(async () => {})
+    const readProjectInfo = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(project)
+    const { call } = original('applyProjectSnapshot', {
+      fs, currentProject: project, requireMinecraftRuntime: () => ({ refresh: async () => ({ stage: 'idle' }) }),
+      readSnapshotManifest: async (_project: unknown, id: string) => ({ root: path.join(root, id, 'files'), manifest: { id, label: id } }),
+      createProjectSnapshot: async () => ({ id: 'backup' }), restoreSnapshotTree: restoreTree, readProjectInfo,
+      readActiveAiTasks: async () => [{ taskId: 'a' }, { taskId: 'b' }],
+      checkpointDirectory: () => checkpoints, rememberRecentProject: async () => {}
+    })
+    await expect(call(project, 'selected', true)).rejects.toThrow('已自动回滚')
+    expect(restoreTree.mock.calls).toHaveLength(2)
+    expect((await fs.readdir(checkpoints)).sort()).toEqual(['a.json', 'b.json'])
+    await call(project, 'selected', true)
+    expect(await fs.stat(checkpoints).catch(() => null)).toBeNull()
+    expect((await fs.readdir(path.join(backup, 'ended-ai-tasks'))).sort()).toEqual(['a.json', 'b.json'])
+  })
+
+  it('clears stale paused checkpoints for the same conversation without removing other conversations', async () => {
+    const root = await temporary(), dir = path.join(root, '.modmind/active-ai-tasks')
+    await fs.mkdir(dir, { recursive: true })
+    const fileFor = (taskId: string) => path.join(dir, createHash('sha256').update(taskId).digest('hex') + '.json')
+    await Promise.all(['stale-task', 'current-task', 'other-conv-task'].map(id => fs.writeFile(fileFor(id), '{}', 'utf8')))
+    const tasks = [
+      { taskId: 'stale-task', conversationId: 'conv-a' },
+      { taskId: 'current-task', conversationId: 'conv-a' },
+      { taskId: 'other-conv-task', conversationId: 'conv-b' }
+    ]
+    const { call } = original('clearActiveAiTask', {
+      fs, checkpointPath: (_project: unknown, taskId: string) => fileFor(taskId),
+      readActiveAiTasks: async () => tasks,
+      aiConversationIdForSession: (task: { conversationId: string }) => task.conversationId,
+      withCheckpointLock: async (_file: string, action: () => Promise<void>) => action(),
+      migrateLegacyCheckpoint: async () => {}
+    })
+    await call({ path: root }, 'current-task', 'conv-a')
+    expect(await fs.readdir(dir)).toEqual([path.basename(fileFor('other-conv-task'))])
   })
 
   it('AUD017 retains direct-migration rollback files after both commit and rollback fail', async () => {

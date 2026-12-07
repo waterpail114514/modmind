@@ -134,7 +134,7 @@ export default function ModpackModListWorkspace({ project, onOpenModule, onDecom
     setBusy('remove'); setNotice(''); setDependencies(null)
     try {
       let next = manifest
-      for (const fileName of fileNames) next = await window.modmind.modpack.removeMod(fileName)
+      for (const fileName of fileNames) next = await window.modmind.featurePlugins.invoke('modpack-mods', 'removeMod', { fileName }, project.path) as ModpackManifest
       setManifest(next); setLock(await window.modmind.modpack.readLock() as LockState); setSelected(new Set()); setAudit(null); setNotice('已移除 ' + label + '')
     } catch (error) { setNotice(errorMessage(error)) } finally { setBusy('') }
   }

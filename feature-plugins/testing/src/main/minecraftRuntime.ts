@@ -1,3 +1,4 @@
+import { copyManagedMods, removeManagedMod, managedLoaderApiName } from '../../../../src/main/managedModFiles'
 import { recordDiagnosticArtifact } from '../../../../src/main/diagnosticArtifacts'
 import { isManagedRepositoryFailure } from '../../../../src/main/gradleRepositoryPolicy'
 import { watchGradleBuild } from '../../../../src/main/gradleDiagnostics'
@@ -243,10 +244,6 @@ export function multiplayerLaunchOptions(version: string, server: { ip: string; 
     : { server }
 }
 
-function managedLoaderApiName(project: ProjectInfo): string {
-  const api = project.loader === 'quilt' ? 'quilted-fabric-api' : 'fabric-api'
-  return `modmind-managed-${api}.jar`
-}
 
 function summarizeMinecraftCrash(report: string): string {
   const lines = report.split(/\r?\n/)
@@ -430,6 +427,7 @@ export class MinecraftRuntimeManager extends BuildRuntimeManager {
     return (await this.ensureJava(this.requireProject(), signal)).javaPath
   }
   isBusy(): boolean { return Boolean(this.process || this.preparePromise || this.buildPromise || this.verificationProcess) }
+  hasActiveTestSession(): boolean { return Boolean(this.process || this.preparePromise || this.verificationProcess) }
 managedMinecraftDirectory(): string {
     const prepared = this.preparedResourceRoot
     return prepared && prepared.project === this.getProject()?.path ? prepared.directory : this.resourceRoot()
@@ -842,33 +840,29 @@ async testGradleTask(candidates: string[], stableWindowMs = 0, signal?: AbortSig
 async syncProjectMod(): Promise<MinecraftManagedMod | null> {
     const project = this.requireProject()
     if (!isJavaLoader(project.loader)) return (await this.listMods())[0] ?? null
+    return (await this.syncBuiltMod(project))?.installed ?? null
+  }
+
+  protected override async finishBuildArtifact(project: ProjectInfo): Promise<MinecraftManagedMod | null> {
+    return (await this.syncBuiltMod(project))?.artifact ?? null
+  }
+
+  private async syncBuiltMod(project: ProjectInfo) {
     if (this.process && this.state.running) {
       throw new Error('Minecraft 测试实例正在运行。请先停止测试，再同步项目模组；运行中的 JAR 不允许被覆盖')
     }
-    const buildDirectory = path.join(project.path, 'build', 'libs')
-    if (!(await exists(buildDirectory))) {
-      this.emit('syncing-mod', '未发现 build/libs，启动时将保留现有项目 JAR', 'warning')
+    const artifact = await super.finishBuildArtifact(project)
+    if (!artifact) {
+      this.emit('syncing-mod', 'build/libs 中没有可同步的项目 JAR，已保留测试实例里的文件', 'warning')
       return null
     }
-    const entries = await fs.readdir(buildDirectory, { withFileTypes: true })
-    const candidates = await Promise.all(
-      entries
-        .filter((entry) => entry.isFile() && entry.name.endsWith('.jar') && !/(sources|javadoc|dev|shadow)/i.test(entry.name))
-        .map(async (entry) => {
-          const source = path.join(buildDirectory, entry.name)
-          return { source, stat: await fs.stat(source) }
-        })
-    )
-    const latest = candidates.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)[0]
-    if (!latest) return null
-    await validateModArtifact(latest.source, project.loader)
     const modsDirectory = this.modsRoot(project)
     await fs.mkdir(modsDirectory, { recursive: true })
-    await replaceModArtifact(latest.source, path.join(modsDirectory, projectArtifactName(project)), project.loader)
-    this.emit('syncing-mod', `已同步项目模组：${path.basename(latest.source)}`)
+    await replaceModArtifact(artifact.path, path.join(modsDirectory, projectArtifactName(project)), project.loader)
+    this.emit('syncing-mod', `已同步项目模组：${artifact.name}`)
     const mods = await this.listMods()
     this.updateState({ mods })
-    return mods.find((mod) => mod.projectArtifact) ?? null
+    return { artifact, installed: mods.find(mod => mod.projectArtifact) }
   }
 
 async syncModpack(): Promise<MinecraftRuntimeState> {
@@ -1019,15 +1013,7 @@ async syncKubeJsServerScripts(): Promise<{ copied: string[]; removed: string[]; 
 
 async importMods(filePaths: string[]): Promise<MinecraftManagedMod[]> {
     const project = this.requireProject()
-    if (!isJavaLoader(project.loader)) throw new Error(`${platformLabel(project.loader)} 不支持导入 Java Mod JAR`)
-    const destination = this.modsRoot(project)
-    await fs.mkdir(destination, { recursive: true })
-    for (const filePath of filePaths) {
-      if (path.extname(filePath).toLowerCase() !== '.jar') continue
-      const name = path.basename(filePath)
-      if (name.toLowerCase() === projectArtifactName(project) || (['fabric', 'quilt'].includes(project.loader) && name.toLowerCase() === managedLoaderApiName(project))) continue
-      await fs.copyFile(filePath, path.join(destination, name))
-    }
+    await copyManagedMods(project, this.modsRoot(project), filePaths)
     const mods = await this.listMods()
     this.updateState({ mods })
     this.emit('idle', `前置模组已更新，共 ${mods.filter((mod) => !mod.projectArtifact).length} 个`)
@@ -1036,13 +1022,7 @@ async importMods(filePaths: string[]): Promise<MinecraftManagedMod[]> {
 
 async removeMod(name: string): Promise<MinecraftManagedMod[]> {
     const project = this.requireProject()
-    if (!isJavaLoader(project.loader)) throw new Error(`${platformLabel(project.loader)} 没有托管 Java Mod 列表`)
-    if (name === projectArtifactName(project) || (['fabric', 'quilt'].includes(project.loader) && name === managedLoaderApiName(project)) || path.basename(name) !== name) {
-      throw new Error('不能删除项目模组、托管依赖或无效路径')
-    }
-    const target = path.join(this.modsRoot(project), name)
-    if (path.dirname(target) !== this.modsRoot(project)) throw new Error('无效的模组路径')
-    await fs.rm(target, { force: true })
+    await removeManagedMod(project, this.modsRoot(project), name)
     const mods = await this.listMods()
     this.updateState({ mods })
     return mods
@@ -1403,7 +1383,8 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
     const managed = this.resourceRoot()
     const local = localMinecraftCache(data, project)
     const search = (root: string) => findLocalLoaderProfiles(root, project.minecraftVersion, project.loader, version, this.vanillaClient, signal, project.loaderDistribution)
-    for (const root of (project.kind === 'modpack' && !this.vanillaClient ? [managed, local] : [managed])) {
+    const reuseLocal = !this.vanillaClient && (project.kind === 'modpack' || Boolean(version))
+    for (const root of (reuseLocal ? [managed, local] : [managed])) {
       const usable = []
       for (const profile of await search(root)) {
         if (await this.verifyCachedRuntime(profile.id, true, signal, root)) usable.push(profile)
@@ -1415,13 +1396,13 @@ protected async prepareInternal(signal?: AbortSignal, generation = this.prepareG
         return { versionId: selected.id, version: selected.version, localRuntime: root === local }
       }
     }
-    if (project.kind !== 'modpack' || this.vanillaClient) return undefined
+    if (!reuseLocal) return undefined
     for (const root of await localMinecraftRoots(data, project.path, app.getPath('home'), app.getPath('appData'))) {
       const candidates = await search(root)
       if (!version) uniqueLocalLoaderVersion(candidates, project.loader, project.minecraftVersion)
       for (const candidate of candidates) {
         const verify = async (stage: string): Promise<boolean> => {
-          const matches = await findLocalLoaderProfiles(stage, project.minecraftVersion, project.loader, candidate.version, false, signal)
+          const matches = await findLocalLoaderProfiles(stage, project.minecraftVersion, project.loader, candidate.version, false, signal, project.loaderDistribution)
           return matches.some(profile => profile.id === candidate.id) && await this.verifyCachedRuntime(candidate.id, true, signal, stage, false)
         }
         if (await snapshotLocalMinecraft(candidate, local, verify, signal)) {
@@ -1720,7 +1701,6 @@ protected async readMetadata(project: ProjectInfo): Promise<RuntimeMetadata | nu
       return null
     }
   }
-protected finishBuildArtifact() { return this.syncProjectMod() }
 protected async finishModpackBuild(_project: ProjectInfo) { await this.syncModpack(); return this.listMods() }
 }
 export { detectInstalledJavaHomes,gradleVersionFor,probeJavaHomeInfo,projectGradleWrapperExecutable } from '../../../../src/main/buildRuntime'

@@ -6,7 +6,8 @@ import { expect, it, vi } from 'vitest'
 import { QuotaChargeAnomalyError, QuotaChargeHistory } from './quotaChargeGuard'
 import { TaskRouteChangedError } from './providerSync'
 import { queryDeviceUsage } from './deviceIntegration'
-import { aiNoticeDetails } from '../shared/aiNotice'
+import { aiNoticeDetails, CODEX_THREAD_BUSY_MESSAGE } from '../shared/aiNotice'
+import { CODEX_USAGE_LIMIT_MESSAGE } from '../shared/aiFailure'
 import { WorkbenchTaskPausedError } from './workbenchCompletion'
 
 const source = ts.createSourceFile('index.ts', readFileSync('src/main/index.ts', 'utf8'), ts.ScriptTarget.Latest, true)
@@ -15,7 +16,8 @@ const entry = (name: string) => source.statements.find(node => ts.isFunctionDecl
 it.each(['burst', 'sustained', 'route-change'] as const)('persists the %s task pause with changed files even when the runtime wraps abort errors', async rule => {
   const run = entry('runExternalCodingAgent')
   const cleanup = run.body!.statements.find(ts.isTryStatement)!
-  const code = ts.transpileModule(`(async () => { try { throw runtimeError } ${cleanup.catchClause!.getText(source)} finally ${cleanup.finallyBlock!.getText(source)} })()`,
+  const changes = run.body!.statements.find(statement => ts.isVariableStatement(statement) && statement.declarationList.declarations.some(decl => decl.name.getText(source) === 'conversationChanges'))!
+  const code = ts.transpileModule(`(async () => { ${changes.getText(source)}; try { throw runtimeError } ${cleanup.catchClause!.getText(source)} finally ${cleanup.finallyBlock!.getText(source)} })()`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const charge = rule === 'route-change' ? new TaskRouteChangedError() : new QuotaChargeAnomalyError(rule)
   const activeTask = { state: { warnings: [] }, changedFiles: [] as string[], lifecycle: 'running', recovery: undefined }
@@ -27,9 +29,10 @@ it.each(['burst', 'sustained', 'route-change'] as const)('persists the %s task p
   const featurePluginService = { stopForSignal: vi.fn(async () => {}) }
   const sandbox = { Error, chargeMonitor, routeWatch: { stop: vi.fn(), check: vi.fn() }, runtimeError: Object.assign(new Error('runtime interrupted'), { name: 'AbortError' }),
     workflowWrite: Promise.resolve(), specialists: undefined, turnAdapterRoutes: [], buildTasks, moduleTasks, isInspiration: false, activeTask, project: {},
-    managedCodingHashes: async () => new Map([['changed.txt', 'new']]), before: new Map([['changed.txt', 'old']]),
+    managedCodingHashes: async () => new Map([['changed.txt', 'new'], ['sibling.txt', 'other']]), before: new Map([['changed.txt', 'old']]),
+    run: { sharedWorkspace: true }, reportedWrites: new Set(['changed.txt']), changedSinceSnapshot: new Set(),
     writeTask, creation, creationTaskId: 'task', flushBufferedProgress: vi.fn(),
-    optionalTestingService: () => undefined, featurePluginService, signal }
+    optionalTestingService: () => undefined, featurePluginService, signal, usesQuota: true, codexSetup: undefined, refreshWalletAfterTurn: vi.fn(async () => {}) }
   await expect(vm.runInNewContext(code, sandbox)).rejects.toBe(charge)
   expect(activeTask).toMatchObject({ lifecycle: 'paused', changedFiles: ['changed.txt'], recovery: { category: 'cancelled', message: charge.message } })
   expect(writeTask).toHaveBeenCalledOnce()
@@ -52,7 +55,7 @@ it.each([false, true])('persists blocked delivery and its checkpoint (user actio
     settleWithin: (operation: Promise<unknown>) => operation, BOOKKEEPING_TIMEOUT_MS: 20_000,
     turnAdapterRoutes: [], specialists: undefined, workflowWrite: Promise.resolve(), buildTasks: { close }, moduleTasks: { close }, isInspiration: false,
     creationTaskId: 'task', creation: { finish }, flushBufferedProgress: vi.fn(), optionalTestingService: () => undefined,
-    signal: new AbortController().signal, featurePluginService: { stopForSignal: close } }
+    signal: new AbortController().signal, featurePluginService: { stopForSignal: close }, usesQuota: false }
   await expect(vm.runInNewContext(code, sandbox)).rejects.toBe(stopped)
   expect(activeTask).toMatchObject({ lifecycle: needsUser ? 'action_required' : 'paused', recovery: { message: stopped.message } })
   expect(writeTask).toHaveBeenCalledOnce()
@@ -93,14 +96,15 @@ it('shows the saved recovery point in the workbench without adding a second fail
   const recovery = { pending: true, sessionId: 'paused-task' }
   const setAiRecovery = vi.fn(), setAiOutputStatus = vi.fn(), setBeginnerTaskState = vi.fn()
   const call = vm.runInNewContext(ts.transpileModule(`(${handler!.getText(renderer)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
-    { rawErrorMessage: (error: Error) => error.message, window: { modmind: { ai: { getRecovery: async () => recovery } } },
+    { CODEX_THREAD_BUSY_MESSAGE, CODEX_USAGE_LIMIT_MESSAGE, rawErrorMessage: (error: Error) => error.message, window: { modmind: { ai: { getRecovery: async () => recovery } } },
       isForegroundProject: () => true, setAiRecovery, setAiOutputStatus, setBeginnerTaskState })
   expect(await call(new QuotaChargeAnomalyError(), '/project')).toBe(true)
   expect(setAiRecovery).toHaveBeenCalledWith(recovery)
   expect(setAiOutputStatus).toHaveBeenCalledWith('idle')
   expect(setBeginnerTaskState).toHaveBeenCalledWith('idle')
   expect(await call(new WorkbenchTaskPausedError('需要你：授权下载私有依赖', true), '/project')).toBe(true)
-  expect(setAiRecovery).toHaveBeenCalledTimes(2)
+  expect(await call(new Error(`Error invoking remote method 'ai:resumeRecovery': Error: ${CODEX_THREAD_BUSY_MESSAGE}`), '/project')).toBe(true)
+  expect(setAiRecovery).toHaveBeenCalledTimes(3)
   expect(await call(new Error('another failure'), '/project')).toBe(false)
 })
 

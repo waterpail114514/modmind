@@ -69,7 +69,7 @@ import type {
 } from "../../src/shared/types"
 import { CURRENT_PROJECT_VERSION, MIGRATABLE_PROJECT_VERSION } from "../../src/main/projectVersion"
 import { promises as fs, readFileSync, createReadStream } from "node:fs"
-import { deleteExternalAgentSession, detectExternalAgent, detectExternalAgents, externalAgentDocsUrl, externalAgentLabel, externalAgentSupportsHostedConfiguration, launchExternalAgent, listLocalCodexModels, ModMindBridge, readExternalAgentHistory, refreshExternalAgentContext, runExternalAgent, type ExternalAgentAttemptAudit, type ExternalAgentBridgeHandlers, type ExternalAgentKind, type ExternalAgentRetryState, type ExternalAgentRunOptions } from "../../src/main/externalAgents"
+import { deleteExternalAgentSession, externalAgentDocsUrl, externalAgentLabel, externalAgentSupportsHostedConfiguration, launchExternalAgent, listLocalCodexModels, ModMindBridge, readExternalAgentHistory, refreshExternalAgentContext, runExternalAgent, type ExternalAgentAttemptAudit, type ExternalAgentBridgeHandlers, type ExternalAgentKind, type ExternalAgentRetryState, type ExternalAgentRunOptions } from "../../src/main/externalAgents"
 import type { NativeFeatureHost } from '../../src/main/index'
 import { inspectDecompileJar } from './src/main/decompileJarInspection'
 import { resolveReadablePath } from '../../src/main/projectTextRead'

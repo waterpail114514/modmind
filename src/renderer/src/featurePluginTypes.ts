@@ -6,6 +6,7 @@ import type { FeaturePluginSurface } from '../../shared/featurePlugins'
 export interface FeaturePageContext {
   project: ProjectInfo | null
   visible: boolean
+  supportsLauncherLibrary?: boolean
   darkMode: boolean
   uiMode: UiMode
   deviceState: DeviceConnectionState
@@ -14,19 +15,25 @@ export interface FeaturePageContext {
   navigate: (id: string, data?: unknown) => void
   openSettings: (section?: string) => void
   filesChanged: () => void
-  openFile: (path?: string) => void
+  openFile: (path?: string, relativeTo?: 'project' | 'inventory') => void
   createFile: (path: string, content?: string) => void
   openProject: (project: ProjectInfo) => void
+  refreshRecentProjects?: () => Promise<void>
   sendToWorkbench: (prompt: string, options?: { reviewTitle?: string; taskTitle?: string }) => void | Promise<void>
   setNotice: (notice: string) => void
   exportArtifact: () => void
+  setNavigationNotice?: (projectPath:string, view:string, label:string) => void
+  backgroundSyncSafe?: boolean
   projectBusy: boolean
+  /** Hosts that can retire interrupted AI tasks after a local snapshot restore. */
+  snapshotRestoreBuildBusy?: boolean
   saveBeforeRestore: () => Promise<void>
   projectRestored: (project: ProjectInfo) => void
 }
 
 export interface FeaturePageDefinition {
   id: string
+  featureId?: string
   label: string
   group: string
   icon: LucideIcon
@@ -78,6 +85,7 @@ export interface FeatureRendererModule {
   supports?: (project: ProjectInfo | null, uiMode: UiMode) => boolean
   pages: FeaturePageDefinition[]
   settings?: FeatureSettingsDefinition[]
+  launcherLibrary?: { label: string; component: ComponentType<FeaturePageContext & { reportCount: (id: string, count: number) => void }> }
   launcherActions?: ComponentType<FeaturePageContext>[]
   backgroundComponents?: ComponentType<FeaturePageContext>[]
   composerActions?: ComponentType<FeaturePageContext & { surface: FeaturePluginSurface }>[]

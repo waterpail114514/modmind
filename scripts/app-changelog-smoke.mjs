@@ -107,7 +107,7 @@ try {
     const backend = (await page.evaluate(() => window.modmind.settings.getAgent())).codingBackend
     await dialog.getByRole('button', { name: '管理自定义连接', exact: true }).click()
     await page.locator('#settings-ai').waitFor({ state: 'visible' })
-    assert.equal(await page.getByRole('button', { name: '自定义 API', exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.getByRole('tab', { name: '自定义 API', exact: true }).getAttribute('aria-selected'), 'true')
     assert.equal((await page.evaluate(() => window.modmind.settings.getAgent())).codingBackend, backend)
     await page.getByRole('button', { name: '返回更新日志', exact: true }).click()
     assert.equal(await dialog.getByRole('button', { name: '收起完整更新', exact: true }).getAttribute('aria-expanded'), 'true')

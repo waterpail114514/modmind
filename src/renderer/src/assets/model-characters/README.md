@@ -1,11 +1,17 @@
 # Model characters
 
-The seven WebP assets are derived from the character illustrations supplied by
+The original seven WebP assets are derived from the character illustrations supplied by
 the user on 2026-10-02. GPT, Gemini, Grok, GLM, Kimi, DeepSeek, and Qwen are mapped
 by the emblems on the supplied images. The illustrations are preserved, with
 the white background removed using border-connected pixel masking; enclosed
 flat-white background gaps are cleared separately. Each asset is 840 px wide
-and encoded as WebP with alpha. Total size is about 1.4 MiB.
+and encoded as WebP with alpha.
+
+On 2026-12-06, `claude.webp` (white background + enclosed hair gaps removed and
+white matte recovered) and `minimax.webp` (pure black background + enclosed hair
+and arm gaps removed, dark-edge alpha recovered, and horizontal framing preserved
+to match the other portraits' scale) were added in the same 840 px WebP-with-alpha
+format for the `Claude` and `MiniMax` model families.
 
 The picker applies blur/fade to both horizontal edges. Its frame follows the
 last model row's lower edge with 16 px of space below, keeping at least 560 px

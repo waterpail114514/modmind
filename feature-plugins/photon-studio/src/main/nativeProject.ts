@@ -5,6 +5,9 @@ import { Int, decode, encode, type Tag, type TagObject } from 'ftbq-nbt'
 import { withProjectMutation } from '../../../../src/main/projectMutation'
 import { maxPhotonProjectBytes, emitterNames, trackNames, clipTrackTypes, boundTrackTypes, type NativeOverview, type NativeParameter, type NativeTrack, type TagPath } from '../../../../src/shared/photonProject'
 import defaults from './builtinDefaults.json'
+import { photonPresets, type PhotonPreset } from '../../../../src/shared/photonProject'
+import { presetLayers } from './presets'
+import { beamObject } from './photon'
 import type { ProjectInfo } from '../../../../src/shared/types'
 import { bytesAt, digest, identifier, location, outputPath, playbackCommand, revisionAt, write } from './files'
 import { TagIndex, encodeProjectTag, type Node, type Replacement } from './tagIndex'
@@ -48,8 +51,17 @@ function emitter(type:string,name:string,parent:string,resource:unknown):TagObje
   }
   return {type,data}
 }
-function emptyProject() {
-  return encode('',{meta:{name:'fx_project',suffix:'.fxproj',version:'5.0',version_num:integer(5)},data:{fx:{fxData:{fxObjects:[],timeline:{tracks:[],markers:[]}}}}})
+function newProject(preset:unknown) {
+  const fxObjects:TagObject[]=[]
+  if(preset!==undefined) {
+    if(typeof preset!=='string' || !Object.hasOwn(photonPresets,preset)) throw new Error('未知特效模板')
+    for(const layer of presetLayers(preset as PhotonPreset)) {
+      const group=emitter('empty',layer.name,rootParent,undefined)
+      const parent=String(((group.data as TagObject).transform as TagObject).id)
+      fxObjects.push(group,...layer.beams.map((segment,i)=>beamObject(layer.name+' '+(i+1),randomUUID(),parent,segment,layer.duration,layer.color)))
+    }
+  }
+  return encode('',{meta:{name:'fx_project',suffix:'.fxproj',version:'5.0',version_num:integer(5)},data:{fx:{fxData:{fxObjects,timeline:{tracks:[],markers:[]}}}}})
 }
 async function getProject(project:ProjectInfo,file:string) {
   const bytes=await bytesAt(project.path,file,maxPhotonProjectBytes)
@@ -135,7 +147,7 @@ async function list(project:ProjectInfo) {
     }
   }
   await visit('photon',0); await visit('ldlib2/projects',0)
-  return {files:files.sort(),truncated}
+  return {files:files.sort(),truncated,presets:photonPresets}
 }
 export async function nativeQuery(project:ProjectInfo,input:Input) {
   if(input.operation==='list') return list(project)
@@ -266,10 +278,11 @@ function targetId(index:TagIndex,value:unknown) {
 }
 export async function nativeEdit(project:ProjectInfo,input:Input) {
   const file=projectFile(input.file)
+  if(input.preset!==undefined && input.operation!=='create') throw new Error('模板仅用于新建工程')
   return withProjectMutation(project.path,async()=>{
     if(input.operation==='create' || input.operation==='import') {
       let bytes:Buffer
-      if(input.operation==='create') bytes=emptyProject()
+      if(input.operation==='create') bytes=newProject(input.preset)
       else {
         if(typeof input.base64!=='string' || input.base64.length>Math.ceil(maxPhotonProjectBytes/3)*4) throw new Error('导入的工程超过 4 MiB')
         bytes=Buffer.from(input.base64,'base64')

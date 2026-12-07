@@ -4,7 +4,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import semver from 'semver'
-import { communityDownloadBlock, communitySizeBytes, type CommunityOverview, type CommunityTerms, type CommunityQuery, type CommunityPage, type CommunityWork, type CommunitySource, type CommunityDraft, type CommunityDownload, type CommunityJob, type CommunityCategory } from '../shared/community'
+import { accountImageUrl } from '../shared/accountProfile'
+import { PACKAGE_ARCHIVE_MAX_BYTES } from '../shared/packageLimits'
+import { communityDownloadBlock, communitySizeBytes, type CommunityOverview, type CommunityTerms, type CommunityQuery, type CommunityPage, type CommunityWork, type CommunitySource, type CommunityDraft, type CommunityDownload, type CommunityInstallation, type CommunityInstallResult, type CommunityJob, type CommunityCategory } from '../shared/community'
 import type { LinkApi } from './linkApi'
 import { isLinkError, writeLinkFile } from './linkApi'
 import { communityManifestInvalid, communityManifestRequired, inspectCommunityPackage } from './communityPackage'
@@ -12,7 +14,7 @@ import { communityManifestInvalid, communityManifestRequired, inspectCommunityPa
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
 const hashFile = async (file: string) => { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex') }
-type Api = Pick<LinkApi, 'initialize' | 'communityRequest' | 'identity'>
+type Api = Pick<LinkApi, 'initialize' | 'communityRequest' | 'identity' | 'origin'>
 type Source = CommunitySource & { file: string; scope: string; owner: string }
 type Download = CommunityDownload & { file: string; owner: string; sha256: string; work: CommunityWork }
 interface UploadRecord { objectKey: string; fileName: string; sizeBytes: number; workId?: string; uploaded?: boolean; done?: string }
@@ -27,7 +29,7 @@ const checksumUnavailableMessage = '文件校验信息尚未就绪'
 const publishVersionMessage = (version: string): string => `发布版本须与包内版本一致（${version}），请核对清单后重新准备发布包`
 export interface CommunityHost {
   changed(job: CommunityJob): void
-  installed?(packageId: string, kind: CommunityDownload['kind']): boolean
+  installed?(packageId: string, kind: CommunityDownload['kind'], version?: string): boolean
   install(file: string, download: CommunityDownload, assertCurrent: () => void): Promise<boolean>
 }
 
@@ -85,17 +87,27 @@ export class CommunityService {
     const clientCompatible = !minClientVersion && !maxClientVersion || Boolean(semver.valid(this.clientVersion)
       && (!minClientVersion || semver.valid(minClientVersion) && semver.gte(this.clientVersion, minClientVersion))
       && (!maxClientVersion || semver.valid(maxClientVersion) && semver.lte(this.clientVersion, maxClientVersion)))
-    return { ...work, clientCompatible, ...(installation ? { installation } : {}) }
+    return { ...work, imageUrl: accountImageUrl(work.imageUrl, this.api.origin), clientCompatible, installation }
   }
-  private async installations(): Promise<Map<string, NonNullable<CommunityWork['installation']>>> {
-    const result = new Map<string, NonNullable<CommunityWork['installation']>>()
+  async installedExtensions(): Promise<CommunityInstallation[]> {
+    return [...(await this.installations()).values()]
+  }
+  async forgetInstallation(packageId: string, kind: CommunityDownload['kind']): Promise<void> {
+    // Native features and studios share one installation namespace.
+    const kinds = kind === 'legacy' ? ['legacy'] : ['feature', 'studio']
+    for (const value of kinds) {
+      await fs.rm(path.join(this.root, 'installed', digest(value + ':' + packageId) + '.json'), { force: true })
+    }
+  }
+  private async installations(): Promise<Map<string, CommunityInstallation>> {
+    const result = new Map<string, CommunityInstallation>()
     const directory = path.join(this.root, 'installed')
     const files = await fs.readdir(directory).catch(error => { if (error.code === 'ENOENT') return []; throw error })
     for (const file of files.slice(0,2048)) {
       if (!/^[a-f0-9]{64}\.json$/.test(file)) continue
       try {
         const receipt = JSON.parse(await fs.readFile(path.join(directory,file),'utf8'))
-        if (receipt.workId && receipt.packageId && receipt.version && this.host.installed?.(receipt.packageId,receipt.kind) !== false) result.set(receipt.workId, { version: receipt.version, versionId: receipt.versionId, kind: receipt.kind, packageId: receipt.packageId })
+        if (receipt.workId && receipt.packageId && receipt.version && this.host.installed?.(receipt.packageId, receipt.kind, receipt.version) !== false) result.set(receipt.workId, { version: receipt.version, versionId: receipt.versionId, kind: receipt.kind, packageId: receipt.packageId })
       } catch { /* An unreadable receipt does not hide the remote work. */ }
     }
     return result
@@ -116,7 +128,7 @@ export class CommunityService {
     const owner = await this.owner(), sourceId = randomUUID()
     const target = path.join(await this.cacheDirectory(owner, 'sources'), sourceId + '.zip')
     const stat = await fs.lstat(file)
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > 500 * 1024 * 1024) throw new Error('请选择 500 MiB 以内的发布包')
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > PACKAGE_ARCHIVE_MAX_BYTES) throw new Error('请选择 500 MiB 以内的发布包')
     await fs.mkdir(path.dirname(target), { recursive: true })
     try {
       await fs.copyFile(file, target, fs.constants.COPYFILE_EXCL)
@@ -304,7 +316,7 @@ export class CommunityService {
         const metadata = work.category === 'PLUGIN' ? await inspectCommunityPackage(file) : undefined
         this.assertOwner(owner)
         const download: Download = { downloadId: id, workId, versionId: version.id, owner, file, sha256: grant.sha256, work,
-          kind: metadata?.kind ?? 'artifact', packageId: metadata?.id, name: work.name, version: version.version, bytes }
+          kind: metadata?.kind ?? 'artifact', packageId: metadata?.id, name: work.name, version: version.version, bytes, unpackedBytes: metadata?.unpackedBytes }
         if (metadata && metadata.version !== version.version) throw new Error('包内版本与社区版本不一致')
         while (this.downloads.size >= 8) { const old = this.downloads.values().next().value!; this.downloads.delete(old.downloadId); await fs.rm(old.file, { force: true }) }
         this.downloads.set(id, download)
@@ -319,7 +331,7 @@ export class CommunityService {
     if (await hashFile(entry.file) !== entry.sha256) throw new Error('下载文件已变化，请重新下载')
     this.assertOwner(owner); return entry
   }
-  async install(id: string, retried = false): Promise<{ status: 'installed' | 'cancelled'; kind: CommunityDownload['kind'] }> {
+  async install(id: string, retried = false): Promise<CommunityInstallResult> {
     let entry = await this.downloaded(id)
     if (entry.kind === 'artifact') throw new Error('此作品请保存后使用对应的游戏导入流程')
     let current = await this.detail(entry.workId)
@@ -337,7 +349,9 @@ export class CommunityService {
     if (previous && (previous.workId !== entry.workId || previous.authorId !== current.author.id) && this.host.installed?.(entry.packageId!, entry.kind) !== false) throw new Error('此功能 ID 已由另一社区作品使用，请先卸载原功能并核对来源')
     const installed = await this.host.install(entry.file, entry, () => this.assertOwner(entry.owner))
     this.assertOwner(entry.owner)
-    if (installed) await writeLinkFile(receiptFile, JSON.stringify({ workId: entry.workId, authorId: current.author.id, versionId: entry.versionId, version: entry.version, kind: entry.kind, packageId: entry.packageId }))
-    return { status: installed ? 'installed' : 'cancelled', kind: entry.kind }
+    if (!installed) return { status: 'cancelled', kind: entry.kind }
+    const installation = { versionId: entry.versionId, version: entry.version, kind: entry.kind, packageId: entry.packageId! }
+    await writeLinkFile(receiptFile, JSON.stringify({ workId: entry.workId, authorId: current.author.id, ...installation }))
+    return { status: 'installed', kind: entry.kind, installation }
   }
 }

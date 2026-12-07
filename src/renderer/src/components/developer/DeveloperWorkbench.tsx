@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { ArrowLeft, Braces, Check, CircleAlert, Code2, Download, Eye, FileCode2, FolderOpen, LoaderCircle, MessagesSquare, Moon, Play, Plus, RefreshCw, Save, Search, Square, Sun, Trash2, Undo2, Upload, X } from 'lucide-react'
 import MoreActions from '../MoreActions'
 import MonacoCodeEditor from '../MonacoCodeEditor'
@@ -8,6 +8,7 @@ import DeveloperAiPane, { type DeveloperAiProps } from './DeveloperAiPane'
 import PackageConfiguration from './PackageConfiguration'
 import CommunityBrowser from '../CommunityBrowser'
 import { CommunityPublishDialog } from '../CommunityPublishDialog'
+import { useTabIndicator } from '../useTabIndicator'
 import type { DeveloperDebugInput, DeveloperDebugResult, DeveloperPreview, DeveloperState, DeveloperText, DeveloperProject } from '../../../../shared/developerWorkbench'
 import './developer-workbench.css'
 
@@ -15,7 +16,7 @@ const api = () => window.modmind.developer
 const message = (error: unknown): string => error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : String(error)
 type Buffer = DeveloperText & { saved: string; readOnly: boolean }
 type View = 'source' | 'preview' | 'debug'
-export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingChange }: { darkMode: boolean; ai: DeveloperAiProps; onClose: () => void; onLoadingChange: (loading: boolean) => void }): React.JSX.Element {
+export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingChange, leaveRef }: { darkMode: boolean; ai: DeveloperAiProps; onClose: () => void; onLoadingChange: (loading: boolean) => void; leaveRef?: Ref<(afterLeave: () => void) => void> }): React.JSX.Element {
   const [workspace, setWorkspace] = useState<DeveloperState | null>(null)
   const [communityOpen, setCommunityOpen] = useState(false), [communityPublish, setCommunityPublish] = useState(false)
   const [recent, setRecent] = useState<Omit<DeveloperProject, 'session'>[]>([])
@@ -27,6 +28,7 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
   const [buffers, setBuffers] = useState<Record<string, Buffer>>({})
   const [file, setFile] = useState('renderer.tsx')
   const [view, setView] = useState<View>('source')
+  const tabIndicator = useTabIndicator<HTMLDivElement>(workspace ? view : null, 'button[aria-selected="true"]')
   const [formView, setFormView] = useState(true)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -145,12 +147,19 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
     setBuffers(updated)
     if (livePreview.current && livePreview.current.buildId !== next.build?.id) { setPreview(null); setPreviewStatus('源码已更新，请运行预览') }
   }
-  const leave = async (): Promise<void> => {
+  const leave = async (afterLeave?: () => void): Promise<void> => {
     const state = current.current.workspace
     if (aiRunning) { fail('请先停止 AI 任务'); return }
-    if (changed && !await confirm({ title: '保存开发工程', message: '保存当前修改后返回项目选择。', confirmLabel: '保存并返回', cancelLabel: '继续编辑' })) return
-    await perform('保存中', async () => { await saveAll(); if (state) await api().close(state.project.session); onClose() })
+    if (current.current.busy) return
+    if (changed && !await confirm({ title: '保存开发工程', message: afterLeave ? '保存当前修改后打开账户页。' : '保存当前修改后返回项目选择。', confirmLabel: afterLeave ? '保存并打开账户页' : '保存并返回', cancelLabel: '继续编辑' })) return
+    await perform('保存中', async () => {
+      await saveAll()
+      if (state) await api().close(state.project.session)
+      onClose()
+      afterLeave?.()
+    })
   }
+  useImperativeHandle(leaveRef, () => leave)
   const runPreview = async (page = previewPage, dark = previewDark): Promise<void> => {
     const state = current.current.workspace
     if (!state) return
@@ -269,7 +278,13 @@ export default function DeveloperWorkbench({ darkMode, ai, onClose, onLoadingCha
         <div className="developer-file-list">{workspace.files.filter(item => item.path.toLowerCase().includes(query.toLowerCase())).map(item => <button key={item.path} type="button" className={file === item.path ? 'active' : ''} title={item.path} aria-current={file === item.path ? 'page' : undefined} onClick={() => void openFile(item.path).catch(fail)}><FileCode2 size={13} /><span>{item.path}</span>{buffers[item.path]?.content !== buffers[item.path]?.saved ? <i aria-label="未保存">●</i> : null}</button>)}</div>
       </aside>
       <main className="developer-content">
-        <div className="developer-tabs" role="tablist" aria-label="开发视图">{([{ id: 'source', label: '源码', icon: Code2 }, { id: 'preview', label: '预览', icon: Eye }, { id: 'debug', label: '调试', icon: Braces }] as const).map(tab => <button type="button" role="tab" aria-selected={view === tab.id} key={tab.id} onClick={() => setView(tab.id)}><tab.icon size={14} />{tab.label}</button>)}<span /></div>
+        <div
+          ref={tabIndicator.containerRef}
+          className="developer-tabs mm-tab-bar"
+          data-tab-indicator={tabIndicator.ready ? 'ready' : undefined}
+          role="tablist"
+          aria-label="开发视图"
+        >{([{ id: 'source', label: '源码', icon: Code2 }, { id: 'preview', label: '预览', icon: Eye }, { id: 'debug', label: '调试', icon: Braces }] as const).map(tab => <button type="button" role="tab" aria-selected={view === tab.id} key={tab.id} onClick={() => setView(tab.id)}><tab.icon size={14} />{tab.label}</button>)}<span /><span ref={tabIndicator.indicatorRef} className="mm-tab-indicator" aria-hidden="true" /></div>
         {view === 'source' ? <div className="developer-editor">
           <div className="developer-editor-heading"><span title={file}>{file}</span>{selected?.readOnly ? <small>只读</small> : null}{file === 'manifest.json' ? <button type="button" className="secondary-button compact" onClick={() => setFormView(value => !value)}>{formView ? '编辑 JSON' : '表单'}</button> : null}
             {selected && !selected.readOnly ? <button type="button" className="icon-button" title="删除当前文件" aria-label="删除当前开发文件" disabled={locked || ['main.ts', 'renderer.tsx', 'main.cjs', 'renderer.js', 'renderer.css', 'manifest.json'].includes(file)} onClick={() => void (async () => {

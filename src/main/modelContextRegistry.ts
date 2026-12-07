@@ -4,14 +4,6 @@ import { compareModelVersions, parseModelFamily, type ModelFamily } from './mode
 
 type Limit = [context: number, input: number | null, output: number | null, source: number]
 interface Provider { api?: string; docs?: string; models: Record<string, Limit> }
-const providers = snapshot.providers as unknown as Record<string, Provider>
-const byModel = new Map<string, Limit[]>()
-for (const provider of Object.values(providers)) for (const [id, limit] of Object.entries(provider.models)) {
-  const entries = byModel.get(id) ?? []
-  entries.push(limit)
-  byModel.set(id, entries)
-}
-
 export interface ModelBudgetOptions { baseUrl?: string; contextWindow?: number; declaredContextWindow?: number; declaredMaxInputTokens?: number; declaredMaxOutputTokens?: number; allowLongerContext?: boolean }
 export interface ModelContextBudget {
   contextWindow: number
@@ -27,29 +19,64 @@ export const UNKNOWN_MODEL_CONTEXT = 524_288
 export const STANDARD_AUTO_COMPACT_LIMIT = 256_000
 
 interface FamilyCandidate { model: string; provider: string; family: ModelFamily; limit: Limit }
-const familyCandidates = new Map<string, FamilyCandidate[]>()
-for (const [provider, record] of Object.entries(providers)) for (const [model, limit] of Object.entries(record.models)) {
-  const family = parseModelFamily(model)
-  // Input-only historical records cannot establish a total context to inherit.
-  if (!family || limit[3] !== 0) continue
-  const candidates = familyCandidates.get(family.key) ?? []
-  candidates.push({ model, provider, family, limit })
-  familyCandidates.set(family.key, candidates)
+function buildIndexes(providers: Record<string, Provider>) {
+  const byModel = new Map<string, Limit[]>()
+  const familyCandidates = new Map<string, FamilyCandidate[]>()
+  const byOrigin = new Map<string, { id: string; prefix: string }[]>()
+  for (const [id, provider] of Object.entries(providers)) {
+    if (!provider.api) continue
+    const url = new URL(provider.api)
+    const endpoints = byOrigin.get(url.origin) ?? []
+    endpoints.push({ id, prefix: url.pathname.replace(/\/$/, '') })
+    byOrigin.set(url.origin, endpoints)
+  }
+  for (const [provider, record] of Object.entries(providers)) for (const [model, limit] of Object.entries(record.models)) {
+    const entries = byModel.get(model) ?? []
+    entries.push(limit)
+    byModel.set(model, entries)
+    const family = parseModelFamily(model)
+    if (!family || limit[3] !== 0) continue
+    const candidates = familyCandidates.get(family.key) ?? []
+    candidates.push({ model, provider, family, limit })
+    familyCandidates.set(family.key, candidates)
+  }
+  return { providers, byModel, familyCandidates, byOrigin }
+}
+// 官网 modelContextRegistry.json 独立更新上下文和输入输出上限。这里预建随包索引，供首次启动和请求失败时直接使用。
+const localIndexes = buildIndexes(snapshot.providers as unknown as Record<string, Provider>)
+let indexes = localIndexes
+const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+const tokenCount = (v: unknown) => Number.isSafeInteger(v) && Number(v) > 0 && Number(v) <= 100_000_000
+
+export function installModelContextRegistry(value?: unknown): void {
+  if (value === undefined) { indexes = localIndexes; return }
+  if (!record(value) || value.schemaVersion !== 1 || !record(value.providers)) throw new Error('Invalid context registry')
+  const providers = Object.entries(value.providers)
+  if (!providers.length || providers.length > 2048) throw new Error('Invalid context providers')
+  let count = 0
+  for (const [id, entry] of providers) {
+    if (!id || !record(entry) || !record(entry.models)) throw new Error('Invalid context provider')
+    if (entry.api !== undefined && (typeof entry.api !== 'string' || !['http:', 'https:'].includes(new URL(entry.api).protocol))) throw new Error('Invalid provider URL')
+    for (const [model, row] of Object.entries(entry.models)) {
+      if (++count > 100_000 || !model || model.length > 512 || !Array.isArray(row) || row.length !== 4 ||
+        !tokenCount(row[0]) || !row.slice(1, 3).every(v => v === null || tokenCount(v)) || ![0, 1].includes(row[3])) throw new Error('Invalid context limits')
+    }
+  }
+  if (!count) throw new Error('Empty context registry')
+  indexes = buildIndexes(value.providers as unknown as Record<string, Provider>)
 }
 
 function inferFamilyLimit(model: string, baseUrl?: string): FamilyCandidate | undefined {
   const family = parseModelFamily(model)
   if (!family) return undefined
-  const candidates = (familyCandidates.get(family.key) ?? [])
+  const candidates = (indexes.familyCandidates.get(family.key) ?? [])
     .filter(entry => compareModelVersions(entry.family.version, family.version) <= 0)
   let matchedProviders: string[] = [], specificity = -1
   if (baseUrl) {
     try {
       const url = new URL(baseUrl)
-      for (const [id, record] of Object.entries(providers)) {
-        if (!record.api) continue
-        const api = new URL(record.api), prefix = api.pathname.replace(/\/$/, '')
-        if (url.origin !== api.origin || !(url.pathname === prefix || url.pathname.startsWith(prefix + '/'))) continue
+      for (const { id, prefix } of indexes.byOrigin.get(url.origin) ?? []) {
+        if (!(url.pathname === prefix || url.pathname.startsWith(prefix + '/'))) continue
         if (prefix.length > specificity) { specificity = prefix.length; matchedProviders = [] }
         if (prefix.length === specificity) matchedProviders.push(id)
       }
@@ -70,11 +97,10 @@ function limitsForProvider(model: string, baseUrl?: string): Limit[] {
   try { url = new URL(baseUrl) } catch { return [] }
   let specificity = -1
   let matches: Limit[] = []
-  for (const provider of Object.values(providers)) {
-    if (!provider.api || !Object.hasOwn(provider.models, model)) continue
-    const api = new URL(provider.api)
-    const prefix = api.pathname.replace(/\/$/, '')
-    if (url.origin !== api.origin || !(url.pathname === prefix || url.pathname.startsWith(prefix + '/'))) continue
+  for (const { id, prefix } of indexes.byOrigin.get(url.origin) ?? []) {
+    const provider = indexes.providers[id]
+    if (!Object.hasOwn(provider.models, model)) continue
+    if (!(url.pathname === prefix || url.pathname.startsWith(prefix + '/'))) continue
     if (prefix.length > specificity) { specificity = prefix.length; matches = [] }
     if (prefix.length === specificity) matches.push(provider.models[model])
   }
@@ -82,6 +108,7 @@ function limitsForProvider(model: string, baseUrl?: string): Limit[] {
 }
 
 export function resolveModelContextBudget(model: string, options: ModelBudgetOptions = {}): ModelContextBudget {
+  const { providers, byModel } = indexes
   if (options.contextWindow !== undefined && !validModelContext(options.contextWindow)) throw new Error('上下文窗口必须是 1,024–100,000,000 之间的整数')
   // A capacity the endpoint advertises outranks every local guess, but never a value the user typed.
   const declared = options.contextWindow === undefined && validModelContext(options.declaredContextWindow) ? options.declaredContextWindow : undefined

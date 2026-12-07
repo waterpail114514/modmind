@@ -43,7 +43,9 @@ export interface LinkWorkbenchHost {
   prepare(job: LinkJob, signal: AbortSignal): Promise<PreparedJob>
 }
 
+const directoryReads: ReadonlySet<LinkOperation> = new Set(['list_projects', 'list_conversations', 'get_history'])
 interface Entry {
+  operation?: LinkOperation
   summary: LinkJobSummary
   claimKey: string
   updatedAt: number
@@ -107,6 +109,7 @@ export class LinkWorkbench {
   private ledger?: string
   private disk: Promise<unknown> = Promise.resolve()
   private active?: { id: string; controller: AbortController; completion?: Promise<void> }
+  private reader?: NonNullable<LinkWorkbench['active']>
   private devices: LinkDevice[] = []
   private pairings: LinkPairing[] = []
   private policy?: LinkPolicy
@@ -115,13 +118,15 @@ export class LinkWorkbench {
   private publishedAt = 0
   private capabilitiesSignature = ''
   private nextEventAt = 0
+  private flushing?: Promise<void>
   private incomingCursor?: string
   private error?: string
 
   constructor(private readonly api: LinkApi, private readonly root: string, private readonly version: string, private readonly host: LinkWorkbenchHost) {}
 
   get available(): boolean { return this.policy?.enabled === true && this.policy.workbench?.enabled === true }
-  get activeId(): string | undefined { return this.active?.id }
+  get hasPendingEvents(): boolean { return Object.values(this.entries).some(entry => entry.outbox.length > 0) }
+  get activeId(): string | undefined { return this.active?.id ?? this.reader?.id }
   job(id: string): LinkJobSummary | undefined { return this.entries[id]?.summary }
   get operations(): LinkOperation[] {
     return this.available ? LINK_OPERATIONS.filter(operation => this.policy?.workbench?.operations?.includes(operation)) : []
@@ -223,14 +228,13 @@ export class LinkWorkbench {
   }
 
   stop(): void {
-    this.active?.controller.abort(new Error('电脑已停止接收任务'))
+    for (const lane of [this.active, this.reader]) lane?.controller.abort(new Error('电脑已停止接收任务'))
     this.publishedAt = 0
   }
 
   async clearIdentity(): Promise<void> {
     this.stop()
-    const active = this.active
-    if (active) await active.completion
+    await Promise.all([this.active?.completion, this.reader?.completion])
     await this.disk.catch(() => undefined)
     this.ledger = undefined
     this.entries = Object.create(null)
@@ -289,7 +293,11 @@ export class LinkWorkbench {
     entry.updatedAt = Date.now()
   }
 
-  private async flush(signal: AbortSignal): Promise<void> {
+  private flush(signal: AbortSignal): Promise<void> {
+    return this.flushing ??= this.flushOne(signal).finally(() => { this.flushing = undefined })
+  }
+
+  private async flushOne(signal: AbortSignal): Promise<void> {
     // Leave headroom for claims and capabilities. A lost response reuses its original event body and key.
     if (Date.now() < this.nextEventAt) return
     const entry = Object.values(this.entries).find(item => item.outbox.length > 0)
@@ -330,7 +338,9 @@ export class LinkWorkbench {
       this.stop()
       return
     }
-    if (this.active && !this.authorized(this.entries[this.active.id]?.summary.sourceDeviceId)) this.active.controller.abort(new Error('手机授权已撤销'))
+    for (const lane of [this.active, this.reader]) {
+      if (lane && !this.authorized(this.entries[lane.id]?.summary.sourceDeviceId)) lane.controller.abort(new Error('手机授权已撤销'))
+    }
     await this.confirmMobilePairing(signal)
     const capabilities = { version: 1, executorVersion: this.version, operations: this.operations, projectFormats: ['modmind.project-zip.v1', 'modmind.artifact.v1'] }
     const signature = JSON.stringify(capabilities)
@@ -339,13 +349,15 @@ export class LinkWorkbench {
       this.capabilitiesSignature = signature
       this.publishedAt = Date.now()
     }
-    if (this.active) {
-      const active = this.active
+    for (const active of [this.active, this.reader]) {
+      if (!active) continue
       const job = jobRecord(await this.api.request('/workbench/jobs/' + active.id, { signal }))
       if (job.status === 'cancel_requested' || job.status === 'cancelled' || job.status === 'needs_confirmation') active.controller.abort(new Error('手机已请求停止，或任务等待确认'))
-    } else {
+    }
+    if (!this.active || !this.reader) {
       let next: LinkJobRecord | undefined
-      const resumable = Object.values(this.entries).find(entry => entry.summary.status === 'claiming' && this.authorized(entry.summary.sourceDeviceId))
+      const resumable = Object.values(this.entries).find(entry => entry.summary.status === 'claiming' && entry.summary.id !== this.reader?.id && entry.summary.id !== this.active?.id &&
+        (!entry.operation || !this.laneOccupied(entry.operation)) && this.authorized(entry.summary.sourceDeviceId))
       if (resumable) {
         const recovered = jobRecord(await this.api.request('/workbench/jobs/' + resumable.summary.id, { signal }))
         if (terminal.has(recovered.status) || recovered.status === 'cancel_requested') {
@@ -364,7 +376,7 @@ export class LinkWorkbench {
         if (detail.id !== next.id || detail.sourceDeviceId !== next.sourceDeviceId || detail.targetDeviceId !== next.targetDeviceId ||
             detail.operation !== next.operation || detail.state && !detail.request) throw new LinkError('INVALID_RESPONSE', '任务详情不完整')
         if (offered.has(detail.status) || ['claimed', 'running'].includes(detail.status) && this.entries[detail.id]?.summary.status === 'claiming') {
-          await this.launch(detail)
+          if (!this.laneOccupied(detail.operation)) await this.launch(detail)
         }
       }
     }
@@ -372,10 +384,14 @@ export class LinkWorkbench {
     this.error = undefined
   }
 
+  private laneOccupied(operation: LinkOperation): boolean {
+    return Boolean(directoryReads.has(operation) ? this.reader : this.active)
+  }
+
   private async findIncomingJob(signal: AbortSignal): Promise<LinkJobRecord | undefined> {
     const route = '/workbench/jobs?incoming=1'
     const find = (items: unknown[]) => items.map(jobRecord).find(job =>
-      offered.has(job.status) && !Object.hasOwn(this.entries, job.id) &&
+      offered.has(job.status) && !this.laneOccupied(job.operation) && !Object.hasOwn(this.entries, job.id) &&
       job.targetDeviceId === this.api.identity?.deviceId && this.authorized(job.sourceDeviceId))
     const head = linkPage(await this.api.request(route, { signal }), 'jobs')
     const newest = find(head.items)
@@ -399,31 +415,38 @@ export class LinkWorkbench {
       for (const entry of Object.values(this.entries)) {
         if (terminal.has(entry.summary.status) && !entry.outbox.length && entry.updatedAt < cutoff) delete this.entries[entry.summary.id]
       }
+      if (Object.keys(this.entries).length >= MAX_JOBS) {
+        const oldestRead = Object.values(this.entries).filter(entry => entry.operation && directoryReads.has(entry.operation) &&
+          terminal.has(entry.summary.status) && !entry.outbox.length).sort((a, b) => a.updatedAt - b.updatedAt)[0]
+        if (oldestRead) delete this.entries[oldestRead.summary.id]
+      }
       if (Object.keys(this.entries).length >= MAX_JOBS) throw new LinkError('JOB_LEDGER_FULL', '电脑的联动任务记录已满')
     }
     const entry = previous ?? {
       summary: { id: job.id, sourceDeviceId: job.sourceDeviceId, status: 'claiming' },
       claimKey: linkKey(), updatedAt: Date.now(), outbox: [], eventCount: 0
     }
+    entry.operation = job.operation
     this.entries[job.id] = entry
     const active: NonNullable<LinkWorkbench['active']> = { id: job.id, controller: new AbortController() }
-    this.active = active
+    const lane = directoryReads.has(job.operation) ? 'reader' : 'active'
+    this[lane] = active
     try {
       await this.save()
     } catch (error) {
-      this.active = undefined
+      this[lane] = undefined
       throw error
     }
     active.completion = this.execute(job, entry, accepted, active).catch(error => {
       this.error = error instanceof Error ? error.message.slice(0, 300) : '任务记录无法保存'
-    }).finally(() => { if (this.active === active) this.active = undefined })
+    }).finally(() => { if (this[lane] === active) this[lane] = undefined })
   }
 
   private async execute(job: LinkJob, entry: Entry, accepted: boolean, active: NonNullable<LinkWorkbench['active']>): Promise<void> {
     const signal = active.controller.signal
     let prepared: PreparedJob | undefined
     let preflightError: unknown
-    if (accepted) {
+    const prepare = async () => {
       try {
         if (!this.operations.includes(job.operation)) throw new LinkError('CAPABILITY_UNAVAILABLE', '此电脑不支持该操作')
         prepared = await this.host.prepare(job, signal)
@@ -456,6 +479,7 @@ export class LinkWorkbench {
     }
     entry.summary.status = 'running'
     await this.save()
+    if (accepted) await prepare()
     let diskWrites = Promise.resolve()
     const emit = (event: LinkJobEvent): void => {
       const before = entry.outbox.length
@@ -487,5 +511,6 @@ export class LinkWorkbench {
     }
     await diskWrites
     await this.save()
+    if (!signal.aborted) await this.flush(signal).catch(() => { /* A failed delivery stays in the durable outbox. */ })
   }
 }

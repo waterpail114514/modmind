@@ -64,7 +64,7 @@ import type { BlockbenchAction, BlockbenchAssetMetadata, BlockbenchAssetSaveRequ
 import { compileAssetIntent } from "./src/main/assetIntentCompiler"
 import { compileAssetRefinement } from "./src/main/assetRefinementCompiler"
 import type {AdvancedAssetCandidate, AdvancedAssetCandidatePreview, AdvancedAssetComparison, AdvancedAssetPreviewOptions, AdvancedAssetProgram, ReferenceImageAssetProgram} from "../../src/shared/advancedAsset"
-import {compileAdvancedAsset, compileAdvancedAssetVariants, optimizeAdvancedProgram} from "./src/main/advancedAssetCompiler"
+import {compileAdvancedAsset, compileAdvancedAssetVariants, optimizeAdvancedProgram, prepareFormaMeshes} from "./src/main/advancedAssetCompiler"
 import {reviewAssetCaptures} from "./src/main/assetVisualReview"
 import {describeBlockbenchActions} from "./src/main/blockbenchDiff"
 import {compileReferenceImageAsset} from "./src/main/referenceImageAssetCompiler"
@@ -80,7 +80,18 @@ const actions: Record<string, (input: Record<string, unknown>, context: FeatureP
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "model-studio" }, () => handler(host.event(), ...(input.args as any[]))) }
 const specialistContext = new AsyncLocalStorage<{ project: ProjectInfo; bridge: BlockbenchBridge; checkpointPreview?: BlockbenchBridgeOptions['checkpointPreview'] }>()
 const specialistEditors = new Map<AbortSignal, { project: ProjectInfo; bridge: BlockbenchBridge; ready: Promise<unknown>; close: () => void }>()
-const editorEntry = path.join(options.pluginDirectory ?? path.join(app.getAppPath(), 'feature-plugins', 'model-studio'), 'assets', 'blockbench', 'index.html')
+const assets = path.join(options.pluginDirectory ?? path.join(app.getAppPath(), 'feature-plugins', 'model-studio'), 'assets')
+const editorEntry = path.join(assets, 'blockbench', 'index.html')
+const formaWorker = path.join(assets, 'forma', 'worker.cjs')
+async function compileCandidate(input: unknown, variantId?: string, signal?: AbortSignal) {
+    const meshes = await prepareFormaMeshes(input, formaWorker, signal)
+    return compileAdvancedAsset(input, variantId, meshes)
+}
+function advancedToolResult(candidate: AdvancedAssetCandidate) {
+    if (!candidate.program.model.primitives.some(part => part.type === 'forma')) return candidate
+    const {actions, ...summary} = candidate
+    return {...summary, actionCount: actions.length}
+}
 async function withSpecialistWorkspace<T>(project: ProjectInfo, signal: AbortSignal, operation: () => Promise<T>, checkpointPreview?: BlockbenchBridgeOptions['checkpointPreview']): Promise<T> {
     signal.throwIfAborted()
     let editor = specialistEditors.get(signal)
@@ -172,7 +183,8 @@ async function applyAssetRefinementCandidate(bridge: BlockbenchBridge, input: un
 async function previewAdvancedAssetComparison(bridge: BlockbenchBridge, input: unknown, capture: BlockbenchCaptureRequest = {}, options: AdvancedAssetPreviewOptions = {}, signal?: AbortSignal, expectedRevision?: string): Promise<AdvancedAssetComparison> {
     const maxIterations = Math.max(1, Math.min(3, Number(options.maxIterations ?? 3)));
     const targetScore = Math.max(0, Math.min(100, Number(options.targetScore ?? 82)));
-    const compiled = compileAdvancedAssetVariants(input);
+    const forma = await prepareFormaMeshes(input, formaWorker, signal);
+    const compiled = compileAdvancedAssetVariants(input, forma);
     const errors = compiled.flatMap((candidate) => candidate.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'));
     if (errors.length)
         throw new Error(errors.map((diagnostic) => `${diagnostic.path}: ${diagnostic.message}`).join('; '));
@@ -187,7 +199,7 @@ async function previewAdvancedAssetComparison(bridge: BlockbenchBridge, input: u
                     ? 'occupancy-up'
                     : 'occupancy-down';
             const optimizedProgram = optimizeAdvancedProgram(current.program, mode);
-            const optimized = compileAdvancedAsset(optimizedProgram);
+            const optimized = compileAdvancedAsset(optimizedProgram, 'base', forma);
             current = { ...optimized, variantId: original.variantId, label: original.label };
             const preview = await previewAdvancedCandidate(bridge, current, capture, iteration, signal, expectedRevision);
             if (preview.review.score > best.review.score)
@@ -283,13 +295,14 @@ diagnosticHandle('asset-refinement:preview', (_event, refinement: unknown, reque
 diagnosticHandle('asset-refinement:apply', async (_event, refinement: unknown, expectedRevision?: string) => {
     return applyAssetRefinementCandidate(requireBlockbench(), refinement, undefined, expectedRevision);
 });
-diagnosticHandle('advanced-asset:compile', (_event, program: unknown, variantId = 'base') => compileAdvancedAsset(program, variantId));
+diagnosticHandle('advanced-asset:compile', (_event, program: unknown, variantId = 'base') => compileCandidate(program, variantId));
 diagnosticHandle('advanced-asset:preview', (_event, program: unknown, request: BlockbenchCaptureRequest, options: AdvancedAssetPreviewOptions, expectedRevision?: string) => previewAdvancedAssetComparison(requireBlockbench(), program, request, options, undefined, expectedRevision));
 diagnosticHandle('advanced-asset:apply', async (_event, program: unknown, variantId = 'base', expectedRevision?: string) => {
-    const candidate = compileAdvancedAsset(program, variantId);
+    const project = host.requireProject();
+    const candidate = await compileCandidate(program, variantId);
     if (candidate.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))
         return candidate;
-    const execution = await requireBlockbench().executeCandidateActions(candidate.actions, undefined, expectedRevision);
+    const execution = await requireBlockbenchForProject(project).executeCandidateActions(candidate.actions, undefined, expectedRevision);
     return { ...candidate, execution };
 });
 diagnosticHandle('reference-asset:compile', (_event, program: unknown) => compileReferenceImageAsset(program));
@@ -307,7 +320,11 @@ diagnosticHandle('asset-visual-review:current', async (_event, request: Blockben
 const createMcpHandlers = (project: import('../../src/shared/types').ProjectInfo, signal = new AbortController().signal): Pick<import('../../src/main/externalAgents').ExternalAgentBridgeHandlers, "blockbenchActions" | "blockbenchProjectState" | "blockbenchValidate" | "blockbenchCaptureViews" | "blockbenchHistory" | "blockbenchCheckpoint" | "blockbenchRestoreHistory" | "assetCompileIntent" | "assetPreviewIntent" | "assetApplyIntent" | "assetCompileRefinement" | "assetPreviewRefinement" | "assetApplyRefinement" | "assetCompileAdvanced" | "assetPreviewAdvanced" | "assetApplyAdvanced" | "assetCompileReference" | "assetPreviewReference" | "assetApplyReference" | "assetVisualReview"> => {
 return { blockbenchActions: (actions, expectedRevision) => requireBlockbenchForProject(project).executeActions(actions as BlockbenchAction[], signal, expectedRevision),
 blockbenchProjectState: () => requireBlockbenchForProject(project).getProjectState(),
-blockbenchValidate: () => requireBlockbenchForProject(project).validateProject(),
+blockbenchValidate: (input = {}) => {
+    const bridge = requireBlockbenchForProject(project)
+    return input.intersectionReport !== undefined || input.reportId !== undefined || input.offset !== undefined
+        ? bridge.intersectionPage(input) : bridge.validateProject()
+},
 blockbenchCaptureViews: (input) => requireBlockbenchForProject(project).captureViews(input as unknown as BlockbenchCaptureRequest),
 blockbenchHistory: () => requireBlockbenchForProject(project).listHistory(),
 blockbenchCheckpoint: (label) => requireBlockbenchForProject(project).createCheckpoint(label),
@@ -324,14 +341,17 @@ assetApplyIntent: async (input, expectedRevision) => {
 assetCompileRefinement: (input) => compileAssetRefinementForBridge(requireBlockbenchForProject(project), input),
 assetPreviewRefinement: (input, capture, expectedRevision) => previewAssetRefinementCandidate(requireBlockbenchForProject(project), input, capture as BlockbenchCaptureRequest | undefined, signal, expectedRevision),
 assetApplyRefinement: (input, expectedRevision) => applyAssetRefinementCandidate(requireBlockbenchForProject(project), input, signal, expectedRevision),
-assetCompileAdvanced: async (input, variantId) => compileAdvancedAsset(input, variantId),
-assetPreviewAdvanced: (input, capture, options, expectedRevision) => previewAdvancedAssetComparison(requireBlockbenchForProject(project), input, capture as BlockbenchCaptureRequest | undefined, options as AdvancedAssetPreviewOptions | undefined, signal, expectedRevision),
+assetCompileAdvanced: async (input, variantId) => advancedToolResult(await compileCandidate(input, variantId, signal)),
+assetPreviewAdvanced: async (input, capture, options, expectedRevision) => {
+    const comparison = await previewAdvancedAssetComparison(requireBlockbenchForProject(project), input, capture as BlockbenchCaptureRequest | undefined, options as AdvancedAssetPreviewOptions | undefined, signal, expectedRevision)
+    return {...comparison, candidates: comparison.candidates.map(advancedToolResult)}
+},
 assetApplyAdvanced: async (input, variantId, expectedRevision) => {
-    const candidate = compileAdvancedAsset(input, variantId);
+    const candidate = await compileCandidate(input, variantId, signal);
     if (candidate.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))
-        return candidate;
+        return advancedToolResult(candidate);
     const execution = await requireBlockbenchForProject(project).executeCandidateActions(candidate.actions, signal, expectedRevision);
-    return { ...candidate, execution };
+    return { ...advancedToolResult(candidate), execution };
 },
 assetCompileReference: (input) => compileReferenceImageAsset(input),
 assetPreviewReference: (input, capture, expectedRevision) => previewReferenceImageCandidate(requireBlockbenchForProject(project), input, capture as BlockbenchCaptureRequest | undefined, signal, expectedRevision),
@@ -346,7 +366,7 @@ assetVisualReview: async (input) => {
 } }
 }
 actions["blockbench_project_state"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchProjectState!()
-actions["blockbench_validate"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchValidate!()
+actions["blockbench_validate"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchValidate!(input)
 actions["blockbench_capture_views"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchCaptureViews!(input)
 actions["blockbench_actions"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchActions!(Array.isArray(input.actions) ? input.actions : [], typeof input.expectedRevision === 'string' ? input.expectedRevision : undefined)
 actions["blockbench_history"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).blockbenchHistory!()

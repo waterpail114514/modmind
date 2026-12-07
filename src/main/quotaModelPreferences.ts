@@ -1,6 +1,7 @@
+import { modelPolicy } from '../shared/modelPolicy'
 import { createHash } from 'node:crypto'
 import { beginnerReasoningLevelFor, migrateLegacyReasoningLevel } from '../shared/aiPreferences'
-import { isReasoningEffort, normalizeReasoningEffortOptions, selectedReasoningEfforts } from '../shared/modelReasoning'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort, normalizeReasoningEffortOptions, reasoningSelectionEffort, selectedReasoningEfforts } from '../shared/modelReasoning'
 import { normalizeModelAutoCompactTokenLimits, normalizeModelContextWindows } from '../shared/modelContext'
 import type { AiModelInfo, BeginnerAiPreferences, BeginnerReasoningLevel } from '../shared/types'
 import { validProviderAccount, validProviderKind } from '../shared/providerAccounts'
@@ -14,7 +15,8 @@ export interface StoredQuotaModelPreferences {
 type LegacyPreferences = Partial<BeginnerAiPreferences> & { reasoningEffort?: unknown }
 
 function reasoningLevel(value: unknown, model: string, legacyEffort: unknown, fallback: BeginnerReasoningLevel): BeginnerReasoningLevel {
-  if (value === 'auto' || isReasoningEffort(value)) return value
+  if (value === 'auto') return DEFAULT_REASONING_EFFORT
+  if (isReasoningEffort(value)) return value
   if (legacyEffort !== undefined) return beginnerReasoningLevelFor(model, legacyEffort)
   return fallback
 }
@@ -32,7 +34,7 @@ export function normalizeQuotaModelPreferences(value: unknown, fallback: Beginne
     model,
     ...(validProviderAccount(record.account) && validProviderKind(record.account, record.billing === 'free' ? 'free' : 'paid') ? { account: record.account, billing: record.billing === 'free' ? 'free' as const : 'quota' as const } : {}),
     ...(validProviderKind(record.account, 'paid') && record.billing !== 'free' && typeof record.group === 'string' && record.group.trim() && record.group.length <= 512 && !/[\x00-\x1f\x7f]/.test(record.group) ? { group: record.group } : {}),
-    reasoningLevel: selectedLevel === 'auto' || selectedReasoningEfforts(model, reasoningEffortOptions).includes(selectedLevel) ? selectedLevel : 'auto',
+    reasoningLevel: reasoningSelectionEffort(selectedLevel, undefined, selectedReasoningEfforts(model, reasoningEffortOptions)),
     fastMode: typeof record.fastMode === 'boolean' ? record.fastMode : fallback.fastMode,
     ...(modelContextWindows ? { modelContextWindows } : {}),
     ...(modelAutoCompactTokenLimits ? { modelAutoCompactTokenLimits } : {}),
@@ -49,7 +51,7 @@ export function parseStoredQuotaModelPreferences(value: unknown, defaults: Begin
     const migrated = old.reasoningEffort !== undefined
       ? beginnerReasoningLevelFor(normalized.model, old.reasoningEffort)
       : migrateLegacyReasoningLevel(normalized.model, old.reasoningLevel)
-    return { ...normalized, reasoningLevel: migrated === 'auto' || selectedReasoningEfforts(normalized.model, normalized.reasoningEffortOptions).includes(migrated) ? migrated : 'auto' }
+    return { ...normalized, reasoningLevel: reasoningSelectionEffort(migrated, undefined, selectedReasoningEfforts(normalized.model, normalized.reasoningEffortOptions)) }
   }
   if ((record.version === 2 || record.version === 3) && record.current && typeof record.current === 'object') {
     const current = read(record.current)
@@ -80,6 +82,12 @@ export function activeQuotaModelPreferences(store: StoredQuotaModelPreferences, 
   return preferences
 }
 
+export function chooseAvailableQuotaModel(ids: string[], preferred = modelPolicy().defaultModel): string | undefined {
+  const available = ids.filter(id => !/auto[-_]?review/i.test(id))
+  if (available.includes(preferred)) return preferred
+  return modelPolicy().replacementOrder.find(id => available.includes(id)) ?? available[0]
+}
+
 export function resolveQuotaModelPreferences(
   store: StoredQuotaModelPreferences,
   preferenceKey: string,
@@ -87,11 +95,10 @@ export function resolveQuotaModelPreferences(
 ): { store: StoredQuotaModelPreferences; preferences: BeginnerAiPreferences; modelChanged: boolean; restored: boolean } {
   const restored = Boolean(store.profiles[preferenceKey])
   const preferred = activeQuotaModelPreferences(store, preferenceKey)
-  const ids = models.map((model) => model.id).filter(id => !/auto[-_]?review/i.test(id))
-  if (models.length && !ids.length) throw new Error('当前线路没有可用于任务的模型')
-  const defaultModel = ['gpt-5.6-terra', 'gpt-5.6-sol'].find(id => ids.includes(id)) ?? ids[0]
-  const model = ids.length && !ids.includes(preferred.model) ? defaultModel! : preferred.model
-  const preferences = { ...preferred, model, ...(model !== preferred.model ? { reasoningLevel: 'auto' as const } : {}) }
+  const available = chooseAvailableQuotaModel(models.map(model => model.id), preferred.model)
+  if (models.length && !available) throw new Error('当前线路没有可用于任务的模型')
+  const model = available ?? preferred.model
+  const preferences = { ...preferred, model, ...(model !== preferred.model ? { reasoningLevel: DEFAULT_REASONING_EFFORT } : {}) }
   return {
     store: { version: 3, current: preferences, profiles: { ...store.profiles, [preferenceKey]: preferred } },
     preferences,

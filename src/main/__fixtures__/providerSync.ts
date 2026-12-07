@@ -3,7 +3,7 @@ import { parseProviderSnapshot, ProviderSyncService, providerOwnerKey, type Prov
 import type { RoutingSession } from '../quotaModelRouting'
 import type { AiModelInfo, BeginnerAiPreferences } from '../../shared/types'
 
-export function providerFixture(paidAccount = 'secondary') {
+export function providerFixture(paidAccount = 'secondary', options?: { switchCooldownMs?: number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> }) {
   const snapshot: ProviderSnapshot = parseProviderSnapshot({ protocolVersion: 2, selectionRevision: 4, defaultAccount: paidAccount, connections: [
     { account: paidAccount, label: '付费', kind: 'paid', baseUrl: 'https://paid.example', inferenceBaseUrl: 'https://paid.example/v1', apiKey: 'paid-secret', model: null, group: 'gpt-pro（混池）' },
     ...['one','two'].map(id => ({ account: `trial:${id}`, label: id, kind: 'free', baseUrl: 'https://site.example/api/trial/v1', inferenceBaseUrl: 'https://site.example/api/trial/v1', apiKey: `free-secret-${id}`, models: ['deepseek-v4.1-flash','qwen3.8-flash'], group: null }))
@@ -15,7 +15,7 @@ export function providerFixture(paidAccount = 'secondary') {
   let now = Date.now()
   const network: Array<{ url: string; init?: RequestInit }> = []
   const flags = { busy: false, busyAccounts: [] as string[], offline: false, failWrite: false, next: snapshot, listFail: false, groupPostStatus: 200, groupPostAppliedOn409: false, crossProviderRequired: false, canSwitchProvider: true, failRecovery: false, changeUserOnRefresh: false, sessionDefaultFree: false, discoveryWriteFail: false, rotatePaidKeys: false, onGroupPost: undefined as ((group: string) => void) | undefined, sessionGate: undefined as Promise<void> | undefined, sessionWriteGate: undefined as Promise<void> | undefined, remoteRoute: undefined as { account: string; group: string | null } | undefined }
-  const catalog = { status: 200, retryAfter: '60', stale: false, onRead: undefined as ((account: string, group: string | null) => void) | undefined, unavailable: new Set<string>(), unconfigured: new Set<string>() }
+  const catalog = { status: 200, retryAfter: '60', stale: false, staleRoutes: new Set<string>(), onRead: undefined as ((account: string, group: string | null) => void) | undefined, unavailable: new Set<string>(), unconfigured: new Set<string>() }
   const groups: Array<Record<string, unknown>> = [{ id: 'Gemini', models: ['gemini-3.8-flash'] }]
   const providers: Array<Record<string, unknown>> = [{ account: paidAccount, label: '付费', kind: 'paid', groups }]
   const modelsByGroup: Record<string, AiModelInfo[]> = {}
@@ -30,6 +30,8 @@ export function providerFixture(paidAccount = 'secondary') {
   const deps = { read: async () => owner, write: writes, readSession: async () => session, writeSession, now: () => now,
     authorizationBusy: () => authorization.busy,
     readDiscovery: async () => discovery, writeDiscovery,
+    ...(options?.switchCooldownMs !== undefined ? { switchCooldownMs: options.switchCooldownMs } : {}),
+    ...(options?.sleep ? { sleep: options.sleep } : {}),
     readPreferences: async () => preferences, applyDefaults: async selection => { preferences = { ...preferences, ...selection }; return preferences }, paidBusy: account => flags.busy || flags.busyAccounts.includes(account),
     fetcher: (async (url, init) => {
       network.push({ url: String(url), init }); if (flags.offline) throw new Error('offline')
@@ -51,7 +53,7 @@ export function providerFixture(paidAccount = 'secondary') {
         if (status !== 200) return new Response(JSON.stringify({success:false,error:{code:'MODEL_CATALOG_NOT_READY'}}), {status, headers:{'Retry-After':catalog.retryAfter}})
         const connection = { ...(active ?? flags.next.connections[0]), account, group } as ProviderConnection
         const models = await listModels(connection)
-        data = { account, group, type: 'chat', models: models.map(m => m.id), version: 'fixture-version', updatedAt: new Date(now).toISOString(), stale: catalog.stale, source: active?.kind === 'free' ? 'server-config' : 'server-cache' }
+        data = { account, group, type: 'chat', models: models.map(m => m.id), version: 'fixture-version', updatedAt: new Date(now).toISOString(), stale: catalog.stale || catalog.staleRoutes.has(account + ':' + group), source: active?.kind === 'free' ? 'server-config' : 'server-cache' }
       }
       else if (String(url).includes('/group')) {
         if (init?.method !== 'POST' && flags.sessionDefaultFree && new Headers(init?.headers).get('Authorization') === 'Bearer session-secret') {

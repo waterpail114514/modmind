@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { normalizeRelayBaseUrl, normalizeSiteUrl } from './deviceIntegration'
 import { networkFetch, type ProxiedFetch } from './networkRequest'
-import { isSelectableQuotaModel, quotaModelMetadata, quotaModelDisplayMetadata, quotaModelOptionKey, validateQuotaModelSelection } from '../shared/quotaModels'
+import { isSelectableQuotaModel, quotaModelMetadata, quotaCatalogLabels, quotaModelOptionKey, validateQuotaModelSelection } from '../shared/quotaModels'
 import { PROVIDER_SYNC_CAPABILITY_HEADERS, validPaidProviderAccount, validProviderKind } from '../shared/providerAccounts'
 import { parseProviderGroups, parseProviderModels, type ProviderGroup } from '../shared/providerRoutes'
 import type { QuotaModelCatalog, QuotaModelSwitchResult, QuotaRoute, QuotaModelOption, QuotaModelSelection } from '../shared/quotaModels'
@@ -213,7 +213,7 @@ export class QuotaModelRouting {
           const currentRoute = state?.account === provider.account && state.group === variant.group
           const switchable = (state?.account === provider.account ? state.canSwitch : state?.canSwitchProvider) && variant.group !== undefined
           const available = Boolean(c && !c.provider && !stale && (state?.keyStatus === 'ACTIVE' || state?.account.startsWith('trial:')) && (currentRoute ? variant.verified : switchable))
-          models.push({ ...current, ...quotaModelDisplayMetadata(current ?? { id }), ...noCacheMark(variant.label), account: provider.account, providerLabel: provider.label,
+          models.push({ ...current, ...quotaCatalogLabels(current ?? { id }), ...noCacheMark(variant.label), account: provider.account, providerLabel: provider.label,
             ...(variant.group !== undefined ? { group: variant.group, groupLabel: variant.label, routeCurrent: state?.account === provider.account && state.group === variant.group } : {}),
             optionKey: quotaModelOptionKey(id, 'quota', provider.account, variant.group), modelEvidence: variant.verified ? 'verified' : 'unknown', billing: 'quota', available,
             ...(!available ? { unavailableReason: !c ? '请先连接账号' : stale ? '请联网刷新模型列表' : '当前账号暂无可用线路' } : {}) })
@@ -228,7 +228,7 @@ export class QuotaModelRouting {
       for (const id of freeIds) {
         const current = actual?.find(m => m.id === id)
         const available = Boolean(c && !c.provider && !stale && state?.providers.some(p => p.account === provider.account) && (state?.account === provider.account || state?.canSwitchProvider))
-        models.push({ ...current, ...quotaModelDisplayMetadata(current ?? { id }), ...noCacheMark(provider.label), billing: 'free', account: provider.account, providerLabel: provider.label, routeCurrent: state?.account === provider.account, modelEvidence: 'verified', optionKey: quotaModelOptionKey(id, 'free', provider.account), available,
+        models.push({ ...current, ...quotaCatalogLabels(current ?? { id }), ...noCacheMark(provider.label), billing: 'free', account: provider.account, providerLabel: provider.label, routeCurrent: state?.account === provider.account, modelEvidence: 'verified', optionKey: quotaModelOptionKey(id, 'free', provider.account), available,
           ...(!available ? { unavailableReason: !c ? '请先连接账号' : stale ? '请联网刷新模型列表' : '当前账号暂无可用免费套餐' } : {}) })
       }
     }

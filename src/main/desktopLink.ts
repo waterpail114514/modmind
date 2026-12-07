@@ -13,6 +13,7 @@ export class DesktopLink {
   private loop?: Promise<void>
   private commandLane: Promise<unknown> = Promise.resolve()
   private enabled = false
+  private retryInboxWaitAt = 0
   private readonly login: LinkNativeLogin
   private preference?: Promise<void>
   private readonly preferenceFile: string
@@ -227,8 +228,18 @@ export class DesktopLink {
         this.update(problem.retryable ? 'backoff' : 'error', problem.message)
       }
       if ((!this.enabled && !this.api.enrollment) || !(this.api.identity || this.api.enrollment)) break
+      if (!failures && this.workbench.available && !this.workbench.activeId && !this.workbench.hasPendingEvents && this.api.identity && Date.now() >= this.retryInboxWaitAt) {
+        try {
+          const reply = await this.api.request<{ supported?: boolean }>('/workbench/inbox-wait', { signal })
+          if (reply?.supported) continue
+          this.retryInboxWaitAt = Date.now() + 5 * 60_000
+        } catch (error) {
+          if (signal.aborted) return
+          this.retryInboxWaitAt = Date.now() + Math.max(60_000, error instanceof LinkError ? error.retryAfterMs : 0)
+        }
+      }
       await new Promise<void>(resolve => {
-        const delay = Math.max(this.workbench.activeId ? 2500 : 3000, Math.min(60_000, retryAfter), Math.min(30_000, failures * 5000))
+        const delay = Math.max(this.workbench.activeId || this.workbench.hasPendingEvents ? 1200 : 3000, Math.min(60_000, retryAfter), Math.min(30_000, failures * 5000))
         const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', finish); resolve() }
         const timer = setTimeout(finish, delay)
         if (signal.aborted) finish()

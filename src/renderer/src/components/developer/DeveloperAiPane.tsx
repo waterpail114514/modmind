@@ -1,3 +1,4 @@
+import { DEFAULT_REASONING_EFFORT } from '../../../../shared/modelReasoning'
 import { useEffect, useRef, useState } from 'react'
 import AgentWorkbench from '../AgentWorkbench'
 import type { DeveloperConversation, DeveloperProject } from '../../../../shared/developerWorkbench'
@@ -27,10 +28,15 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
   const [history, setHistory] = useState<'loading' | 'ready' | 'error'>('loading')
   const [persist, setPersist] = useState<'ready' | 'saving' | 'error'>('ready')
   const [running, setRunning] = useState(false)
-  const [started, setStarted] = useState<string>()
   const [status, setStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle')
-  const [backend, setBackend] = useState(ai.settings.codingBackend)
-  const [selection, setSelection] = useState<AiModelSelection>(ai.settings.codingBackend === 'quota' ? ai.preferences : { model: ai.settings.externalAgents?.codex?.model ?? '', reasoningLevel: ai.settings.externalAgents?.codex?.reasoningEffort ?? 'auto' })
+  const backend = ai.settings.codingBackend
+  const [selections, setSelections] = useState<Partial<Record<typeof backend, AiModelSelection>>>({})
+  const selection = selections[backend] ?? (backend === 'quota' ? ai.preferences : {
+    model: ai.settings.externalAgents?.codex?.model ?? '',
+    reasoningLevel: ai.settings.externalAgents?.codex?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
+  })
+  const updateSelection = (patch: Partial<AiModelSelection>) =>
+    setSelections(previous => ({ ...previous, [backend]: { ...(previous[backend] ?? selection), ...patch } }))
   const live = useRef({ conversations, active, running }); live.current = { conversations, active, running }
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const { prompt: requestPrompt, dialog: promptDialog } = usePromptDialog()
@@ -73,7 +79,7 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
       const updated = { ...current, title: current.title === '新对话' ? message.slice(0, 36) : current.title, prompt: '', timeline: appendUserTurn(current.timeline as WorkbenchTimelineItem[], message, crypto.randomUUID()), updatedAt: time }
       change(active, () => updated)
       await window.modmind.developer.saveConversation(project.session, updated)
-      setRunning(true); onRunningChange(true); setStarted(time); setStatus('running')
+      setRunning(true); onRunningChange(true); setStatus('running')
       await window.modmind.developer.runAi(project.session, active, message, backend, selection.model ? selection : undefined)
       setStatus('success')
     } catch (error) { setStatus('error'); change(active, value => ({ ...value, prompt: value.prompt || current.prompt })); onError(error) }
@@ -89,7 +95,7 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
     <AgentWorkbench independent project={metadata} modpack={false}
       prompt={current?.prompt ?? ''} setPrompt={prompt => change(active, item => ({ ...item, prompt }))}
       attachments={[]} setAttachments={() => undefined} planning={running} taskState={running ? 'working' : status === 'success' ? 'success' : status === 'error' ? 'error' : 'idle'}
-      aiPlan={null} aiTodo={[]} aiTimeline={(current?.timeline ?? []) as WorkbenchTimelineItem[]} processingStartedAt={started} aiOutputStatus={status} aiRecovery={null}
+      aiPlan={null} aiTodo={[]} aiTimeline={(current?.timeline ?? []) as WorkbenchTimelineItem[]} processingSessionId={active} aiOutputStatus={status} aiRecovery={null}
       conversations={conversations.map(item => ({ id: item.id, title: item.title, pinned: item.pinned, createdAt: item.updatedAt, updatedAt: item.updatedAt, sessionScope: 'developer/' + item.id }))}
       activeConversationId={active} onSelectConversation={id => { if (!running) { setActive(id); setStatus('idle') } }} onNewConversation={() => void newConversation().catch(onError)}
       onDeleteConversation={id => { void (async () => {
@@ -105,14 +111,14 @@ export default function DeveloperAiPane({ project, ai, beforeRun, afterRun, onRu
         if (value?.trim()) change(id, item => ({ ...item, title: value.trim() }))
       })().catch(onError) }} onTogglePinConversation={id => change(id, item => ({ ...item, pinned: !item.pinned }))}
       persistenceState={persist} persistenceMessage={persist === 'error' ? '对话保存失败，请重试' : undefined} historyState={history} onRetryHistory={() => void load()}
-      backend={backend} onBackendChange={value => { setBackend(value); setSelection(value === 'quota' ? ai.preferences : { model: ai.settings.externalAgents?.codex?.model ?? '', reasoningLevel: ai.settings.externalAgents?.codex?.reasoningEffort ?? 'auto' }) }}
+      backend={backend}
       onStart={() => void start()} workbenchFeatures={{ headlessTesting: false, renderedTesting: false, imageGeneration: false, modeling: false }} onWorkbenchFeaturesChange={() => undefined}
       onCancel={() => { void window.modmind.developer.stopAi(project.session).catch(onError) }} onResume={() => void start()}
       onRename={() => undefined} onSnapshot={() => undefined} onExport={() => undefined} onExportServerPack={() => undefined} onExportLogs={onShowLog} onTest={onShowLog} onAttachmentError={onError}
       canExportArtifact={false} building={false} deviceState={ai.deviceState} onOpenAccount={ai.onOpenAccount}
       beginnerAiPreferences={{ ...ai.preferences, ...selection }} beginnerAvailableModels={backend === 'quota' ? ai.models : []} beginnerModelProviders={backend === 'quota' ? ai.providers : undefined}
-      onScanBeginnerModels={ai.onRefreshModels} onModelChange={(model, option) => setSelection(value => ({ ...value, model, ...(option ?? {}) }))}
-      onReasoningLevelChange={reasoningLevel => setSelection(value => ({ ...value, reasoningLevel }))}
+      onScanBeginnerModels={ai.onRefreshModels} onModelChange={(model, option) => updateSelection({ model, reasoningLevel: DEFAULT_REASONING_EFFORT, ...(option ?? {}) })}
+      onReasoningLevelChange={reasoningLevel => updateSelection({ reasoningLevel })}
       placeholder="描述要制作的功能、工作台或界面修改…" humanizeActivity={value => value} onOpenChangedFile={onOpenFile}
       emptyState={<div className="developer-ai-empty"><strong>从一个具体需求开始</strong><p>AI 可以修改源码、预览界面并调试当前开发包。</p><button type="button" className="secondary-button" onClick={() => change(active, item => ({ ...item, prompt: project.kind === 'studio' ? '把这个文稿工作台改成支持标题和分类的笔记工作台。完成后检查创建模板、UI 和 MCP 工具。' : '为当前文本工具添加字数统计和一键清空，保持界面简洁，并验证 UI、动作和 MCP。' }))}>完善当前示例</button></div>}
     />

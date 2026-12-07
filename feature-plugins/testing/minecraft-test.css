@@ -153,7 +153,11 @@
 .app-shell.dark-mode .mc-mod-empty { color: var(--theme-text); border-color: var(--theme-line); }
 
 .mc-launch-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-top: 15px; padding: 3px; border-radius: 6px; background: var(--theme-inset); }
+.mc-launch-mode-dual { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mc-dual-status { min-height: 1.3em; margin: 12px 0 0; color: var(--theme-muted); font-size: 12px; }
+.mc-dual-status[role='alert'] { color: var(--theme-danger); }
 .mc-launch-mode button { min-height: 34px; padding: 4px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--theme-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.mc-launch-mode-dual button { padding-inline: 3px; white-space: nowrap; }
 .mc-launch-mode button[aria-pressed='true'] { background: var(--theme-surface); color: var(--theme-text); box-shadow: 0 1px 2px color-mix(in srgb, var(--theme-shadow) 12%, transparent); }
 .mc-launch-mode button:disabled { opacity: .5; cursor: default; }
 .mc-window-size { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

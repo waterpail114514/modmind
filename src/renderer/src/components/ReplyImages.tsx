@@ -6,7 +6,9 @@ import ResourceImagePreview from './ResourceImagePreview'
 import './reply-images.css'
 import { ReplyModelCard, ReplyModelDialog, type ReplyModelSelection } from './ReplyModels'
 
-type Preview = { src: string; path: string; caption: string }
+type Preview = { src: string; path: string; caption: string; projectPath?: string }
+import { BuildFileLink, ReplyBuildArtifact } from './BuildArtifactResult'
+
 const ImageContext = createContext<{ projectPath?: string; read: (path: string) => Promise<string>; open: (image: Preview) => void; openModel: (model: ReplyModelSelection) => void } | null>(null)
 
 export function ReplyImagesProvider({ projectPath, children }: { projectPath?: string; children: ReactNode }): React.JSX.Element {
@@ -17,7 +19,7 @@ export function ReplyImagesProvider({ projectPath, children }: { projectPath?: s
   const read = useCallback((path: string): Promise<string> => {
     let request = cache.get(path)
     if (!request) {
-      request = projectPath ? window.modmind.project.readImageAsset(path, projectPath) : Promise.reject(new Error('请先打开图片所属项目'))
+      request = projectPath ? window.modmind.project.readImageAsset(path, projectPath, 'thumbnail') : Promise.reject(new Error('请先打开图片所属项目'))
       cache.set(path, request)
       // Bound decoded payload retention, including very large screenshots.
       void request.then(value => { if (value.length > 4 * 1024 * 1024) cache.delete(path) }, () => cache.delete(path))
@@ -30,20 +32,38 @@ export function ReplyImagesProvider({ projectPath, children }: { projectPath?: s
   return <ImageContext.Provider value={context}>{children}{preview ? <ReplyImageDialog image={preview} onClose={() => setPreview(undefined)} /> : null}{model ? <ReplyModelDialog selection={model} onClose={() => setModel(undefined)} /> : null}</ImageContext.Provider>
 }
 
-function ReplyImageDialog({ image, onClose }: { image: Preview; onClose: () => void }): React.JSX.Element {
+export function ReplyImageDialog({ image, onClose }: { image: Preview; onClose: () => void }): React.JSX.Element {
+  const [original, setOriginal] = useState('')
+  useEffect(() => {
+    if (!image.projectPath) return
+    let active = true
+    setOriginal('')
+    const rendition = /\.svg$/i.test(image.path) ? 'preview' : undefined
+    void window.modmind.project.readImageAsset(image.path, image.projectPath, rendition)
+      .then(value => { if (active) setOriginal(value) }).catch(() => {})
+    return () => { active = false }
+  }, [image.path, image.projectPath])
   const dialog = useRef<HTMLDialogElement>(null)
+  const backdropPress = useRef<{ x: number; y: number }>()
   useEffect(() => {
     const element = dialog.current!
     const previous = document.activeElement as HTMLElement | null
     element.showModal()
     return () => { element.close(); if (previous?.isConnected) previous.focus({ preventScroll: true }) }
   }, [])
-  return createPortal(<dialog ref={dialog} className="reply-image-dialog" aria-label={`查看图片：${image.caption}`} onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="reply-image-dialog-content">
-      <header><div><strong>{image.caption}</strong><span title={image.path}>{image.path}</span></div><button type="button" className="icon-button" aria-label="关闭图片" title="关闭（Esc）" onClick={onClose} autoFocus><X size={20} /></button></header>
-      <ResourceImagePreview src={image.src} name={image.caption} />
-      <footer>滚轮或双指缩放 · 拖动查看细节 · 点击百分比恢复原始大小</footer>
-    </div>
+  return createPortal(<dialog ref={dialog} className="chat-image-lightbox" aria-label={`查看图片：${image.caption}`}
+    aria-description="点击图片外部或按 Esc 关闭" onCancel={event => { event.preventDefault(); onClose() }}
+    onPointerDownCapture={event => {
+      backdropPress.current = event.isPrimary && event.button === 0 && !(event.target instanceof HTMLImageElement)
+        ? { x: event.clientX, y: event.clientY } : undefined
+    }}
+    onPointerCancel={() => { backdropPress.current = undefined }}
+    onClick={event => {
+      const start = backdropPress.current
+      backdropPress.current = undefined
+      if (start && !(event.target instanceof HTMLImageElement) && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) onClose()
+    }}>
+    <ResourceImagePreview src={original || image.src} name={image.caption} imageOnly />
   </dialog>, document.body)
 }
 
@@ -51,18 +71,23 @@ function ReplyImage({ path, caption }: { path: string; caption: string }): React
   const context = useContext(ImageContext)
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
-  const [size, setSize] = useState('')
+  const host = useRef<HTMLButtonElement>(null)
   const label = caption || path.split('/').pop() || '项目图片'
   useEffect(() => {
     let active = true
-    setSrc(''); setError(''); setSize('')
+    setSrc(''); setError('')
     if (!context) { setError('请在项目对话中查看图片'); return }
-    void context.read(path).then(value => { if (active) setSrc(value) }, error => { if (active) setError(error instanceof Error ? error.message : String(error)) })
-    return () => { active = false }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      void context.read(path).then(value => { if (active) setSrc(value) }, error => { if (active) setError(error instanceof Error ? error.message : String(error)) })
+    }, { rootMargin: '100px' })
+    observer.observe(host.current!)
+    return () => { active = false; observer.disconnect() }
   }, [context, path])
-  return <button type="button" className={`reply-image-card${error ? ' has-error' : ''}`} disabled={!src || !!error} aria-label={`查看图片：${label}`} title={error || '点击放大'} onClick={() => context?.open({ src, path, caption: label })}>
-    <span className="reply-image-stage">{error ? <span className="reply-image-status"><ImageOff size={22} /><span>{error}</span></span> : src ? <img src={src} alt={label} draggable={false} onLoad={event => setSize(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`)} onError={() => setError('图片无法解码，文件可能已损坏')} /> : <span className="reply-image-status" role="status">正在读取图片…</span>}</span>
-    <span className="reply-image-caption"><span>{label}</span><small>{size || '项目图片'}</small>{!error ? <Expand size={14} aria-hidden="true" /> : null}</span>
+  return <button ref={host} type="button" className={`reply-image-card${error ? ' has-error' : ''}`} disabled={!src || !!error} aria-label={`查看图片：${label}`} title={error || '点击放大'} onClick={() => context?.open({ src, path, caption: label, projectPath: context.projectPath })}>
+    <span className="reply-image-stage">{error ? <span className="reply-image-status"><ImageOff size={22} /><span>{error}</span></span> : src ? <img src={src} alt={label} draggable={false} onError={() => setError('图片无法解码，文件可能已损坏')} /> : <span className="reply-image-status" role="status">正在读取图片…</span>}</span>
+    <span className="reply-image-caption"><span>{label}</span>{!error ? <Expand size={14} aria-hidden="true" /> : null}</span>
   </button>
 }
 
@@ -156,7 +181,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: ReplyMarkdownPro
 
 const ReplyMarkdownPage = memo(function ReplyMarkdownPage({ content, className = 'markdown-message', onSource }: ReplyMarkdownProps): React.JSX.Element {
   const context = useContext(ImageContext)
-  const html = useMemo(() => renderWorkbenchMarkdown(content, !!onSource), [content, !!onSource])
+  const artifact = useContext(ReplyBuildArtifact)
+  const html = useMemo(() => renderWorkbenchMarkdown(content, !!onSource, context?.projectPath), [content, !!onSource, context?.projectPath])
   const children = useMemo(() => {
     // Only parse our escaped Markdown output. Stable React keys retain loaded
     // media and camera state while later text streams into the same reply.
@@ -168,6 +194,18 @@ const ReplyMarkdownPage = memo(function ReplyMarkdownPage({ content, className =
       const key = `${parentKey}/${index}`
       if (node.dataset.replyModel) return <span key={key} className="reply-model-slot"><ReplyModelCard projectPath={context?.projectPath} path={node.dataset.replyModel} caption={node.dataset.imageCaption ?? ''} onExpand={value => context?.openModel(value)} /></span>
       if (node.dataset.replyImage) return <span key={key} className="reply-image-slot"><ReplyImage path={node.dataset.replyImage} caption={node.dataset.imageCaption ?? ''} /></span>
+      if (node.dataset.projectFile) {
+        const file = node.dataset.projectFile
+        const label = render(node.childNodes, key)
+        return context?.projectPath ? <BuildFileLink key={key} projectPath={context.projectPath}
+          target={{ path: file, artifactId: artifact?.path === file ? artifact.id : undefined }}>{label}</BuildFileLink> : label
+      }
+      if (artifact && context?.projectPath && node.tagName === 'CODE' && node.parentElement?.tagName !== 'PRE' && !node.closest('a, [data-project-file]')) {
+        const shown = (node.textContent ?? '').trim().replaceAll('\\', '/')
+        if ([artifact.path, './' + artifact.path, artifact.path.split('/').at(-1), context.projectPath.replaceAll('\\', '/') + '/' + artifact.path].includes(shown)) {
+          return <BuildFileLink key={key} target={{ path: artifact.path, artifactId: artifact.id }} projectPath={context.projectPath}>{node.textContent}</BuildFileLink>
+        }
+      }
       const props: Record<string, unknown> = { key }
       for (const attribute of Array.from(node.attributes)) {
         if (attribute.name === 'class') props.className = attribute.value
@@ -179,7 +217,7 @@ const ReplyMarkdownPage = memo(function ReplyMarkdownPage({ content, className =
       if (container !== tag) props.className = 'reply-media-paragraph'
       return createElement(container, props, ...(node.childNodes.length ? render(node.childNodes, key) : []))
     })
-    return render(template.content.childNodes)
-  }, [html, context])
+    return <>{render(template.content.childNodes)}</>
+  }, [html, context, artifact])
   return <div className={className} onClick={event => { const source = (event.target as HTMLElement).closest<HTMLElement>('[data-source]')?.dataset.source; if (source) onSource?.(source) }}>{children}</div>
 })

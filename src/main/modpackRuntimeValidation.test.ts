@@ -175,7 +175,7 @@ describe('modpack import and prelaunch validation', () => {
         if (omitJar) await fs.unlink(path.join(sourceDirectory, 'mods', 'valid.jar'))
         return artifact
       },
-      modpackInstanceDirectory: project => f.runtime.instanceRoot(project),
+      instanceRoot: project => f.runtime.instanceRoot(project),
       createRuntime: (project, directory) => Object.assign(
         new MinecraftRuntimeManager({ getProject: () => project, instanceDirectory: directory, onState: () => {}, onEvent: () => {} }),
         { prepare }

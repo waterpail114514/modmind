@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DeviceApiError } from './deviceIntegration'
 import { providerFixture } from './__fixtures__/providerSync'
 import { providerOwnerKey, reconcileProviderSync } from './providerSync'
-import { normalizeQuotaModelPreferences } from './quotaModelPreferences'
+import { chooseAvailableQuotaModel, normalizeQuotaModelPreferences } from './quotaModelPreferences'
 
 const source = ts.createSourceFile('index.ts', readFileSync('src/main/index.ts', 'utf8'), ts.ScriptTarget.Latest, true)
 const codeFor = (...names: string[]): string => ts.transpileModule(names.map(name => {
@@ -20,7 +20,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 function harness() {
   const fixture = providerFixture('ls'), initial = fixture.owner().sync
   initial.defaults = { model: 'gpt-6-astra', reasoningLevel: 'high' }
-  initial.bindings = { workspace: { model: 'gpt-6-luna', reasoningLevel: 'auto' }, inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' } }
+  initial.bindings = { workspace: { model: 'gpt-6-luna', reasoningLevel: 'medium' }, inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' } }
   let current = { version: 1, siteUrl: 'https://site.example', username: 'alice', apiKey: 'paid-secret', baseUrl: 'https://paid.example/v1', balanceCents: '10', connectedAt: 'original', sync: structuredClone(initial) }
   const next = structuredClone(initial)
   next.selectionRevision++
@@ -42,7 +42,7 @@ function harness() {
     updateQuotaModelPreferences: (_store: unknown, preferences: unknown) => preferences,
     fetchAvailableModels: vi.fn(async () => [{ id: 'new-user-model' }]),
     fetchDeviceModelCatalog: vi.fn(async () => ({ models: [{ id: 'new-user-model' }] })),
-    DEFAULT_BEGINNER_AI_PREFERENCES: fixture.preferences(), DEFAULT_DEVICE_MODEL: 'gpt-6.1-sol',
+    DEFAULT_BEGINNER_AI_PREFERENCES: fixture.preferences(), chooseAvailableQuotaModel,
     activeAiRuns: new Map(), aiAbortControllers: new Map(),
     deviceStateWrites: { run: async (operation: () => Promise<unknown>) => operation() },
     quotaConfiguration: { begin: vi.fn(() => 1), finish: vi.fn() },
@@ -107,6 +107,7 @@ describe('website device sync production polling', () => {
 
   it('does not carry the old users bindings or routing session into a new login', async () => {
     const h = harness()
+    h.sandbox.fetchDeviceModelCatalog.mockResolvedValue({ models: [{ id: 'gpt-6.1-terra' }, { id: 'gpt-6.2-sol' }] })
     h.sandbox.pollDeviceCode.mockImplementation(async () => ({ status: 'ok', sync: h.next, username: 'bob', balanceCents: '10', apiKey: h.next.connections[0].apiKey, baseUrl: h.next.connections[0].inferenceBaseUrl, account: h.next.defaultAccount, group: h.next.connections[0].group }))
     delete h.next.defaults; delete h.next.bindings
     await h.run()
@@ -114,7 +115,7 @@ describe('website device sync production polling', () => {
     expect(h.sandbox.fetchDeviceModelCatalog).toHaveBeenCalledTimes(1)
     expect(h.current().sync.bindings).toBeUndefined()
     expect(h.sessions.clear).toHaveBeenCalledTimes(1)
-    expect(h.sandbox.writeStoredBeginnerAiPreferences).toHaveBeenCalledTimes(1)
+    expect(h.sandbox.writeStoredBeginnerAiPreferences).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-6.2-sol' }))
     expect(h.sandbox.deviceAuthorizationFailure).not.toHaveBeenCalled()
   })
 })

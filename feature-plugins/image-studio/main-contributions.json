@@ -1,6 +1,21 @@
 {
   "actions": [
     {
+      "id": "configure-custom-api",
+      "handler": "configureCustomApi",
+      "permission": "write",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["baseUrl", "apiKey", "expectedRevision"],
+        "properties": {
+          "baseUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "apiKey": { "type": "string", "minLength": 1, "maxLength": 8192 },
+          "expectedRevision": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    {
       "id": "image-studio:getSettings",
       "handler": "image-studio:getSettings",
       "permission": "read",
@@ -48,7 +63,8 @@
           "args": {
             "type": "array",
             "minItems": 0,
-            "maxItems": 0
+            "maxItems": 1,
+            "items": { "type": "string", "minLength": 1, "maxLength": 128 }
           }
         },
         "required": [

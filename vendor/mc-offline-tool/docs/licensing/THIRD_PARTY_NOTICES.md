@@ -51,7 +51,7 @@ deepslate 因上游不带 version 注释，只能用其他特征串（如 `@lice
 | --- | --- | --- | --- |
 | **esbuild** | 打包 `main.cjs` / `renderer.js`；本轮起兼作**语法闸门** | `tools/node_modules/esbuild`（从既有依赖里借，本工具无独立 npm 工程） | MIT |
 | **Microsoft Edge**（无头） | 假宿主闸门 / 多宽度体检 | `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` | 系统自带 |
-| Node.js 22.22.2 | 运行时 | `C:\Users\z1520\.workbuddy\binaries\node\versions\22.22.2-6` | MIT 类 |
+| Node.js 22.22.2 | 运行时 | `node（系统 PATH）` | MIT 类 |
 | Python 3.13.12 | 测试编排 / 补丁 / 台账 | 受管运行时 | PSF |
 
 ★ 这些**只出现在开发机**，不进入 `.mmfeature`。可复算：包内条目清单只有
@@ -64,7 +64,7 @@ deepslate 因上游不带 version 注释，只能用其他特征串（如 `@lice
 | 事项 | 结论 | 取信依据 |
 | --- | --- | --- |
 | Minecraft 原版资产是否随包分发 | **否** | ★ **可复算判定**：产物 `renderer.js` 里 `data:image/png;base64` 命中 **0**（2026-10-12 实测 `mc-preview-1.14.11`） |
-| 采集策略 | **默认从用户本地实例采集**（规范 §4.2A） | `pull_run` 走 `local-assets`；实测 114 jar / 19732 贴图取自 `E:\mc\.minecraft` |
+| 采集策略 | **默认从用户本地实例采集**（规范 §4.2A） | `pull_run` 走 `local-assets`；实测 114 jar / 19732 贴图取自 `<minecraft-directory>` |
 | 磁盘上存在但**禁止入包**的派生素材 | `preview/data/`（`atlas.png` 4096×4096 2.6 MB、`assets.js` 2.9 MB、`registry-*.json`）、`app/data/`（`items.json` 1.87 MB、`items.js`、`icons/`、`font/`、`game/`） | 实测这些文件**未出现在任何 `.mmfeature` 的条目清单里** |
 | 版权归属 | Minecraft 内容版权属 **Mojang / Microsoft**；本工具**不授予游戏授权**，也**不含可启动的客户端** | 包内 `assets/THIRD-PARTY.md` 自述（既有表述，本轮核对其与实测一致） |
 | 公开分发前 | 须自行核对相应资源的使用与再分发条款 | 同上 |

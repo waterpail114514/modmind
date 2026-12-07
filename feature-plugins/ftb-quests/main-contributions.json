@@ -221,6 +221,75 @@
       }
     },
     {
+      "id": "modpack_ftb_quests_query",
+      "handler": "modpack_ftb_quests_query",
+      "permission": "read",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "book",
+              "backups",
+              "shapes",
+              "item-names"
+            ]
+          },
+          "itemIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "modpack_restore_ftb_quest_backup",
+      "handler": "modpack_restore_ftb_quest_backup",
+      "permission": "write",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "baseline",
+          "confirmed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "baseline": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "confirmed": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
       "id": "modpack_write_ftb_quest",
       "handler": "modpack_write_ftb_quest",
       "permission": "write",
@@ -253,6 +322,16 @@
     }
   ],
   "tools": [
+    {
+      "name": "modmind_modpack_ftb_quests_query",
+      "action": "modpack_ftb_quests_query",
+      "description": "Read the structured FTB Quests book (operation=book, including baseline), list available backups (operation=backups), list quest shapes (operation=shapes), or resolve display names for item IDs (operation=item-names) using the same service as the UI."
+    },
+    {
+      "name": "modmind_modpack_restore_ftb_quest_backup",
+      "action": "modpack_restore_ftb_quest_backup",
+      "description": "Restore an FTB Quests backup by id and current book baseline (confirmed=true). Use ONLY when the user explicitly requests restoring a quest backup."
+    },
     {
       "name": "modmind_modpack_write_ftb_quest",
       "action": "modpack_write_ftb_quest",

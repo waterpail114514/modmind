@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { promises as fs } from 'node:fs'
+import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { ZipFile } from 'yazl'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -7,6 +10,7 @@ import { CommunityService } from './communityService'
 import { createStoredZip } from './bedrockAddon'
 import { inspectCommunityPackage } from './communityPackage'
 import { FeaturePluginService, importLocalFeaturePlugin, prepareFeaturePlugin } from './featurePluginService'
+import { PluginService } from './pluginService'
 import type { CommunityWork } from '../shared/community'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { ModMindBridge, type ExternalAgentBridgeHandlers } from './externalAgents'
@@ -28,9 +32,10 @@ export async function communityFixture(kind: 'native' | 'legacy' = 'native') {
   const bytes = communityArchive(kind), archive = path.join(root, 'example.mmfeature'); await fs.writeFile(archive, bytes)
   const work: CommunityWork = { id: 'work-1', name: '社区功能', category: 'PLUGIN', summary: '简介', description: '完整说明', reviewStatus: 'VERIFIED', marketStatus: 'ACTIVE', frozenUntil: null, author: { id: 'account-1', username: '作者' }, latestVersion: { id: 'version-1', version: '1.0.0', fileName: 'example.zip', sizeBytes: String(bytes.length), sha256: sha(bytes) }, canDownload: true, ownedByMe: true }
   const calls: { route: string; options: any }[] = [], transfers: { url: string; options: RequestInit }[] = []
-  let owner = 'account-1', storageBytes = bytes, termsAccepted = true, termsVersion = 'current', failPublish = false, failPut = false
+  let owner = 'account-1', storageBytes: Buffer | string = bytes, termsAccepted = true, termsVersion = 'current', failPublish = false, failPut = false
   let installed = false
   const api = {
+    origin: 'https://community.test',
     async initialize() {}, get identity() { return owner ? { accountId: owner, deviceId: 'device-1' } : undefined },
     async communityRequest<T>(route: string, options: any = {}): Promise<T> {
       calls.push({ route, options })
@@ -45,18 +50,42 @@ export async function communityFixture(kind: 'native' | 'legacy' = 'native') {
   }
   const service = new CommunityService(api, path.join(root, 'cache'), '2.0.0-preview.2', {
     changed() {}, installed: () => installed,
-    async install(file, _download, assertCurrent) { assertCurrent(); const manager = new FeaturePluginService(path.join(root, 'installed'), { requireFrom: path.resolve('package.json'), capabilities: {}, options: () => ({}), busy: () => false, changed() {} }); await manager.initialize(); await importLocalFeaturePlugin(manager, await prepareFeaturePlugin(file)); installed = true; return true }
+    async install(file, download, assertCurrent) {
+      assertCurrent()
+      const directory = path.join(root, 'installed')
+      if (download.kind === 'legacy') {
+        const manager = new PluginService({ globalDirectory: directory, projectRoot: () => null })
+        const preview = await manager.previewZipImport(file, 'global')
+        try { await manager.confirmImport(preview.stagedDirectory, 'global') }
+        finally { await manager.cancelImport(preview.stagedDirectory); manager.close() }
+      } else {
+        const manager = new FeaturePluginService(directory, { requireFrom: path.resolve('package.json'), capabilities: {}, options: () => ({}), busy: () => false, changed() {} })
+        await manager.initialize()
+        await importLocalFeaturePlugin(manager, await prepareFeaturePlugin(file))
+      }
+      installed = true
+      return true
+    }
   }, async (url, options = {}) => {
     transfers.push({ url: String(url), options })
     if (options.method === 'PUT') { if (failPut) { failPut = false; throw new Error('lost PUT response') } for await (const _chunk of options.body as any) { /* consume the actual file stream */ } return new Response(null, { status: 200 }) }
-    return new Response(new Uint8Array(storageBytes))
+    return new Response(typeof storageBytes === 'string' ? Readable.toWeb(createReadStream(storageBytes)) as ReadableStream<Uint8Array> : new Uint8Array(storageBytes))
   })
   return { root, archive, bytes, service, api, work, calls, transfers,
-    owner: (value: string) => { owner = value }, storage: (value: Buffer) => { storageBytes = value }, terms: (value: boolean, version = 'current') => { termsAccepted = value; termsVersion = version },
+    owner: (value: string) => { owner = value }, storage: (value: Buffer | string) => { storageBytes = value }, terms: (value: boolean, version = 'current') => { termsAccepted = value; termsVersion = version },
     losePublish: () => { failPublish = true }, losePut: () => { failPut = true } }
 }
 const draft = { name: '社区功能', summary: '简介', description: '完整说明', version: '1.0.0' }
 describe('community transfers and format compatibility', () => {
+  it('resolves work cover URLs from list and detail responses against the community site', async () => {
+    const f = await communityFixture()
+    f.work.imageUrl = '/community/covers/地图.png'
+    expect((await f.service.list({ category: 'PLUGIN' })).items[0].imageUrl).toBe(new URL(f.work.imageUrl, f.api.origin).href)
+    f.work.imageUrl = 'https://cdn.test/cover.webp?revision=2'
+    expect((await f.service.detail(f.work.id)).imageUrl).toBe(f.work.imageUrl)
+    f.work.imageUrl = 'file:///cover.png'
+    expect((await f.service.detail(f.work.id)).imageUrl).toBeNull()
+  })
   it('downloads, verifies and installs a real API 2 package without sending site credentials to storage', async () => {
     const f = await communityFixture(), download = await f.service.download(f.work.id)
     expect(download).toMatchObject({ kind: 'feature', packageId: 'community-example', bytes: f.bytes.length })
@@ -66,6 +95,18 @@ describe('community transfers and format compatibility', () => {
     expect(await f.service.install(download.downloadId)).toMatchObject({ status: 'installed' })
     expect((await f.service.detail(f.work.id)).installation).toMatchObject({ versionId: 'version-1', packageId: 'community-example' })
     expect(await fs.readFile(path.join(f.root,'installed/community-example/main.cjs'),'utf8')).toContain('hello')
+  })
+  it('reads installed extension origins offline and clears them after replacement by a local file', async () => {
+    const f = await communityFixture()
+    const download = await f.service.download(f.work.id)
+    const result = await f.service.install(download.downloadId)
+    if (result.status !== 'installed') throw Error('Fixture installation cancelled')
+    f.owner('')
+    expect(await f.service.installedExtensions()).toEqual([result.installation])
+    await f.service.forgetInstallation(result.installation.packageId, 'legacy')
+    expect(await f.service.installedExtensions()).toHaveLength(1)
+    await f.service.forgetInstallation(result.installation.packageId, 'feature')
+    expect(await f.service.installedExtensions()).toEqual([])
   })
   it('detects legacy plugin.json archives and keeps the old format intact', async () => {
     const f = await communityFixture('legacy'), download = await f.service.download(f.work.id)
@@ -81,13 +122,47 @@ describe('community transfers and format compatibility', () => {
     const f = await communityFixture(); f.storage(Buffer.alloc(f.bytes.length)); await expect(f.service.download(f.work.id)).rejects.toThrow('校验失败')
     f.storage(f.bytes.subarray(0,10)); await expect(f.service.download(f.work.id)).rejects.toThrow('校验失败')
     f.calls.length = 0
-    f.work.latestVersion!.sizeBytes = String(65 * 1024 * 1024)
-    await expect(f.service.download(f.work.id)).rejects.toThrow('插件包超过当前客户端的 64 MiB 上限（65.00 MiB）')
+    f.work.latestVersion!.sizeBytes = String(501 * 1024 * 1024)
+    await expect(f.service.download(f.work.id)).rejects.toThrow('500 MiB 上限')
     expect(f.calls.map(call => call.route)).toEqual(['/works/work-1'])
     f.work.category = 'MODPACK'
-    f.work.latestVersion!.sizeBytes = String(501 * 1024 * 1024)
     await expect(f.service.download(f.work.id)).rejects.toThrow('作品包超过当前客户端的 500 MiB 上限（501.00 MiB）')
   })
+  it.each(['native','legacy'] as const)('downloads, verifies and installs a large %s extension', async kind => {
+    const f = await communityFixture(kind)
+    const assetName = 'assets/library.bin'
+    const asset = path.join(f.root, 'library.bin')
+    const assetBytes = Math.round(255.48 * 1024 ** 2)
+    await fs.writeFile(asset, '')
+    await fs.truncate(asset, assetBytes)
+    const hashFile = async (file: string) => {
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(file)) hash.update(chunk)
+      return hash.digest('hex')
+    }
+    const zip = new ZipFile()
+    if (kind === 'native') {
+      const { files, manifest } = await prepareFeaturePlugin(f.archive)
+      manifest.files[assetName] = await hashFile(asset)
+      files.set('manifest.json', Buffer.from(JSON.stringify(manifest)))
+      for (const [name, data] of files) zip.addBuffer(data, name)
+    } else {
+      zip.addBuffer(Buffer.from(JSON.stringify({ id:'community-example', name:'素材库', description:'测试素材', version:'1.0.0', permissions:[], panel:{entry:'index.html'} })), 'plugin.json')
+      zip.addBuffer(Buffer.from('<p>素材库</p>'), 'index.html')
+    }
+    zip.addFile(asset, assetName, { compress:false })
+    const writing = pipeline(zip.outputStream, createWriteStream(f.archive))
+    zip.end()
+    await writing
+    const bytes = (await fs.stat(f.archive)).size
+    f.work.latestVersion = { ...f.work.latestVersion!, sizeBytes:String(bytes), sha256:await hashFile(f.archive) }
+    f.storage(f.archive)
+    const download = await f.service.download(f.work.id)
+    expect(download.bytes).toBe(bytes)
+    expect(download.unpackedBytes).toBeGreaterThan(assetBytes)
+    expect((await f.service.install(download.downloadId)).status).toBe('installed')
+    expect((await fs.stat(path.join(f.root,'installed/community-example',assetName))).size).toBe(assetBytes)
+  }, 60000)
   it('rechecks certification before installing and does not reuse a download from a different account', async () => {
     const f = await communityFixture(), download = await f.service.download(f.work.id)
     // A revoked work cannot be repaired by retrying, so it fails with the plain reason.
@@ -152,11 +227,11 @@ describe('community transfers and format compatibility', () => {
     const oversized = createStoredZip([{ name: 'large.bin', data: Buffer.alloc(1024) }], true)
     // Use an oversized declared extraction size without allocating a multi-megabyte fixture.
     const centralDirectoryOffset = oversized.readUInt32LE(oversized.length - 6)
-    oversized.writeUInt32LE(128 * 1024 ** 2 + 1, 22)
-    oversized.writeUInt32LE(128 * 1024 ** 2 + 1, centralDirectoryOffset + 24)
+    oversized.writeUInt32LE(1024 ** 3 + 1, 22)
+    oversized.writeUInt32LE(1024 ** 3 + 1, centralDirectoryOffset + 24)
     f.storage(oversized)
     f.work.latestVersion = { ...f.work.latestVersion!, sizeBytes: String(oversized.length), sha256: sha(oversized) }
-    await expect(f.service.download(f.work.id)).rejects.toThrow('插件包解压后超过当前客户端的 128 MiB 上限')
+    await expect(f.service.download(f.work.id)).rejects.toThrow('插件包解压后超过 1 GiB')
   })
   it('uploads an immutable snapshot, preserves private PUT headers, and associates later releases', async () => {
     const f = await communityFixture(), source = await f.service.prepare(f.archive, f.root)

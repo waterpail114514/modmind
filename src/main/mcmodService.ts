@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { load } from 'cheerio'
+import { load } from './htmlParser'
 import type {
   McmodCaptchaChallenge,
   McmodDownloadResult,

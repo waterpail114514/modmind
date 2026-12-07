@@ -6,6 +6,7 @@
   "name": "媒体处理支持",
   "version": "1.5.3",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "nativeBinaries": {

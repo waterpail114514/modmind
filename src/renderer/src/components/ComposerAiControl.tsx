@@ -1,29 +1,34 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useModelPolicy } from '../useModelPolicy'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, RotateCcw, Search, LoaderCircle } from 'lucide-react'
-import ModelCatalogRows, { filterModelCatalog, filterWorkbenchModelCatalog, modelCatalogCurrent, modelCatalogFailure, modelCatalogKey, modelCatalogProviders, modelCatalogSelection, selectedCatalogKey, type CatalogProvider } from './ModelCatalogRows'
+import ModelCatalogRows, { filterModelCatalog, filterWorkbenchModelCatalog, isVisibleCatalogModel, modelCatalogCurrent, modelCatalogFailure, modelCatalogKey, modelCatalogProviders, modelCatalogSelection, selectedCatalogKey, type CatalogProvider } from './ModelCatalogRows'
 import { quotaModelDisplayMetadata, type QuotaModelSelection } from '../../../shared/quotaModels'
-import type { AiModelInfo, BeginnerReasoningLevel, CodingBackend, ReasoningEffort } from '../../../shared/types'
+import type { AiModelInfo, BeginnerReasoningLevel, ReasoningEffort } from '../../../shared/types'
+import { reasoningOptions } from '../../../shared/modelReasoning'
 import { workbenchTierName, type WorkbenchModelChoices } from './workbenchModelChoices'
 import './composer-ai-control.css'
+import { useComposerConnections } from '../useComposerConnections'
+import type { ComposerModelRoute } from '../../../shared/aiSelection'
 import { useModelSwitchCooldowns } from '../lib/modelSwitchCooldown'
 
-const titles: Record<BeginnerReasoningLevel, string> = { auto: '默认', none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra' }
+const titles: Record<BeginnerReasoningLevel, string> = { none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra' }
 
-export default function ComposerAiControl({ model, effort, models, connectedProviders, scanning, allowedEfforts, disabled, onModelChange, onEffortChange, onRefresh, onReset, backend, followWorkbench, onBackendChange, onFollowWorkbench, account, group, switching, message, onCancelWaiting, managedModel, workbenchRecommendations, routeChoiceScope = 'workspace' }: {
-  model: string; effort: BeginnerReasoningLevel; models: AiModelInfo[]; disabled?: boolean
+export default function ComposerAiControl({ model, codexProfileId, effort, models, connectedProviders, scanning, catalogLoading, allowedEfforts, disabled, onModelChange, onEffortChange, onRefresh, onReset, account, group, switching, message, onCancelWaiting, managedModel, workbenchRecommendations, routeChoiceScope = 'workspace' }: {
+  model: string; codexProfileId?: string; effort: BeginnerReasoningLevel; models: AiModelInfo[]; disabled?: boolean
   allowedEfforts?: ReasoningEffort[]
   connectedProviders?: CatalogProvider[]
   scanning?: boolean
-  onModelChange?: (model: string, selection?: QuotaModelSelection) => void | boolean | Promise<void | boolean>; onEffortChange?: (effort: BeginnerReasoningLevel) => void; onRefresh?: () => void
+  catalogLoading?: boolean
+  onModelChange?: (model: string, selection?: QuotaModelSelection & ComposerModelRoute) => void | boolean | Promise<void | boolean>; onEffortChange?: (effort: BeginnerReasoningLevel) => void; onRefresh?: () => void
   account?: string; group?: string; switching?: boolean; message?: string
   onCancelWaiting?: () => void
   managedModel?: WorkbenchModelChoices
   workbenchRecommendations?: boolean
   routeChoiceScope?: 'workspace' | 'inspiration'
   onReset?: () => void
-  backend?: CodingBackend; followWorkbench?: boolean; onBackendChange?: (backend: CodingBackend) => void; onFollowWorkbench?: () => void
 }): React.JSX.Element {
+  useModelPolicy()
   const [open, setOpen] = useState(false), [choosingModel, setChoosingModel] = useState(false), [query, setQuery] = useState('')
   const [draft, setDraft] = useState(effort)
   const [filter, setFilter] = useState('推荐')
@@ -37,26 +42,42 @@ export default function ComposerAiControl({ model, effort, models, connectedProv
   // Same per-route cooldown as the settings picker: a known-bad line waits its turn.
   const cooldowns = useModelSwitchCooldowns()
   const id = useId()
-  const currentModel = modelCatalogCurrent(models, model, account, group)
+  const connections = useComposerConnections(open && choosingModel)
+  const visibleModels = useMemo(() => models.filter(isVisibleCatalogModel), [models])
+  const availableModels = useMemo(() => [...visibleModels, ...connections.models], [visibleModels, connections.models])
+  const currentModel = codexProfileId ? connections.models.find(entry => entry.codexProfileId === codexProfileId && entry.id === model) : modelCatalogCurrent(models, model, account, group)
   const capabilities = currentModel?.routeCurrent === false ? undefined : currentModel?.reasoning
-  const options = allowedEfforts ?? capabilities?.efforts ?? []
-  const index = Math.max(0, options.indexOf(draft === 'auto' ? capabilities?.defaultEffort ?? 'medium' : draft))
+  const options = reasoningOptions(capabilities, allowedEfforts)
+  const index = Math.max(0, options.indexOf(draft))
   const managedTier = managedModel?.tier
   const modelName = managedTier ? workbenchTierName(managedTier) : quotaModelDisplayMetadata(currentModel ?? { id: model }).name || '选择模型'
   const providers = modelCatalogProviders(models, connectedProviders)
-  const availableModels = models
   const missingProvider = Boolean(account && connectedProviders && !providers.some(provider => provider.account === account))
   const displayMessage = message
   const bindingUnavailable = !managedTier && (missingProvider || Boolean(account && (models.length || connectedProviders) && !currentModel))
   const compactName = switching || selectingKey ? '正在切换…' : modelName
-  const currentKey = currentModel ? modelCatalogKey(currentModel) : selectedCatalogKey(model, account, account?.startsWith('trial:') ? 'free' : 'quota', group)
-  const filters = ['推荐', '全部']
+  const currentKey = currentModel ? modelCatalogKey(currentModel) : codexProfileId ? JSON.stringify(['codex', codexProfileId, model]) : selectedCatalogKey(model, account, account?.startsWith('trial:') ? 'free' : 'quota', group)
+  const filters = connections.sources.length ? ['推荐', '全部', '自定义'] : ['推荐', '全部']
   const activeFilter = filters.includes(filter) ? filter : '推荐'
   const filterModels = workbenchRecommendations ? filterWorkbenchModelCatalog : filterModelCatalog
+  const customMatches = filterModelCatalog(connections.models, '全部', query, currentKey)
+  const firstCustomModels = new Set<string>()
+  const recommendedCustom = connections.models.filter(entry => {
+    if (!entry.codexProfileId || firstCustomModels.has(entry.codexProfileId)) return modelCatalogKey(entry) === currentKey
+    firstCustomModels.add(entry.codexProfileId)
+    return true
+  })
+  const listedModels = activeFilter === '自定义' ? customMatches : [
+    ...filterModels(visibleModels, activeFilter, query, managedTier ? undefined : currentKey),
+    ...(activeFilter === '全部' || query.trim() ? customMatches : recommendedCustom)
+  ]
+  const loading = connections.loading || (activeFilter !== '自定义' && (catalogLoading || scanning))
+  const catalogEmpty = activeFilter === '自定义' ? !connections.models.length : !availableModels.length
+  const emptyMessage = loading ? '正在读取模型…' : catalogEmpty && !query.trim() ? '暂无可用模型' : undefined
   const choose = async (entry: AiModelInfo): Promise<void> => {
     // Only a scan blocks a click: availability and evidence are the server's call,
     // and a click made mid-switch is queued upstream rather than dropped.
-    if (scanning) return
+    if (scanning && !entry.codexProfileId) return
     const key = modelCatalogKey(entry)
     const wait = cooldowns.remaining(key)
     if (wait > 0) {
@@ -67,7 +88,7 @@ export default function ComposerAiControl({ model, effort, models, connectedProv
     const ticket = ++chooseTicket.current
     setSelectingKey(modelCatalogKey(entry)); setFailedModel(undefined); setFailedAccount(entry.account); setLocalError('')
     try {
-      const applied = await onModelChange?.(entry.id, modelCatalogSelection(entry))
+      const applied = await onModelChange?.(entry.id, entry.codexProfileId ? { codexProfileId: entry.codexProfileId } : modelCatalogSelection(entry))
       if (ticket !== chooseTicket.current) return
       if (applied === false) {
         // The surface reports its own reason in `message`; remember the route so the
@@ -130,16 +151,12 @@ export default function ComposerAiControl({ model, effort, models, connectedProv
   }, [open])
   return <>
     <button ref={trigger} type="button" className="composer-ai-pill" aria-label={managedTier ? `选择模型：${modelName}` : `模型与思考强度：${model || '跟随工作台'}，${titles[effort]}`} aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled}
-      title={displayMessage} onClick={() => { setChoosingModel(true); setOpen(value => !value) }}>
+      title={displayMessage || currentModel?.providerLabel} onClick={() => { setChoosingModel(true); setOpen(value => !value) }}>
       {switching || scanning ? <LoaderCircle size={12} className="spin" /> : null}<span>{compactName}</span>{!managedTier && <strong>{titles[effort]}</strong>}<ChevronDown size={12} />
     </button>
     {displayMessage ? <span className="composer-ai-feedback" role="status">{displayMessage}{displayMessage.startsWith('等待模型')&&onCancelWaiting?<button type="button" onClick={onCancelWaiting}>取消发送</button>:!switching && !scanning ? <button type="button" onClick={() => { setChoosingModel(true); setOpen(true) }}>重新选择</button> : null}</span> : null}
     {open ? createPortal(<div ref={panel} id={id} role="dialog" aria-label="模型与思考强度" className="composer-ai-panel" style={position}>
-      {onBackendChange ? <div className="composer-ai-engines" role="group" aria-label="灵感台 AI 引擎">
-        <button type="button" aria-pressed={followWorkbench} onClick={onFollowWorkbench}>默认</button>
-        {(['quota', 'codex'] as const).map(value => <button type="button" key={value} aria-pressed={!followWorkbench && backend === value} onClick={() => onBackendChange(value)}>{value === 'quota' ? 'ModMind' : 'Codex'}</button>)}
-      </div> : null}
-      {!managedTier && <><div className="composer-ai-heading"><div><strong>{titles[draft]}{draft !== 'auto' ? <small>{draft}</small> : null}</strong>
+      {!managedTier && <><div className="composer-ai-heading"><div><strong>{titles[draft]}<small>{draft}</small></strong>
         <button type="button" className="composer-ai-model" onClick={() => { setChoosingModel(value => !value); setQuery('') }}>{modelName}<ChevronDown size={12} /></button></div>
         <button type="button" className="composer-ai-reset" aria-label="恢复设置中的默认配置" title="恢复设置中的默认配置" onClick={() => { onReset?.(); setOpen(false) }} disabled={!onReset}><RotateCcw size={15} /></button>
       </div>
@@ -149,13 +166,12 @@ export default function ComposerAiControl({ model, effort, models, connectedProv
           onChange={event => setDraft(options[Number(event.target.value)])} onPointerUp={event => commit(options[Number(event.currentTarget.value)])}
           onKeyUp={event => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) commit(options[Number(event.currentTarget.value)]) }} onBlur={() => commit()} />
       </div>
-      {effort !== 'auto' && !options.includes(effort) ? <p className="composer-ai-caption">{effort} 暂不可用，请重新选择</p> : null}</>}
+      {!options.includes(effort) ? <p className="composer-ai-caption">{effort} 暂不可用，请重新选择</p> : null}</>}
       {choosingModel ? <div className="composer-ai-models">
-        <div className="composer-model-toolbar"><label className="composer-model-search"><Search size={13} /><input aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={event => setQuery(event.target.value)} /></label>{onRefresh ? <button type="button" aria-label="刷新模型与连接" title="刷新模型与连接" disabled={scanning} onClick={() => { cooldowns.clear(); onRefresh?.() }}>{scanning ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />}</button> : null}</div>
+        <div className="composer-model-toolbar"><label className="composer-model-search"><Search size={13} /><input aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={event => setQuery(event.target.value)} /></label>{onRefresh ? <button type="button" aria-label="刷新模型与连接" title="刷新模型与连接" disabled={scanning} onClick={() => { cooldowns.clear(); connections.reload(); onRefresh?.() }}>{scanning ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />}</button> : null}</div>
         <nav className="composer-model-filters" aria-label="模型筛选">{filters.map(value => <button type="button" key={value} aria-pressed={activeFilter === value} onClick={() => setFilter(value)}>{value}</button>)}</nav>
-        <ModelCatalogRows models={filterModels(availableModels, activeFilter, query, managedTier ? undefined : currentKey)} catalogModels={availableModels} routeChoiceScope={routeChoiceScope} family={activeFilter} query={query} currentKey={managedTier ? undefined : currentKey} currentModelId={managedTier ? undefined : model} managedModel={tierChoices} switchingKey={selectingKey} compact disabled={scanning} selectionRequired={bindingUnavailable} cooldownFor={model => { const seconds = cooldowns.remaining(modelCatalogKey(model)); return seconds > 0 ? { seconds, reason: cooldowns.reasonFor(modelCatalogKey(model)) } : undefined }} selectionError={failedModel ? { model: failedModel, account: failedAccount, message: localError || message || '切换未完成，请重试' } : undefined} onSelect={entry => void choose(entry)}/>
-        {!availableModels.length && !query.trim() ? <p className="composer-ai-caption">模型列表尚未就绪{onRefresh ? <button type="button" onClick={onRefresh}>刷新重试</button> : null}</p> : null}
-        {query.trim() && !managedModel && !connectedProviders && !account && !models.some(entry => entry.account) && !models.some(entry => entry.id === query.trim()) ? <button type="button" onClick={() => choose({ id: query.trim() })}>使用 {query.trim()}</button> : null}
+        <ModelCatalogRows models={listedModels} emptyState={emptyMessage && <div className="model-catalog-empty" role="status">{emptyMessage}</div>} catalogModels={availableModels} routeChoiceScope={routeChoiceScope} family={activeFilter} query={query} currentKey={managedTier ? undefined : currentKey} currentModelId={managedTier ? undefined : model} managedModel={activeFilter === '自定义' ? undefined : tierChoices} switchingKey={selectingKey} compact selectionRequired={bindingUnavailable} cooldownFor={model => { const seconds = cooldowns.remaining(modelCatalogKey(model)); return seconds > 0 ? { seconds, reason: cooldowns.reasonFor(modelCatalogKey(model)) } : undefined }} selectionError={failedModel ? { model: failedModel, account: failedAccount, message: localError || message || '切换未完成，请重试' } : undefined} onSelect={entry => void choose(entry)}/>
+        {query.trim() && !connections.sources.length && !managedModel && !connectedProviders && !account && !models.some(entry => entry.account) && !models.some(entry => entry.id === query.trim()) ? <button type="button" onClick={() => choose({ id: query.trim() })}>使用 {query.trim()}</button> : null}
       </div> : null}
     </div>, document.body) : null}
   </>

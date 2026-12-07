@@ -6,6 +6,7 @@ import { createCollaborationFixture } from '../../../../src/main/__fixtures__/co
 import { PROJECT_MANIFEST } from '../../../../src/main/linkProjectFiles'
 import { reserveProjectDirectory } from '../../../../src/main/projectStorage'
 import { CollaborationService } from './collaborationService'
+import { readAccessBundle } from './accessBundle'
 
 it('redeems a group link concurrently, revokes its remaining seats and reads encrypted member photos without member URLs', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-group-'))
@@ -19,7 +20,7 @@ it('redeems a group link concurrently, revokes its remaining seats and reads enc
   try {
     await owner.service.command(source, { operation: 'create', name: '群项目', spaceId: 'private-owner' })
     const invite = await owner.service.command(source, { operation: 'invite', role: 'contributor', capacity: 2 }) as { bundle: string; invitationId: string }
-    expect(invite.bundle).toMatch(/^modmind-collab:\/\/join\/#/)
+    expect(invite.bundle).toMatch(/^modmind-collab:\/\/join\/#2\./)
     const [alice, bob] = await Promise.all([a.service.join(invite.bundle, allocate), b.service.join(invite.bundle, allocate)])
     expect(alice.path).not.toBe(bob.path)
     expect((await a.service.join(invite.bundle, allocate)).path).toBe(alice.path)
@@ -33,7 +34,9 @@ it('redeems a group link concurrently, revokes its remaining seats and reads enc
     await a.service.syncMemberPhotos(alice.path)
     expect(fixture.state.uploads).toBe(uploads)
     const reader = await owner.service.command(source, { operation: 'invite', role: 'reader', capacity: 5 }) as typeof invite
-    const readerLocal = await late.service.join(reader.bundle, allocate)
+    const legacyBundle = 'modmind-collab://join/#' + Buffer.from(JSON.stringify({ site: fixture.origin, ...readAccessBundle(reader.bundle, fixture.origin) })).toString('base64url')
+    expect(reader.bundle.length).toBeLessThan(legacyBundle.length)
+    const readerLocal = await late.service.join(legacyBundle, allocate)
     await late.service.syncMemberPhotos(readerLocal.path)
     expect(fixture.state.requests.some(r => r.account === 'late' && r.path.includes('upload-grants'))).toBe(false)
     await expect(owner.service.command(source, { operation: 'invitations' })).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ invitationId: reader.invitationId, remaining: 4 })]))
@@ -107,9 +110,143 @@ it('joins without an open project, resumes a one-use invitation and preserves ot
     expect(await fs.readFile(path.join(waiting.path, 'forest.txt'), 'utf8')).toBe('工作中')
     expect(await fs.readFile(path.join(source, 'forest.txt'), 'utf8')).toBe('正式版本')
     expect((await fs.readdir(destination)).filter(name => !name.startsWith('.'))).toHaveLength(2)
+
+    const newDevice = await fixture.client('peer', '', 'peer-new-device')
+    try {
+      expect(await newDevice.service.lobby()).toMatchObject({ projects: [{ projectId: waiting.projectId, role: 'reader' }], localProjects: [] })
+      await peer.service.shareDeviceRecovery([waiting.path])
+      await expect(newDevice.service.join(undefined, allocate, waiting.projectId)).rejects.toMatchObject({ code: 'DEVICE_RECOVERY_PENDING' })
+      await expect(newDevice.service.join(bundle, allocate, 'a'.repeat(32))).rejects.toMatchObject({ code: 'PROJECT_CHANGED' })
+      for (const invitation of fixture.invitations.values()) invitation.expiresAt = new Date(0).toISOString()
+      const restore = await newDevice.service.join(bundle, allocate, waiting.projectId)
+      expect(restore.path).not.toBe(waiting.path)
+      expect(await fs.readFile(path.join(restore.path, 'forest.txt'), 'utf8')).toBe('正式版本')
+      expect(await fs.readFile(path.join(waiting.path, 'forest.txt'), 'utf8')).toBe('工作中')
+      expect(fixture.state.requests.filter(req => req.account === 'peer' && req.path.endsWith('/invitations/accept'))).toHaveLength(1)
+      const recovery = await peer.service.command(waiting.path, { operation: 'recoveryBundle' }) as { bundle: string }
+      expect(readAccessBundle(recovery.bundle, fixture.origin)).toMatchObject({ projectId: waiting.projectId, token: undefined })
+      await expect(stranger.service.join(recovery.bundle, allocate, waiting.projectId)).rejects.toMatchObject({ code: 'PROJECT_NOT_FOUND' })
+      expect((await newDevice.service.join(recovery.bundle, allocate, waiting.projectId)).path).toBe(restore.path)
+      const unrelated = await fixture.client('unrelated', '', 'unrelated-device')
+      try {
+        const { bundle: secondInvite } = await owner.service.command(source, { operation: 'invite', role: 'reader' }) as { bundle: string }
+        await unrelated.service.join(secondInvite, allocate)
+        const removed = (await owner.service.overview(source)).members.find(member => member.accountId === 'unrelated')!
+        await owner.service.command(source, { operation: 'removeMember', id: removed.memberId })
+        await expect(newDevice.service.join(recovery.bundle, allocate, waiting.projectId)).rejects.toMatchObject({ code: 'PROJECT_KEY_REQUIRED' })
+        const updated = await owner.service.command(source, { operation: 'keyBundle' }) as { bundle: string }
+        expect((await newDevice.service.join(updated.bundle, allocate, waiting.projectId)).path).toBe(restore.path)
+      } finally { unrelated.service.dispose() }
+    } finally { newDevice.service.dispose() }
   } finally {
     owner.service.dispose(); peer.service.dispose(); restarted.dispose(); stranger.service.dispose()
     await fixture.close()
     await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+it('recovers a new collaborator device with an encrypted package bound to its account and device key', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-device-recovery-'))
+  const fixture = await createCollaborationFixture(root)
+  const allocate = (name: string) => reserveProjectDirectory(path.join(root, 'projects'), name)
+  const source = await allocate('自动恢复项目')
+  await fs.writeFile(path.join(source, PROJECT_MANIFEST), JSON.stringify({ projectId: 'recovery', name: '自动恢复项目', loader: 'fabric', minecraftVersion: '1.21.1' }))
+  await fs.writeFile(path.join(source, 'test.txt'), 'published')
+  const owner = await fixture.client('owner', source)
+  const old = await fixture.client('member', '', 'member-old')
+  const next = await fixture.client('member', '', 'member-new')
+  const stranger = await fixture.client('stranger', '', 'stranger-new')
+  try {
+    const { projectId } = await owner.service.command(source, { operation: 'create', name: '自动恢复项目', spaceId: 'private-owner' }) as { projectId: string }
+    await owner.service.command(source, { operation: 'publishInitial' })
+    await expect.poll(async () => (await owner.service.status(source))?.status).toBe('succeeded')
+    const { bundle } = await owner.service.command(source, { operation: 'invite', role: 'contributor' }) as { bundle: string }
+    const original = await old.service.join(bundle, allocate)
+    await fs.writeFile(path.join(original.path, 'test.txt'), 'unsubmitted')
+    const recent: string[] = []
+    const remember = async (root: string) => { recent.push(root) }
+    await expect(next.service.join(undefined, allocate, projectId)).rejects.toMatchObject({ code: 'DEVICE_RECOVERY_PENDING' })
+    expect(await next.service.restoreRecentProjects([], allocate, remember)).toEqual({ recovered: 0 })
+    expect(recent).toHaveLength(0)
+    await old.service.shareDeviceRecovery([])
+    const recovery = [...fixture.records.values()].filter(record => record.contentType.includes('.device-recovery.'))
+    expect(recovery).toHaveLength(1)
+    expect(recovery[0]).toMatchObject({ ownerId: 'member', state: { sourceDeviceId: 'member-old', targetDeviceId: 'member-new' } })
+    const ciphertext = fixture.blobs.get(recovery[0].objectIds[0])!
+    expect(ciphertext.subarray(0, 4).toString()).toBe('MML1')
+    expect(ciphertext.includes(Buffer.from(bundle))).toBe(false)
+    await expect(stranger.service.join(undefined, allocate, projectId)).rejects.toMatchObject({ code: 'PROJECT_NOT_FOUND' })
+    fixture.state.corrupt = true
+    expect(await next.service.restoreRecentProjects([], allocate, remember)).toEqual({ recovered: 0 })
+    fixture.state.corrupt = false
+    let firstPath: string | undefined
+    await expect(next.service.restoreRecentProjects([], allocate, async root => {
+      firstPath = root
+      throw new Error('最近项目写入失败')
+    })).rejects.toThrow('最近项目写入失败')
+    expect(await next.service.restoreRecentProjects([], allocate, remember)).toEqual({ recovered: 1 })
+    expect(recent).toEqual([firstPath])
+    const [restored] = recent
+    expect(await fs.readFile(path.join(restored, 'test.txt'), 'utf8')).toBe('published')
+    expect(await fs.readFile(path.join(original.path, 'test.txt'), 'utf8')).toBe('unsubmitted')
+    expect((await next.service.join(undefined, allocate, projectId)).path).toBe(restored)
+    expect(await next.service.restoreRecentProjects([], allocate, remember)).toEqual({ recovered: 0 })
+    expect(await old.service.restoreRecentProjects([original.path], allocate, remember)).toEqual({ recovered: 0 })
+    expect(fixture.state.requests.filter(item => item.account === 'member' && item.path.endsWith('/invitations/accept'))).toHaveLength(1)
+    const late = await fixture.client('member', '', 'member-late')
+    try {
+      fixture.devices.get('member')!.find(device => device.deviceId === 'member-old')!.revokedAt = new Date().toISOString()
+      await expect(late.service.join(undefined, allocate, projectId)).rejects.toMatchObject({ code: 'DEVICE_RECOVERY_PENDING' })
+      await next.service.shareDeviceRecovery([])
+      expect(await late.service.join(undefined, allocate, projectId)).toMatchObject({ projectId, warning: undefined })
+    } finally { late.service.dispose() }
+  } finally {
+    for (const client of [owner, old, next, stranger]) client.service.dispose()
+    await fixture.close(); await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+it('recovers a renamed workspace after restart and reconnects an unindexed local project without changing its files', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'collab-reconnect-'))
+  const fixture = await createCollaborationFixture(root)
+  const original = path.join(root, 'old-folder'), moved = path.join(root, 'new-folder'), detached = path.join(root, 'detached')
+  await fs.mkdir(original)
+  const metadata = { projectId: 'stable-local-id', name: '农业', namespace: 'farming', loader: 'fabric', minecraftVersion: '1.21.1' }
+  await fs.writeFile(path.join(original, PROJECT_MANIFEST), JSON.stringify(metadata))
+  const owner = await fixture.client('owner', original)
+  const directory = path.join(root, 'clients', 'owner', 'collaboration')
+  const restarted = new CollaborationService(owner.api, directory)
+  try {
+    const {projectId} = await owner.service.command(original, {operation: 'create', name: '农业团队', spaceId: 'private-owner'}) as {projectId: string}
+    const list = await owner.service.lobby()
+    expect(list.localProjects).toContainEqual(expect.objectContaining({projectId, path: await fs.realpath(original)}))
+    owner.service.dispose()
+    await fs.rename(original, moved)
+    await fs.writeFile(path.join(moved, PROJECT_MANIFEST), JSON.stringify({...metadata, name: '岁稔农录', namespace: 'almanac_of_tilled_seasons'}))
+    await fs.writeFile(path.join(moved, 'draft.txt'), '未上传的改动')
+    expect((await restarted.overview(moved)).project?.projectId).toBe(projectId)
+    expect((await restarted.lobby()).localProjects).toContainEqual(expect.objectContaining({projectId, path: await fs.realpath(moved)}))
+    await fs.mkdir(detached)
+    await fs.writeFile(path.join(detached, PROJECT_MANIFEST), JSON.stringify({...metadata, name: '新名称', namespace: 'new_namespace'}))
+    expect((await restarted.overview(detached)).project).toBeFalsy()
+    await fs.writeFile(path.join(detached, 'draft.txt'), 'keep')
+    await restarted.command(detached, {operation: 'reconnect', id: projectId})
+    expect((await restarted.overview(detached)).project?.projectId).toBe(projectId)
+    expect(await fs.readFile(path.join(detached, 'draft.txt'), 'utf8')).toBe('keep')
+    expect((await restarted.overview(detached)).baseVersionId).toBeFalsy()
+    expect(fixture.projects.size).toBe(1)
+    expect((await restarted.lobby()).projects).toHaveLength(1)
+    const fresh = await fixture.client('fresh', detached)
+    try {
+      expect((await fresh.service.lobby()).projects).toHaveLength(0)
+      const invitation = await restarted.command(moved, { operation: 'invite', role: 'contributor', recipientUserId: 'fresh' }) as {bundle: string}
+      await fresh.service.command(detached, { operation: 'reconnect', bundle: invitation.bundle })
+      expect((await fresh.service.overview(detached)).project?.projectId).toBe(projectId)
+      expect(await fs.readFile(path.join(detached, 'draft.txt'), 'utf8')).toBe('keep')
+    } finally { fresh.service.dispose() }
+
+  } finally {
+    restarted.dispose(); owner.service.dispose(); await fixture.close()
+    await fs.rm(root, {recursive: true, force: true})
   }
 })

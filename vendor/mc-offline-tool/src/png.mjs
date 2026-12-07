@@ -81,6 +81,10 @@ export function decode(buf) {
   //   `usclb:item/clipboard` 就是隔行图，旧版直接 throw ⇒ 全量图集里最后 2 张"缺贴图"就是它俩。
   const bppBits = ch * bitDepth;
   const maxIdx = (1 << bitDepth) - 1;
+  // Grayscale and truecolor PNGs can encode one fully transparent sample via tRNS.
+  const transparentGray = colorType === 0 && trns?.length === 2 ? trns.readUInt16BE(0) : -1;
+  const transparentRgb = colorType === 2 && trns?.length === 6
+    ? [trns.readUInt16BE(0), trns.readUInt16BE(2), trns.readUInt16BE(4)] : null;
   const raw = zlib.inflateSync(Buffer.concat(idat));
   const out = Buffer.alloc(width * height * 4);
 
@@ -129,14 +133,17 @@ export function decode(buf) {
             out[d + 3] = trns && v < trns.length ? trns[v] : 255;
           } else {
             const g = Math.round((v * 255) / maxIdx);
-            out[d] = out[d + 1] = out[d + 2] = g; out[d + 3] = 255;
+            out[d] = out[d + 1] = out[d + 2] = g; out[d + 3] = v === transparentGray ? 0 : 255;
           }
           continue;
         }
         const s = x * ch;
         switch (colorType) {
-          case 0: out[d] = out[d + 1] = out[d + 2] = cur[s]; out[d + 3] = 255; break;
-          case 2: out[d] = cur[s]; out[d + 1] = cur[s + 1]; out[d + 2] = cur[s + 2]; out[d + 3] = 255; break;
+          case 0: out[d] = out[d + 1] = out[d + 2] = cur[s]; out[d + 3] = cur[s] === transparentGray ? 0 : 255; break;
+          case 2:
+            out[d] = cur[s]; out[d + 1] = cur[s + 1]; out[d + 2] = cur[s + 2];
+            out[d + 3] = transparentRgb && cur[s] === transparentRgb[0] && cur[s+1] === transparentRgb[1] && cur[s+2] === transparentRgb[2] ? 0 : 255;
+            break;
           case 3: {
             const i3 = cur[s] * 3;
             out[d] = palette[i3]; out[d + 1] = palette[i3 + 1]; out[d + 2] = palette[i3 + 2];

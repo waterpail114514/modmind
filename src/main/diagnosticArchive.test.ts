@@ -18,6 +18,34 @@ function reportFrom(entries: Array<{ name: string; data: Buffer }>): Record<stri
   return JSON.parse(report.data.toString('utf8')) as Record<string, unknown>
 }
 
+it('creates workbench and specialist reading copies during export, merges reply fragments and redacts their joined text', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-journal-export-'))
+  temporaryRoots.push(root)
+  const journal = path.join(root, 'workbench-journal', 'example')
+  await fs.mkdir(journal, { recursive: true })
+  const parts = ['先核对。', 'token=', 'examplecredential']
+  const payloads = parts.map(content => ({ kind: 'delta', streamId: 'reply', time: '2026-11-30T05:00:00Z', content }))
+  const events = payloads.map((payload, i) => ({ sequence: i + 1, eventId: 'e' + i, generation: 0, turnId: 'turn', kind: 'output', time: payload.time, payload }))
+  const file = path.join(journal, 'events.jsonl')
+  await fs.writeFile(file, [...events, events[2]].map(event => JSON.stringify(event)).join('\n') + '\n{"torn":')
+  const id = 'a'.repeat(64)
+  const trail = path.join(root, id + '.jsonl')
+  await fs.writeFile(trail, payloads.map(payload => JSON.stringify({ kind: 'output', payload })).join('\n') + '\n')
+  const collector = new DiagnosticArchiveCollector()
+  await collector.addFile(file, 'project/evidence/workbench-journal/example/events.jsonl')
+  await collector.addFile(trail, 'project/evidence/specialists/sessions/' + id + '.jsonl')
+  const copies = collector.finalize().filter(entry => entry.name.endsWith('.txt'))
+  expect(copies).toHaveLength(2)
+  for (const { data } of copies) {
+    const text = data.toString('utf8')
+    expect(text).toContain('回复')
+    expect(text).toContain('先核对。token=[REDACTED]')
+    expect(text).not.toContain('examplecredential')
+    expect(text.split('先核对。')).toHaveLength(2)
+  }
+  expect(await fs.readdir(journal)).toEqual(['events.jsonl'])
+})
+
 describe('DiagnosticArchiveCollector', () => {
   it('keeps complete page captures after ordinary generated-file budgets have been reached', async () => {
     const collector = new DiagnosticArchiveCollector({ maxFileBytes: 64 * 1024, maxFiles: 10 })

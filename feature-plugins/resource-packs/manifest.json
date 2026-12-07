@@ -4,8 +4,9 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "resource-packs",
   "name": "资源包",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [

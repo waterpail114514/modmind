@@ -3,19 +3,20 @@ import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { creationBlockerKinds, logDigestText, summarizeLog, isFailureFeedback, type CreationState, type CreationRequirement, type CreationCheck, type CreationTaskOutcome } from '../shared/creationFeedback'
 import type { ProjectInfo } from '../shared/types'
+import type { CreationTargetRecord } from '../shared/creationFeedback'
 import { throwIfAborted } from './asyncControl'
 import { SerialState } from './liveConfiguration'
 import { assertAgentWriteAllowed } from './agentProtection'
 import { projectSearchFiles } from './projectSearch'
 import { artifactHash, buildInputFingerprint } from './creationBuildEvidence'
-import { beginCreationTarget, finishCreationTarget, resolveCreationTarget } from './creationTargets'
+import { beginCreationTarget, checkCreationTarget, finishCreationTarget, resolveCreationTarget } from './creationTargets'
 import { isModpackInstallRequest } from './smartWorkflow'
 
 const empty = (): CreationState => ({ revision: 0, requirements: [], logs: [], builds: [], checks: [], tasks: [] })
 const lanes = new Map<string, SerialState>()
 const targetSummary = (target: import('../shared/creationFeedback').CreationTargetRecord) => ({
   path: target.path, projectId: target.projectId, changedFiles: target.changedFiles?.slice(0, 100), changedFileCount: target.changedFiles?.length,
-  artifacts: target.artifacts, missing: target.missing
+  artifacts: target.artifacts, missing: target.missing, inputNotes: target.inputNotes
 })
 export class CreationFeedbackService {
   private readonly indexedTools = new Set<string>()
@@ -31,11 +32,11 @@ export class CreationFeedbackService {
     const state = await this.state()
     return { ...state, tasks: state.tasks.slice(-30).map(task => ({ ...task, targets: task.targets?.map(target => ({ ...target, before: {}, changedFiles: target.changedFiles?.slice(0, 100) })), observations: task.observations.slice(0, 600), answer: task.answer?.slice(0, 600) })), builds: state.builds.slice(-10), checks: state.checks.slice(-20), logs: state.logs.slice(-10).map(log => ({ ...log, digest: { ...log.digest, observations: log.digest.observations.slice(0, 600), context: [], issues: log.digest.issues.slice(0, 20).map(issue => ({ ...issue, title: issue.title.slice(0, 240), stack: '' })) } })) }
   }
-  async mutate(action: (state: CreationState) => void): Promise<CreationState> {
+  async mutate(action: (state: CreationState) => void | Promise<void>): Promise<CreationState> {
     const key = path.resolve(this.root)
     if (!lanes.has(key)) lanes.set(key, new SerialState())
     return lanes.get(key)!.run(async () => {
-      const state = await this.state(); action(state); state.revision++
+      const state = await this.state(); await action(state); state.revision++
       await fs.mkdir(this.root, { recursive: true })
       const temporary = path.join(this.root, `${randomUUID()}.tmp`)
       await fs.writeFile(temporary, JSON.stringify(state), 'utf8')
@@ -55,11 +56,17 @@ export class CreationFeedbackService {
       if (!state.logs.some(log => log.id === id)) state.logs.push({ id, source, createdAt: new Date().toISOString(), digest: { ...digest, issues: digest.issues.map(issue => ({ ...issue, stack: issue.stack.slice(0, 6_000) })), observations: digest.observations.slice(0, 8_000), context: digest.context.slice(0, 30) } })
       state.logs = state.logs.slice(-100)
     })
-    return { id, prompt: logDigestText(digest, id) }
+    return { id, prompt: digest.diagnostic ? logDigestText(digest, id) : text }
   }
-  async read(id: string, start = 1, count = 100): Promise<{ text: string; totalLines: number }> {
+  async read(id: string, start = 1, count = 100, offset?: unknown) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('证据编号无效')
-    const lines = (await fs.readFile(path.join(this.root, 'evidence', `${id}.txt`), 'utf8')).split(/\r?\n/)
+    const raw = await fs.readFile(path.join(this.root, 'evidence', `${id}.txt`), 'utf8')
+    if (offset !== undefined) {
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > raw.length) throw new Error('证据读取偏移无效')
+      const end = Math.min(raw.length, offset + 6000)
+      return { text: raw.slice(offset, end), offset, nextOffset: end < raw.length ? end : null }
+    }
+    const lines = raw.split(/\r?\n/)
     const first = Number.isFinite(start) ? Math.max(0, Math.floor(start) - 1) : 0
     const size = Number.isFinite(count) ? Math.max(1, Math.min(300, Math.floor(count))) : 100
     return { text: lines.slice(first, first + size).map((line, index) => `${first + index + 1}: ${line}`).join('\n').slice(0, 40_000), totalLines: lines.length }
@@ -73,7 +80,7 @@ export class CreationFeedbackService {
       return { action, receiptId: id, length: raw.length, preview: raw.slice(0, 1600), nextOffset: 1600, readTool: 'modmind_workflow_receipt' }
     } catch { return value }
   }
-  private async indexTool(action: string, raw: string) {
+  async indexTool(action: string, raw: string) {
     const id = createHash('sha256').update(action).update('\0').update(raw).digest('hex')
     const directory = path.join(this.root, 'tool-receipts')
     const target = path.join(directory, id + '.txt')
@@ -90,7 +97,7 @@ export class CreationFeedbackService {
       const sizes = await Promise.all(files.map(file => fs.stat(path.join(directory, file.name)).then(stat => stat.size)))
       if (sizes.reduce((sum, bytes) => sum + bytes, size) > 256 * 1024 * 1024) throw new Error('项目回执存储已满')
       const temp = path.join(directory, randomUUID() + '.tmp')
-      try { await fs.writeFile(temp, raw, { flag: 'wx' }); await fs.rename(temp, target) }
+      try { await fs.writeFile(temp, raw, { flag: 'wx', mode: 0o600 }); await fs.rename(temp, target) }
       finally { await fs.rm(temp, { force: true }).catch(() => undefined) }
     })
     if (this.indexedTools.size >= 128) this.indexedTools.delete(this.indexedTools.values().next().value!)
@@ -101,40 +108,36 @@ export class CreationFeedbackService {
     const { id, offset = 0, limit = 6000 } = input
     if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
       typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 12000) throw new Error('回执编号或读取范围无效')
+    if (input.lineCount !== undefined && input.startLine === undefined) throw new Error('按行读取需要起始行号')
     const target = path.join(this.root, 'tool-receipts', id + '.txt')
     assertAgentWriteAllowed(this.project.path, path.relative(this.project.path, target))
     const raw = await fs.readFile(target, 'utf8')
+    if (input.startLine !== undefined) {
+      const { startLine, lineCount = 20 } = input
+      if (typeof startLine !== 'number' || !Number.isSafeInteger(startLine) || startLine < 1 ||
+        typeof lineCount !== 'number' || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 200 || input.offset !== undefined) throw new Error('回执行号或读取范围无效')
+      let totalLines = 1, from = 0, until = raw.length
+      for (const separator of raw.matchAll(/\r\n|\r|\n/g)) {
+        if (totalLines === startLine + lineCount - 1) until = separator.index
+        totalLines++
+        if (totalLines === startLine) from = separator.index + separator[0].length
+      }
+      if (startLine > totalLines) throw new Error('起始行超出回执范围')
+      const end = Math.min(until, from + limit)
+      return { id, startLine, totalLines, text: raw.slice(from, end), truncated: end < until,
+        nextOffset: end < until ? end : null, nextLine: startLine + lineCount <= totalLines ? startLine + lineCount : null }
+    }
     const end = Math.min(raw.length, offset + limit)
     return { id, offset, length: raw.length, text: raw.slice(offset, end), nextOffset: end < raw.length ? end : null }
   }
-  /** Keep recent results verbatim. Original native history stays available to resume and inspect. */
-  async compactToolHistory(items: unknown[]) {
-    const tools = new Map<string,string>()
-    const outputs: Array<{ index: number; raw: string; action: string }> = []
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index] as Record<string,unknown> | null
-      if (!item || typeof item.call_id !== 'string') continue
-      if (item.type === 'function_call' && typeof item.name === 'string') tools.set(item.call_id,item.name)
-      if (item.type !== 'function_call_output' || typeof item.output !== 'string') continue
-      const action = tools.get(item.call_id)
-      if (action && /(?:^|__)(?:exec_command|shell_command|read_file|modmind_project_search|modmind_project_files|modmind_read_project_file)$/.test(action)) outputs.push({ index, action, raw: item.output })
-    }
-    const result = items.slice()
-    for (const { index, action, raw } of outputs.slice(0, -2)) {
-      if (raw.length <= 8000 || Buffer.byteLength(raw) > 16*1024*1024 || /data:image\/|data:audio\//.test(raw)) continue
-      try {
-        const id = await this.indexTool(action,raw)
-        result[index] = { ...(items[index] as object), output: JSON.stringify({ action, receiptId: id, length: raw.length, preview: raw.slice(0,600), tail: raw.slice(-400), readTool: 'modmind_workflow_receipt' }) }
-      } catch { /* Preserve the full original if storage is unavailable. */ }
-    }
-    return result
-  }
-  async begin(id: string, request: string, conversationId?: string): Promise<string> {
+  async begin(id: string, request: string, conversationId?: string, generation?: number): Promise<string> {
     const evidence = await this.evidence(request, 'user')
     await this.mutate(state => {
       const existing = state.tasks.find(task => task.id === id)
-      if (existing) { delete existing.outcome; delete existing.answer }
-      else state.tasks.push({ id, conversationId, requestEvidence: evidence.id, observations: summarizeLog(request).observations.slice(0, 8_000), createdAt: new Date().toISOString(), failure: isFailureFeedback(request), latestBuildIdAtRequest: state.builds.at(-1)?.id })
+      if (existing) {
+        delete existing.outcome; delete existing.answer
+        existing.generation ??= generation
+      } else state.tasks.push({ id, conversationId, generation, requestEvidence: evidence.id, observations: summarizeLog(request).observations.slice(0, 8_000), createdAt: new Date().toISOString(), failure: isFailureFeedback(request), latestBuildIdAtRequest: state.builds.at(-1)?.id })
     })
     return evidence.prompt
   }
@@ -252,35 +255,53 @@ export class CreationFeedbackService {
     const blocker = value.blocker
     if (blocker !== undefined && (value.status !== 'blocked' || !blocker || !creationBlockerKinds.includes(blocker.kind)
       || [blocker.attempt, blocker.nextAction].some(text => typeof text !== 'string' || !text.trim() || text.length > 1200))) throw new Error('受阻记录需要有效类别、已尝试的操作和解锁办法')
-    return this.mutate(state => {
+    const missing: string[] = []
+    const updated = await this.mutate(async state => {
       const task = state.tasks.find(item => item.id === taskId)
       if (!task) throw new Error('任务不存在')
-      if (value.status === 'complete' && task.targets?.some(target => target.missing?.length)) throw new Error('交付目标仍有缺失输入，不能标记完整交付')
       if (value.evidenceIds.some(id => !state.builds.some(item => item.id === id) && !state.checks.some(item => item.id === id) && !state.logs.some(item => item.id === id))) throw new Error('交付证据不存在')
+      if (value.status === 'complete') {
+        for (const target of task.targets ?? []) {
+          try {
+            const scope = await resolveCreationTarget(this.project, target.path)
+            Object.assign(target, await checkCreationTarget(scope, target.artifacts))
+          } catch (error) { target.missing = [String(error)]; target.inputNotes = [] }
+          missing.push(...target.missing ?? [])
+        }
+        if (missing.length) {
+          if (task.delivery?.status === 'complete') task.delivery = { ...task.delivery, status: 'blocked', remaining: missing }
+          return
+        }
+      }
       task.delivery = { status: value.status, remaining: [...value.remaining], evidenceIds: [...value.evidenceIds], ...(blocker ? { blocker: { kind: blocker.kind, attempt: blocker.attempt.trim(), nextAction: blocker.nextAction.trim() } } : {}) }
     })
+    if (missing.length) throw new Error('交付目标仍有缺失输入：' + missing.join('；'))
+    return updated
   }
   async target(taskId: string, requested: string, artifacts?: string[]): Promise<unknown> {
-    const task = (await this.state()).tasks.find(item => item.id === taskId)
-    if (!task) throw new Error('任务不存在')
-    const absolute = await resolveCreationTarget(this.project, requested)
-    const identity = (value: string): string => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-    const existing = task.targets?.find(target => identity(target.path) === identity(absolute))
-    const target = existing ? await finishCreationTarget(this.project, existing, artifacts) : await beginCreationTarget(this.project, requested)
-    if (!existing && artifacts?.length) throw new Error('先登记目标基线，再修改并关联产物')
-    await this.mutate(state => { const stored = state.tasks.find(item => item.id === taskId)!; stored.targets = [...(stored.targets ?? []).filter(item => item.path !== target.path), target] })
+    const scope = await resolveCreationTarget(this.project, requested)
+    let target!: CreationTargetRecord
+    await this.mutate(async state => {
+      const task = state.tasks.find(item => item.id === taskId)
+      if (!task) throw new Error('任务不存在')
+      const existing = task.targets?.find(target => path.relative(target.path, scope.root) === '')
+      if (!existing && artifacts?.length) throw new Error('先登记目标基线，再修改并关联产物')
+      target = existing ? await finishCreationTarget(scope, existing, artifacts) : await beginCreationTarget(scope)
+      task.targets = [...(task.targets ?? []).filter(item => item !== existing), target]
+    })
     const evidence = await this.evidence(JSON.stringify({ ...target, before: undefined }), 'target-changes')
     return { ...targetSummary(target), evidenceId: evidence.id }
   }
   async finishTargets(taskId: string, signal?: AbortSignal): Promise<Array<Omit<import('../shared/creationFeedback').CreationTargetRecord, 'before'>>> {
     const task = (await this.state()).tasks.find(item => item.id === taskId)
     if (!task?.targets?.length) return []
-    const targets = await Promise.all(task.targets.map(async target => {
-      try { return await finishCreationTarget(this.project, target) }
-      catch (error) { return { ...target, missing: [String(error)], changedFiles: undefined } }
-    }))
-    await this.mutate(state => {
+    let targets: CreationTargetRecord[] = []
+    await this.mutate(async state => {
       const stored = state.tasks.find(item => item.id === taskId)!
+      targets = await Promise.all((stored.targets ?? []).map(async target => {
+        try { return await finishCreationTarget(await resolveCreationTarget(this.project, target.path), target) }
+        catch (error) { return { ...target, missing: [String(error)], changedFiles: undefined } }
+      }))
       if (signal) throwIfAborted(signal)
       stored.targets = targets
       if (targets.some(target => target.missing?.length) && stored.delivery?.status === 'complete') stored.delivery = { ...stored.delivery, status: 'blocked', remaining: targets.flatMap(target => target.missing ?? []) }
@@ -297,9 +318,34 @@ export class CreationFeedbackService {
     // demonstration is outstanding, so a follow-up must not restart the install.
     if (previous && (previous.outcome?.status === 'failed' || previous.outcome?.status === 'blocked' || previous.delivery?.status === 'blocked')) return previous.observations
   }
-  async recover(latest: string, conversationId?: string, legacyHistory?: string): Promise<string> {
+  async recallRequirements(taskId: string, recentUserRequests: string[]): Promise<string> {
     const state = await this.state()
-    const tasks = state.tasks.filter(task => task.conversationId === conversationId)
+    const task = state.tasks.find(item => item.id === taskId)
+    if (!task) throw new Error('当前任务的需求记录不存在')
+    const tasks = task.conversationId ? state.tasks.filter(item => item.conversationId === task.conversationId && (item.generation ?? 0) === (task.generation ?? 0)) : [task]
+    const ids = new Set(tasks.map(item => item.id))
+    const active = state.requirements.filter(r => r.status === 'active' && ids.has(r.sourceMessageId))
+    const readRequest = async (record: typeof task) => {
+      if (!/^[a-f0-9]{64}$/.test(record.requestEvidence)) throw new Error('任务原文索引无效')
+      return fs.readFile(path.join(this.root, 'evidence', record.requestEvidence + '.txt'), 'utf8')
+    }
+    const excerpt = async (text: string, evidenceId?: string) => {
+      if (text.length <= 1800) return { text }
+      return { first: text.slice(0, 900), last: text.slice(-900), length: text.length,
+        evidenceId: evidenceId ?? (await this.evidence(text, 'user')).id }
+    }
+    const original = await readRequest(task)
+    const recent = recentUserRequests.length ? recentUserRequests : await Promise.all(tasks.slice(-5).map(readRequest))
+    return JSON.stringify({ activeRequirements: active.map(r => ({ text: r.text, sourceTaskId: r.sourceMessageId })),
+      originalRequest: await excerpt(original, task.requestEvidence),
+      recentUserMessages: await Promise.all(recent.map(text => text === original ? { currentTaskRequest: true } : excerpt(text))),
+      guidance: '用户消息按时间排列，后来的修改优先。长消息的 first 和 last 为原文节选，需要中段时用 read 传 id=evidenceId、offset=900，并按 nextOffset 续读。' })
+  }
+
+  async recover(latest: string, conversationId?: string, legacyHistory?: string, excludeNewTaskId?: string): Promise<string> {
+    const state = await this.state()
+    const tasks = state.tasks.filter(task => task.conversationId === conversationId && task.id !== excludeNewTaskId)
+    if (!tasks.length && !legacyHistory?.trim()) return latest
     const sourceIds = new Set(tasks.map(task => task.id))
     const earlier = tasks.slice(0, -5).map(t => ({ id: t.id, evidence: t.requestEvidence }))
     const unfinished = tasks.filter(task => task.delivery ? !['complete', 'cancelled', 'awaiting-verification'].includes(task.delivery.status) : !task.answer).map(task => ({ id: task.id, evidence: task.requestEvidence, delivery: task.delivery, targets: task.targets?.map(targetSummary), hypothesis: task.hypothesis, latestBuildIdAtRequest: task.latestBuildIdAtRequest }))
@@ -310,18 +356,20 @@ export class CreationFeedbackService {
     const pendingIndex = unfinished.length > 10 ? await this.evidence(JSON.stringify(unfinished), 'pending-deliveries') : undefined
     const index = earlier.length ? await this.evidence(JSON.stringify(earlier), 'history-index') : undefined
     const legacy = legacyHistory?.trim() ? await this.evidence(legacyHistory, 'legacy-conversation') : undefined
+    const requirements = state.requirements.filter(r => r.status === 'active' && sourceIds.has(r.sourceMessageId))
     return [
       '恢复上下文：以下记录只描述已保存事实。要求以最新用户修改为准，助手结论不等于实测。',
-      `当前要求：${JSON.stringify(state.requirements.filter(r => r.status === 'active' && sourceIds.has(r.sourceMessageId)))}`,
-      `最近产物：${JSON.stringify(state.builds.slice(-2))}`,
-      `验证：${JSON.stringify(state.checks.slice(-8))}`,
-      `近期任务：${JSON.stringify(tasks.slice(-5).map(task => ({ ...task, targets: task.targets?.map(targetSummary), observations: task.observations.slice(0, 2000), answer: task.answer?.slice(0, 2000) })))}`,
-      `未完成交付或未记录回答的任务（助手记录不等于用户验收）：${JSON.stringify(unfinished.slice(-10))}`,
+      requirements.length && `当前要求：${JSON.stringify(requirements)}`,
+      state.builds.length && `最近产物：${JSON.stringify(state.builds.slice(-2))}`,
+      state.checks.length && `验证：${JSON.stringify(state.checks.slice(-8))}`,
+      tasks.length && `近期任务：${JSON.stringify(tasks.slice(-5).map(task => ({ ...task, targets: task.targets?.map(targetSummary), observations: task.observations.slice(0, 2000), answer: task.answer?.slice(0, 2000) })))}`,
+      unfinished.length && `未完成交付或未记录回答的任务（助手记录不等于用户验收）：${JSON.stringify(unfinished.slice(-10))}`,
       ...(unverified.length ? [`已交付但未完成的验证（工作已完成，不要把任务当作未完成重做）：${JSON.stringify(unverified.slice(-5))}`] : []),
       ...(pendingIndex ? [`更早未完成交付索引：${pendingIndex.id}`] : []),
-      `早期请求索引证据：${index?.id ?? '无'}；旧会话/分支记录证据：${legacy?.id ?? '无'}。未完成的旧任务与被修改的条件需按范围查证，不能假设遗失。`,
+      index && `早期请求索引证据：${index.id}`,
+      legacy && `旧会话/分支记录证据：${legacy.id}`,
       '需要历史细节时使用 modmind_creation_context read 读取证据，禁止将全部日志再读入。',
       `最新请求：\n${latest}`
-    ].join('\n\n')
+    ].filter(Boolean).join('\n\n')
   }
 }

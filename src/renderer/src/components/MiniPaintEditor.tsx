@@ -12,12 +12,13 @@ interface MiniPaintEditorProps {
   asset: ImageAsset | null
   darkMode: boolean
   onError: (message: string) => void
+  saveLabel?: string
   onSave?: (dataUrl: string) => Promise<void>
 }
 
 type PendingOpen = { requestId: string; assetId: string }
 
-export default function MiniPaintEditor({ asset, darkMode, onError, onSave }: MiniPaintEditorProps): React.JSX.Element {
+export default function MiniPaintEditor({ asset, darkMode, onError, onSave, saveLabel = "保存到资源包" }: MiniPaintEditorProps): React.JSX.Element {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const loadedAssetId = useRef('')
   const pendingOpen = useRef<PendingOpen | null>(null)
@@ -72,5 +73,5 @@ export default function MiniPaintEditor({ asset, darkMode, onError, onSave }: Mi
     post({ type: 'open', requestId, dataUrl: asset.dataUrl, name: `modmind-${asset.id}.png` })
   }, [asset?.id, ready])
 
-  return <div className="minipaint-shell">{onSave ? <button className="primary-button" style={{ position: 'absolute', right: 12, top: 8, zIndex: 2 }} disabled={!assetReady || saving} onClick={() => { exportRequest.current = crypto.randomUUID(); setSaving(true); post({ type: 'export', requestId: exportRequest.current }) }}><Save size={15} />保存到资源包</button> : null}<iframe ref={iframeRef} className="minipaint-frame" src={source} title="miniPaint 图像编辑器" sandbox="allow-same-origin allow-scripts allow-downloads allow-forms" allow="clipboard-read; clipboard-write" />{!ready || !assetReady ? <div className="minipaint-loading"><LoaderCircle className="spin" size={22} /><span>{ready ? '正在打开图片' : '正在载入 miniPaint'}</span></div> : null}</div>
+  return <div className="minipaint-shell">{onSave ? <button className="primary-button" style={{ position: 'absolute', right: 12, top: 8, zIndex: 2 }} disabled={!assetReady || saving} onClick={() => { exportRequest.current = crypto.randomUUID(); setSaving(true); post({ type: 'export', requestId: exportRequest.current }) }}><Save size={15} />{saveLabel}</button> : null}<iframe ref={iframeRef} className="minipaint-frame" src={source} title="miniPaint 图像编辑器" sandbox="allow-same-origin allow-scripts allow-downloads allow-forms" allow="clipboard-read; clipboard-write" />{!ready || !assetReady ? <div className="minipaint-loading"><LoaderCircle className="spin" size={22} /><span>{ready ? '正在打开图片' : '正在载入 miniPaint'}</span></div> : null}</div>
 }

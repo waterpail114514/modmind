@@ -14,6 +14,7 @@ import { diagnosticValue } from './diagnosticContext'
 
 const PENDING_UPDATE_SCHEMA = 1
 const MIN_INSTALLER_BYTES = 10 * 1024 * 1024
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60_000
 
 interface PendingAppUpdate {
   schemaVersion: 1
@@ -113,6 +114,27 @@ export class AppUpdateService {
     return { ...this.state }
   }
 
+  startPeriodicChecks(check: () => Promise<AppVersionCheckResult>): () => void {
+    let stopped = false
+    let checking = false
+    const timer = setInterval(async () => {
+      if (checking || this.actionInProgress || this.downloadPromise || this.state.phase === 'downloaded' || this.state.phase === 'installing') return
+      const previous = this.state
+      checking = true
+      try {
+        const result = await check()
+        // A user action that ran during the request owns the newer state.
+        if (!stopped && this.state === previous && !this.actionInProgress && !this.downloadPromise) this.setAvailableUpdate(result)
+      } catch (error) {
+        console.warn('[update] periodic version check failed', error)
+      } finally {
+        checking = false
+      }
+    }, UPDATE_CHECK_INTERVAL_MS)
+    timer.unref()
+    return () => { stopped = true; clearInterval(timer) }
+  }
+
   setAvailableUpdate(result: AppVersionCheckResult | null): void {
     if (this.state.phase === 'downloading' || this.state.phase === 'installing') return
     this.candidate = result?.updateAvailable ? result : null
@@ -125,7 +147,8 @@ export class AppUpdateService {
       phase: 'available',
       currentVersion: result!.currentVersion,
       latestVersion: result!.latestVersion,
-      targetChannel: result!.targetChannel
+      targetChannel: result!.targetChannel,
+      upgradeToStable20: result!.upgradeToStable20
     })
   }
 
@@ -157,13 +180,14 @@ export class AppUpdateService {
   }
 
   private async performCheck(check: () => Promise<AppVersionCheckResult>): Promise<AppVersionCheckResult> {
-    this.setState({ phase: 'checking', currentVersion: this.options.currentVersion })
+    const alreadyDownloaded = this.hasDownloadedUpdate()
+    if (!alreadyDownloaded) this.setState({ phase: 'checking', currentVersion: this.options.currentVersion })
     try {
       const result = await check()
       this.setAvailableUpdate(result)
       return result
     } catch (error) {
-      this.setState({ phase: 'error', currentVersion: this.options.currentVersion, message: describeError(error) })
+      if (!alreadyDownloaded) this.setState({ phase: 'error', currentVersion: this.options.currentVersion, message: describeError(error) })
       throw error
     }
   }

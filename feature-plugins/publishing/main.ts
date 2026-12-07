@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { serverPackFiles } from '../testing/src/main/serverPackFiles'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { requestAiTextResponse } from '../../src/main/aiTextRequest'
@@ -53,12 +55,20 @@ async function generateAiReleaseSummary(): Promise<ReleaseSummaryDraft> {
   const content = typeof body?.choices?.[0]?.message?.content === 'string' ? body.choices[0].message.content : ''
   return content ? parseReleaseSummary(content, fallback) : fallback
 }
+const packFiles = serverPackFiles(host)
+actions.exportServerPack = packFiles.exportArchive
 diagnosticHandle('content:create', (_event, input: ContentCreateInput) => requireContentService().create(input));
 diagnosticHandle('content:importAudio', async (_event, input: AudioImportInput) => {
+    const project = host.requireProject()
     const result = await dialog.showOpenDialog(host.mainWindow!, { properties: ['openFile'], filters: [{ name: 'Audio', extensions: ['ogg', 'mp3', 'wav', 'flac', 'm4a'] }] });
     if (result.canceled || !result.filePaths[0])
         return null;
-    return requireContentService().importAudio(result.filePaths[0], input);
+    if (host.requireProject().path !== project.path) throw new Error('项目已切换，请重新导入音频')
+    if (['.wav', '.mp3', '.m4a', '.flac'].includes(path.extname(result.filePaths[0]).toLowerCase()) && !host.featurePluginService.enabled('media-runtime')) {
+        if (!host.requestOptionalComponent) throw new Error('请在「功能与下载」中安装或启用媒体处理组件，再导入此格式')
+        if (!await host.requestOptionalComponent('media-runtime', project.path)) return null
+    }
+    return new ContentService(() => project).importAudio(result.filePaths[0], input);
 });
 diagnosticHandle('content:validate', () => requireContentService().validate());
 diagnosticHandle('release:getSettings', () => requireReleaseService().getSettings());

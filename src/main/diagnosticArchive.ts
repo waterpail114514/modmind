@@ -1,3 +1,5 @@
+import { expandJournalLine } from './conversationJournalCodec'
+import { formatJournalExcerpt } from './readableWorkbenchJournal'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { redactDiagnosticText } from './diagnosticLog'
@@ -186,6 +188,8 @@ export class DiagnosticArchiveCollector {
     const byteLimit = Math.min(binary ? 128 * 1024 * 1024 : this.maxFileBytes, Math.max(1, maxBytes))
     let snapshot: Awaited<ReturnType<typeof readFileSnapshot>>
     let output: Buffer
+    let readingCopy = ''
+    let incompleteReading = false
     try {
       if (!this.canAdd(safeName, stat.size)) return
       snapshot = await readFileSnapshot(filePath, byteLimit, binary)
@@ -193,12 +197,43 @@ export class DiagnosticArchiveCollector {
         this.collectionItems.push({ archiveName: safeName, status: 'skipped', size: snapshot.originalSize, modifiedAt: stat.mtime.toISOString(), reason: 'unknown binary content omitted' })
         return
       }
-      output = binary ? snapshot.data : Buffer.from(redactDiagnosticText(snapshot.data.toString('utf8')), 'utf8')
+      if (binary) output = snapshot.data
+      else {
+        const source = snapshot.data.toString('utf8')
+        const isJournal = /(?:^|[/\\])(?:workbench-journal|conversations-v3)[/\\]/i.test(filePath) && filePath.endsWith('.jsonl')
+        let readable = source
+        if (isJournal) {
+          const rows: string[] = []
+          let bytes = 0
+          for (const line of source.split('\n')) {
+            // A truncated physical block contains no readable event and must not bypass redaction.
+            if (line.startsWith('{"replay":') && !line.endsWith('}')) continue
+            for (const row of expandJournalLine(line)) {
+              if (row.startsWith('{"replay":')) continue
+              bytes += Buffer.byteLength(row) + 1
+              if (bytes > byteLimit) break
+              rows.push(row)
+            }
+            if (bytes > byteLimit) { rows.push('…'); incompleteReading = true; break }
+          }
+          readable = rows.join('\n')
+        }
+        const specialist = /^project\/evidence\/specialists\/sessions\/[a-f\d]{64}\.jsonl$/i.test(safeName)
+        if (specialist || isJournal) readingCopy = formatJournalExcerpt(readable.split('\n'), specialist)
+        if (readingCopy && (snapshot.truncated || incompleteReading)) readingCopy = '仅包含本次导出范围内的完整事件。\n\n' + readingCopy
+        if (specialist) {
+          if (readingCopy) await this.addBuffer(safeName.replace(/\.jsonl$/, '.txt'), Buffer.from(readingCopy))
+          else this.collectionItems.push({ archiveName: safeName, status: 'skipped', reason: 'no complete readable specialist events in snapshot' })
+          return
+        }
+        output = Buffer.from(redactDiagnosticText(readable), 'utf8')
+      }
     } catch (error) {
       this.collectionItems.push({ archiveName: safeName, status: 'error', size: stat.size, modifiedAt: stat.mtime.toISOString(), reason: redactDiagnosticText(error instanceof Error ? error.message : String(error)) })
       return
     }
     await this.store(safeName, output)
+    if (readingCopy) await this.addBuffer(safeName.replace(/\.jsonl$/i, '.readable.txt'), Buffer.from(readingCopy))
     this.collectionItems.push({
       archiveName: safeName,
       status: 'collected',

@@ -1,3 +1,4 @@
+import { serverPackFiles } from '../testing/src/main/serverPackFiles'
 import { diagnosticIpcOperations } from '../../src/main/diagnosticOperations'
 import { diagnosticArguments } from '../../src/main/diagnosticContext'
 import { downloadModpackContent, importModpackContent, listModpackContent, modpackContentProjectPath, removeModpackContent } from "./src/main/modpackContentInventoryService"
@@ -70,6 +71,11 @@ export function activate(options: { host: NativeFeatureHost }) {
 const host = options.host
 const actions: Record<string, (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => unknown> = {}
 const diagnosticHandle = (channel: string, handler: (event: import('electron').IpcMainInvokeEvent, ...args: any[]) => unknown): void => { actions[channel] = (input, context) => diagnosticIpcOperations.run('feature-ipc', channel, { input: diagnosticArguments(channel, input.args as unknown[]), projectPath: context.projectPath, pluginId: "modpack-content" }, () => handler(host.event(), ...(input.args as any[]))) }
+const packFiles = serverPackFiles(host)
+actions.exportServerPack = packFiles.exportArchive
+actions.serverPackManifest = packFiles.manifest
+actions.addServerPackMods = packFiles.add
+actions.removeServerPackMod = ({ fileName }) => packFiles.remove(String(fileName))
 diagnosticHandle('modpack:get', () => readModpackManifest(host.requireProject()));
 diagnosticHandle('modpack:removeMod', (_event, fileName: string) => removeModpackFile(host.requireProject(), fileName));
 diagnosticHandle('modpack:sync', () => host.requireMinecraftRuntime().syncModpack());
@@ -128,6 +134,36 @@ modpackApplyKeybindPreset: async (input, allowConflicts) => {
         throw new Error('current project is not a modpack');
     return applyKeybindPreset(project, input as unknown as Parameters<typeof applyKeybindPreset>[1], allowConflicts);
 } }
+}
+actions["modpack_content_query"] = async (input) => {
+    const project = host.requireProject();
+    if (!isModpackProject(project))
+        throw new Error('current project is not a modpack');
+    switch (input.operation) {
+        case 'manifest': return readModpackManifest(project);
+        case 'keybinds': return readKeybindState(project);
+        case 'content': return listModpackContent(project, input.refresh === true);
+        default: throw new Error('未知整合包内容查询操作');
+    }
+}
+actions["modpack_content_manage"] = async (input) => {
+    const project = host.requireProject();
+    if (!isModpackProject(project))
+        throw new Error('current project is not a modpack');
+    switch (input.operation) {
+        case 'remove-content': {
+            if (input.confirmed !== true) throw new Error('请确认移除该整合包内容条目');
+            if (typeof input.id !== 'string' || !input.id.trim()) throw new Error('请提供要移除的内容条目 id');
+            return removeModpackContent(project, input.id.trim());
+        }
+        case 'remove-mod': {
+            if (input.confirmed !== true) throw new Error('请确认移除该整合包 Mod 文件');
+            if (typeof input.fileName !== 'string' || !input.fileName.trim()) throw new Error('请提供要移除的 Mod fileName');
+            return removeModpackFile(project, input.fileName.trim());
+        }
+        case 'sync': return host.requireMinecraftRuntime().syncModpack();
+        default: throw new Error('未知整合包内容管理操作');
+    }
 }
 actions["modpack_download_content"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackDownloadContent!(input)
 actions["modpack_apply_keybinds"] = (input, context) => createMcpHandlers(host.requireProject(), context.signal).modpackApplyKeybindPreset!((input.preset && typeof input.preset === 'object' ? input.preset : input) as Record<string, unknown>, input.allowConflicts === true)

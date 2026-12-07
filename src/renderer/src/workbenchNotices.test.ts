@@ -53,6 +53,19 @@ describe('failure notice presentation', () => {
     expect([...droppedTerminalNoticeIds([items[1], items[0]] as WorkbenchTimelineItem[])]).toEqual(['b'])
   })
 
+  it('hides automatic pauses on replay and preserves actionable notices and message text', () => {
+    const pause = '任务已暂停：自动续跑后没有新的进展，任务停在「回读目标产物」。可从当前进度继续。'
+    const items = [
+      { id: 'live', kind: 'warning', terminal: true, content: pause },
+      { id: 'stored', kind: 'warning', terminal: false, content: pause },
+      { id: 'limit', kind: 'error', terminal: true, content: '任务已暂停：已自动续跑两次，任务停在「验证产物」。可从当前进度继续。' },
+      { id: 'authorization', kind: 'warning', terminal: true, content: '任务已暂停：卡在「读取私有模组」。这一步需要你：授权访问私有模组' },
+      { id: 'service', kind: 'warning', terminal: true, content: '任务已暂停：自动续跑后没有新的进展，任务停在「下载模组」。下一步：恢复镜像服务' },
+      { id: 'quoted', kind: 'user', content: pause }
+    ] as WorkbenchTimelineItem[]
+    expect([...droppedTerminalNoticeIds(items)]).toEqual(['live', 'stored', 'limit'])
+  })
+
   it('splits the specialist receipt line from its report', () => {
     const detail = 'diagx · diagnosis · codex / deepseek-v4.1-flash · 38 秒 · 输入 11123 token · 输出 792 token · ' + report
     const { meta, report: body } = splitSpecialistDetail(detail)

@@ -70,13 +70,16 @@ export function normalizeImageGenerationRequest(input: unknown, source: ImageStu
   const referenceImages = normalizeImageReferences(value)
   if (preset?.requiresReference && !referenceImages.length) throw new Error(`“${preset.label}”需要参考图`)
   const model = text(value.model, '图片模型')
-  if (model.length > 128) throw new Error('图片模型名称不能超过 128 个字符')
+  if (model.length > 200) throw new Error('图片模型名称不能超过 200 个字符')
+  const imageProvider = text(value.imageProvider, '生图线路')
+  if (imageProvider && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(imageProvider) || !model)) throw new Error('请选择有效的生图线路和模型')
+  const imageConnection = value.imageConnection === undefined ? undefined : choice(value.imageConnection, ['hosted', 'custom'] as const, 'hosted', '生图连接')
   const size = text(value.size, '尺寸', '1024x1024')
   if (!/^(?:auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/.test(size)) throw new Error('图片尺寸必须是 auto 或宽x高')
   const backgroundColor = text(value.backgroundColor, '背景色', '#ffffff')
   if (!/^#[\da-f]{6}$/i.test(backgroundColor)) throw new Error('背景色必须是六位十六进制颜色')
   return {
-    prompt, source, ...(model ? { model } : {}),
+    prompt, source, ...(imageProvider ? { imageProvider } : {}), ...(imageConnection ? { imageConnection } : {}), ...(model ? { model } : {}),
     ...(referenceImages.length ? (value.referenceImages === undefined ? { referenceImage: referenceImages[0] } : { referenceImages }) : {}),
     style: preset ? 'free' : choice(value.style, ['minecraft', 'free'], 'free', '风格'),
     size, quality: choice(value.quality, ['low', 'medium', 'high', 'auto'], 'medium', '质量'),
@@ -105,7 +108,7 @@ export function normalizePerfectPixelOptions(input: unknown): PerfectPixelOption
 
 export const imageGenerationInputSchema = {
   type: 'object', additionalProperties: false, required: ['prompt'], properties: {
-    prompt: { type: 'string', maxLength: 32000 }, model: { type: 'string', maxLength: 128, description: 'Optional custom API model override for this request. Official image requests use the server image lease model.' },
+    prompt: { type: 'string', maxLength: 32000 }, model: { type: 'string', maxLength: 200, description: 'Model from the selected image provider catalog.' }, imageProvider: { type: 'string', maxLength: 128, description: 'Available image provider ID from image studio info. Pair with a scanned model.' },
     presetId: { type: 'string', description: 'Preset ID from modmind_image_studio_info.' }, presetPrompt: { type: 'string', description: 'Editable preset template. prompt supplies additional requirements.' },
     style: { type: 'string', enum: ['minecraft', 'free'], default: 'free' }, size: { type: 'string', default: '1024x1024' },
     quality: { type: 'string', enum: ['low', 'medium', 'high', 'auto'], default: 'medium' }, moderation: { type: 'string', enum: ['auto', 'low'], default: 'auto' },

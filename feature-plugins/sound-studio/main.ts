@@ -10,12 +10,14 @@ import { renderMusicInWindow } from './src/main/soundRenderBridge'
 export function activate(options: { host: NativeFeatureHost }) {
   const host = options.host
   const { actions, handle } = nativeActions(host)
+  const cacheRoot = path.join(app.getPath('userData'), 'sound-library')
+  const defaultGameRoot = path.join(app.getPath('userData'), 'minecraft-runtime', 'game')
+  const minecraftRoot = () => host.featurePluginService.activeService<ReturnType<typeof import('../testing/main').activate>>('testing')?.minecraftRuntime.managedMinecraftDirectory() ?? defaultGameRoot
   registerSoundLibraryIpc({ project: host.requireProject, window: () => host.mainWindow!,
     busy: () => Boolean(host.hasProjectWritingRun(host.requireProject().path)),
-    minecraftRoot: () => host.requireMinecraftRuntime().managedMinecraftDirectory(),
-    cacheRoot: path.join(app.getPath('userData'), 'sound-library'), handle })
+    minecraftRoot, cacheRoot, handle })
   const mcp = (project: ProjectInfo, signal?: AbortSignal) => createSoundMcpHandlers({
-    service: soundServiceForProject(project, path.join(app.getPath('userData'), 'minecraft-runtime', 'game'), path.join(app.getPath('userData'), 'sound-library')),
+    service: soundServiceForProject(project, host.currentProject?.path === project.path ? minecraftRoot() : defaultGameRoot, cacheRoot),
     renderMusic: draft => { if (!host.mainWindow) throw new Error('工作台窗口不可用，无法渲染音乐'); return renderMusicInWindow(host.mainWindow, draft, signal) },
     assertCurrent: () => { signal?.throwIfAborted(); if (!host.currentProject || host.currentProject.path !== project.path) throw new Error('项目已经切换，请重新打开当前项目的工作台') }
   })

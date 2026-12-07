@@ -164,8 +164,9 @@ try {
     }
     for (const width of [1440, 1080]) {
       await page.setViewportSize({ width, height: 900 })
-      for (const name of ['设置', '配置与默认项', '脚本与 KubeJS', '数据包', '界面资源', '服务端配置', '图像工坊', '服务端测试', '模组列表', '资源包', 'FTB 任务书', '管理插件', '发布']) {
-        await navigate(name)
+      for (const name of ['设置', '配置与默认项', '脚本与 KubeJS', '数据包', '界面资源', '服务端配置', '图像工坊', '服务端测试', '模组列表', '资源包', 'FTB 任务书', '我的扩展', '发布']) {
+        await navigate(name === '我的扩展' ? '功能' : name)
+        if (name === '我的扩展') await page.getByRole('tab', { name }).click()
         if (['配置与默认项', '脚本与 KubeJS', '数据包', '界面资源', '服务端配置'].includes(name)) {
           await page.locator('.pack-content-workspace .monaco-editor').waitFor()
           const backgrounds = await page.locator('.pack-content-workspace').evaluate(workspace => {

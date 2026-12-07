@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { validateBuild } from '../../src/structure-store.mjs'
+import { exportLosses, readFrames } from '../../src/item-frames.mjs'
 import { readNbtFile } from '../../src/nbt.mjs'
 import { encodeRGBA } from '../../src/png.mjs'
 import { createSceneAssets, findInstanceDir } from '../../preview/scene-assets.mjs'
@@ -191,6 +192,7 @@ export function activate({ vanillaItems, createItemSearch, vanillaResources } = 
       if (buf.length > 24 * 1024 * 1024) throw new Error('导入文件超过 24 MiB，请拆分建筑后重试')
       const build = toApiJson(readBuildFile(buf, name), path.basename(name))
       const { value } = readNbtFile(buf)
+      build.frames = readFrames(value,build.size)
       build.dataVersion = Number(value.DataVersion || value.MinecraftDataVersion) || undefined
       const losses = []
       let entities = value.entities?.length || value.Entities?.length || 0
@@ -217,7 +219,8 @@ export function activate({ vanillaItems, createItemSearch, vanillaResources } = 
       if (format !== 'schem' && format !== 'litematic') throw new Error('未知导出格式：' + format)
       const build = (input && input.build) || {}
       validateBuild(build)
-      if (build.losses?.length && !input.allowLossy) throw new Error('该建筑含不能导出的数据：' + build.losses.join('；') + '。保留原件并明确允许仅导出方块后，传 allowLossy=true')
+      const losses = exportLosses(build)
+      if (losses.length && !input.allowLossy) throw new Error('该建筑含不能导出的数据：' + losses.join('；') + '。保留原件并明确允许仅导出方块后，传 allowLossy=true')
       if (!build.dataVersion) throw new Error('无法确定建筑的游戏数据版本。请从目标游戏导入结构文件，或在建筑数据中明确提供 dataVersion 后导出')
       const bytes = format === 'litematic' ? writeLitematic(build) : writeSchem(build)
       return {

@@ -1,3 +1,5 @@
+export const CODEX_ACCOUNT_BACKEND = 'https://chatgpt.com/backend-api/codex'
+
 /** Append an API route to the pathname, preserving provider query parameters. */
 export function apiEndpoint(baseUrl: string, suffix: string): string {
   const url = new URL(baseUrl)

@@ -7,6 +7,7 @@ export interface LocalCodexConfig {
   home: string
   model: string
   baseUrl?: string
+  hasSubscriptionEndpointOverride: boolean
   hasApiKey: boolean
   contextWindow?: number
   autoCompactTokenLimit?: number
@@ -66,9 +67,13 @@ export async function readLocalCodexConfig(home = process.env.CODEX_HOME || path
   const contextWindow = Number.isSafeInteger(contextWindowValue) ? contextWindowValue as number : undefined
   const autoCompactTokenLimit = Number.isSafeInteger(compactValue) ? compactValue as number : undefined
   const effortValue = active.model_reasoning_effort ?? config.model_reasoning_effort
+  const providers = config.model_providers as Record<string, Record<string, unknown>> | undefined
+  const subscriptionEndpoints = [active.openai_base_url ?? config.openai_base_url, active.chatgpt_base_url ?? config.chatgpt_base_url,
+    providers?.openai?.base_url, process.env.OPENAI_BASE_URL, process.env.CHATGPT_BASE_URL]
   return {
     home, model, contextWindow, autoCompactTokenLimit,
     baseUrl: typeof provider.base_url === 'string' ? provider.base_url.trim() : undefined,
+    hasSubscriptionEndpointOverride: subscriptionEndpoints.some(value => typeof value === 'string' && value.trim().length > 0),
     hasApiKey: Boolean(providerApiKey(provider)),
     reasoningEffort: typeof effortValue === 'string' ? effortValue : undefined,
     models: [...models]

@@ -67,5 +67,5 @@ export function useCanvasPreferences(userId: string) {
 }
 
 export function canvasTheme(_preferences: CanvasPreferences) {
-  return { light: true, background: 'var(--theme-canvas)', gridColor: 'var(--theme-strong-line)', gridOpacity: .45 };
+  return { light: true, background: 'var(--oc-canvas)', gridColor: 'var(--theme-strong-line)', gridOpacity: .45 };
 }

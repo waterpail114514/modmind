@@ -1,6 +1,8 @@
 import type { FeaturePluginDefinition, FeaturePluginManifest } from './featurePlugins'
 import type { AiOutputEvent, AgentSettings } from './types'
 
+export const DEVELOPER_PACKAGE_MAX_BYTES = 128 * 1024 ** 2
+
 export interface DeveloperProject {
   format: 'modmind-developer'
   version: 1

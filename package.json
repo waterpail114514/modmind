@@ -1,6 +1,6 @@
 {
   "name": "modmind",
-  "version": "2.0.0-preview.7",
+  "version": "2.0.10",
   "private": true,
   "description": "AI-assisted Minecraft mod development workspace",
   "main": "out/main/index.js",
@@ -48,7 +48,6 @@
     "features:build": "node scripts/build-feature-plugins.mjs",
     "features:preview": "node scripts/feature-plugins-live-qa.mjs --preview",
     "features:smoke": "node scripts/feature-plugins-smoke.mjs",
-    "dist:plugintest": "node scripts/dist-plugintest.mjs",
     "sync:mcp": "node scripts/sync-mcp-server.mjs --write",
     "pretest:mcp": "node scripts/verify-workspace.mjs --mcp && node scripts/patch-mcp-tests.mjs && node scripts/sync-mcp-server.mjs",
     "setup:tests": "node scripts/setup-mcp-tests.mjs",
@@ -108,12 +107,13 @@
     "archiver": "^5.3.2",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "driver.js": "1.9.0",
     "electron": "^44.7.0",
     "electron-builder": "^26.15.3",
     "electron-vite": "^3.0.0",
     "ffmpeg-static": "^5.3.0",
+    "forma-3d": "0.4.5",
     "ftbq-nbt": "^1.4.1",
+    "ignore": "7.0.17",
     "jfxr": "^0.13.0",
     "json5": "^2.2.3",
     "lucide-react": "^0.468.0",
@@ -127,6 +127,7 @@
     "sonner": "2.0.7",
     "tailwind-merge": "3.3.1",
     "three": "^0.180.0",
+    "three-mesh-bvh": "0.10.0",
     "tone": "^15.1.22",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
@@ -259,7 +260,7 @@
       "icon": "resources/icon.ico",
       "publish": {
         "provider": "generic",
-        "url": "https://etherup.cn-nb1.rains3.com/releases/snapshot/"
+        "url": "https://etherup.cn-nb1.rains3.com/releases/stable-2.0/"
       }
     },
     "nsis": {
@@ -296,7 +297,7 @@
     },
     "publish": {
       "provider": "generic",
-      "url": "https://etherup.cn-nb1.rains3.com/releases/snapshot/"
+      "url": "https://etherup.cn-nb1.rains3.com/releases/stable-2.0/"
     }
   },
   "overrides": {

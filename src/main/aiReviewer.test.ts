@@ -34,6 +34,19 @@ describe('AI review agent', () => {
     await expect(reviewAiAction({ baseUrl: 'https://review.example/v1', apiKey: 'key', model: 'reviewer' }, { project, request: 'Edit config', action: 'apply_edits', input: { edits: [{ path: '../outside.txt', newText: 'blocked' }] } })).resolves.toMatchObject({ approved: false, fallback: 'local-rules', dangerousOperations: ['project-boundary path'] })
   })
 
+  it.each([{ reviewMode: 'codex-auto' as const }, { baseUrl: 'local', apiKey: 'test', model: 'reviewer', forceLocalFallback: true }])('validates edit destinations independently from their text', async config => {
+    const edit = { path: 'modules/bridge/build.gradle', oldText: "files('../../mods/create.jar')", newText: "files('../core/build/core.jar')" }
+    const review = (edits: unknown[]) => reviewAiAction(config, { project, request: '更新编译依赖', action: 'apply_edits', input: { edits } })
+    expect(await review([edit])).toMatchObject({ approved: true })
+    expect(await reviewAiAction(config, { project, request: '记录依赖', action: 'specialist_file',
+      input: { operation: 'write', path: 'docs/dependencies.md', content: edit.oldText } })).toMatchObject({ approved: true })
+    for (const path of ['../outside.txt', 'C:\\outside.txt', '/outside.txt']) {
+      expect(await review([{ ...edit, newText: 'x'.repeat(25_000) }, { ...edit, path }]))
+        .toMatchObject({ approved: false, dangerousOperations: ['project-boundary path'] })
+    }
+    expect(await review([{ ...edit, newText: 'sk-' + 'x'.repeat(20) }])).toMatchObject({ approved: false, dangerousOperations: ['credential-like value'] })
+  })
+
   it('uses the per-task local fallback without issuing another network request', async () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)

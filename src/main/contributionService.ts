@@ -1,3 +1,4 @@
+import { boundedJson } from './boundedJson'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -61,22 +62,6 @@ function validReport(input: unknown): input is ContributionReport {
       && Number.isInteger(m.count) && m.count > 0 && m.count <= 1_000_000)
 }
 
-async function boundedJson(response: Response, max: number): Promise<unknown> {
-  if (!response.ok || !response.body) throw new Error('network')
-  const reader = response.body.getReader()
-  const parts: Uint8Array[] = []
-  let bytes = 0
-  try {
-    while (true) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      bytes += chunk.value.byteLength
-      if (bytes > max) throw new Error('size')
-      parts.push(chunk.value)
-    }
-    return JSON.parse(Buffer.concat(parts).toString('utf8'))
-  } finally { await reader.cancel().catch(() => undefined) }
-}
 
 export function parseContributionTicket(value: unknown, now: number): ContributionUploadTicket {
   if (!value || typeof value !== 'object') throw new Error('ticket')

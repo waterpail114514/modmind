@@ -4,6 +4,49 @@ import { providerFixture } from './__fixtures__/providerSync'
 import { managedWorkbenchSelection, planWorkbenchTurn } from './smartWorkflow'
 
 describe('provider sync v2', () => {
+  it('keeps only chat models in a mixed group during discovery and after reading old cached data', async () => {
+    const f = providerFixture()
+    const group = 'grok-super', label = 'grok超级分组', chat = 'grok-4.7'
+    const media = ['grok-imagine-video-1.5', 'grok-imagine-image-2.0']
+    const advertised = [chat, ...media]
+    f.groups.push({ id: group, label, models: advertised })
+    f.modelsByGroup[group] = advertised.map(id => ({ id }))
+
+    const expectFilteredGroup = (catalog: Awaited<ReturnType<typeof f.service.catalog>>) => {
+      expect(catalog.models.filter(model => model.group === group)).toEqual([expect.objectContaining({ id: chat, groupLabel: label })])
+      expect(catalog.routes?.find(route => route.group === group)?.models).toEqual([chat])
+    }
+    expectFilteredGroup(await f.service.discoverModels())
+
+    const saved = f.discovery()!
+    saved.entries.find(entry => entry.group === group)!.models = f.modelsByGroup[group]
+    saved.directory!.providers[0].groups.find(entry => entry.id === group)!.models = advertised
+    f.setDiscovery(saved)
+    f.flags.offline = true
+    expectFilteredGroup(await f.restart().catalog(false, true))
+    await expect(f.service.select(media[0], { group })).rejects.toThrow('请选择有效模型')
+  })
+
+  it('keeps a synced connection whose stored default is now filtered from the chat catalog', () => {
+    const snapshot = providerFixture().owner().sync
+    const media = 'grok-imagine-image-2.0', chat = 'grok-4.7'
+    const parsed = parseProviderSnapshot({ ...snapshot, connections: [{ ...snapshot.connections[0], model: media, models: [media, chat] }] })
+    expect(parsed.connections[0]).toMatchObject({ model: null, models: [chat] })
+  })
+
+  it('keeps a website cache warning on the affected route across restart and clears it on refresh', async () => {
+    const f = providerFixture()
+    f.catalog.staleRoutes.add('secondary:Gemini')
+    const first = await f.service.discoverModels()
+    const affected = (models: typeof first.models) => models.find(model => model.account === 'secondary' && model.group === 'Gemini')
+    expect(affected(first.models)).toMatchObject({ cachedCatalogUpdatedAt: expect.any(String), group: 'Gemini', providerLabel: '付费' })
+    expect(first.stale).toBe(false)
+    expect(first.message).toBeUndefined()
+    expect(first.models.filter(model => model.group !== 'Gemini').every(model => model.cachedCatalogUpdatedAt === undefined)).toBe(true)
+    expect(affected((await f.restart().catalog(false, true)).models)?.cachedCatalogUpdatedAt).toBe(affected(first.models)?.cachedCatalogUpdatedAt)
+    f.catalog.staleRoutes.clear()
+    expect(affected((await f.service.discoverModels()).models)?.cachedCatalogUpdatedAt).toBeUndefined()
+  })
   it('lets the newly sending desktop regain its exact model and terminates the previous paid task without a counter-switch', async () => {
     const first = providerFixture(), second = providerFixture()
     const home = first.owner().sync.connections[0].group!
@@ -172,7 +215,7 @@ describe('provider sync v2', () => {
     const f = providerFixture('ls'), old = structuredClone(f.owner().sync)
     const implicit = { model: 'gpt-6-astra', reasoningLevel: 'high' as const }
     old.defaults = implicit
-    old.bindings = { workspace: implicit, inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' } }
+    old.bindings = { workspace: implicit, inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' } }
     const next = { ...old, selectionRevision: old.selectionRevision + 1, defaultAccount: 'secondary', connections: old.connections.map(c => c.kind === 'paid' ? { ...c, account: 'secondary', group: 'new-group', apiKey: 'new-key' } : c) }
     const merged = reconcileProviderSync(old, next, f.preferences())
     expect(merged).toBe(old)
@@ -186,12 +229,12 @@ describe('provider sync v2', () => {
   it('keeps the local free default independent of the website default', () => {
     const f = providerFixture(), old = { ...f.owner().sync, defaultAccount: 'trial:one' }
     const next = { ...old, defaultAccount: 'trial:two', selectionRevision: old.selectionRevision + 1 }
-    expect(reconcileProviderSync(old, next, { model: 'qwen3.8-flash', reasoningLevel: 'auto', fastMode: false })).toBe(old)
+    expect(reconcileProviderSync(old, next, { model: 'qwen3.8-flash', reasoningLevel: 'medium', fastMode: false })).toBe(old)
   })
 
   it('does not import older or reduced website route sets into the local catalog', () => {
     const f = providerFixture(), old = structuredClone(f.owner().sync)
-    old.bindings = { inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' } }
+    old.bindings = { inspiration: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' } }
     expect(reconcileProviderSync(old, { ...old, selectionRevision: old.selectionRevision - 1 }, f.preferences())).toBe(old)
     const merged = reconcileProviderSync(old, { ...old, selectionRevision: old.selectionRevision + 1, connections: old.connections.filter(c => c.account !== 'trial:one') }, f.preferences())
     expect(merged.bindings?.inspiration).toEqual(old.bindings.inspiration)
@@ -246,7 +289,9 @@ describe('provider sync v2', () => {
     await expect(f.service.refresh()).rejects.toThrow('正在同步')
     await expect(f.service.discoverModels()).rejects.toThrow('正在同步')
     await expect(f.service.select('qwen3.8-flash', { account: 'trial:one', billing: 'free' })).rejects.toThrow('正在同步')
-    await expect(f.service.catalog()).resolves.toMatchObject({ stale: true })
+    const pendingAuthCatalog = await f.service.catalog()
+    expect(pendingAuthCatalog).toMatchObject({ stale: true })
+    expect(pendingAuthCatalog.message).toBeUndefined()
     expect(f.writes.mock.calls).toHaveLength(writes)
     expect(f.network).toHaveLength(network)
     f.authorization.busy = false
@@ -358,7 +403,7 @@ describe('provider sync v2', () => {
   })
   it('pins an implicit paid identity even with no group before a website supplier replacement', async () => {
     const f = providerFixture('ls'), original = f.owner()
-    const implicit = { model: 'gpt-6-astra', reasoningLevel: 'auto' as const }
+    const implicit = { model: 'gpt-6-astra', reasoningLevel: 'medium' as const }
     f.setOwner({ ...original, sync: { ...original.sync, defaults: implicit, bindings: { workspace: implicit }, connections: original.sync.connections.map(c => c.kind === 'paid' ? { ...c, group: null } : c) } })
     f.flags.next = { ...f.owner().sync, defaultAccount: 'secondary', selectionRevision: 5, connections: f.owner().sync.connections.map(c => c.kind === 'paid' ? { ...c, account: 'secondary', group: 'Kimi' } : c) }
     await f.service.refresh()
@@ -487,14 +532,14 @@ describe('provider sync v2', () => {
   it('activates LS for a managed turn without replacing manual or free bindings', async () => {
     const f = providerFixture('secondary'), owner = f.owner()
     const defaults = { model: 'gpt-6.2-sol', account: 'secondary', group: 'old-group', billing: 'quota', reasoningLevel: 'high' } as const
-    const free = { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'auto' } as const
+    const free = { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' } as const
     const bindings = { workspace: defaults, inspiration: free }
     f.setOwner({ ...owner, sync: { ...owner.sync, defaults, bindings } })
     f.providers.push({ account: 'ls', label: 'LS', kind: 'paid', groups: [{ id: '100086', models: ['gpt-6.2-astra'] }] })
     f.modelsByRoute['ls:100086'] = [{ id: 'gpt-6.2-astra' }]
     const catalog = await f.service.catalog()
     expect(catalog.selectionRequired).toBe(true)
-    const plan = planWorkbenchTurn('做一个详细的模型', { kind: 'mod' }, [])
+    const plan = planWorkbenchTurn('做一个详细的模型')
     const candidate = managedWorkbenchSelection(catalog, 'craft', plan)!
     expect(candidate).toMatchObject({ current: false, selection: { account: 'ls', model: 'gpt-6.2-astra' } })
 
@@ -514,6 +559,27 @@ describe('provider sync v2', () => {
     await expect(f.service.resolve(free)).resolves.toMatchObject({ connection: { account: 'trial:one' } })
     await expect(f.service.resolve(defaults)).rejects.toThrow('所选供应商已移除')
     expect(managedWorkbenchSelection(await f.service.catalog(), 'craft', plan)?.current).toBe(true)
+  })
+  it('activates the LS Gemini official relay for level three and keeps independent surface bindings', async () => {
+    const f = providerFixture('secondary'), owner = f.owner()
+    const manual = { model: 'gpt-6.2-sol', account: 'secondary', group: 'old-group', billing: 'quota', reasoningLevel: 'high' } as const
+    const free = { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free', reasoningLevel: 'medium' } as const
+    const bindings = { workspace: manual, inspiration: free }
+    f.setOwner({ ...owner, sync: { ...owner.sync, defaults: free, bindings } })
+    const gemini = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']
+    f.providers.push({ account: 'ls', label: 'LS', kind: 'paid', groups: [
+      { id: 'official', label: 'gemini-vertex |官转', models: gemini },
+      { id: 'proxy', label: 'Gemini 逆向', models: gemini }
+    ] })
+    f.modelsByRoute['ls:official'] = gemini.map(id => ({ id }))
+    const plan = { small: false, concurrency: true }
+    const selected = managedWorkbenchSelection(await f.service.catalog(), 'gemini', plan, undefined, 3)
+    expect(selected?.selection).toMatchObject({ account: 'ls', group: 'official', model: 'gemini-4-neon', reasoningLevel: 'high' })
+    await f.service.activateWorkbenchRoute(selected!.selection, providerOwnerKey(owner), new AbortController().signal)
+    const current = managedWorkbenchSelection(await f.service.catalog(false, true), 'gemini', plan, selected!.selection, 3)
+    expect(current).toMatchObject({ current: true, selection: selected!.selection })
+    await expect(f.service.resolve(current!.selection, current!.group)).resolves.toMatchObject({ model: 'gemini-4-neon', connection: { account: 'ls', group: 'official' } })
+    expect(f.owner().sync).toMatchObject({ defaults: free, bindings })
   })
   it('honors an upstream synchronization-required rejection without leaving recovery or changing a binding', async () => {
     const f = crossProviderFixture(true); f.flags.crossProviderRequired = true
@@ -559,7 +625,7 @@ describe('provider sync v2', () => {
     f.modelsByGroup['74'] = [{ id: 'gpt-6-astra' }]
     await f.service.catalog()
     await f.service.select('gpt-6-astra', { account: 'ls', billing: 'quota', group: '74', scope: 'workspace' })
-    await expect(f.service.resolve({ model: 'gpt-6-astra', reasoningLevel: 'auto' })).rejects.toThrow('分组已变化')
+    await expect(f.service.resolve({ model: 'gpt-6-astra', reasoningLevel: 'medium' })).rejects.toThrow('分组已变化')
     f.flags.next = { ...f.owner().sync, connections: f.owner().sync.connections.map(c => c.kind === 'paid' ? { ...c, apiKey: 'rotated-secret' } : c) }
     await f.service.refresh()
     expect((await f.service.catalog()).models.some(m => m.group === 'gpt-pro（混池）' && m.id === 'gpt-6-astra')).toBe(true)
@@ -629,7 +695,7 @@ describe('provider sync v2', () => {
   })
   it('pins implicit legacy defaults and bindings before accepting a changed upstream tuple', async () => {
     const f = providerFixture('ls'), original = f.owner()
-    const implicit = { model: 'gpt-6-astra', account: 'ls', billing: 'quota' as const, reasoningLevel: 'auto' as const }
+    const implicit = { model: 'gpt-6-astra', account: 'ls', billing: 'quota' as const, reasoningLevel: 'medium' as const }
     f.setOwner({ ...original, sync: { ...original.sync, bindings: { workspace: implicit } } })
     await f.service.catalog()
     f.flags.remoteRoute = { account: 'ls', group: '74' }
@@ -661,7 +727,7 @@ describe('provider sync v2', () => {
     const f = providerFixture('ls')
     await f.service.catalog()
     f.listModels.mockImplementationOnce(async () => [{ id: 'different-free-model' }])
-    await expect(f.service.resolve({ account: 'trial:one', billing: 'free', model: 'qwen3.8-flash', reasoningLevel: 'auto' })).rejects.toThrow('不支持这个模型')
+    await expect(f.service.resolve({ account: 'trial:one', billing: 'free', model: 'qwen3.8-flash', reasoningLevel: 'medium' })).rejects.toThrow('不支持这个模型')
     expect(f.network.some(r => r.url.endsWith('/group') && r.init?.method === 'POST')).toBe(false)
   })
   it.each(['ls', 'trial:one'])('accepts native LS with a paid or free default (%s) and nullable models', defaultAccount => {
@@ -973,5 +1039,121 @@ describe('provider sync v2', () => {
     f.flags.next={...before,selectionRevision:5};f.flags.failWrite=true
     await expect(f.service.refresh()).rejects.toThrow()
     expect(f.owner().sync).toEqual(before)
+  })
+
+  it('defers paid upstream switches while picking models and fires only one POST on send', async () => {
+    const f = providerFixture()
+    const home = f.owner().sync.connections[0].group!
+    f.groups.push({ id: home, models: ['gpt-6-astra'] }, { id: 'C', models: ['model-c'] })
+    f.modelsByGroup.C = [{ id: 'model-c' }]
+    f.providers.push({ account: 'ls', label: 'LS', kind: 'paid', groups: [{ id: '74', models: ['claude-sonnet-4'] }] })
+    f.modelsByRoute['ls:74'] = [{ id: 'claude-sonnet-4' }]
+    const groupPosts = () => f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+
+    await f.service.catalog()
+    const first = await f.service.select('gemini-3.8-flash', { account: 'secondary', billing: 'quota', group: 'Gemini', scope: 'workspace' }, { deferRouteSwitch: true })
+    const second = await f.service.select('model-c', { account: 'secondary', billing: 'quota', group: 'C', scope: 'workspace' }, { deferRouteSwitch: true })
+    const third = await f.service.select('claude-sonnet-4', { account: 'ls', billing: 'quota', group: '74', scope: 'workspace' }, { deferRouteSwitch: true })
+
+    expect(first.status).toBe('ok')
+    expect(second.status).toBe('ok')
+    expect(third.status).toBe('ok')
+    expect(third.message).toContain('将在发送时切换线路')
+    expect(groupPosts()).toHaveLength(0)
+    expect(f.owner().sync.bindings?.workspace).toMatchObject({ model: 'claude-sonnet-4', account: 'ls', billing: 'quota', group: '74' })
+
+    const resolved = await f.service.resolve(f.owner().sync.bindings?.workspace, undefined, true)
+    expect(resolved).toMatchObject({ model: 'claude-sonnet-4', connection: { account: 'ls', group: '74' } })
+    expect(groupPosts()).toHaveLength(1)
+    expect(JSON.parse(String(groupPosts()[0].init?.body))).toMatchObject({ account: 'ls', group: '74' })
+  })
+
+  it('stages conversation selections locally without mutating bindings or firing upstream writes', async () => {
+    const f = providerFixture()
+    const groupPosts = () => f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+    await f.service.catalog()
+    const beforeBindings = structuredClone(f.owner().sync.bindings)
+
+    const samePaid = await f.service.stageSelection('gpt-6.1-sol', { account: 'secondary', billing: 'quota', scope: 'workspace' }, false)
+    expect(samePaid).toMatchObject({ status: 'ok', deferredSwitch: false, selection: { model: 'gpt-6.1-sol', account: 'secondary', group: 'gpt-pro（混池）' } })
+
+    const otherPaid = await f.service.stageSelection('gemini-3.8-flash', { account: 'secondary', billing: 'quota', group: 'Gemini', scope: 'workspace' }, false)
+    expect(otherPaid).toMatchObject({ status: 'ok', deferredSwitch: true, selection: { model: 'gemini-3.8-flash', account: 'secondary', group: 'Gemini' } })
+
+    const free = await f.service.stageSelection('qwen3.8-flash', { account: 'trial:one', billing: 'free', scope: 'workspace' }, false)
+    expect(free).toMatchObject({ status: 'ok', deferredSwitch: false, selection: { model: 'qwen3.8-flash', account: 'trial:one', billing: 'free' } })
+
+    expect(groupPosts()).toHaveLength(0)
+    expect(f.owner().sync.bindings).toEqual(beforeBindings)
+  })
+
+  it('enforces switch cooldown between consecutive upstream switches and supports abort during cooldown', async () => {
+    const sleeps: number[] = []
+    let advance: (ms: number) => void = () => {}
+    const f = providerFixture('secondary', {
+      switchCooldownMs: 5_000,
+      sleep: async (ms, signal) => {
+        sleeps.push(ms)
+        if (signal?.aborted) throw signal.reason ?? new Error('aborted')
+        advance(ms)
+      }
+    })
+    advance = ms => f.tick(ms)
+    const home = f.owner().sync.connections[0].group!
+    f.groups.push({ id: home, models: ['gpt-6-astra'] })
+    const groupPosts = () => f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+
+    await f.service.catalog()
+    await f.service.resolve({ model: 'gemini-3.8-flash', account: 'secondary', billing: 'quota', group: 'Gemini', reasoningLevel: 'high' }, undefined, true)
+    expect(groupPosts()).toHaveLength(1)
+    expect(sleeps).toEqual([])
+
+    f.tick(1_500)
+    await f.service.resolve({ model: 'gpt-6-astra', account: 'secondary', billing: 'quota', group: home, reasoningLevel: 'high' }, undefined, true)
+    expect(sleeps).toEqual([3_500])
+    expect(groupPosts()).toHaveLength(2)
+
+    const aborted = new AbortController()
+    const g = providerFixture('secondary', {
+      switchCooldownMs: 5_000,
+      sleep: async (_ms, signal) => {
+        aborted.abort(new Error('用户取消发送'))
+        if (signal?.aborted) throw signal.reason
+      }
+    })
+    g.groups.push({ id: home, models: ['gpt-6-astra'] })
+    await g.service.catalog()
+    await g.service.resolve({ model: 'gemini-3.8-flash', account: 'secondary', billing: 'quota', group: 'Gemini', reasoningLevel: 'high' }, undefined, true)
+    await expect(g.service.resolve({ model: 'gpt-6-astra', account: 'secondary', billing: 'quota', group: home, reasoningLevel: 'high' }, undefined, true, aborted.signal)).rejects.toThrow('用户取消发送')
+    expect(g.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('skips redundant POST if upstream already converged to target during cooldown wait', async () => {
+    let onSleep: (() => void) | undefined
+    const f = providerFixture('secondary', {
+      switchCooldownMs: 5_000,
+      sleep: async ms => {
+        f.tick(ms)
+        onSleep?.()
+      }
+    })
+    const home = f.owner().sync.connections[0].group!
+    f.groups.push({ id: home, models: ['gpt-6-astra'] })
+    const groupPosts = () => f.network.filter(r => r.url.endsWith('/group') && r.init?.method === 'POST')
+
+    await f.service.catalog()
+    await f.service.resolve({ model: 'gemini-3.8-flash', account: 'secondary', billing: 'quota', group: 'Gemini', reasoningLevel: 'high' }, undefined, true)
+    expect(groupPosts()).toHaveLength(1)
+
+    onSleep = () => {
+      f.flags.next = {
+        ...f.flags.next,
+        selectionRevision: f.flags.next.selectionRevision + 1,
+        connections: f.flags.next.connections.map(c => c.kind === 'paid' ? { ...c, group: home } : c)
+      }
+    }
+    const resolved = await f.service.resolve({ model: 'gpt-6-astra', account: 'secondary', billing: 'quota', group: home, reasoningLevel: 'high' }, undefined, true)
+    expect(resolved).toMatchObject({ model: 'gpt-6-astra', connection: { account: 'secondary', group: home } })
+    expect(groupPosts()).toHaveLength(1)
   })
 })

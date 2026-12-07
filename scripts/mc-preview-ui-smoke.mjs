@@ -4,12 +4,17 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { encodeRGBA } from '../vendor/mc-offline-tool/src/png.mjs'
+import { decode, encodeRGBA } from '../vendor/mc-offline-tool/src/png.mjs'
 import { writeSchem, toApiJson } from '../vendor/mc-offline-tool/preview/api.mjs'
 import { readBuildFile } from '../vendor/mc-offline-tool/src/schem-reader.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { checkEmptyNavigation, checkSurfaceNavigation } from './fixtures/mc-preview-navigation-checks.mjs'
+import { checkFirstPerson } from './fixtures/mc-preview-first-person.mjs'
+import { checkInterior } from './fixtures/mc-preview-interior-checks.mjs'
+import { checkSpecial } from './fixtures/mc-preview-special-checks.mjs'
+import { checkGlass } from './fixtures/mc-preview-glass-checks.mjs'
+import { readEntry } from '../vendor/mc-offline-tool/src/zipread.mjs'
 
 // Browser plugin bootstrap is unavailable on this host. Exercise the desktop
 // feature in an isolated Electron profile with real FeaturePluginService IPC.
@@ -18,9 +23,12 @@ const root=path.resolve(import.meta.dirname,'..'),work=path.join(root,'test-resu
 const realInstance=process.argv.find(argument=>argument.startsWith('--real-instance='))?.slice(16)
 const navigationOnly=process.argv.includes('--navigation-only')
 const themeOnly=process.argv.includes('--theme-only')
+const glassClient=process.argv.find(argument=>argument.startsWith('--glass-client='))?.slice(15)
+const glassOnly=Boolean(glassClient) || process.argv.includes('--glass-only')
 await fs.mkdir(work,{recursive:true})
 const project=path.join(work,'project'),other=path.join(work,'other-project'),instance=path.join(work,'minecraft','versions','fixture')
 const projectInfo={name:'建筑工作区验收',kind:'mod',loader:'fabric',studioId:'minecraft-mod',minecraftVersion:'1.20.1',namespace:'qa',createdAt:new Date().toISOString()}
+if (glassClient) projectInfo.minecraftVersion = JSON.parse(readEntry(await fs.readFile(glassClient),'version.json')).id
 for(const target of [project,other]){await fs.mkdir(target,{recursive:true});await fs.writeFile(path.join(target,'modmind.project.json'),JSON.stringify({...projectInfo,path:target}))}
 await fs.mkdir(path.join(instance,'mods'),{recursive:true})
 const faces=Object.fromEntries(['up','down','north','south','east','west'].map(face=>[face,{texture:'#all'}]))
@@ -42,12 +50,12 @@ for(let y=6;y<10;y++){const inset=y-6;for(let x=1+inset;x<=12-inset;x++)for(let 
 await fs.writeFile(path.join(work,'house.schem'),writeSchem(house));await fs.writeFile(path.join(work,'broken.schem'),Buffer.from('broken input'))
 await fs.writeFile(path.join(work,'missing.schem'),writeSchem({...house,name:'缺资源建筑',palette:[{Name:'unavailable:block',Properties:{}},...house.palette.slice(1)]}))
 const entry=path.join(work,'service.ts')
-await fs.writeFile(entry,`export {FeaturePluginService,prepareFeaturePlugin} from ${JSON.stringify(path.join(root,'src/main/featurePluginService.ts').replaceAll('\\','/'))};export {ModMindBridge} from ${JSON.stringify(path.join(root,'src/main/externalAgents.ts').replaceAll('\\','/'))};export {StudioRegistry,configureStudios} from ${JSON.stringify(path.join(root,'src/main/studioRegistry.ts').replaceAll('\\','/'))}`)
+await fs.writeFile(entry,`export {readProjectImage} from ${JSON.stringify(path.join(root,'src/main/projectImages.ts').split(path.sep).join('/'))};export {FeaturePluginService,prepareFeaturePlugin} from ${JSON.stringify(path.join(root,'src/main/featurePluginService.ts').replaceAll('\\','/'))};export {ModMindBridge} from ${JSON.stringify(path.join(root,'src/main/externalAgents.ts').replaceAll('\\','/'))};export {StudioRegistry,configureStudios} from ${JSON.stringify(path.join(root,'src/main/studioRegistry.ts').replaceAll('\\','/'))}`)
 await build({entryPoints:[entry],outfile:path.join(work,'service.cjs'),bundle:true,platform:'node',format:'cjs',define:{'import.meta.url':JSON.stringify(pathToFileURL(path.join(root,'src/main/externalAgents.ts')).href)},external:['electron','sharp','ffmpeg-static','7zip-bin'],logLevel:'silent'})
 await build({entryPoints:[path.join(root,'scripts/fixtures/mc-preview-ui.tsx')],outfile:path.join(work,'ui.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',logLevel:'silent'})
-await fs.writeFile(path.join(work,'index.html'),`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><style>html,body{margin:0;height:100%;overflow:hidden;background:var(--appearance-base)}.qa-shell{display:grid;height:100%;grid-template-columns:172px 1fr;grid-template-rows:36px 1fr;background:var(--theme-canvas)}.qa-title{grid-column:1/-1;background:var(--theme-panel);border-bottom:1px solid var(--theme-line);padding:8px 14px;color:var(--theme-muted);font:12px system-ui}.qa-nav{background:var(--theme-panel);border-right:1px solid var(--theme-line);padding:20px 10px;font:13px system-ui}.qa-nav .qa-item{padding:7px 9px}.qa-nav h2{font:11px system-ui;color:var(--theme-muted);margin:13px 9px 4px}.qa-nav .active{background:var(--theme-selected);color:var(--theme-accent);border-radius:6px}#workspace{height:100%;min-width:0;min-height:0;overflow:hidden}</style><div class="qa-shell"><div class="qa-title">ModMind　 /　建筑工作区验收</div><aside class="qa-nav"><div>工作台</div><div>代码</div><div>物品与装备</div><div class="active">3D 建筑预览</div><div>游戏数据采集</div></aside><main id="workspace"></main></div><script src="ui.js"></script>`)
-await fs.writeFile(path.join(work,'preload.cjs'),`const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('modmind',{featurePlugins:{invoke:(id,action,input)=>ipcRenderer.invoke('feature',id,action,input)}});contextBridge.exposeInMainWorld('qa',{rendererUrl:${JSON.stringify(pathToFileURL(path.join(root,'feature-plugin-dist/mc-preview/renderer.js')).href)},project:()=>ipcRenderer.invoke('project'),switchProject:()=>ipcRenderer.invoke('switchProject')});`)
-await fs.writeFile(path.join(work,'main.cjs'),`const {app,BrowserWindow,ipcMain,dialog}=require('electron');const path=require('path');app.setPath('userData',${JSON.stringify(path.join(work,'profile'))});app.commandLine.appendSwitch('use-angle','swiftshader');app.whenReady().then(async()=>{let project=${JSON.stringify(project)};const {FeaturePluginService,prepareFeaturePlugin}=require('./service.cjs');const info=()=>({...${JSON.stringify(projectInfo)},path:project});const service=new FeaturePluginService(${JSON.stringify(path.join(work,'plugins'))},{requireFrom:${JSON.stringify(path.join(root,'package.json'))},capabilities:{runtime:{networkRequest:{fetchTextWithRetry:async()=>{throw Error('offline')}}},studioV1:true},options:()=>({host:{requireProject:info}}),busy:()=>false,changed:()=>{},projectRoot:()=>project,project:info});await service.initialize(['studio-mod','studio-modpack','studio-server-plugin'].map(id=>({id,directory:path.join(${JSON.stringify(root)},'resources/bundled-studios',id)})));for(const id of ['mc-pull','mc-preview'])await service.install(await prepareFeaturePlugin(path.join(${JSON.stringify(root)},'feature-plugin-dist',id+'.mmfeature')));dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(instance)}]});ipcMain.handle('feature',(_,id,action,input)=>service.invoke(id,action,input,{projectPath:project,surface:'workbench'}));ipcMain.handle('project',info);ipcMain.handle('switchProject',()=>{project=project===${JSON.stringify(project)}?${JSON.stringify(other)}:${JSON.stringify(project)};return info()});const win=new BrowserWindow({width:1440,height:900,minWidth:1080,minHeight:680,show:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true}});await win.loadFile(path.join(__dirname,'index.html'));});app.on('window-all-closed',()=>app.quit());`)
+await fs.writeFile(path.join(work,'index.html'),`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><style>html,body{margin:0;height:100%;overflow:hidden;background:var(--appearance-base)}.qa-shell{display:grid;height:100%;grid-template-columns:172px 1fr;grid-template-rows:36px 1fr;background:var(--theme-canvas)}.qa-title{grid-column:1/-1;background:var(--theme-panel);border-bottom:1px solid var(--theme-line);padding:8px 14px;color:var(--theme-muted);font:12px system-ui}.qa-nav{background:var(--theme-panel);border-right:1px solid var(--theme-line);padding:20px 10px;font:13px system-ui}.qa-nav .qa-item{padding:7px 9px}.qa-nav h2{font:11px system-ui;color:var(--theme-muted);margin:13px 9px 4px}.qa-nav .active{background:var(--theme-selected);color:var(--theme-accent);border-radius:6px}#workspace{height:100%;min-width:0;min-height:0;overflow:hidden}</style><div class="qa-shell"><div class="qa-title">ModMind　 /　建筑工作区验收</div><aside class="qa-nav"><div>工作台</div><div>代码</div><div>物品与装备</div><div class="active">建筑</div><div>游戏数据采集</div></aside><main id="workspace"></main></div><script src="ui.js"></script>`)
+await fs.writeFile(path.join(work,'preload.cjs'),`const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('modmind',{project:{readImageAsset:(file,project)=>ipcRenderer.invoke('readImageAsset',file,project)},featurePlugins:{invoke:(id,action,input)=>ipcRenderer.invoke('feature',id,action,input)}});contextBridge.exposeInMainWorld('qa',{rendererUrl:${JSON.stringify(pathToFileURL(path.join(root,'feature-plugin-dist/mc-building/renderer.js')).href)},project:()=>ipcRenderer.invoke('project'),switchProject:()=>ipcRenderer.invoke('switchProject')});`)
+await fs.writeFile(path.join(work,'main.cjs'),`const {app,BrowserWindow,ipcMain,dialog}=require('electron');const path=require('path');app.setPath('userData',${JSON.stringify(path.join(work,'profile'))});app.commandLine.appendSwitch('use-angle','swiftshader');app.whenReady().then(async()=>{let project=${JSON.stringify(project)};const {FeaturePluginService,prepareFeaturePlugin}=require('./service.cjs');const info=()=>({...${JSON.stringify(projectInfo)},path:project});const service=new FeaturePluginService(${JSON.stringify(path.join(work,'plugins'))},{requireFrom:${JSON.stringify(path.join(root,'package.json'))},capabilities:{runtime:{networkRequest:{fetchTextWithRetry:async()=>{throw Error('offline')}}},studioV1:true},options:()=>({host:{requireProject:info}}),busy:()=>false,changed:()=>{},projectRoot:()=>project,project:info});await service.initialize(['studio-mod','studio-modpack','studio-server-plugin'].map(id=>({id,directory:path.join(${JSON.stringify(root)},'resources/bundled-studios',id)})));for(const id of ['mc-game-assets','mc-building'])await service.install(await prepareFeaturePlugin(path.join(${JSON.stringify(root)},'feature-plugin-dist',id+'.mmfeature')));dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(instance)}]});ipcMain.handle('feature',(_,id,action,input)=>service.invoke(id,action,input,{projectPath:project,surface:'workbench'}));ipcMain.handle('project',info);ipcMain.handle('readImageAsset',(_,file,expected)=>{if(expected!==project)throw Error('图片项目已切换');return require('./service.cjs').readProjectImage(project,file)});ipcMain.handle('switchProject',()=>{project=project===${JSON.stringify(project)}?${JSON.stringify(other)}:${JSON.stringify(project)};return info()});const win=new BrowserWindow({width:1440,height:900,minWidth:1080,minHeight:680,show:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true}});await win.loadFile(path.join(__dirname,'index.html'));});app.on('window-all-closed',()=>app.quit());`)
 let mainSource=await fs.readFile(path.join(work,'main.cjs'),'utf8')
 mainSource=mainSource.replace("ipcMain.handle('project',info);",`const {ModMindBridge,StudioRegistry,configureStudios}=require('./service.cjs');configureStudios(new StudioRegistry(()=>service.catalog(),id=>service.service(id),(id,group)=>service.assetDirectory(id,group),(id,action,input,context)=>service.invoke(id,action,input,context)));const bridge=new ModMindBridge(info(),{featureCatalog:async()=>service.catalog(),featureTools:async surface=>service.tools(surface),featureInvoke:async(id,action,input,context)=>service.invoke(id,action,input,context)},'preview-qa');globalThis.mcPreviewQaConfig=await bridge.start();app.on('before-quit',()=>bridge.stop());ipcMain.handle('project',info);`)
 mainSource=mainSource.replace('show:false,webPreferences:{','frame:false,show:false,webPreferences:{backgroundThrottling:false,')
@@ -72,15 +80,108 @@ const checkViewportTheme=async(mode,preset='modmind',background=false,surface)=>
     const gl=stage.getContext('webgl'),pixel=new Uint8Array(4)
     gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
     const probe=document.createElement('canvas');probe.width=probe.height=1
-    const ctx=probe.getContext('2d');ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--appearance-base').trim();ctx.fillRect(0,0,1,1)
+    const theme=getComputedStyle(document.documentElement),ctx=probe.getContext('2d')
+    ctx.fillStyle=`color-mix(in srgb, ${theme.getPropertyValue('--appearance-base')} 72%, ${theme.getPropertyValue('--theme-muted')})`;ctx.fillRect(0,0,1,1)
     return {expected:Array.from(ctx.getImageData(0,0,1,1).data),pixel:Array.from(pixel),clear:Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE))}
   })
   assert.ok(colors.pixel.every((value,index)=>Math.abs(value-colors.expected[index])<=1),JSON.stringify({mode,preset,background,...colors}))
   report.checks.push(`${mode}/${preset} 主题${background?'及背景图模式':''}：实际视口像素与主题底色一致`)
 }
+async function connectMcp() {
+  const config=await app.evaluate(()=>globalThis.mcPreviewQaConfig)
+  child=spawn(process.execPath,[path.join(path.dirname(config.mcpConfigPath),'modmind-mcp-server.mjs')],{stdio:['pipe','pipe','ignore'],windowsHide:true})
+  reader=createInterface({input:child.stdout});let sequence=0;const pending=new Map()
+  reader.on('line',line=>{const response=JSON.parse(line);pending.get(response.id)?.(response);pending.delete(response.id)})
+  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>reject(Error('MCP timeout')),30000);pending.set(id,result=>{clearTimeout(timer);resolve(result)});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n')})
+  await rpc('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'preview-ui-qa',version:'1'}})
+  return rpc
+}
 try {
   await ready()
   assert.equal(await page.locator('#err').innerText(),'')
+  if (process.argv.includes('--first-person-only')) {
+    if (glassClient) await fs.copyFile(glassClient,path.join(project,'client.jar'))
+    const file = process.argv.find(arg=>arg.startsWith('--first-person-build='))?.slice('--first-person-build='.length)
+    await checkFirstPerson({page,app,work,report,file:file ?? path.join(work,'house.schem')})
+  } else if (process.argv.includes('--special-only')) {
+    await checkSpecial({page,app,project,work,glassClient,rpc:await connectMcp(),report})
+  } else if (process.argv.includes('--building-only')) {
+    if (glassClient) await fs.copyFile(glassClient,path.join(project,'client.jar'))
+    await page.evaluate(()=>window.qaMount(false))
+    assert.equal(await page.locator('.mcp-host').count(),0)
+    const rpc = await connectMcp()
+    const call = async (tool,args) => {
+      const response = await rpc('tools/call',{name:'modmind_mc_building_'+tool,arguments:args})
+      assert.ok(!response.result.isError,response.result.content[0]?.text)
+      return response.result.content
+    }
+    const oak='minecraft:oak_planks', glass='minecraft:glass'
+    const fill=(from,to,block)=>({op:'fill',from,to,block})
+    const operations=[fill([0,0,0],[8,0,6],'minecraft:stone'), fill([1,1,1],[7,3,1],oak),
+      fill([1,1,5],[7,3,5],oak),fill([1,1,2],[1,3,4],oak),fill([7,1,2],[7,3,4],oak),
+      {op:'clear',from:[2,1,1],to:[2,2,1]},fill([4,2,1],[6,2,1],glass)]
+    for(let y=4;y<=6;y++) {
+      operations.push(fill([y-4,y,0],[y-4,y,6],oak),fill([12-y,y,0],[12-y,y,6],oak))
+    }
+    operations.push(fill([3,7,0],[5,7,6],oak))
+    const house=JSON.parse((await call('edit',{name:'北窗木屋',size:[9,8,7],operations}))[0].text)
+    const {id}=house
+    assert.equal(house.revision,1)
+    const baseline=(await call('capture',{id,expectedRevision:1,view:'north'})).find(item=>item.type==='image')
+    const edit=JSON.parse((await call('edit',{id,expectedRevision:1,operations:[{op:'replace',from:[1,1,1],to:[7,3,1],match:glass,block:'minecraft:blue_stained_glass'}]}))[0].text)
+    assert.equal(edit.changedBlocks,3);assert.equal(edit.revision,2)
+    const blueWindow=(await call('capture',{id,expectedRevision:2,view:'north'})).find(item=>item.type==='image')
+    assert.notEqual(blueWindow.data,baseline.data)
+    // The north elevation exposed an opening under the ridge. Close both gables.
+    const gables=[]
+    for (let y=4;y<=6;y++) for (const z of [1,5]) gables.push(fill([y-3,y,z],[11-y,y,z],oak))
+    const completed=JSON.parse((await call('edit',{id,expectedRevision:2,operations:gables}))[0].text)
+    assert.equal(completed.changedBlocks,30)
+    const angles=new Set()
+    for(const view of ['overview','north','south','east','west','top']) {
+      const content=await call('capture',{id,expectedRevision:completed.revision,view})
+      const meta=JSON.parse(content[0].text), image=content.find(item=>item.type==='image')
+      assert.equal(meta.view,view);assert.equal(meta.revision,completed.revision);assert.ok(image);assert.equal(meta.gameVerified,false)
+      assert.equal(meta.resourceSource,glassClient?'client':'schematic')
+      if (!glassClient) assert.ok(meta.renderWarnings.length>0)
+      const bytes=Buffer.from(image.data,'base64'), {width,height,data}=decode(bytes)
+      assert.deepEqual([width,height],[768,576])
+      let changed=0
+      for(let i=0;i<data.length;i+=4) if(Math.abs(data[i]-data[0])+Math.abs(data[i+1]-data[1])+Math.abs(data[i+2]-data[2])>15) changed++
+      assert.ok(changed>width*height*0.02,'Image must contain visible geometry')
+      angles.add(image.data)
+      if(view==='north')assert.notEqual(image.data,blueWindow.data)
+      await fs.writeFile(path.join(work,'built-'+view+'.png'),bytes)
+    }
+    assert.ok(angles.size>=3)
+    const auto=await call('capture',{id})
+    assert.equal(JSON.parse(auto[0].text).view,'overview')
+    const sameView = {id,expectedRevision:completed.revision,resolution:'high'}
+    const neutral = await call('capture',{...sameView,lighting:'neutral'})
+    const daylight = await call('capture_for_reply',{...sameView,lighting:'daylight',caption:'木屋日照'})
+    const daylightMeta = JSON.parse(daylight[0].text)
+    assert.equal(daylightMeta.view,'overview')
+    assert.equal(daylightMeta.lighting,'daylight')
+    const pixels = content => decode(Buffer.from(content.find(item=>item.type==='image').data,'base64'))
+    const before = pixels(neutral), after = pixels(daylight)
+    for (const img of [before,after]) assert.deepEqual([img.width,img.height],[1536,1152])
+    let shaded = 0
+    for (let i=0;i<before.data.length;i+=4) {
+      const [r,g,b] = [before.data[i],before.data[i+1],before.data[i+2]]
+      if (Math.abs(r-before.data[0])+Math.abs(g-before.data[1])+Math.abs(b-before.data[2])<25) continue
+      if (r+g+b-after.data[i]-after.data[i+1]-after.data[i+2]>18) shaded++
+    }
+    assert.ok(shaded>1000,'Daylight must shade visible building surfaces')
+    report.checks.push('同机位高清总览的日照改变了建筑表面，实际工作台 MCP 可将日照图存入项目')
+    const exported=JSON.parse((await call('export',{id,expectedRevision:completed.revision,format:'schem'}))[0].text)
+    const imported=JSON.parse((await call('import',{name:exported.filename,dataBase64:exported.dataBase64}))[0].text)
+    assert.equal(imported.build.blocks.length,completed.blocks)
+    assert.equal(imported.build.dataVersion,glassClient?JSON.parse(readEntry(await fs.readFile(glassClient),'version.json')).world_version:3465)
+    await checkInterior({call,page,app,project,work,report})
+    report.checks.push(`真实工作台 MCP 离开建筑页后搭建北窗木屋，替换 3 格玻璃，补齐两侧山墙 30 格，成品 ${completed.blocks} 格。六视角 PNG 像素及 Schem 往返通过`)
+  } else if (glassOnly) {
+    await checkGlass({ page, app, project, work, glassClient, report })
+  } else {
   const oak = page.locator('#grid [data-id="minecraft:oak_planks"]')
   await page.locator('#grid.catalog-list .cell').first().waitFor()
   assert.equal(await page.locator('#sourceEmpty').isVisible(),false)
@@ -91,10 +192,15 @@ try {
   const stage = await page.locator('#stage').boundingBox()
   await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height * .58)
   await page.waitForFunction(()=>document.querySelector('.mcp-host').shadowRoot.querySelector('#stBlocks').textContent==='1')
-  if (!realInstance) assert.match(await page.locator('#resourceStatus').innerText(),/简化外观/)
+  if (!realInstance) {
+    assert.equal(await page.locator('#resourceStatus').isVisible(),false)
+    await page.locator('#fileHead').click()
+    assert.match(await page.locator('#resourceStatus').innerText(),/简化外观/)
+    await page.locator('#fileHead').click()
+  }
   else {
     assert.equal(await page.locator('#resourceStatus').isVisible(),false)
-    const scene=await page.evaluate(async()=>window.modmind.featurePlugins.invoke('mc-preview','preview:scene',{
+    const scene=await page.evaluate(async()=>window.modmind.featurePlugins.invoke('mc-building','preview:scene',{
       projectPath:document.querySelector('.mcp-host').dataset.projectPath,states:['minecraft:oak_planks']
     }))
     assert.equal(scene.resourceSource,'client')
@@ -104,7 +210,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.mcp-host').dataset.dirty==='false')
   const savedOak = await page.evaluate(async()=>{
     const host=document.querySelector('.mcp-host')
-    return (await window.modmind.featurePlugins.invoke('mc-preview','preview:documents',{projectPath:host.dataset.projectPath,id:host.dataset.documentId})).document.build
+    return (await window.modmind.featurePlugins.invoke('mc-building','preview:documents',{projectPath:host.dataset.projectPath,id:host.dataset.documentId})).document.build
   })
   assert.equal(savedOak.palette[savedOak.blocks[0].state].Name,'minecraft:oak_planks')
   assert.equal(savedOak.dataVersion,3465)
@@ -135,7 +241,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.mcp-host').shadowRoot.querySelectorAll('#grid .cell').length===48)
   report.checks.push('首次离线打开原版目录，按英文名称选择方块、收藏，方块筛选排除铁剑')
   assert.deepEqual((await page.locator('.qa-nav .qa-item').allTextContents()).slice(0,2),['工作台','灵感台'])
-  assert.equal(await page.locator('.qa-nav [data-view-id="preview"]').isVisible(),true)
+  assert.equal(await page.locator('.qa-nav [data-view-id="building"]').isVisible(),true)
   report.checks.push('实际导航定义：创作只含工作台和灵感台，建筑预览位于资源')
   await checkViewportTheme('light','modmind',true)
   await page.screenshot({path:path.join(work,'first-offline-background-light.png')})
@@ -197,7 +303,9 @@ try {
   await page.waitForFunction(()=>document.querySelector('.mcp-host').shadowRoot.querySelector('#msg').className.includes('err'))
   assert.equal(await page.locator('#stBlocks').innerText(),before)
   await page.locator('#importInput').setInputFiles(path.join(work,'missing.schem'))
+  await page.locator('#fileHead').click()
   await page.locator('#resourceStatus').waitFor();assert.ok((await page.locator('#resourceStatus').innerText()).includes('不存在'))
+  await page.locator('#fileHead').click()
   await page.locator('#importInput').setInputFiles(path.join(work,'house.schem'))
   await page.waitForFunction(count=>Number(document.querySelector('.mcp-host').shadowRoot.querySelector('#stBlocks').textContent)===count,house.blocks.length)
   before=String(house.blocks.length)
@@ -205,7 +313,9 @@ try {
   const renameHouse=page.getByRole('dialog',{name:'重命名建筑'});await renameHouse.getByRole('textbox').fill('离线小屋');await renameHouse.getByRole('button',{name:'重命名',exact:true}).click()
   await page.locator('#saveBtn').click();await page.waitForFunction(()=>document.querySelector('.mcp-host').dataset.dirty==='false')
   await page.waitForFunction(()=>document.querySelector('.mcp-host').dataset.sceneReady==='true')
+  await page.locator('#fileHead').click()
   assert.equal(await page.locator('#resourceStatus').isVisible(),false)
+  await page.locator('#fileHead').click()
   await page.locator('#fileHead').click();await page.locator('#matBtn').click()
   assert.equal(await page.locator('#dlgBody tbody tr').count(),3)
   await page.keyboard.press('Escape');assert.equal(await page.locator('#dlg').isVisible(),false)
@@ -217,16 +327,17 @@ try {
   assert.ok(framing.corners.every(([x,y])=>x>=framing.rect.x && x<=framing.rect.right && y>=framing.rect.y && y<=framing.rect.bottom),JSON.stringify(framing))
   report.checks.push('损坏导入保留当前建筑，重试导入独立建筑，原件随项目保留')
   report.checks.push('拾取、删除与撤销，缺资源时保留数据并提示，材料清单和 Esc 关闭')
-  const config=await app.evaluate(()=>globalThis.mcPreviewQaConfig)
-  child=spawn(process.execPath,[path.join(path.dirname(config.mcpConfigPath),'modmind-mcp-server.mjs')],{stdio:['pipe','pipe','ignore'],windowsHide:true})
-  reader=createInterface({input:child.stdout});let sequence=0;const pending=new Map()
-  reader.on('line',line=>{const response=JSON.parse(line);pending.get(response.id)?.(response);pending.delete(response.id)})
-  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>reject(Error('MCP timeout')),30000);pending.set(id,result=>{clearTimeout(timer);resolve(result)});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n')})
-  await rpc('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'preview-ui-qa',version:'1'}})
-  const docs=await rpc('tools/call',{name:'modmind_mc_preview_documents',arguments:{}})
+  const rpc = await connectMcp()
+  const docs=await rpc('tools/call',{name:'modmind_mc_building_documents',arguments:{}})
   assert.ok(!docs.result.isError,JSON.stringify(docs));const id=await page.evaluate(()=>document.querySelector('.mcp-host').dataset.documentId)
-  const captured=await rpc('tools/call',{name:'modmind_mc_preview_capture',arguments:{id}})
+  const captured=await rpc('tools/call',{name:'modmind_mc_building_capture',arguments:{id,view:'viewport'}})
   assert.ok(!captured.result.isError,JSON.stringify(captured));const png=captured.result.content.find(item=>item.type==='image');assert.ok(png)
+  assert.equal(JSON.parse(captured.result.content[0].text).view,'viewport')
+  const liveImage=decode(Buffer.from(png.data,'base64'))
+  const canvasSize=await page.locator('#stage').evaluate(canvas=>[canvas.width,canvas.height])
+  assert.deepEqual([liveImage.width,liveImage.height],canvasSize)
+  const background=liveImage.data.subarray(0,3)
+  assert.ok(liveImage.data.some((channel,i)=>i%4<3 && Math.abs(channel-background[i%4])>20))
   await fs.writeFile(path.join(work,'mcp-house.png'),Buffer.from(png.data,'base64'))
   report.checks.push('真实 stdio MCP 发现和查询建筑，返回与已保存版本一致的 PNG 图片')
   await page.locator('#fileHead').click()
@@ -260,15 +371,15 @@ try {
   assert.equal(roundTrip.blocks.length,house.blocks.length)
   report.checks.push('实际下载的 Schem 文件回读，方块数量保持一致')
   const activeId=await page.evaluate(()=>document.querySelector('.mcp-host').dataset.documentId)
-  const current=await rpc('tools/call',{name:'modmind_mc_preview_documents',arguments:{id:activeId}})
+  const current=await rpc('tools/call',{name:'modmind_mc_building_documents',arguments:{id:activeId}})
   const currentDoc=JSON.parse(current.result.content[0].text).document
   assert.equal(currentDoc.build.dataVersion,3465)
-  const external=await rpc('tools/call',{name:'modmind_mc_preview_save',arguments:{operation:'rename',id:activeId,expectedRevision:currentDoc.revision,name:'工作台更新的建筑'}})
+  const external=await rpc('tools/call',{name:'modmind_mc_building_save',arguments:{operation:'rename',id:activeId,expectedRevision:currentDoc.revision,name:'工作台更新的建筑'}})
   assert.ok(!external.result.isError,JSON.stringify(external))
   await page.locator('#saveBtn').click();await page.locator('#saveRecovery').waitFor()
   await page.locator('#saveCopy').click();await page.locator('#saveRecovery').waitFor({state:'hidden'})
   assert.notEqual(await page.evaluate(()=>document.querySelector('.mcp-host').dataset.documentId),activeId)
-  const preserved=await rpc('tools/call',{name:'modmind_mc_preview_documents',arguments:{id:activeId}})
+  const preserved=await rpc('tools/call',{name:'modmind_mc_building_documents',arguments:{id:activeId}})
   assert.equal(JSON.parse(preserved.result.content[0].text).document.name,'工作台更新的建筑')
   report.checks.push('MCP 与界面并发修改拒绝覆盖，视口草稿可另存，外部版本保留')
   await page.evaluate(build=>localStorage.setItem('mc-preview:autosave',JSON.stringify({build})),{name:'旧版会话',dataVersion:3465,size:[2,1,1],palette:house.palette.slice(0,1),blocks:[{pos:[0,0,0],state:0}]})
@@ -294,7 +405,7 @@ try {
   if(realInstance){
     const realHouse={...house,name:'本地原版资源验收',palette:[{Name:'minecraft:stone_bricks',Properties:{}},{Name:'minecraft:oak_planks',Properties:{}},{Name:'minecraft:bricks',Properties:{}}]}
     await fs.writeFile(path.join(work,'real-house.schem'),writeSchem(realHouse))
-    const realCapture=await page.evaluate(async directory=>{const project=await window.qa.project();return window.modmind.featurePlugins.invoke('mc-pull','pull:run',{instanceDir:directory,projectPath:project.path})},realInstance)
+    const realCapture=await page.evaluate(async directory=>{const project=await window.qa.project();return window.modmind.featurePlugins.invoke('mc-game-assets','pull:run',{instanceDir:directory,projectPath:project.path})},realInstance)
     await page.locator('#importInput').setInputFiles(path.join(work,'real-house.schem'))
     await page.waitForFunction(()=>{
       const host=document.querySelector('.mcp-host')
@@ -309,6 +420,7 @@ try {
     await page.evaluate(()=>window.qaTheme('dark'));await page.screenshot({path:path.join(work,'real-vanilla-dark-1080.png')})
     report.realCapture={count:realCapture.count,instance:realInstance}
     report.checks.push('本机 Minecraft 1.20.1 客户端资源：实际采集、贴图模型、建筑导入和深浅主题画面')
+  }
   }
   }
   assert.deepEqual(errors,[])

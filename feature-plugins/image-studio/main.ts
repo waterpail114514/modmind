@@ -3,7 +3,7 @@ import { saveGeneratedImages } from '../../src/main/saveGeneratedImages'
 import { scopedFilePath } from '../../src/main/scopedFilePath'
 import { ImageStudioService, type ImageStudioServiceOptions } from './src/main/imageStudioService'
 import type { FeaturePluginInvocationContext, FeaturePluginRuntime } from '../../src/shared/featurePlugins'
-import type { ImageProcessingOptions } from '../../src/shared/imageStudio'
+import type { ImageConnectionSource, ImageProcessingOptions } from '../../src/shared/imageStudio'
 import type { NativeFeatureHost } from '../../src/main/index'
 import { dialog } from 'electron'
 import path from 'node:path'
@@ -11,7 +11,7 @@ import { promises as fs } from 'node:fs'
 import { isJavaLoader } from '../../src/shared/projectPlatform'
 import { nativeActions } from '../sdk/native'
 
-export function activate(options: ImageStudioServiceOptions & { host?: NativeFeatureHost }): ImageStudioService & FeaturePluginRuntime {
+export function activate(options: ImageStudioServiceOptions & { host?: NativeFeatureHost; emitEvent?: (name: string, value: unknown) => void; confirmConnectionChange?: (detail: string) => Promise<boolean> }): ImageStudioService & FeaturePluginRuntime {
   const service = new ImageStudioService(options)
   const host = options.host
   const decode = (dataUrl: unknown) => {
@@ -24,7 +24,26 @@ export function activate(options: ImageStudioServiceOptions & { host?: NativeFea
   }
   const safeName = (value: unknown) => String(value || 'modmind-image').replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 180) || 'modmind-image'
   const actions = {
-    info: (input: Record<string, unknown>) => service.describe(input.includeModels === true),
+    info: (input: Record<string, unknown>) => service.describe(input.includeModels === true || typeof input.imageProvider === 'string' || typeof input.connection === 'string', typeof input.imageProvider === 'string' ? input.imageProvider : undefined, input.connection as ImageConnectionSource | undefined),
+    selectConnection: async (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => {
+      const confirm = async (model: string) => {
+        context.signal?.throwIfAborted()
+        const target = input.connection === 'custom' ? '已配置的自定义图片 API' : '账号额度 · ' + (input.imageProvider || '自动线路')
+        const detail = [path.basename(context.projectPath || '') || '当前工作区', target, model].join('\n')
+        const allowed = options.confirmConnectionChange ? await options.confirmConnectionChange(detail) : (await dialog.showMessageBox({ type: 'question', message: '更改这个项目后续使用的生图连接？', detail, buttons: ['保留当前选择', '更改连接'], defaultId: 0, cancelId: 0 })).response === 1
+        if (!allowed) throw new Error('已保留当前生图连接')
+        context.signal?.throwIfAborted()
+      }
+      const result = await service.selectConnection(input as Parameters<ImageStudioService['selectConnection']>[0], context.surface === 'workbench' ? confirm : undefined)
+      options.emitEvent?.('connectionChanged', {})
+      return result
+    },
+    configureCustomApi: async (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => {
+      if (context.surface) throw new Error('请在图像工坊中配置图片 API')
+      const result = await service.configureCustomApi(input as Parameters<ImageStudioService['configureCustomApi']>[0])
+      options.emitEvent?.('connectionChanged', {})
+      return result
+    },
     generate: async (input: Record<string, unknown>, context: FeaturePluginInvocationContext) => {
       context.signal?.throwIfAborted()
       const project = host?.requireProject()
@@ -43,8 +62,12 @@ export function activate(options: ImageStudioServiceOptions & { host?: NativeFea
   }
   const native = host ? nativeActions(host) : { actions: {}, handle: () => undefined }
   native.handle('image-studio:getSettings', () => service.getSettings())
-  native.handle('image-studio:saveSettings', (_, input) => service.saveSettings(input))
-  native.handle('image-studio:capabilities', () => service.capabilities())
+  native.handle('image-studio:saveSettings', async (_, input) => {
+    const saved = await service.saveSettings(input)
+    options.emitEvent?.('connectionChanged', {})
+    return saved
+  })
+  native.handle('image-studio:capabilities', (_, route) => service.capabilities(route))
   native.handle('image-studio:generate', (event, request) => manualImageRequest(event.sender, request, (input, signal) => service.generate(input, 'manual', signal)))
   native.handle('image-studio:process', (_, operation, dataUrl, input) => service.process(operation, dataUrl, input))
   native.handle('image-studio:history', () => service.history())

@@ -31,4 +31,11 @@ describe('AI advisory presentation', () => {
     expect(presentLegacyAiNotice('操作失败，请重试；仍失败可导出诊断包。')).toBe('历史记录未保留原始错误详情。')
     expect(presentLegacyAiNotice('server_error')).toBe('server_error')
   })
+  it.each([
+    '其他付费任务正在使用当前线路，完成后可重试这条消息',
+    '其他付费任务正在使用另一条线路。可等任务完成后重试，也可切换到那条线路再试。',
+    '其他任务正在使用另一条额度线路。可等任务完成后重试，也可切换过去再试。'
+  ])('updates the quota route guidance for a stored notice: %s', content => {
+    expect(presentLegacyAiNotice(content)).toBe('其他任务正在使用另一条额度线路。可等任务完成后重试，也可切换到那条线路再试。')
+  })
 })

@@ -25,7 +25,7 @@ await writeFile(path.join(packPath, 'overrides/resourcepacks/visuals.zip'), reso
 await writeFile(path.join(packPath, 'overrides/config/settings.json'), '{"enabled":true}')
 await writeFile(path.join(packPath, 'modmind.pack-content.json'), JSON.stringify({ version: 1, items: [{ id: 'content:resourcepacks/visuals.zip', kind: 'resourcepacks', path: 'resourcepacks/visuals.zip', scope: 'client', delivery: 'remote', sourceUrl: 'https://cdn.modrinth.com/visuals.zip', sha1: digest('sha1', resource), sha512: digest('sha512', resource), size: resource.length, addedAt: '' }] }))
 const bootstrap = path.join(work, 'bootstrap.cjs')
-await writeFile(bootstrap, `const { app, session } = require('electron'); app.setName('modmind-export-smoke-${Date.now()}'); app.setPath('userData', ${JSON.stringify(profile)}); app.setAppPath(${JSON.stringify(root)}); const originalFetch = globalThis.fetch; globalThis.fetch = (input, options) => /^https?:/.test(String(input?.url || input)) && !String(input?.url || input).startsWith('http://127.0.0.1:') ? Promise.reject(new Error('Offline MRPack export smoke')) : originalFetch(input, options); app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*'] }, (_, cb) => cb({ cancel: true }))); require(${JSON.stringify(path.join(root, 'out/main/index.js'))});`)
+await writeFile(bootstrap, `const { app, session } = require('electron'); app.setName('modmind-export-smoke-${Date.now()}'); app.setPath('userData', ${JSON.stringify(profile)}); app.setAsDefaultProtocolClient = () => false; app.setAppPath(${JSON.stringify(root)}); const originalFetch = globalThis.fetch; globalThis.fetch = (input, options) => /^https?:/.test(String(input?.url || input)) && !String(input?.url || input).startsWith('http://127.0.0.1:') ? Promise.reject(new Error('Offline MRPack export smoke')) : originalFetch(input, options); app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*'] }, (_, cb) => cb({ cancel: true }))); require(${JSON.stringify(path.join(root, 'out/main/index.js'))});`)
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
@@ -49,7 +49,10 @@ try {
   await page.reload()
   await page.locator('.app-shell').waitFor()
   for (const id of ['media-runtime', 'publishing']) {
-    await app.evaluate(({ dialog }, archive) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] }) }, path.join(root, 'feature-plugin-dist', `${id}.mmfeature`))
+    const archive = id === 'publishing' && process.env.MODMIND_EXPORT_SMOKE_PUBLISHING_ARCHIVE
+      ? path.resolve(root, process.env.MODMIND_EXPORT_SMOKE_PUBLISHING_ARCHIVE)
+      : path.join(root, 'feature-plugin-dist', `${id}.mmfeature`)
+    await app.evaluate(({ dialog }, archive) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] }) }, archive)
     const installing = page.evaluate(() => window.modmind.featurePlugins.install())
     const confirmation = page.getByRole('dialog', { name: '安装应用功能插件', exact: true })
     await confirmation.waitFor()
@@ -65,7 +68,7 @@ try {
   await mode.waitFor()
   assert.equal(await mode.inputValue(), 'bundled')
   await page.getByLabel('导出成功后自动递增', { exact: true }).uncheck()
-  const exportButton = page.getByRole('button', { name: '导出 .mrpack', exact: true })
+  const exportButton = page.getByRole('button', { name: '导出整合包', exact: true })
   const pick = async (target, canceled = false) => app.evaluate(({ dialog }, { target, canceled }) => { dialog.showSaveDialog = async () => ({ filePath: target, canceled }) }, { target, canceled })
   for (const value of ['bundled', 'download']) {
     await mode.selectOption(value)
@@ -91,13 +94,13 @@ try {
   await pick(path.join(work, 'canceled.mrpack'), true)
   await exportButton.click()
   await exportButton.waitFor({ state: 'visible' })
-  await page.waitForFunction(() => !document.querySelector('.modpack-delivery-actions .primary-button')?.disabled)
+  await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(button => button.textContent.trim() === '导出整合包')?.disabled)
   await assert.rejects(readFile(path.join(work, 'canceled.mrpack')))
   const failed = path.join(work, 'retry.mrpack')
   await pick(failed)
   await unlink(path.join(packPath, 'mods/fixture.jar'))
   await exportButton.click()
-  await page.locator('.production-notice').filter({ hasText: '导出失败' }).waitFor()
+  await page.getByRole('status').filter({ hasText: /导出失败.*fixture\.jar/s }).waitFor()
   await page.screenshot({ path: path.join(work, 'failure.png') })
   await writeFile(path.join(packPath, 'mods/fixture.jar'), mod)
   await exportButton.click()
@@ -111,7 +114,7 @@ try {
       await app.evaluate(({ BrowserWindow }, { width, height }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/index.html'))?.setSize(width, height), { width, height })
       await mode.scrollIntoViewIfNeeded()
       await page.screenshot({ path: path.join(work, `${theme}-${width}.png`), fullPage: true })
-      const overflow = await page.locator('.modpack-delivery-pane').evaluate(element => element.scrollWidth - element.clientWidth)
+      const overflow = await page.locator('.publishing-page:visible').evaluate(element => element.scrollWidth - element.clientWidth)
       assert.ok(overflow <= 2, `${theme}/${width}: horizontal overflow ${overflow}`)
       const bounds = await mode.boundingBox()
       assert.ok(bounds && bounds.width > 180)

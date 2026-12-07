@@ -4,7 +4,7 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "model-studio",
   "name": "模型",
-  "version": "1.5.6",
+  "version": "1.6.2",
   "main": "main.cjs",
   "renderer": "renderer.js",
   "style": "renderer.css",
@@ -22,11 +22,12 @@
     {
       "id": "model-studio",
       "name": "模型",
-      "description": "通过内嵌 Blockbench 创建、编辑、预览和保存模型，并编辑资源包中的模型。安装并启用后才可使用；能力目录不代表当前工具已经开放。"
+      "description": "通过内嵌 Blockbench 创建、编辑、预览和保存模型，并编辑资源包中的模型。可用内置 Forma 离线生成带开孔、切槽的参数化网格。安装并启用后可用。"
     }
   ],
   "assets": {
-    "blockbench": "feature-plugins/model-studio/assets/blockbench"
+    "blockbench": "feature-plugins/model-studio/assets/blockbench",
+    "forma": "node_modules/forma-3d/wasm"
   },
   "studioIds": [
     "minecraft-mod",

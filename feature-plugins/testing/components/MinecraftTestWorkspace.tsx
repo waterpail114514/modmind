@@ -23,6 +23,7 @@ import {
   type MinecraftRuntimeState,
   type MinecraftManagedMod
 } from "../../../src/shared/minecraft"
+import type { DualClientState } from '../../../src/shared/gameControl'
 import "../minecraft-test.css"
 
 const initialState: MinecraftRuntimeState = {
@@ -47,12 +48,14 @@ function sameProject(left: string, right: string): boolean {
   return left.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase() === right.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 }
 
-export default function MinecraftTestWorkspace({ projectPath, modpack = false, onManageRelationships }: { projectPath: string; modpack?: boolean; onManageRelationships?: () => void }): React.JSX.Element {
+export default function MinecraftTestWorkspace({ projectPath, modpack = false, dualSupported = false, onManageRelationships }: { projectPath: string; modpack?: boolean; dualSupported?: boolean; onManageRelationships?: () => void }): React.JSX.Element {
   const [state, setState] = useState<MinecraftRuntimeState>(initialState)
   const [events, setEvents] = useState<MinecraftRuntimeEvent[]>([])
   const [username, setUsername] = useState(() => localStorage.getItem('modmind.minecraft.username') || 'ModMindDev')
   const [memory, setMemory] = useState(() => Number(localStorage.getItem('modmind.minecraft.memory')) || 4096)
-  const [launchMode, setLaunchMode] = useState<'project' | 'clean'>(() => localStorage.getItem('modmind.minecraft.launchMode') === 'clean' ? 'clean' : 'project')
+  const [launchMode, setLaunchMode] = useState<'project' | 'clean' | 'dual'>(() => localStorage.getItem('modmind.minecraft.launchMode') === 'clean' ? 'clean' : 'project')
+  const [secondUsername, setSecondUsername] = useState('PlayerB')
+  const [dualState, setDualState] = useState<DualClientState>({ active: false })
   const [windowWidth, setWindowWidth] = useState(() => Number(localStorage.getItem('modmind.minecraft.windowWidth')) || 1280)
   const [windowHeight, setWindowHeight] = useState(() => Number(localStorage.getItem('modmind.minecraft.windowHeight')) || 720)
   const [disableNarrator, setDisableNarrator] = useState(() => localStorage.getItem('modmind.minecraft.disableNarrator') !== 'false')
@@ -63,6 +66,24 @@ export default function MinecraftTestWorkspace({ projectPath, modpack = false, o
   const [repairOutput, setRepairOutput] = useState('')
   const repairSessionRef = useRef('')
   const repairCancelledRef = useRef(false)
+  const dualMode = dualSupported && (launchMode === 'dual' || dualState.active)
+  const launchSettingsLocked = state.running || dualState.active || busy === 'dual-start'
+
+  useEffect(() => {
+    if (!dualSupported) return
+    let current = true
+    let timer: number | undefined
+    const refresh = async (): Promise<void> => {
+      try {
+        const next = await window.modmind.featurePlugins.invoke('testing', 'dual_client', { operation: 'state' }, projectPath) as DualClientState
+        if (!current) return
+        setDualState(next)
+        if (next.active) timer = window.setTimeout(() => void refresh(), 1000)
+      } catch { /* User actions report invocation errors. */ }
+    }
+    void refresh()
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [dualSupported, projectPath, dualState.active, busy])
 
   const applyProjectState = (next: MinecraftRuntimeState): void => {
     if (!next.projectPath || sameProject(next.projectPath, projectPath)) setState(next)
@@ -109,7 +130,7 @@ export default function MinecraftTestWorkspace({ projectPath, modpack = false, o
   }, [memory])
 
   useEffect(() => {
-    localStorage.setItem('modmind.minecraft.launchMode', launchMode)
+    if (launchMode !== 'dual') localStorage.setItem('modmind.minecraft.launchMode', launchMode)
     localStorage.setItem('modmind.minecraft.windowWidth', String(windowWidth))
     localStorage.setItem('modmind.minecraft.windowHeight', String(windowHeight))
     localStorage.setItem('modmind.minecraft.disableNarrator', String(disableNarrator))
@@ -154,6 +175,16 @@ export default function MinecraftTestWorkspace({ projectPath, modpack = false, o
   }
 
   const launchGame = (): void => {
+    if (dualMode) {
+      void run('dual-start', async () => {
+        const next = await window.modmind.featurePlugins.invoke('testing', 'dual_client', {
+          operation: 'start', username: username.trim(), secondUsername: secondUsername.trim(),
+          maxMemoryMb: memory, width: windowWidth, height: windowHeight
+        }, projectPath) as DualClientState
+        setDualState(next)
+      })
+      return
+    }
     void run('launch', async () => {
       if (modpack) await window.modmind.minecraft.syncModpack()
       return window.modmind.minecraft.launch({
@@ -296,11 +327,15 @@ export default function MinecraftTestWorkspace({ projectPath, modpack = false, o
             setNotice('已打开 HeadlessMC 登录控制台')
           })}><TerminalSquare size={16} />配置 HMC 账号</button> : null}
           {busy === 'headless' ? <button className="danger-button" onClick={() => void window.modmind.minecraft.stop()}><Square size={15} />停止无头测试</button> : null}
-          {state.running ? (
+          {dualMode && dualState.active ? (
+            <button className="danger-button" disabled={Boolean(busy)} onClick={() => void run('dual-stop', async () => {
+              setDualState(await window.modmind.featurePlugins.invoke('testing', 'dual_client', { operation: 'stop' }, projectPath) as DualClientState)
+            })}><Square size={15} />停止双开</button>
+          ) : state.running ? (
             <button className="danger-button" disabled={Boolean(busy)} onClick={() => void run('stop', () => window.modmind.minecraft.stop())}><Square size={15} />停止游戏</button>
           ) : (
-            <button className="primary-button" disabled={Boolean(busy) || !username.trim()} onClick={launchGame}>
-              {busy === 'launch' ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{!modpack && launchMode === 'clean' ? '仅启动游戏' : '启动测试'}
+            <button className="primary-button" disabled={Boolean(busy) || !username.trim() || dualMode && !secondUsername.trim()} onClick={launchGame}>
+              {busy === 'launch' || busy === 'dual-start' ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{dualMode ? '启动双开' : !modpack && launchMode === 'clean' ? '仅启动游戏' : '启动测试'}
             </button>
           )}
         </div>
@@ -314,14 +349,21 @@ export default function MinecraftTestWorkspace({ projectPath, modpack = false, o
         <aside className="mc-instance-panel">
           <section>
             <h2>启动设置</h2>
-            {!modpack ? <div className="mc-launch-mode" role="group" aria-label="启动方式"><button type="button" aria-pressed={launchMode === 'project'} onClick={() => setLaunchMode('project')} disabled={state.running}>测试项目 Mod</button><button type="button" aria-pressed={launchMode === 'clean'} onClick={() => setLaunchMode('clean')} disabled={state.running}>仅启动游戏</button></div> : null}
-            <label>用户名<input value={username} maxLength={16} onChange={(event) => setUsername(event.target.value)} disabled={state.running} /></label>
-            <label>最大内存<select value={memory} onChange={(event) => setMemory(Number(event.target.value))} disabled={state.running}>
+            {!modpack ? <div className={`mc-launch-mode${dualSupported ? ' mc-launch-mode-dual' : ''}`} role="group" aria-label="启动方式">
+              <button type="button" aria-pressed={!dualMode && launchMode !== 'clean'} onClick={() => setLaunchMode('project')} disabled={launchSettingsLocked}>{dualSupported ? '测试 Mod' : '测试项目 Mod'}</button>
+              <button type="button" aria-pressed={!dualMode && launchMode === 'clean'} onClick={() => setLaunchMode('clean')} disabled={launchSettingsLocked}>{dualSupported ? '仅游戏' : '仅启动游戏'}</button>
+              {dualSupported ? <button type="button" aria-pressed={dualMode} onClick={() => setLaunchMode('dual')} disabled={launchSettingsLocked}>同服双开</button> : null}
+            </div> : null}
+            <label>{dualMode ? '玩家 1' : '用户名'}<input value={username} maxLength={16} onChange={(event) => setUsername(event.target.value)} disabled={launchSettingsLocked} /></label>
+            {dualMode ? <label>玩家 2<input value={secondUsername} maxLength={16} onChange={(event) => setSecondUsername(event.target.value)} disabled={launchSettingsLocked} /></label> : null}
+            <label>{dualMode ? '每个客户端的最大内存' : '最大内存'}<select value={memory} onChange={(event) => setMemory(Number(event.target.value))} disabled={launchSettingsLocked}>
               <option value={2048}>2 GB</option><option value={4096}>4 GB</option><option value={6144}>6 GB</option><option value={8192}>8 GB</option><option value={12288}>12 GB</option>
             </select></label>
-            <div className="mc-window-size"><label>窗口宽度<input type="number" min={640} max={3840} value={windowWidth} onChange={event => setWindowWidth(Number(event.target.value))} disabled={state.running} /></label><label>窗口高度<input type="number" min={360} max={2160} value={windowHeight} onChange={event => setWindowHeight(Number(event.target.value))} disabled={state.running} /></label></div>
-            <label className="mc-narrator-setting"><input type="checkbox" checked={disableNarrator} onChange={event => setDisableNarrator(event.target.checked)} disabled={state.running} /><span>关闭旁白和首次提示</span></label>
-            <details className="mc-launch-advanced"><summary>高级启动参数</summary><label>附加 JVM 参数（每行一项）<textarea value={jvmArgsText} maxLength={4000} rows={3} onChange={event => setJvmArgsText(event.target.value)} disabled={state.running} placeholder="-Dexample=value" /></label></details>
+            <div className="mc-window-size"><label>窗口宽度<input type="number" min={640} max={3840} value={windowWidth} onChange={event => setWindowWidth(Number(event.target.value))} disabled={launchSettingsLocked} /></label><label>窗口高度<input type="number" min={360} max={2160} value={windowHeight} onChange={event => setWindowHeight(Number(event.target.value))} disabled={launchSettingsLocked} /></label></div>
+            {dualMode ? <p className="mc-dual-status" role={dualState.error ? 'alert' : 'status'}>{dualState.error || dualState.message}</p> : <>
+              <label className="mc-narrator-setting"><input type="checkbox" checked={disableNarrator} onChange={event => setDisableNarrator(event.target.checked)} disabled={state.running} /><span>关闭旁白和首次提示</span></label>
+              <details className="mc-launch-advanced"><summary>高级启动参数</summary><label>附加 JVM 参数（每行一项）<textarea value={jvmArgsText} maxLength={4000} rows={3} onChange={event => setJvmArgsText(event.target.value)} disabled={state.running} placeholder="-Dexample=value" /></label></details>
+            </>}
           </section>
           <section className="mc-instance-facts">
             <h2>实例</h2>

@@ -5,6 +5,7 @@ import { scopedFilePath } from './scopedFilePath'
 import { extractSevenZipArchive } from './sevenZipArchive'
 import { createStoredZip } from './bedrockAddon'
 import { createPluginPanelHtml } from '../shared/pluginUi'
+import { EXTENSION_UNPACKED_MAX_BYTES } from '../shared/packageLimits'
 import {
   PLUGIN_MANIFEST_FILENAME,
   validatePluginManifest,
@@ -49,8 +50,6 @@ interface PluginPreferences {
 
 const DEBOUNCE_MS = 250
 const MAX_PLUGIN_ARCHIVE_FILES = 2_000
-const MAX_PLUGIN_ARCHIVE_ENTRY_BYTES = 64 * 1024 * 1024
-const MAX_PLUGIN_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024
 
 function isValidPluginId(value: string): boolean {
   return /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(value)
@@ -496,8 +495,7 @@ export class PluginService {
         entryCount += 1
         expandedBytes += entry.uncompressedSize
         if (entryCount > MAX_PLUGIN_ARCHIVE_FILES) throw new Error(`插件压缩包文件数超过 ${MAX_PLUGIN_ARCHIVE_FILES}`)
-        if (entry.uncompressedSize > MAX_PLUGIN_ARCHIVE_ENTRY_BYTES) throw new Error(`插件文件过大：${entry.fileName}`)
-        if (expandedBytes > MAX_PLUGIN_ARCHIVE_TOTAL_BYTES) throw new Error('插件压缩包展开后超过 256 MiB')
+        if (expandedBytes > EXTENSION_UNPACKED_MAX_BYTES) throw new Error('插件压缩包展开后超过 1 GiB')
       })
       const pluginDirectory = await this.locateManifestRoot(stagingRoot)
       const loaded = await readManifestFile(pluginDirectory)

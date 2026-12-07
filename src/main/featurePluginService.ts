@@ -1,6 +1,6 @@
 import { diagnosticIpcOperations } from './diagnosticOperations'
 import { diagnosticValue } from './diagnosticContext'
-import { isFeaturePluginFile as allowedFile, validateFeaturePluginFiles as validate, validateFeaturePluginInput as validateInput, type PreparedPlugin } from './featurePluginPackage'
+import { FEATURE_MANIFEST_MAX_BYTES, isFeaturePluginFile as allowedFile, validateFeaturePluginFiles as validate, validateFeaturePluginManifest, validateFeaturePluginInput as validateInput, type PreparedPlugin } from './featurePluginPackage'
 export { prepareFeaturePlugin, type PreparedPlugin } from './featurePluginPackage'
 
 /** Local imports share the same transactional install/update and trust boundary. */
@@ -9,7 +9,7 @@ export async function importLocalFeaturePlugin(service: FeaturePluginService, pr
   if (expectedId !== undefined && !service.list().some(record => record.id === expectedId)) throw new Error('此功能已被卸载，请使用导入功能包重新安装')
   return service.list().some(record => record.id === prepared.manifest.id) ? service.update(prepared) : service.install(prepared)
 }
-import { promises as fs } from 'node:fs'
+import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -20,10 +20,10 @@ import { retryTransientFileLock } from './fileLockRetry'
 import type { ProjectInfo } from '../shared/types'
 import { featureActionApplies, featureDefinitionApplies } from '../shared/featureApplicability'
 import type { FeatureProjectStatus } from '../shared/featurePlugins'
-import { FEATURE_PLUGIN_API, FEATURE_PLUGIN_UNPACKED_LIMIT, type FeaturePluginManifest, type FeaturePluginRecord, type FeaturePluginDefinition, type FeaturePluginCatalogEntry, type FeaturePluginDiscoveredTool, type FeaturePluginInvocationContext, type FeaturePluginRuntime, type FeaturePluginSurface } from '../shared/featurePlugins'
+import { FEATURE_PLUGIN_API, type FeaturePluginManifest, type FeaturePluginRecord, type FeaturePluginDefinition, type FeaturePluginCatalogEntry, type FeaturePluginDiscoveredTool, type FeaturePluginInvocationContext, type FeaturePluginRuntime, type FeaturePluginSurface } from '../shared/featurePlugins'
+import { EXTENSION_UNPACKED_MAX_BYTES } from '../shared/packageLimits'
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
-const limit = FEATURE_PLUGIN_UNPACKED_LIMIT
 export interface FeaturePluginHost {
   requireFrom: string
   capabilities: object
@@ -94,6 +94,7 @@ export class FeaturePluginService {
     return affected
   }
   activeService<T extends object>(id: string): T | undefined { return this.enabled(id) ? this.services.get(id) as T | undefined : undefined }
+  installedVersion(id: string): string | undefined { return this.records.get(id)?.version }
   fingerprint(id: string): string | undefined { const manifest = this.manifests.get(id); return manifest ? hash(Buffer.from(JSON.stringify(manifest))) : undefined }
   manifest(id: string): FeaturePluginDefinition | undefined { const manifest = this.manifests.get(id); return manifest ? definition(manifest) : undefined }
   assetDirectory(id: string, group: string): string {
@@ -108,15 +109,15 @@ export class FeaturePluginService {
   }
   catalog(): FeaturePluginCatalogEntry[] {
     const definitions = new Map((this.host.catalog ?? BUILTIN_FEATURE_CATALOG).map(entry => [entry.id, entry]))
-    for (const manifest of this.manifests.values()) definitions.set(manifest.id, definition(manifest))
     const ids = new Set([...definitions.keys(), ...this.records.keys()])
     return [...ids].sort().map(id => {
-      const record = this.records.get(id), manifest = definitions.get(id)
+      const record = this.records.get(id), catalogEntry = definitions.get(id)
+      const manifest = record?.manifest ?? catalogEntry
       const available = this.enabled(id)
       return {
         id, name: record?.name ?? manifest?.name ?? id, version: record?.version ?? manifest?.version ?? '',
         enabled: record?.enabled ?? false, error: record?.error, manifest: manifest ? structuredClone(manifest) : undefined,
-        installed: Boolean(record), available, builtin: record?.builtin,
+        installed: Boolean(record), available, builtin: record?.builtin, inHostCatalog: Boolean(catalogEntry), hostCatalogVersion: catalogEntry?.version,
         state: !record ? 'not-installed' : record.error ? 'error' : !record.enabled ? 'disabled' : available ? 'ready' : 'dependency-missing',
         installHint: '侧边栏 → 功能，按名称搜索并安装或启用'
       }
@@ -210,13 +211,12 @@ export class FeaturePluginService {
       ...(await fs.readdir(this.root, { withFileTypes: true })).filter(entry => entry.isDirectory() && idPattern.test(entry.name) && !this.builtinDirectories.has(entry.name)).map(entry => ({ name: entry.name, directory: path.join(this.root, entry.name), builtin: false }))]
     for (const entry of entries) {
       try {
-        const files = new Map<string, Buffer>()
+        const hashes = new Map<string, string>()
         const directory = entry.directory
         const manifestBytes = await fs.readFile(path.join(directory, 'manifest.json'))
-        if (manifestBytes.length > limit) throw new Error('插件清单过大')
+        if (manifestBytes.length > FEATURE_MANIFEST_MAX_BYTES) throw new Error('插件清单过大')
         const declared = JSON.parse(manifestBytes.toString('utf8')) as FeaturePluginManifest
         if (!declared.files || Object.keys(declared.files).length > 512) throw new Error('插件文件清单无效')
-        files.set('manifest.json', manifestBytes)
         let total = manifestBytes.length
         const canonicalRoot = await fs.realpath(directory)
         for (const name of Object.keys(declared.files)) {
@@ -224,10 +224,16 @@ export class FeaturePluginService {
           const file = path.join(directory, name)
           const stat = await fs.lstat(file)
           const relative = path.relative(canonicalRoot, await fs.realpath(file))
-          if (!stat.isFile() || (total += stat.size) > limit || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('插件文件无效')
-          files.set(name, await fs.readFile(file))
+          if (!stat.isFile() || total + stat.size > EXTENSION_UNPACKED_MAX_BYTES || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('插件文件无效')
+          const digest = createHash('sha256')
+          for await (const chunk of createReadStream(file)) {
+            total += chunk.length
+            if (total > EXTENSION_UNPACKED_MAX_BYTES) throw new Error('插件解压内容超过 1 GiB')
+            digest.update(chunk)
+          }
+          hashes.set(name, digest.digest('hex'))
         }
-        const manifest = validate(files)
+        const manifest = validateFeaturePluginManifest(manifestBytes, hashes)
         if (manifest.id !== entry.name) throw new Error('插件目录与标识不匹配')
         this.checkConflicts(manifest)
         const disabled = !entry.builtin && await fs.stat(path.join(directory, 'disabled')).then(() => true, () => false)

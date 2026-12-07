@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { CODEX_THREAD_BUSY_MESSAGE } from '../../shared/aiNotice'
 import { appendUserTurn, latestWorkbenchUsage, isWorkbenchInternalPrompt, normalizeStoredWorkbenchTimeline, normalizeWorkbenchTimeline, reduceWorkbenchOutput, reduceWorkbenchProgress, replayWorkbenchEvents, workbenchContextUsageState, workbenchDeleteTimelineItem, workbenchDialogueToText, workbenchFinalDialogue, workbenchRewindTimelineTo, type WorkbenchTimelineItem } from './workbenchTimeline'
 import type { AiOutputEvent, ConversationEventRecord } from '../../shared/types'
 
 describe('workbench timeline adapter', () => {
+  it.each([['warning', CODEX_THREAD_BUSY_MESSAGE], ['error', 'thread held-thread already has an active writer']] as const)(
+    'keeps the thread lock visible when reopening a stored %s', (kind, content) => {
+      expect(normalizeStoredWorkbenchTimeline({ id: 'lock', kind, content, time: '' })).toMatchObject({
+        kind: 'warning', content: CODEX_THREAD_BUSY_MESSAGE, terminal: true, recoverable: true, notice: { key: 'codex-thread-busy' }
+      })
+    })
   it('keeps reconnect activities bounded through hundreds of retries and durable replay', () => {
     const events: ConversationEventRecord[] = []
     let live: WorkbenchTimelineItem[] = []

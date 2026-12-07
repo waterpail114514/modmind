@@ -19,6 +19,9 @@ describe('agent tool readiness', () => {
     expect(agentProbeResultReady({ content: [{ type: 'text', text: JSON.stringify({ ok: true, marker: MCP_PROBE_MARKER }) }], isError: true })).toBe(false)
   })
   it('recognizes explicit tool-loss answers without treating ordinary tool discussion as a failure', () => {
+    expect(agentReportsMissingTools('当前会话未接入 ModMind 项目工具，暂时无法读取项目文件。')).toBe(true)
+    expect(agentReportsMissingTools('项目工具仍未挂载，无法执行构建。')).toBe(true)
+    expect(agentReportsMissingTools('之前项目工具未挂载，现在已经读取了文件。')).toBe(false)
     expect(agentReportsMissingTools('当前会话没有可用的项目文件读写、构建工具，暂时无法实际修改。')).toBe(true)
     expect(agentReportsMissingTools('本轮仍未提供文件操作、终端或 ModMind 工具接口，目前尚未修改文件。')).toBe(true)
     expect(agentReportsMissingTools('The tools are unavailable, so I cannot edit the project.')).toBe(true)
@@ -59,7 +62,7 @@ import readline from 'node:readline';
 const log=${JSON.stringify(log)},counter=${JSON.stringify(counter)},mode=${JSON.stringify(mode)};
 const attempt=Number(fs.existsSync(counter)?fs.readFileSync(counter,'utf8'):0)+1;fs.writeFileSync(counter,String(attempt));
 const tools=[${JSON.stringify(MCP_PROBE_TOOL)},...${JSON.stringify(CORE_AGENT_TOOLS)}].map(name=>({name}));
-let checks=0;
+let checks=0, textTurn=0, textMarker='';
 const send=v=>process.stdout.write(JSON.stringify(v)+'\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{
  const r=JSON.parse(line);fs.appendFileSync(log,JSON.stringify({attempt,...r})+'\\n');
@@ -68,6 +71,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  const server={name:'modmind',runtimeStatus:fails&&mode!=='empty'?'failed':'connected',tools:fails?[]:tools};
  if(method==='initialize') send({id:r.id,result:{userAgent:'test'}});
  else if(['thread/start','thread/resume','thread/fork'].includes(method)) {
+  textMarker = r.params.developerInstructions?.match(/MODMIND_MCP_[a-f0-9-]{36}/)?.[0];
   send({id:r.id,result:{thread:{id:'tool-thread'}}});
   if(mode==='notification') send({method:'mcpServer/startupStatus/updated',params:{threadId:'tool-thread',name:'modmind',status:'failed',error:'injected failure',failureReason:null}});
   if(mode==='child-failure') send({method:'mcpServer/startupStatus/updated',params:{threadId:'unrelated-thread',name:'modmind',status:'failed'}});
@@ -75,6 +79,16 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  else if(method==='mcpServerStatus/list') {checks++;if(mode==='delayed'&&checks===1) server.tools=[];send({id:r.id,result:{data:[server],nextCursor:null}})}
  else if(method==='mcpServer/tool/call') send({id:r.id,result:{content:[{type:'text',text:mode==='probe-invalid'?'{}':JSON.stringify({ok:true,marker:${JSON.stringify(MCP_PROBE_MARKER)}})}],isError:mode==='probe-failed'}});
  else if(method==='turn/start') {
+  if(mode.startsWith('text-')) {
+   const turnId='text-turn-'+(++textTurn), threadId='tool-thread', itemId='reply-'+textTurn;
+   const action=mode==='text-action' ? {name:'modmind_read_project_file',arguments:{path:'skill:AGENTS.md'}} : {name:'modmind_project_info',arguments:{}};
+   const text=textMarker+'\\n'+JSON.stringify({type:'tool_call',...action});
+   send({id:r.id,result:{turn:{id:turnId}}});
+   for(const delta of [text.slice(0,3),text.slice(3)]) send({method:'item/agentMessage/delta',params:{turnId,threadId,itemId,delta}});
+   send({method:'item/completed',params:{threadId,turnId,item:{id:itemId,type:'agentMessage',phase:'final_answer',text}}});
+   const terminal={method:'turn/completed',params:{threadId,turn:{id:turnId,status:mode==='text-interrupted'?'interrupted':'completed'}}};
+   send(terminal);send(terminal);return;
+  }
   send({id:r.id,result:{turn:{id:'tool-turn'}}});
   if((mode==='runtime-loss'||mode==='unsafe-loss')&&attempt===1) {
    if(mode==='unsafe-loss') send({method:'item/started',params:{threadId:'tool-thread',turnId:'tool-turn',item:{id:'pending-write',type:'mcpToolCall',server:'modmind',tool:'modmind_apply_edits'}}});
@@ -101,14 +115,45 @@ process.stdin.on('end',()=>process.exit(0));
 }
 
 describe('native turn readiness gate', () => {
+  it('redirects an unexecuted text action once, then stops without executing the text', async () => {
+    const f = await fixture('text-action')
+    const onOutput = vi.fn()
+    await expect(runExternalAgent({ ...f, kind: 'codex', modelProvider: 'thirdparty', forceCodexAppServer: true,
+      prompt: '读取建模技能', signal: AbortSignal.timeout(15000), onOutput, onProgress: vi.fn() })).rejects.toThrow('线路再次将项目工具调用写入正文')
+    const calls = (await fs.readFile(f.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(calls.filter(r => r.method === 'turn/start')).toHaveLength(2)
+    expect(calls.filter(r => r.method === 'mcpServer/tool/call').map(r => r.params.tool)).toEqual([MCP_PROBE_TOOL])
+    expect(JSON.stringify(onOutput.mock.calls)).not.toContain('MODMIND_MCP_')
+  }, 20000)
+
+  it.each(['text-capped', 'text-interrupted', 'text-cancelled'])('bounds local text calls and waits for a completed response (%s)', async mode => {
+    const f = await fixture(mode)
+    const controller = new AbortController()
+    const onOutput = vi.fn()
+    const run = runExternalAgent({ ...f, kind: 'codex', modelProvider: 'thirdparty', forceCodexAppServer: true,
+      runId: mode, prompt: '核对工具', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]), onOutput,
+      onProgress: title => { if (mode === 'text-cancelled' && title === '正在核对本机项目工具') controller.abort() } })
+    if (mode === 'text-capped') await expect(run).rejects.toThrow('四次只读检查')
+    else await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    const calls = (await fs.readFile(f.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(calls.filter(r => r.method === 'mcpServer/tool/call' && r.params.tool === 'modmind_project_info')).toHaveLength(mode === 'text-capped' ? 4 : 0)
+    expect(calls.filter(r => r.method === 'turn/start')).toHaveLength(mode === 'text-capped' ? 5 : 1)
+    const stops = diagnosticJournal.snapshot().filter(event => event.phase === 'text-tool-limit-reached' && (event.data as { runId?: string })?.runId === mode)
+    expect(stops).toHaveLength(mode === 'text-capped' ? 1 : 0)
+    if (mode === 'text-capped') expect(stops[0].data).toMatchObject({ completedChecks: 4, tool: 'modmind_project_info', turnId: 'text-turn-5' })
+    expect(JSON.stringify(onOutput.mock.calls)).not.toContain('MODMIND_MCP_')
+  })
+
   it('reconnects Codex before sending the original task once, in both surfaces and restored sessions', async () => {
     for (const readOnly of [false, true]) for (const resume of [false, true]) {
       const f = await fixture('first-failed')
       const onOutput = vi.fn()
-      const result = await runExternalAgent({ ...f, kind: 'codex', readOnly, forceCodexAppServer: true, ...(resume ? { sessionId: 'saved-thread', resumeSession: true } : {}), prompt: 'Original task must survive preparation', persistentRetry: true, signal: AbortSignal.timeout(15000), onOutput, onProgress: vi.fn() })
+      const result = await runExternalAgent({ ...f, kind: 'codex', readOnly, forceCodexAppServer: true, ...(resume ? { sessionId: 'tool-thread', resumeSession: true } : {}), prompt: 'Original task must survive preparation', persistentRetry: true, signal: AbortSignal.timeout(15000), onOutput, onProgress: vi.fn() })
       expect(result.summary).toBe('done')
       const calls = (await fs.readFile(f.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
       const turns = calls.filter(call => call.method === 'turn/start')
+      const prepared = calls.find(call => call.attempt === 2 && ['thread/start', 'thread/resume'].includes(call.method))
+      expect(prepared?.params.developerInstructions).toContain(MCP_PROBE_TOOL)
       expect(turns).toHaveLength(1)
       expect(turns[0].attempt).toBe(2)
       expect(JSON.stringify(turns[0])).toContain('Original task must survive preparation')
@@ -172,6 +217,12 @@ describe('native turn readiness gate', () => {
     const result = await runExternalAgent({ ...f, kind: 'codex', forceCodexAppServer: true, prompt: 'edit project', persistentRetry: true, signal: AbortSignal.timeout(10000), onOutput, onProgress: vi.fn() })
     expect(result.summary).toBe('done')
     expect(await fs.readFile(f.counter, 'utf8')).toBe('2')
+    const calls = (await fs.readFile(f.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const prompts = calls.filter(call => call.method === 'turn/start').map(call => call.params.input[0].text)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toBe('edit project')
+    expect(prompts[1]).toContain('{"type":"tool_call","name":"modmind_mcp_probe","arguments":{}}')
+    expect(prompts[1]).toContain('edit project')
     expect(JSON.stringify(onOutput.mock.calls)).not.toContain('当前会话没有可用的项目文件读写工具')
     expect(onOutput.mock.calls.filter(([kind]) => kind === 'retry')).toHaveLength(0)
   })

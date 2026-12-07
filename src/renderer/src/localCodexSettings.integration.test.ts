@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { afterEach, expect, it, vi } from 'vitest'
+import { LOCAL_CODEX_ACCOUNT } from '../../shared/aiSelection'
+import { DEFAULT_REASONING_EFFORT } from '../../shared/modelReasoning'
 import { agentSettingsPatch, mergeAgentSettingsPatch } from '../../shared/agentSettingsPatch'
 
 const source = readFileSync('src/renderer/src/App.tsx', 'utf8')
@@ -24,14 +26,13 @@ function fixture() {
   const configuration = { mode: 'hosted', baseUrl: 'https://old.example/v1', model: 'manual-id' }
   const saved = { externalAgents: { codex: { ...configuration, baseUrl: 'https://new.example/v1' } } }
   const state: any = {
-    Number, Promise, Error, setTimeout, clearTimeout, externalAgentLabel: () => 'Codex',
+    LOCAL_CODEX_ACCOUNT, DEFAULT_REASONING_EFFORT, Number, Promise, Error, setTimeout, clearTimeout, externalAgentLabel: () => 'Codex',
     resetSurfaceAiSelections: vi.fn(),
     settingsRef: { current: { externalAgents: { codex: configuration } } },
     settingsMutationRef: { current: 0 }, settingsSaveTailRef: { current: Promise.resolve() },
     settingsConfirmedRef: { current: { externalAgents: { codex: configuration } } }, settingsPendingPatchesRef: { current: new Map() },
     agentSettingsPatch, mergeAgentSettingsPatch,
     localCodexScanInFlight: { current: null }, localCodexScanGeneration: { current: 0 },
-    aiSettingsSelectionGeneration: { current: 0 },
     agentDraft: { baseUrl: 'https://new.example/v1', apiKey: 'fixture-key' },
     settings: { externalAgents: { codex: configuration } }, activeCodexProfileId: 'a', pendingNewProfileId: null, draftIsNew: false, connectionTest: null, agentDraftName: 'A',
     setDraftIsNew: vi.fn(), setPendingNewProfileId: vi.fn(),
@@ -100,6 +101,16 @@ it('retains a manually selected model even when discovery omits that ID', async 
   await state.scanLocalCodex()
   expect(state.settingsRef.current.externalAgents.codex.model).toBe('manual-id')
   expect(state.saveSettingsPatch).not.toHaveBeenCalled()
+})
+
+it('shows discovered models while browsing without selecting a default or resetting conversation choices', async () => {
+  const state = fixture()
+  state.settingsRef.current.externalAgents.codex.model = ''
+  state.window.modmind.externalAgents.scanLocal.mockResolvedValueOnce({ status: { kind: 'codex' }, models: ['discovered'], defaultModel: 'discovered' })
+  await state.scanLocalCodex(true)
+  expect(state.scans.models).toEqual(['discovered'])
+  expect(state.saveSettingsPatch).not.toHaveBeenCalled()
+  expect(state.resetSurfaceAiSelections).not.toHaveBeenCalled()
 })
 
 it('retains connection drafts after a local write failure and allows a successful retry', async () => {

@@ -69,6 +69,24 @@ describe('desktop device link', () => {
     } finally { await archive.close() }
   })
 
+  it('resumes a lightweight project directory after changes and checks operations only for the requested page', async () => {
+    const folder = await root()
+    const sample = await projectIn(path.join(folder, 'sample'), 'class Sample {}')
+    const projects = ['c','a','d','b','b'].map(suffix => ({ ...sample, projectId: 'project-' + suffix }))
+    const operations = vi.fn(async () => ['edit'])
+    const jobs = new LinkProjectJobs({ projects: async () => projects, operations, create: vi.fn(),
+      conversations: new ConversationStore(new WorkbenchDataStore(path.join(folder, 'profile'))),
+      assertIdle: () => undefined, code: vi.fn(), build: vi.fn(), test: vi.fn() })
+    async function page(cursor?: string) {
+      const prepared = await jobs.prepare({ id: 'catalog', sourceDeviceId: phone, targetDeviceId: desktop,
+        status: 'claimed', operation: 'list_projects', title: 'catalog-v2', limit: 2, cursor }, noAbort)
+      return prepared.run({ signal: noAbort, deliverArtifact: false, emit: () => undefined })
+    }
+    expect(await page()).toMatchObject({ projects: [{ id: 'project-a', summaryOnly: true }, { id: 'project-b', unavailable: 'DUPLICATE_PROJECT' }], nextCursor: 'project-b' })
+    expect(operations).toHaveBeenCalledTimes(1)
+    projects.splice(projects.findIndex(p => p.projectId === 'project-a'), 1)
+    expect(await page('project-b')).toMatchObject({ projects: [{ id: 'project-c' }, { id: 'project-d' }], nextCursor: null })
+  })
   it('pages desktop creation options through a read-only request without creating a project', async () => {
     const folder = await root()
     const versions = Array.from({ length: 200 }, (_, index) => ({ value: `1.${index}`, title: `1.${index}（电脑版本目录）` }))
@@ -114,6 +132,21 @@ describe('desktop device link', () => {
     const long = await visibleLinkHistory(store, project.path, chat, undefined, 10, 6200)
     expect(long.messages).toEqual([expect.objectContaining({ id: 'long', truncated: true })])
     expect(Buffer.byteLength(JSON.stringify(long))).toBeLessThan(6500)
+    const jobs = new LinkProjectJobs({ conversations: store, projects: async () => [project], operations: async () => ['get_history'],
+      assertIdle: vi.fn(), create: vi.fn(), code: vi.fn(), build: vi.fn(), test: vi.fn() })
+    const message = long.messages[0]
+    let recovered = message.text
+    for (;;) {
+      const prepared = await jobs.prepare({ id: 'read-part', sourceDeviceId: phone, targetDeviceId: desktop, status: 'claimed',
+        operation: 'get_history', projectId: project.projectId, conversationId: chat.id, title: 'message-body-v2',
+        cursor: message.bodyCursor!, instruction: recovered.length + ':' + message.bodyHash }, noAbort)
+      const part = await prepared.run({ signal: noAbort, deliverArtifact: false, emit: vi.fn() })
+      expect(part.offset).toBe(recovered.length)
+      recovered += part.content
+      if (part.nextOffset === null) break
+      expect(part.nextOffset).toBe(recovered.length)
+    }
+    expect(recovered).toBe('长'.repeat(5000))
     expect((await visibleLinkHistory(store, project.path, chat, long.nextCursor!, 10, 6200)).messages.at(-1)?.id).toBe('reply-13')
   })
 
@@ -349,7 +382,8 @@ describe('desktop device link', () => {
       revision: (await projectVersion(target.path)).revision }
     const code = vi.fn(async (project: ProjectInfo) => {
       await fs.writeFile(path.join(project.path, 'Source.java'), 'class After {}')
-      return { answer: '已更新' }
+      await fs.writeFile(path.join(project.path, 'Sibling.java'), 'class Sibling {}')
+      return { answer: '已更新', changedFiles: ['Source.java'] }
     })
     const jobs = new LinkProjectJobs({
       conversations, projects: async () => [other, target], operations: async () => ['continue_conversation'],
@@ -386,7 +420,7 @@ describe('desktop device link', () => {
       expect.objectContaining({ deliverArtifact: false }))
     expect(await fs.readFile(path.join(target.path, 'Source.java'), 'utf8')).toBe('class After {}')
     expect(await fs.readFile(path.join(other.path, 'Source.java'), 'utf8')).toBe('class Unchanged {}')
-    expect(request).toHaveBeenCalledWith('/workbench/jobs/job-edit/events', expect.objectContaining({ body: expect.objectContaining({ type: 'diff' }) }))
+    expect(request).toHaveBeenCalledWith('/workbench/jobs/job-edit/events', expect.objectContaining({ body: expect.objectContaining({ type: 'diff', data: expect.objectContaining({ items: [expect.objectContaining({ path: 'Source.java' })], total: 1 }) }) }))
   })
 
   it('checks version, encrypts and resumes objects, and preserves the original bytes when applying', async () => {

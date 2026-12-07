@@ -1,4 +1,10 @@
 export const maxPhotonProjectBytes = 4 * 1024 * 1024
+export const photonPresets = {
+  'crescent-trail': '双层弧光',
+  'crystal-seal': '冰晶法阵',
+  'sky-pillar': '预警光柱',
+} as const
+export type PhotonPreset = keyof typeof photonPresets
 export type TagPath = Array<string | number>
 export type NativeField = { key: string | number; type: string; count?: number; value?: string | number; editable: boolean }
 export type NativeParameter = { label: string; path: TagPath; type: string; value: string|number; color?: boolean }

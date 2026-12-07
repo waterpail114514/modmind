@@ -11,6 +11,9 @@ import { discoverSourceItems, javaRegistrations, readItemLanguages, sourceBaseli
 import { generatedItemJava, itemEditorPaths, itemEditorSupportReason, supportsBasicBlocks } from './itemEditorGenerator'
 import { assertContentTarget, installContentTransaction } from '../../../../src/main/contentInstallTransaction'
 
+import { mergeGeneratedModel, projectItemId, wearablePlacementPath, writePlacementInto } from './itemPlacement'
+import type { PlacementEdit } from '../../placement'
+
 const metadataPath = '.modmind/item-editor.json'
 
 interface ItemDocument { revision: number; items: ManagedItem[] }
@@ -190,13 +193,21 @@ async function assertManagedFiles(project: ProjectInfo, oldItems: ManagedItem[],
   const oldById = new Map(oldItems.map(item => [item.id, item]))
   for (const [relative, text] of nextModels) {
     const current = await readOptional(target(project, relative))
+    const previous = previousModels.get(relative)
+    if (current !== null && previous !== undefined && relative.includes('/models/item/')) {
+      if (previous === text) continue
+      const merged = mergeGeneratedModel(current, previous, text)
+      if (merged === undefined) throw new Error(`${relative} 是自定义模型，请在模型中修改贴图`)
+      writes.set(relative, merged)
+      continue
+    }
     if (current !== null && current !== previousModels.get(relative)) throw new Error(`${relative} 已存在或被手动修改`)
     writes.set(relative, text)
   }
   for (const [relative, text] of previousModels) {
     if (nextModels.has(relative)) continue
     const current = await readOptional(target(project, relative))
-    if (current !== null && current !== text) throw new Error(`${relative} 已被手动修改`)
+    if (current !== null && current !== text && !(relative.includes('/models/item/') && mergeGeneratedModel(current, text, text))) throw new Error(`${relative} 已被手动修改`)
   }
 
   for (const [locale, field] of [['zh_cn', 'name'], ['en_us', 'englishName']] as const) {
@@ -248,7 +259,7 @@ async function applyItems(project: ProjectInfo, document: ItemDocument, nextItem
   const writes = sourceWrites ?? await assertManagedFiles(project, document.items, nextItems)
   const next = { revision: document.revision + 1, items: nextItems }
   writes.set(metadataPath, `${JSON.stringify(next, null, 2)}\n`)
-  const removals = document.items.filter(item => !nextItems.some(nextItem => nextItem.id === item.id)).flatMap(item => itemModelFiles(project, item).map(([file]) => file))
+  const removals = document.items.filter(item => !nextItems.some(nextItem => nextItem.id === item.id)).flatMap(item => [...itemModelFiles(project, item).map(([file]) => file), wearablePlacementPath(item.id)])
   const stagingRoot = target(project, '.modmind/item-editor-staging')
   await assertContentTarget(project.path, stagingRoot)
   await fs.mkdir(stagingRoot, { recursive: true })
@@ -268,7 +279,7 @@ async function applyItems(project: ProjectInfo, document: ItemDocument, nextItem
   } finally { await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined) }
 }
 
-export async function saveManagedItem(project: ProjectInfo, input: ItemEditorSaveInput): Promise<ItemEditorState> {
+export async function saveManagedItem(project: ProjectInfo, input: ItemEditorSaveInput & { placement?: PlacementEdit }): Promise<ItemEditorState> {
   return mutateProject(project, async () => {
     const reason = itemEditorSupportReason(project)
     if (reason && !(input?.source && !project.draft && project.kind === 'mod' && /^[a-z][a-z0-9_]*$/.test(project.namespace) && ['fabric','quilt','forge','neoforge'].includes(project.loader))) throw new Error(reason)
@@ -302,6 +313,7 @@ export async function saveManagedItem(project: ProjectInfo, input: ItemEditorSav
       for (const [locale, field] of [['zh_cn','name'], ['en_us','englishName']] as const) {
         if (item[field] !== entry[field]) writes.set(languagePath(project, locale), JSON.stringify({ ...langs[locale], [key]: item[field] }, null, 2) + '\n')
       }
+      if (input.placement) await writePlacementInto(project, item.id, input.placement, writes)
       return applyItems(project, document, document.items, writes)
     }
     if (item.kind === 'block' && !supportsBasicBlocks(project)) throw new Error('普通方块制作支持 Fabric 1.20.1 和 1.21.1')
@@ -311,7 +323,25 @@ export async function saveManagedItem(project: ProjectInfo, input: ItemEditorSav
     if (index >= 0 && (item.kind === 'block') !== (document.items[index].kind === 'block')) throw new Error('已注册的物品和方块不能互换类型')
     if (index < 0) nextItems.push(item)
     else nextItems[index] = item
-    return applyItems(project, document, nextItems)
+    const writes = await assertManagedFiles(project, document.items, nextItems)
+    if (input.placement) {
+      if (index < 0) throw new Error('请先创建物品再调整摆放')
+      await writePlacementInto(project, item.id, input.placement, writes)
+    }
+    return applyItems(project, document, nextItems, writes)
+  })
+}
+
+export async function saveItemPlacement(project: ProjectInfo, resource: unknown, revision: unknown, edit: PlacementEdit): Promise<ItemEditorState> {
+  const id = projectItemId(project, resource)
+  return mutateProject(project, async () => {
+    const document = await readDocument(project)
+    if (document.revision !== revision) throw new Error('物品列表已变化，请重新载入后再调整摆放')
+    const state = await listManagedItems(project)
+    if (![...state.items, ...(state.sourceItems ?? [])].some(item => item.id === id)) throw new Error('请选择已注册的项目物品')
+    const writes = new Map<string, string>()
+    await writePlacementInto(project, id, edit, writes)
+    return applyItems(project, document, document.items, writes)
   })
 }
 

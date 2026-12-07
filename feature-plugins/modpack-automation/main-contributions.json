@@ -41,6 +41,21 @@
       }
     },
     {
+      "id": "modpack_list_optimization_profiles",
+      "handler": "modpack_list_optimization_profiles",
+      "permission": "read",
+      "projectRequired": true,
+      "surfaces": [
+        "workbench",
+        "inspiration"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "id": "modpack_apply_optimization_profile",
       "handler": "modpack_apply_optimization_profile",
       "permission": "write",
@@ -60,9 +75,114 @@
         },
         "required": []
       }
+    },
+    {
+      "id": "providers",
+      "handler": "providers",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "readLock",
+      "handler": "readLock",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "auditLock",
+      "handler": "auditLock",
+      "permission": "read",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "plan",
+      "handler": "plan",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "required": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          "optional": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          "excluded": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "modrinth",
+                "curseforge"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "required"
+        ]
+      }
+    },
+    {
+      "id": "applyPlan",
+      "handler": "applyPlan",
+      "permission": "write",
+      "projectRequired": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "plan"
+        ]
+      }
     }
   ],
   "tools": [
+    {
+      "name": "modmind_modpack_optimization_profiles",
+      "action": "modpack_list_optimization_profiles",
+      "description": "List built-in conservative modpack optimization profiles with their exact profileId, mods, and declared config patches before applying one."
+    },
     {
       "name": "modmind_modpack_apply_optimization_profile",
       "action": "modpack_apply_optimization_profile",

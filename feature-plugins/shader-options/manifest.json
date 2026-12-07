@@ -4,8 +4,9 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "shader-options",
   "name": "光影选项",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "dependencies": [
@@ -22,6 +23,7 @@
     {
       "id": "shader-options",
       "label": "光影选项",
+      "keepAlive": true,
       "component": "ShaderOptions",
       "icon": "SlidersHorizontal",
       "group": "开发",

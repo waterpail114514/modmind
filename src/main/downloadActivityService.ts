@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DownloadActivity, DownloadActivitySnapshot } from '../shared/types'
 import { downloadFailureText } from '../shared/downloadFailure'
 
-type ActivityInput = Pick<DownloadActivity, 'label'> & Partial<Pick<DownloadActivity, 'detail' | 'downloadedBytes' | 'totalBytes'>> & {
+type ActivityInput = Pick<DownloadActivity, 'label'> & Partial<Pick<DownloadActivity, 'detail' | 'downloadedBytes' | 'totalBytes' | 'direction' | 'progressUnit'>> & {
   retry?: () => Promise<void>
   cancel?: () => Promise<void>
   restart?: () => Promise<void>
@@ -48,8 +48,10 @@ export class DownloadActivityStore {
     const now = new Date().toISOString()
     this.activities.set(id, {
       id,
-      label: input.label.trim().slice(0, 240) || '下载任务',
+      label: input.label.trim().slice(0, 240) || (input.direction && input.direction !== 'download' ? '传输任务' : '下载任务'),
       detail: input.detail?.trim().slice(0, 500),
+      ...(input.direction ? { direction: input.direction } : {}),
+      ...(input.progressUnit ? { progressUnit: input.progressUnit } : {}),
       status: 'downloading',
       downloadedBytes: Math.max(0, input.downloadedBytes ?? 0),
       ...(input.totalBytes !== undefined ? { totalBytes: Math.max(0, input.totalBytes) } : {}),
@@ -99,7 +101,7 @@ export class DownloadActivityStore {
 
   fail(id: string, error: unknown): void {
     const activity = this.activities.get(id)
-    if (!activity) return
+    if (activity?.status !== 'downloading') return
     const now = new Date().toISOString()
     this.activities.set(id, {
       ...activity,
@@ -108,6 +110,14 @@ export class DownloadActivityStore {
       updatedAt: now,
       finishedAt: now
     })
+    this.emit()
+  }
+
+  markCancelled(id: string, detail = '传输已停止'): void {
+    const activity = this.activities.get(id)
+    if (activity?.status !== 'downloading') return
+    const now = new Date().toISOString()
+    this.activities.set(id, { ...activity, status: 'cancelled', detail, updatedAt: now, finishedAt: now })
     this.emit()
   }
 
@@ -120,7 +130,7 @@ export class DownloadActivityStore {
     this.activities.set(id, {
       ...activity,
       status: 'downloading',
-      detail: '正在校验已下载缓存并继续',
+      detail: activity.direction && activity.direction !== 'download' ? '正在重试传输' : '正在校验已下载缓存并继续',
       downloadedBytes: 0,
       totalBytes: undefined,
       error: undefined,
@@ -142,15 +152,13 @@ export class DownloadActivityStore {
     const activity = this.activities.get(id)
     const operation = this.cancelOperations.get(id)
     if (!activity || activity.status !== 'downloading' || !operation) return this.snapshot()
-    this.activities.set(id, { ...activity, detail: '正在停止下载', updatedAt: new Date().toISOString() })
+    this.activities.set(id, { ...activity, detail: activity.direction && activity.direction !== 'download' ? '正在停止传输' : '正在停止下载', updatedAt: new Date().toISOString() })
     this.emit()
     try {
       await operation()
       const current = this.activities.get(id)
       if (current?.status === 'downloading') {
-        const now = new Date().toISOString()
-        this.activities.set(id, { ...current, status: 'cancelled', detail: '下载已停止，已完成的文件将被复用', updatedAt: now, finishedAt: now })
-        this.emit()
+        this.markCancelled(id, activity.direction && activity.direction !== 'download' ? undefined : '下载已停止，已完成的文件将被复用')
       }
     } catch (error) {
       this.fail(id, error)

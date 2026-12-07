@@ -6,6 +6,7 @@
   "name": "效果预览",
   "version": "1.0.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "dependencies": [

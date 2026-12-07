@@ -1,5 +1,4 @@
-export const FEATURE_PLUGIN_ARCHIVE_LIMIT = 64 * 1024 * 1024
-export const FEATURE_PLUGIN_UNPACKED_LIMIT = 128 * 1024 * 1024
+export { PACKAGE_ARCHIVE_MAX_BYTES as FEATURE_PLUGIN_ARCHIVE_LIMIT, EXTENSION_UNPACKED_MAX_BYTES as FEATURE_PLUGIN_UNPACKED_LIMIT } from './packageLimits'
 export const FEATURE_PLUGIN_API = 2
 export const FEATURE_PLUGIN_HOST = '1.5.0-plugintest'
 export type FeaturePluginSurface = 'workbench' | 'inspiration'
@@ -7,7 +6,7 @@ export type FeaturePluginPermission = 'read' | 'write' | 'network' | 'process'
 export type FeaturePluginSchema = Record<string, unknown>
 export interface FeaturePluginScope { studioIds?: string[]; loaders?: string[] }
 export interface FeaturePluginCapability { id: string; name: string; description: string }
-export interface FeaturePluginView extends FeaturePluginScope { id: string; label: string; component: string; icon: string; group?: string; order?: number }
+export interface FeaturePluginView extends FeaturePluginScope { id: string; label: string; component: string; icon: string; group?: string; order?: number; keepAlive?: boolean }
 export interface FeaturePluginSettings extends FeaturePluginScope { id: string; label: string; component: string; category: string; keywords?: string }
 export interface FeaturePluginAction extends FeaturePluginScope {
   id: string
@@ -40,6 +39,8 @@ export function parseFeatureKnowledgeSnapshot(value: unknown): FeatureKnowledgeS
 export interface FeatureProjectStatus { label?: string; attention?: boolean; data?: Record<string, unknown> }
 export type FeatureRecentProjectStatuses = Record<string, Record<string, FeatureProjectStatus>>
 export interface FeaturePluginContributions {
+  /** Optional workbench skills under assets/skills/<name>/SKILL.md. */
+  workbenchSkills?: string[]
   studios?: import('./studios').StudioDefinition[]
   capabilities?: FeaturePluginCapability[]
   views?: FeaturePluginView[]
@@ -58,6 +59,8 @@ export interface FeaturePluginManifest extends FeaturePluginContributions, Featu
   name: string
   version: string
   main: 'main.cjs'
+  /** All renderer contributions are pages fully described in views. */
+  rendererLoading?: 'pages-only'
   renderer: 'renderer.js'
   style: 'renderer.css'
   files: Record<string, string>
@@ -79,6 +82,10 @@ export interface FeaturePluginRecord {
   manifest?: FeaturePluginDefinition
 }
 export interface FeaturePluginCatalogEntry extends FeaturePluginRecord {
+  /** The ID appears in the feature directory shipped with this host. */
+  inHostCatalog?: boolean
+  /** Shipped catalog version, independent of an installed local override. */
+  hostCatalogVersion?: string
   /** Official means the installed fingerprint matches a verified download receipt. */
   installationSource?: 'builtin' | 'official' | 'local'
   /** Confirmed official installation absent from the last valid official catalog. Never an uninstall instruction. */

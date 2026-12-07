@@ -6,6 +6,7 @@
   "name": "映射表",
   "version": "1.5.5",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [

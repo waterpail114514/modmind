@@ -1,18 +1,20 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, promises as fs } from 'node:fs'
+import { createReadStream, promises as fs, type BigIntStats } from 'node:fs'
 import path from 'node:path'
 
 const ignored = new Set(['.git', '.gradle', '.modmind', '.modtool', 'node_modules', 'build', 'out', 'target', 'logs', 'crash-reports', 'docs', '__pycache__', 'HeadlessMC'])
-const inputHashes = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; hash: string }>()
-async function cachedInputHash(file: string): Promise<string> {
-  const stat = await fs.stat(file)
-  const prior = inputHashes.get(file)
-  if (prior && prior.size === stat.size && prior.mtimeMs === stat.mtimeMs && prior.ctimeMs === stat.ctimeMs) return prior.hash
+const fileHashes = new Map<string, { version: string; hash: string }>()
+function fileVersion(stat: BigIntStats): string {
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+}
+export async function cachedFileHash(file: string, stat?: BigIntStats): Promise<string> {
+  const version = fileVersion(stat ?? await fs.stat(file, { bigint: true }))
+  const prior = fileHashes.get(file)
+  if (prior?.version === version) return prior.hash
   const hash = await artifactHash(file)
-  const after = await fs.stat(file)
-  if (stat.size !== after.size || stat.mtimeMs !== after.mtimeMs || stat.ctimeMs !== after.ctimeMs) throw new Error(`构建输入正在变化：${file}`)
-  inputHashes.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, hash })
-  if (inputHashes.size > 100_000) inputHashes.delete(inputHashes.keys().next().value!)
+  if (version !== fileVersion(await fs.stat(file, { bigint: true }))) throw new Error(`文件正在变化：${file}`)
+  fileHashes.set(file, { version, hash })
+  if (fileHashes.size > 100_000) fileHashes.delete(fileHashes.keys().next().value!)
   return hash
 }
 export function isBuildInput(relative: string): boolean {
@@ -35,7 +37,7 @@ export async function buildInputFingerprint(root: string): Promise<string> {
       // Symlink targets may change independently; refuse to certify an incomplete input set.
       if (entry.isSymbolicLink()) throw new Error(`构建输入包含符号链接，无法确认完整指纹：${name}`)
       if (entry.isDirectory()) await visit(target, name)
-      else if (entry.isFile()) hash.update(name).update('\0').update(await cachedInputHash(target)).update('\0')
+      else if (entry.isFile()) hash.update(name).update('\0').update(await cachedFileHash(target)).update('\0')
     }
   }
   await visit(root)

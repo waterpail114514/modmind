@@ -12,32 +12,36 @@ import './inspiration-workflow.css'
 import { splitInspirationFollowups } from '../inspirationFollowups'
 
 export default function InspirationWorkflowReply({ message, features, projectPath, conversationId, generation, latest, busy,
-  getAttachmentPaths, promptDraft, onPromptDraftChange, onSend, onHandoff, onEdit, onSource, onCollect }: {
+  getAttachmentPaths, promptDraft, onPromptDraftChange, onSend, onHandoff, onEdit, onSource, onCollect, showHandoffTip = false, onDismissHandoffTip }: {
   message: InspirationChatMessage; features: InspirationFeatures; projectPath: string; conversationId: string; generation: number
   latest: boolean; busy: boolean; getAttachmentPaths: () => string[]
   promptDraft?: string; onPromptDraftChange: (text: string | undefined) => void
-  onSend: (text: string) => void; onHandoff: (text: string) => void; onEdit: (text: string | undefined) => void; onSource: (href: string) => void
-  onCollect: (text: string) => void
+  onSend: (text: string) => Promise<void> | void; onHandoff: (text: string) => Promise<void>; onEdit: (text: string | undefined) => void; onSource: (href: string) => void
+  onCollect: (text: string) => void; showHandoffTip?: boolean; onDismissHandoffTip?: () => void
 }): React.JSX.Element {
   const displayText = message.content
   const selection = message.inspirationFeatures ?? features
-  const preview = useMemo(() => message.inspirationArtifact ? {
-    protocol: true, complete: message.inspirationArtifact.finalized, reply: displayText,
-    promptText: message.inspirationArtifact.workflow.prompt?.text ?? '', candidates: message.inspirationArtifact.workflow.knowledgeCandidates,
-    value: message.inspirationArtifact.workflow, error: undefined
-  } : parseInspirationWorkflow(displayText, selection), [displayText, selection, message.inspirationArtifact])
+  const [record, setRecord] = useState<InspirationWorkflowRecord | null>(null)
+  const identity = useMemo(() => ({ conversationId, turnId: message.turnId ?? '', generation: message.generation ?? generation }), [conversationId, message.turnId, message.generation, generation])
+  const confirmed = record?.conversationId === conversationId && record.turnId === identity.turnId && record.generation === identity.generation && record.status !== 'staged'
+  const artifact = message.inspirationArtifact && confirmed && record.workflow ? { workflow: record.workflow, finalized: true } : message.inspirationArtifact
+  const preview = useMemo(() => artifact ? {
+    protocol: true, complete: artifact.finalized, reply: displayText,
+    promptText: artifact.workflow.prompt?.text ?? '', candidates: artifact.workflow.knowledgeCandidates,
+    value: artifact.workflow, error: undefined
+  } : parseInspirationWorkflow(displayText, selection), [displayText, selection, artifact])
 
   const complete = preview.complete && message.isFinal && message.status === 'completed'
   const editing = promptDraft !== undefined
   const [error, setError] = useState('')
-  const [record, setRecord] = useState<InspirationWorkflowRecord | null>(null)
+  const [handingOff, setHandingOff] = useState(false)
   const [knowledgeOpen, setKnowledgeOpen] = useState(false)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
-  const identity = useMemo(() => ({ conversationId, turnId: message.turnId ?? '', generation: message.generation ?? generation }), [conversationId, message.turnId, message.generation, generation])
+  const lookup = message.isFinal && message.status === 'completed' && (Boolean(message.inspirationArtifact) || preview.complete)
   const loadToken = useRef(0)
   useEffect(() => {
     const token = ++loadToken.current
-    if (!complete || !identity.turnId || !window.modmind.inspiration.readWorkflow) return
+    if (!lookup || !identity.turnId || !window.modmind.inspiration.readWorkflow) return
     void window.modmind.inspiration.readWorkflow(projectPath, identity).then(value => {
       if (loadToken.current === token) {
         setRecord(value)
@@ -45,11 +49,21 @@ export default function InspirationWorkflowReply({ message, features, projectPat
       }
     }).catch(e => { if (loadToken.current === token) setError(e instanceof Error ? e.message : String(e)) })
     return () => { loadToken.current++ }
-  }, [complete, identity, projectPath])
+  }, [lookup, identity, projectPath, message.inspirationArtifact?.finalized])
   const promptText = message.promptEdit ?? preview.promptText
-  const reason = !latest ? '此前版本，请先根据最新需求重新整理' : !complete
+  const reason = !latest ? '仅最新提示词可交给工作台' : !complete
     ? preview.error ?? (message.status === 'streaming' ? '提示词仍在生成' : '回答未完整生成，请重试')
     : preview.value?.prompt?.state !== 'ready' ? '请先补齐关键要求' : ''
+  const handoff = async (): Promise<void> => {
+    setHandingOff(true)
+    setError('')
+    try {
+      await onHandoff(inspirationPromptHandoff(promptText, getAttachmentPaths()))
+      onDismissHandoffTip?.()
+    } catch (e) {
+      setError(`交接失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally { setHandingOff(false) }
+  }
   const saveKnowledge = async (edits: Array<{ index: number; title: string; content: string }>, undo = false): Promise<void> => {
     setKnowledgeBusy(true); setError('')
     try { setRecord(await window.modmind.inspiration.commitWorkflow(projectPath, identity, edits, undo)) }
@@ -72,23 +86,28 @@ export default function InspirationWorkflowReply({ message, features, projectPat
         {complete && !busy ? editing ? <><button type="button" disabled={!promptDraft.trim()} onClick={() => { onEdit(promptDraft); onPromptDraftChange(undefined) }}>保存编辑</button><button type="button" onClick={() => onPromptDraftChange(undefined)}>取消</button></>
           : <button type="button" onClick={() => onPromptDraftChange(promptText)}><Pencil size={14} />编辑</button> : null}
         {message.promptEdit !== undefined && !editing ? <button type="button" title="恢复 AI 版本" onClick={() => onEdit(undefined)}><RotateCcw size={14} /></button> : null}
-      </div><button type="button" className="primary-button" title={reason || '将提示词填入工作台'} disabled={Boolean(reason) || busy || editing || !promptText.trim()} onClick={() => onHandoff(inspirationPromptHandoff(promptText, getAttachmentPaths()))}>交给工作台</button></footer>
-      {reason && message.status !== 'streaming' ? <p className="inspiration-workflow-error" role="status">{reason}</p> : null}
+      </div><button type="button" className="primary-button" title={reason || '新建工作台对话并填入提示词'} disabled={Boolean(reason) || busy || handingOff || editing || !promptText.trim()} onClick={() => void handoff()}>{handingOff ? '正在交接…' : '交给工作台'}</button></footer>
+      {showHandoffTip && complete && latest && !busy && !editing && !reason && promptText.trim() ? <div className="inspiration-handoff-tip" role="note">
+        <span>点「交给工作台」会新建对话并填入方案，确认后即可发送。</span>
+        <button type="button" onClick={() => onDismissHandoffTip?.()}>知道了</button>
+      </div> : null}
+      {latest && reason && message.status !== 'streaming' ? <p className="inspiration-workflow-error" role="status">{reason}</p> : null}
     </section> : null}
-    {complete && latest && !busy && preview.value?.questions.length ? <AgentQuestionCard
-      key={`${identity.turnId}:${identity.generation}`}
+    {complete && latest && !busy && preview.value && (preview.value.questions.length > 0 || preview.value.suggestions.length > 0) ? <AgentQuestionCard
+      key={`${identity.conversationId}:${identity.turnId}:${identity.generation}`}
       request={{ id: `${identity.turnId}:followup`, questions: preview.value.questions.map(q => ({ id: q.id, header: '', question: q.text, isSecret: false,
         options: q.options.map(option => ({ label: option.label, description: option.reason ?? '' })) })) }}
       active mode="followup" requiredIds={preview.value.questions.filter(q => q.blocking).map(q => q.id)}
-      onAnswer={answers => {
+      suggestions={preview.value.suggestions}
+      onAnswer={(answers, suggestions) => {
         const lines = preview.value!.questions.filter(q => answers[q.id]?.trim()).map(q => {
           const answer = answers[q.id]
           return `${inspirationQuestionContext(q.text, q.options, answer)}\n我的选择：${answer}`
         })
-        if (lines.length) onSend(lines.join('\n\n'))
+        lines.push(...suggestions.map(suggestion => `采用建议：${suggestion.text}`))
+        if (lines.length) return onSend(lines.join('\n\n'))
       }}
     /> : null}
-    {complete && latest && !busy && preview.value?.suggestions.length ? <div className="inspiration-workflow-suggestions">{preview.value.suggestions.map(s => <div key={s.id}><span title={s.reason}>{s.text}</span><button type="button" className="secondary-button" onClick={() => onSend(`采用建议：${s.text}`)}>采用</button></div>)}</div> : null}
     {preview.candidates.length || record?.changes.length || record?.error ? <div className="inspiration-workflow-knowledge-action">
       <button type="button" onClick={() => setKnowledgeOpen(true)}><BookOpen size={15} />知识更新</button>
       {record?.status === 'saved' ? <><span>已保存</span><button type="button" disabled={knowledgeBusy} onClick={() => void saveKnowledge([], true)}>撤销</button></> : record?.status === 'undone' ? <span>已撤销</span> : null}

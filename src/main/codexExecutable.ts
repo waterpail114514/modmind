@@ -1,3 +1,4 @@
+import { fileStamp } from './preparationFiles'
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -9,8 +10,25 @@ export async function validateCodexFile(root: string, executable: string): Promi
     throw new Error('Codex 执行文件必须是运行时目录内的普通文件')
   }
 }
+const verifiedVersions = new Map<string, { stamp: string; version: string }>()
+
 export async function probeCodexExecutable(executable: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
+  // Relative commands and script launchers may resolve a different binary on every invocation.
+  const nativePath = path.isAbsolute(executable) && (process.platform === 'win32' ? /\.exe$/i.test(executable) : path.basename(executable) === 'codex')
+  const stamp = nativePath ? await fs.stat(executable).then(fileStamp, () => undefined) : undefined
+  signal?.throwIfAborted()
+  const cached = verifiedVersions.get(executable)
+  if (cached && stamp && cached.stamp === stamp) return cached.version
+  const version = await runVersion(executable, signal)
+  if (stamp) {
+    if (verifiedVersions.size >= 16) verifiedVersions.delete(verifiedVersions.keys().next().value!)
+    verifiedVersions.set(executable, { stamp, version })
+  }
+  return version
+}
+
+function runVersion(executable: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const invocation = process.platform === 'win32' && /\.cmd$/i.test(executable)
       ? windowsCmdInvocation(executable, ['--version'])

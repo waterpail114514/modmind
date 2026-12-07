@@ -80,11 +80,16 @@ Object.defineProperty(window, 'catalogFixture', { value: {
 const dark = new URLSearchParams(location.search).has('dark')
 applyAppearance({ themePreset: 'neutral', darkMode: dark })
 document.body.style.margin = '0'
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+window.addEventListener('catalog-visibility', event => renderCatalog((event as CustomEvent<boolean>).detail))
+function renderCatalog(visible: boolean) {
+  root.render(
   <div className={dark ? 'app-shell dark-mode' : 'app-shell'} style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 1fr)', width: '100vw', height: '100vh', minHeight: 0 }}>
     <div aria-hidden="true" style={{ padding: 15, borderRight: '1px solid var(--line)' }}>模组下载</div>
     <div className="third-party-route" style={{ minWidth: 0 }}>
-      <ThirdPartyModsWorkspace project={project} visible />
+      <ThirdPartyModsWorkspace project={project} visible={visible} />
     </div>
   </div>
 )
+}
+renderCatalog(true)

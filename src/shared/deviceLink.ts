@@ -69,7 +69,12 @@ export interface LinkStorageVersionView {
   sizeBytes: number
   expiresAt?: string
   createdAt?: string
+  managedRecovery?: boolean
+  recoveryPending?: boolean
 }
+
+export type LinkCloudProjectOpen = { state: 'ready'; project: import('./types').ProjectInfo } | { state: 'key-required' }
+export type LinkCloudProjectUpload = { state: 'uploaded' | 'current'; version: LinkStorageVersionView }
 
 export interface LinkSpaceView {
   id?: string
@@ -89,12 +94,13 @@ export interface LinkExchangeView {
   versions: LinkStorageVersionView[]
   spaces: LinkSpaceView[]
   packages: LinkPackagePreview[]
-  received: { id: string; name: string }[]
+  received: { id: string; name: string; projectId?: string }[]
   progress?: { done: number; total: number }
 }
 
 export interface LinkPackagePreview {
   id: string
+  projectId?: string
   name: string
   sizeBytes: number
   fileCount: number
@@ -104,6 +110,7 @@ export interface LinkPackagePreview {
   targetDeviceId?: string
   transferId?: string
   storageVersionId?: string
+  managed?: boolean
   action?: 'handoff' | 'private' | 'backup'
 }
 

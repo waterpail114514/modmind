@@ -6,12 +6,16 @@ import { execFileSync, spawn } from 'node:child_process'
 import { Version } from '@xmcl/core'
 
 const arg = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3)
-const resources = path.resolve(arg('resources') || 'D:/Codex/UserData/worktrees/modmind-1-4-14/modmind/test-results/game-control-matrix-resources')
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mm-sdl-binding-'))
-const java = path.resolve(process.env.APPDATA, '.minecraft/runtime/java-runtime-epsilon/bin/java.exe')
+const resources = path.resolve(arg('resources') || 'test-results/game-control-matrix-resources')
+const javaBin = process.platform === 'win32' ? 'java.exe' : 'java'
+const java = arg('java') || (process.env.JAVA_HOME && path.join(process.env.JAVA_HOME, 'bin', javaBin)) ||
+  (process.platform === 'win32' && process.env.APPDATA && path.join(process.env.APPDATA, '.minecraft/runtime/java-runtime-epsilon/bin/java.exe'))
+if (!java || !await fs.stat(java).then(entry => entry.isFile(), () => false)) throw new Error('Use --java=<existing Java executable> or set JAVA_HOME')
 const jar = path.resolve(arg('jar') || 'test-results/game-control-build/game-control-candidate.jar')
+if (!await fs.stat(jar).then(entry => entry.isFile(), () => false)) throw new Error('Use --jar=<existing game control JAR>')
+const profile = await Version.parse(resources, '26.3')
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mm-sdl-binding-'))
 try {
-  const profile = await Version.parse(resources, '26.3')
   const classpath = [directory, ...profile.libraries.map(lib => path.join(resources, 'libraries', lib.path))].join(path.delimiter)
   await fs.writeFile(path.join(directory, 'BindingFixture.java'), `
 import java.lang.reflect.*;

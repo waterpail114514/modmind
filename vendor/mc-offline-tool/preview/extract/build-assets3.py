@@ -9,9 +9,9 @@ from collections import Counter
 from PIL import Image
 from rectpack import newPacker, MaxRectsBssf, SORT_AREA
 
-MC  = "E:/mc/.minecraft"
+MC = os.environ.get("PREVIEW_MC") or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), ".minecraft")
 VER = os.path.join(MC, "versions/GregTech Leisure")
-OUT = "E:/mc/.work/dl-demo/out"
+OUT = os.path.join(os.path.dirname(__file__), ".work", "out")
 os.makedirs(OUT, exist_ok=True)
 
 t0 = time.time()

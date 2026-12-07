@@ -126,7 +126,7 @@ try {
   const listedModels = parent => parent.locator('[data-model-id]').evaluateAll(rows => rows.map(row => row.dataset.modelId))
   await dialog.locator('[data-model-id="gpt-6.2-astra"]').waitFor()
   assert.deepEqual(await listedModels(dialog),expectedManual)
-  assert.equal(await dialog.locator('[data-model-id="deepseek-v4.1-flash"] [aria-label="免费版"]').count(),1)
+  assert.equal(await dialog.locator('[data-model-id="deepseek-v4.1-flash"] sup').count(),0)
   const astra = dialog.locator('[data-model-id="gpt-6.2-astra"] .model-catalog-title')
   await astra.click()
   await dialog.locator('.model-catalog-error').waitFor()

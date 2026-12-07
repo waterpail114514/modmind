@@ -13,6 +13,10 @@ export class WorkbenchQuestions {
 
   constructor(private readonly changed: (owner: number) => void) {}
 
+  waitingForRun(runId: string): boolean {
+    return [...this.pending.values()].some(entry => entry.request.runId === runId && entry.request.replyBy !== undefined)
+  }
+
   list(owner: number): WorkbenchQuestionRequest[] {
     return [...this.pending.values(), ...this.ended.values()].filter(entry => entry.owner === owner).map(entry => entry.request)
   }

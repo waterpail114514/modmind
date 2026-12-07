@@ -11,12 +11,14 @@ import type { MinecraftRuntimeManager } from './minecraftRuntime'
 import { SerialState } from '../../../../src/main/liveConfiguration'
 import { sameProjectPath } from '../../../../src/main/projectPath'
 import { CreationFeedbackService } from '../../../../src/main/creationFeedbackService'
+import { copySyncedTestInstance } from './testInstanceCopy'
 import { installNativeMcp, nativeMcpFor, nativeMcpRelease, NativeMinecraftMcpClient } from './nativeMinecraftMcp'
 
 type Runtime = Pick<MinecraftRuntimeManager, 'getState' | 'launch' | 'stop'>
 interface Dependencies {
   currentProject: () => ProjectInfo | null
   build: (project: ProjectInfo, signal?: AbortSignal) => Promise<MinecraftManagedMod>
+  instanceRoot: (project: ProjectInfo) => string
   createRuntime: (project: ProjectInfo, directory: string, port: number) => Runtime
   install?: typeof installNativeMcp
 }
@@ -230,11 +232,10 @@ export class NativeMinecraftTestService {
     try {
       combined.throwIfAborted()
       await this.recordSession(session, 'building')
-      const artifact = await this.dependencies.build(project, combined)
+      await this.dependencies.build(project, combined)
       await this.recordSession(session, 'copying-instance')
       combined.throwIfAborted()
-      const sourceInstance = project.kind === 'modpack' ? path.dirname(artifact.path) : path.dirname(path.dirname(artifact.path))
-      await copyNativeTestInstance(sourceInstance, directory)
+      await copySyncedTestInstance(project, this.dependencies.instanceRoot(project), directory, combined)
       await this.recordSession(session, 'installing-mcp')
       await (this.dependencies.install ?? installNativeMcp)(entry, path.join(directory, 'mods'), combined)
       // No user saves/options copied. Keep the owned instance responsive when focus moves to ModMind.
@@ -329,17 +330,6 @@ export function nativeAction(input: Record<string, unknown>): { command: string;
   }
 }
 
-export async function copyNativeTestInstance(source: string, destination: string): Promise<void> {
-  await fs.mkdir(destination, { recursive: true })
-  const metadata = path.join(source, 'runtime.json')
-  if (await fs.lstat(metadata).then(stat => stat.isFile() && !stat.isSymbolicLink()).catch(() => false)) await fs.copyFile(metadata, path.join(destination, 'runtime.json'))
-  for (const name of ['mods', 'config', 'defaultconfigs', 'resourcepacks', 'kubejs', 'scripts']) {
-    const from = path.join(source, name)
-    const stat = await fs.lstat(from).catch(() => null)
-    if (!stat?.isDirectory() || stat.isSymbolicLink()) continue
-    await fs.cp(from, path.join(destination, name), { recursive: true, filter: async file => !(await fs.lstat(file)).isSymbolicLink() })
-  }
-}
 async function unusedLocalPort(): Promise<number> {
   const server = createServer()
   return new Promise((resolve, reject) => {

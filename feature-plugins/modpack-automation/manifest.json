@@ -4,14 +4,16 @@
   "hostVersion": "1.5.0-plugintest",
   "id": "modpack-automation",
   "name": "依赖与优化",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "main": "main.cjs",
+  "rendererLoading": "pages-only",
   "renderer": "renderer.js",
   "style": "renderer.css",
   "views": [
     {
       "id": "modpack-automation",
       "label": "依赖与优化",
+      "keepAlive": true,
       "component": "modpack-automation",
       "icon": "Network",
       "group": "运行",

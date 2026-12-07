@@ -1,7 +1,7 @@
 // serve-compare.mjs — 对照工作台的一键入口。
 //
 // 做三件事：
-//   1. 扫描游戏截图目录（%APPDATA%\.minecraft\screenshots、E:\mc\.minecraft\screenshots、
+//   1. 扫描游戏截图目录（%APPDATA%\.minecraft\screenshots、<minecraft-directory>\screenshots、
 //      .work\game-shots），把 PNG 归集到 .work\game-shots\，并写出 .work\game-shots.json
 //   2. 起静态服务
 //   3. 打印要打开的地址

@@ -18,10 +18,14 @@ export function AccountAvatar({ profile, name, size = 29, className = '' }: {
   }, [profile?.helperExpiresAt, avatarFrameUrl, clock])
   // Remounting an image after a URL change or explicit refresh permits recovery from an earlier failure.
   useEffect(() => { setFailed(undefined); setFailedFrame(undefined) }, [profile])
-  return <span className={`account-avatar ${className}`} style={{ width: size, height: size, flexBasis: size }} role="img" aria-label={name ? `${name}的头像` : '账号头像'}>
+  const avatarLabel = name ? `${name}的头像` : '账号头像'
+  const frame = avatarFrameUrl && failedFrame !== avatarFrameUrl ? avatarFrameUrl : null
+  return <span className={`account-avatar ${className}`} style={{ width: size, height: size, flexBasis: size }} role="img"
+    data-helper-frame={frame && new URL(frame).pathname.endsWith('/frames/helper.png') ? 'true' : undefined}
+    aria-label={avatarLabel}>
     {avatarUrl && failed !== avatarUrl
       ? <img className="account-avatar-photo" src={avatarUrl} alt="" referrerPolicy="no-referrer" onError={() => setFailed(avatarUrl)} />
       : name ? <span aria-hidden="true">{Array.from(name.trim())[0]?.toLocaleUpperCase()}</span> : <UserRound size={Math.max(12, Math.round(size * .55))} aria-hidden="true" />}
-    {avatarFrameUrl && failedFrame !== avatarFrameUrl && <img className="account-avatar-frame" src={avatarFrameUrl} alt="" referrerPolicy="no-referrer" onError={() => setFailedFrame(avatarFrameUrl)} />}
+    {frame && <img className="account-avatar-frame" src={frame} alt="" referrerPolicy="no-referrer" onError={() => setFailedFrame(frame)} />}
   </span>
 }

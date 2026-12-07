@@ -28,7 +28,7 @@ export function routingFixture() {
     clearSession: async () => { session = null },
     upgradeConnections: async () => { log.push('v2-connections-read'); return options.upgradeV2 },
     readPreferences: async () => preferences,
-    applyModel: async (model, route) => { log.push('model-applied'); preferences = { ...preferences, model, reasoningLevel: 'auto', ...(route ? { account: route.account, billing: route.account.startsWith('trial:') ? 'free' : 'quota', group: route.group ?? undefined } : {}) }; return preferences },
+    applyModel: async (model, route) => { log.push('model-applied'); preferences = { ...preferences, model, reasoningLevel: 'medium', ...(route ? { account: route.account, billing: route.account.startsWith('trial:') ? 'free' : 'quota', group: route.group ?? undefined } : {}) }; return preferences },
     listModels: async c => { log.push('models-read'); if (options.failNetwork || options.failPaidModels && !isFree() || c.apiKey !== serverKey) throw new Error('unavailable'); return [...(isFree() ? options.freeProviders.find(p => p.account === current.account)?.models ?? FREE_ROUTE_HINTS.find(r => r.account === current.account)?.models ?? [] : options.paidModels[current.group ?? ''] ?? QUOTA_ROUTE_HINTS.find(r => r.group === current.group)?.models ?? []), 'codex-auto-review', 'gpt-image-2', ...options.extraModels].filter(id => id !== options.omitModel).map(id => ({ id })) },
     now: () => now,
     fetcher: (async (url, init) => {

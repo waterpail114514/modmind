@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { captureCatalog, captureIcons, captureSources } from '../../feature-plugins/mc-pull/src/main/captureCatalogService'
+import { captureCatalog, captureIcons, captureSources } from '../../feature-plugins/mc-game-assets/src/main/captureCatalogService'
 const roots: string[] = []
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-catalog-')); roots.push(root); const pack = path.join(root, '.modmind/mc-capture/packs/fixture'); await fs.mkdir(path.join(pack, 'icons'), { recursive: true }); await fs.writeFile(path.join(root, '.modmind/mc-capture/active.txt'), 'fixture'); return { root, pack } }
 afterEach(async () => { for (const root of roots.splice(0)) { if (path.dirname(root).toLowerCase() !== path.resolve(os.tmpdir()).toLowerCase() || !path.basename(root).startsWith('modmind-catalog-')) throw Error('Unexpected cleanup path'); await fs.rm(root, { recursive: true, force: true }) } })
