@@ -57,6 +57,7 @@ ui-check*.jpg
 !/docs/extensions-development.zh-CN.md
 !/docs/mmfeature-development.zh-CN.md
 !/docs/mmstudio-development.zh-CN.md
+!/docs/plugin-development.zh-CN.md
 !/docs/theme-system.zh-CN.md
 /modmind-mcp-open-source/
 /resources/server-pack-creator/.parts/
