@@ -26,7 +26,7 @@ import { selectedData, optionalSelectedData, projectDataPath, packKey } from '..
 function dataDirOf(projectPath) { return selectedData(projectPath) }
 
 let scene = null, sceneKey = '', sceneAt = 0
-function getScene(projectPath) {
+function getScene(projectPath, clientFile) {
   const dir = dataDirOf(projectPath)
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'))
   const instanceDir = meta.instanceDir
@@ -34,14 +34,19 @@ function getScene(projectPath) {
   const jars = fs.readdirSync(instanceDir).filter(f => f.endsWith('.jar')).map(f => path.join(instanceDir, f))
   const mods = path.join(instanceDir, 'mods')
   if (fs.existsSync(mods)) jars.push(...fs.readdirSync(mods).filter(f => f.endsWith('.jar')).map(f => path.join(mods, f)))
-  const fingerprint = JSON.stringify([dir, meta.capturedAt, ...jars.sort().map(f => { const s = fs.statSync(f); return [f, s.size, s.mtimeMs] })])
+  // ★ 2026-12-08：`clientFile` 是宿主补的原版客户端 —— 采集来源是「整目录都是 mod」时（整合包项目的
+  //   `<project>/mods`），这个包里没有客户端 jar，原版方块全靠它。它变了，场景缓存也必须失效。
+  //   优先用采集时顺带记下的 `meta.clientJarPath`（本机能找到的原版客户端）；宿主那份只当兜底。
+  const metaClient = String(meta.clientJarPath || '')
+  const client = clientFile || (metaClient && fs.existsSync(metaClient) ? metaClient : '')
+  const fingerprint = JSON.stringify([dir, meta.capturedAt, client, ...jars.sort().map(f => { const s = fs.statSync(f); return [f, s.size, s.mtimeMs] })])
   if (scene && sceneKey === fingerprint && Date.now() - sceneAt < 120000) return scene
   // 注册表侧车：包内没有它（319 KB 的 id→默认态），指向工具目录里那份；
   // 也可用 PREVIEW_REGISTRY 指到别处。没有它就退回近似推导（罕见方块默认值可能不准）。
   const registryPath = path.join(dir, 'registry-defaults.json')
   console.log('[mc-preview] 实例：' + instanceDir)
   const mcDir = path.basename(path.dirname(instanceDir)) === 'versions' ? path.dirname(path.dirname(instanceDir)) : instanceDir
-  scene = createSceneAssets({ instanceDir, mcDir, registryPath, log: (m) => console.log('[mc-preview] ' + m) })
+  scene = createSceneAssets({ instanceDir, mcDir, registryPath, clientFile: client, log: (m) => console.log('[mc-preview] ' + m) })
   sceneKey = fingerprint; sceneAt = Date.now()
   return scene
 }
@@ -112,8 +117,16 @@ export function activate({ vanillaItems, createItemSearch, vanillaResources } = 
       // 空建造世界（新建出来的那个）本来就没有方块 ⇒ states 为空是**正常**情况，给一份空场景而不是抛错
       if (!states.length) return emptyScene()
       let provider, resourceSource
-      if (!vanillaResources || optionalSelectedData(input.projectPath)) {
-        provider = getScene(input.projectPath)
+      // ★ 2026-12-08：采集包优先。但采集包可能来自「整目录都是 mod」的整合包 mods 目录（没有客户端 jar），
+      //   那种包自己画不出原版方块 ⇒ 顺手取宿主那份原版客户端当底座；取不到就只画 mod 自己的方块
+      //   （buildForStates 会把缺的原版方块报进 missing，面板据此提示，不静默）。
+      const packDir = optionalSelectedData(input.projectPath)
+      if (!vanillaResources || packDir) {
+        let clientFile
+        if (packDir && vanillaResources) {
+          try { clientFile = (await vanillaResources(input.projectPath))?.client?.file } catch (e) { console.log('[mc-preview] 原版客户端不可用：' + (e && e.message)) }
+        }
+        provider = getScene(input.projectPath, clientFile)
         resourceSource = 'instance'
       } else {
         const { version, client, catalog, dataVersion } = await vanillaResources(input.projectPath)

@@ -63,6 +63,21 @@ export function findInstanceDir(mcDir = mcRoot()) {
   return cands.find((d) => /GregTech/i.test(d)) || cands[0]
 }
 
+/**
+ * 这个目录是不是「整目录都是 mod」——整合包项目的 `<project>/mods`、`<project>/overrides/mods`。
+ *
+ * ★ 2026-12-08 修复（用户："建筑功能识别不到整合包里面添加的 mod 方块"）：
+ *   旧实现无条件把 `readdirSync(instanceDir)` 里**第一个** jar 当客户端 jar，其余整目录 jar 既不收也不报，
+ *   于是装了 N 个 mod 的整合包只有字典序第一个 mod 的方块能显示（实测两个 mod → 只显示 1 个）。
+ *   判据与 `pull-feature/backend/main.js` 的 `isModsOnlyDir` 一致：目录名是 mods，或（没有 `mods/` 子目录时）
+ *   目录里没有「<目录名>.jar」这个客户端命名。
+ */
+export function modsOnlyDir(dir, jarNames) {
+  if (path.basename(String(dir)).toLowerCase() === 'mods') return true
+  if (fs.existsSync(path.join(dir, 'mods'))) return false
+  return !(jarNames || []).includes(path.basename(dir) + '.jar')
+}
+
 function matchVariant(variants, props) {
   let best = null, bestN = -1
   for (const [key, value] of Object.entries(variants)) {
@@ -183,9 +198,19 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
     // An automatically discovered vanilla client contributes only its own resources.
     if (catalogBlocks) return clientFile ? [[clientFile, 0]] : []
     const jarNames = fs.readdirSync(instanceDir).filter(f => f.endsWith('.jar'))
-    const clientJar = jarNames.includes(path.basename(instanceDir)+'.jar') ? path.basename(instanceDir)+'.jar' : jarNames[0]
-    if (!clientJar) throw new Error('实例目录里找不到客户端 jar：' + instanceDir)
-    const srcs = [[path.join(instanceDir, clientJar), 0]]
+    // ★ 2026-12-08：整合包项目的 `<project>/mods` 整目录都是 mod、**没有**客户端 jar。
+    //   modsOnly ⇒ 目录里每个 jar 都按 mod 收（prio 2）；普通实例仍只认一个客户端 jar，
+    //   不能把"别的版本残留备份"当 mod 收进来 —— prio 2 会覆盖 prio 0 的同名资源。
+    const modsOnly = modsOnlyDir(instanceDir, jarNames)
+    const want = path.basename(instanceDir) + '.jar'
+    const clientJar = modsOnly ? '' : (jarNames.includes(want) ? want : jarNames[0])
+    // ★ mods 目录没有客户端、宿主也没给原版客户端时，这份场景只能画 mod 自己的方块（原版全 missing）。
+    //   与其静默画出一地缺失，不如明确报出来 —— 但**允许**只有 mod 的情况（用户就想看 mod 方块）。
+    if (!clientJar && !clientFile && !modsOnly) throw new Error('实例目录里找不到客户端 jar：' + instanceDir)
+    if (modsOnly && !clientFile) log('来源是整合包 mods 目录（没有客户端 jar）：原版方块需要宿主补一份原版客户端资源')
+    const srcs = []
+    if (clientFile) srcs.push([clientFile, 0])
+    if (clientJar) srcs.push([path.join(instanceDir, clientJar), 0])
     ;(function walk(d) {
       if (!fs.existsSync(d)) return
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -194,8 +219,12 @@ export function createSceneAssets({ instanceDir, mcDir, clientFile, catalogBlock
         else if (e.name.endsWith('.jar')) srcs.push([p, 1])
       }
     })(path.join(mcDir ?? mcRoot(), 'libraries'))
-    const modsDir = path.join(instanceDir, 'mods')
-    if (fs.existsSync(modsDir)) for (const f of fs.readdirSync(modsDir).sort()) if (f.endsWith('.jar')) srcs.push([path.join(modsDir, f), 2])
+    if (modsOnly) {
+      for (const f of jarNames.sort()) srcs.push([path.join(instanceDir, f), 2])
+    } else {
+      const modsDir = path.join(instanceDir, 'mods')
+      if (fs.existsSync(modsDir)) for (const f of fs.readdirSync(modsDir).sort()) if (f.endsWith('.jar')) srcs.push([path.join(modsDir, f), 2])
+    }
     return srcs
   }
 
