@@ -1798,6 +1798,19 @@ export class CollaborationService {
   }
   private async execute(root: string, input: Input, signal: AbortSignal): Promise<unknown> {
     const s = await this.session(root), operation = String(input.operation)
+    if (operation === 'detach') {
+      const projectId = s.state.projectId
+      if (!projectId) throw new LinkError('NOT_LINKED', '本机工程尚未关联协作项目')
+      s.assert()
+      delete s.state.projectId; delete s.state.epoch; delete s.state.initializing
+      delete s.state.baseVersionId; delete s.state.baseRevision
+      s.state.overview = undefined
+      s.state.hydrated = {}
+      s.state.requests = {}
+      s.state.objects = {}
+      await s.save()
+      return { projectId, detached: true }
+    }
     if (operation === 'create') {
       if (!text(input.name, 100)) throw new LinkError('INVALID_INPUT', '请填写项目名称')
       let p: Project

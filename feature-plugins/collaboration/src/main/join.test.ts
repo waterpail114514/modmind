@@ -250,3 +250,26 @@ it('recovers a renamed workspace after restart and reconnects an unindexed local
     await fs.rm(root, {recursive: true, force: true})
   }
 })
+
+it('detaches the local binding so the project can create or link another collaboration', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-detach-'))
+  const fixture = await createCollaborationFixture(root, await fs.readFile(path.resolve('src/renderer/src/assets/authors/waterpail.webp')))
+  const allocate = (name: string) => reserveProjectDirectory(path.join(root, 'projects'), name)
+  const source = await allocate('甲项目')
+  const [owner] = await Promise.all(['owner'].map(id => fixture.client(id, source)))
+  try {
+    await owner.service.command(source, { operation: 'create', name: '甲项目', spaceId: 'private-owner' })
+    const first = (await owner.service.overview(source)).project!
+    await expect(owner.service.command(source, { operation: 'detach' })).resolves.toMatchObject({ projectId: first.projectId, detached: true })
+    const after = await owner.service.overview(source)
+    expect(after.project).toBeUndefined()
+    expect(after.projects.some(project => project.projectId === first.projectId)).toBe(true)
+    await expect(owner.service.command(source, { operation: 'reconnect', id: first.projectId })).resolves.toMatchObject({ projectId: first.projectId })
+    await owner.service.command(source, { operation: 'detach' })
+    await expect(owner.service.command(source, { operation: 'detach' })).rejects.toMatchObject({ code: 'NOT_LINKED' })
+    await expect(owner.service.command(source, { operation: 'create', name: '乙项目', spaceId: 'private-owner' })).resolves.toMatchObject({ initializing: false })
+  } finally {
+    owner.service.dispose(); await fixture.close()
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
