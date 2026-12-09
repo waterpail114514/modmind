@@ -1,11 +1,37 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ModpackManifest, ProjectInfo } from '../shared/types'
+import type { ModpackManagedMod, ModpackManifest, ProjectInfo } from '../shared/types'
 import { isJavaLoader } from '../shared/projectPlatform'
-import { addModpackModule, readModpackManifest } from './modpackService'
+import { addModpackModule, readModpackManifest, writeModpackManifest } from './modpackService'
 
 const excludedDirectories = new Set(['.git', '.gradle', '.modmind', '.idea', 'node_modules', 'build', 'out', 'run', 'logs', 'target'])
+
+/** 构建目录里只认运行期产物，源码包和文档包不导入整合包。 */
+const nonRuntimeJar = /-(?:sources|javadoc|dev|tests)\.jar$/i
+
+async function sha256File(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  hash.update(await fs.readFile(file))
+  return hash.digest('hex')
+}
+
+/**
+ * 收集模组项目已经构建好的 jar。协作同步只扫描整合包内部目录，`build/` 整棵子树会被忽略，
+ * 所以产物必须落到整合包自己的 `mods/` 才能跟着同步。
+ */
+async function collectBuildJars(root: string): Promise<string[]> {
+  const found: string[] = []
+  for (const relative of ['build/libs', 'target']) {
+    const entries = await fs.readdir(path.join(root, relative)).catch(() => [] as string[])
+    for (const entry of entries) {
+      if (!entry.toLowerCase().endsWith('.jar') || nonRuntimeJar.test(entry)) continue
+      const file = path.join(root, relative, entry)
+      if ((await fs.lstat(file)).isFile()) found.push(file)
+    }
+  }
+  return found
+}
 
 function contains(parent: string, child: string): boolean {
   const relative = path.relative(parent, child)
@@ -56,6 +82,7 @@ export async function importModpackModule(pack: ProjectInfo, source: ProjectInfo
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('同名自制 Mod 目录已存在')
     throw error
   })
+  const copiedJars: string[] = []
   try {
     await fs.cp(sourceRoot, target, {
       recursive: true,
@@ -69,9 +96,30 @@ export async function importModpackModule(pack: ProjectInfo, source: ProjectInfo
     const imported: ProjectInfo = { ...source, kind: 'mod', path: target, projectId: randomUUID(), toolDataDirectory: '.modmind' }
     await fs.writeFile(path.join(target, 'modmind.project.json'), `${JSON.stringify(imported, null, 2)}\n`, 'utf8')
     await fs.mkdir(path.join(target, '.modmind'), { recursive: true })
-    return await addModpackModule(pack, { name: source.name, namespace: source.namespace, path: relativePath, createdAt: new Date().toISOString() })
+    const jarRecords: ModpackManagedMod[] = []
+    const jars = await collectBuildJars(sourceRoot)
+    if (jars.length > 0) {
+      const modsRoot = path.join(packRoot, 'mods')
+      await fs.mkdir(modsRoot, { recursive: true })
+      for (const jar of jars) {
+        const fileName = path.basename(jar)
+        const destination = path.join(modsRoot, fileName)
+        if (manifest.mods.some(mod => mod.fileName === fileName)) throw new Error(`整合包已存在同名模组文件：${fileName}`)
+        if (await fs.stat(destination).then(() => true).catch(() => false)) throw new Error(`整合包 mods 目录已存在同名文件：${fileName}`)
+        await fs.copyFile(jar, destination)
+        copiedJars.push(destination)
+        jarRecords.push({ fileName, sha256: await sha256File(destination), size: (await fs.stat(destination)).size, addedAt: new Date().toISOString() })
+      }
+    }
+    const next = await addModpackModule(pack, { name: source.name, namespace: source.namespace, path: relativePath, createdAt: new Date().toISOString() })
+    if (jarRecords.length === 0) return next
+    return await writeModpackManifest(pack, {
+      ...next,
+      mods: [...next.mods, ...jarRecords].sort((left, right) => left.fileName.localeCompare(right.fileName))
+    })
   } catch (error) {
     await fs.rm(target, { recursive: true, force: true })
+    await Promise.all(copiedJars.map(file => fs.rm(file, { force: true })))
     throw error
   }
 }
