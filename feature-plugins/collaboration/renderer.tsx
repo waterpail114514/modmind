@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Users, ArrowDownToLine, ArrowUpFromLine, BookOpen, Check, CheckCheck, ChevronRight, ClipboardList, Cloud, Copy, FileCode2, FolderOpen, GitPullRequest, KeyRound, LoaderCircle, Plus, RefreshCw, Search, ShieldCheck, UserPlus, X, CircleAlert, ArrowLeft, Pencil, Trash2 } from 'lucide-react'
+import { Users, ArrowDownToLine, ArrowUpFromLine, BookOpen, Check, CheckCheck, ChevronRight, ClipboardList, Cloud, Copy, FileCode2, FolderOpen, GitPullRequest, KeyRound, LoaderCircle, Plus, RefreshCw, Search, ShieldCheck, UserPlus, X, CircleAlert, ArrowLeft, Pencil, Trash2, Unlink } from 'lucide-react'
 import { registerFeature, type FeaturePageContext } from '../sdk/renderer'
 import { useConfirmDialog } from '../../src/renderer/src/components/InteractionDialogs'
 import { AccountAvatar } from '../../src/renderer/src/components/AccountAvatar'
@@ -635,7 +635,7 @@ function Collaboration(context: FeaturePageContext) {
   return <div className="co-page">
     <div className="co-topbar"><div className="co-project-mark"><Users size={20} /><div><strong>{view?.project?.name ?? '项目协作'}</strong><span>{view?.project ? `${view.members.length} 位成员 · ${roles[view.project.role]}` : context.project?.name}</span></div></div><div className="co-toolbar">
       <button className="icon-button" aria-label="刷新协作" title="刷新" disabled={loading || !!busy || transfer?.status === 'running'} onClick={() => void refresh()}><RefreshCw size={16} className={loading ? 'co-spin' : ''} /></button>
-      {view?.project && <><button className="secondary-button compact" onClick={() => open('space')}><Cloud size={15} />云空间</button>{manager && <button className="secondary-button compact" disabled={!writable} onClick={() => open('invite', { role: 'contributor' })}><UserPlus size={15} />邀请成员</button>}
+      {view?.project && <><button className="secondary-button compact" onClick={() => open('space')}><Cloud size={15} />云空间</button>{manager && <button className="secondary-button compact" disabled={!writable} onClick={() => open('invite', { role: 'contributor' })}><UserPlus size={15} />邀请成员</button>}{<button className="secondary-button compact danger" disabled={!!busy} onClick={async () => { if (await confirm({ title: '解除本机关联', message: `解除本机工程与「${view.project?.name ?? '当前项目'}」的关联？`, detail: '只解除本机与该协作项目的绑定，云端项目、成员和已下载的文件都不受影响。解除后可以重新关联其他协作项目。', confirmLabel: '解除关联', tone: 'danger' })) void run('detach') }}><Unlink size={15} />解除关联</button>}
         <button className="secondary-button compact co-sync-trigger" data-update={syncAvailable || undefined}
           disabled={!writable || !cloudVersion} title={syncUnknown ? '暂无法检查云端版本，可刷新协作重试' : syncAvailable ? '有新正式版本，打开本机变更审查' : '打开本机变更审查'}
           onClick={() => { setSyncError(''); setSyncMode('pull') }}>
