@@ -43,6 +43,20 @@ describe('existing modpack modules', () => {
     await expect(fs.readFile(path.join(source.path, 'modmind.project.json'), 'utf8')).resolves.toBe(original)
   })
 
+  it('copies the built jar into the pack so collaboration can sync it', async () => {
+    const { pack, source } = await fixture()
+    await fs.mkdir(path.join(source.path, 'build/libs'), { recursive: true })
+    const bytes = Buffer.alloc(2048, 3)
+    await fs.writeFile(path.join(source.path, 'build/libs/existing-1.0.0.jar'), bytes)
+    await fs.writeFile(path.join(source.path, 'build/libs/existing-1.0.0-sources.jar'), Buffer.alloc(64, 1))
+    const manifest = await importModpackModule(pack, source, 'copy')
+    await expect(fs.readFile(path.join(pack.path, 'mods/existing-1.0.0.jar'))).resolves.toEqual(bytes)
+    await expect(fs.access(path.join(pack.path, 'mods/existing-1.0.0-sources.jar'))).rejects.toThrow()
+    expect(manifest.mods).toEqual([expect.objectContaining({ fileName: 'existing-1.0.0.jar', size: 2048 })])
+    expect(manifest.mods[0].sha256).toMatch(/^[0-9a-f]{64}$/)
+    await expect(fs.access(path.join(pack.path, 'modules/existing/build'))).rejects.toThrow()
+  })
+
   it('uses the original linked project and exports its current artifact', async () => {
     const { root, pack, source } = await fixture()
     const original = await fs.readFile(path.join(source.path, 'modmind.project.json'), 'utf8')
