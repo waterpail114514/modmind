@@ -606,12 +606,43 @@ function probeInstalledAt(dir) {
   return { at, jar }
 }
 
-function jars(dirOverride) {
+/**
+ * 这个目录是不是「只有 mod 的目录」——整合包项目的 `<project>/mods`、`<project>/overrides/mods`。
+ *
+ * ★ 2026-12-08 修复（用户："建筑功能识别不到整合包里面添加的 mod 方块"）：
+ *   旧实现把「目录里第一个 jar」无条件当客户端 jar。于是把整合包的 mods 目录当实例传进来时，
+ *   **只有字典序第一个 jar 被读**，其余 mod 静默丢失（实测：两个 mod jar → 只采到 1 个方块）。
+ *   这里改成：没有客户端 jar 就明说没有，jar 列表 = 目录内**全部** jar。
+ *
+ * 判据（宁可少判、不要误判成 mods）：
+ *   ① 调用方显式声明（`sourceKind: 'project-mods'` / `modsOnly`）；
+ *   ② 目录名就是 `mods`；
+ *   ③ 没有 `mods/` 子目录，且目录里没有「<目录名>.jar」这个客户端命名。
+ */
+function isModsOnlyDir(dir, all, explicit) {
+  if (explicit) return true
+  if (path.basename(dir).toLowerCase() === 'mods') return true
+  if (fs.existsSync(path.join(dir, 'mods'))) return false
+  return !all.includes(path.basename(dir) + '.jar')
+}
+
+function jars(dirOverride, options) {
   // 显式传入（功能包前端自动直读 / 闸门迷你实例）优先；其次环境变量；最后自动搜 versions。
   const dir = dirOverride || process.env.PREVIEW_INSTANCE || (MC_DIR && findInstanceDir(MC_DIR))
   if (!dir) throw new Error('没有找到本地游戏实例，请选择含客户端 jar 的实例目录')
-  const all = fs.readdirSync(dir).filter((f) => f.endsWith('.jar'))
-  if (!all.length) throw new Error('实例目录里没有客户端 jar：' + dir)
+  let all = []
+  try { all = fs.readdirSync(dir).filter((f) => f.endsWith('.jar')) } catch { all = [] }
+  const modsOnly = isModsOnlyDir(dir, all, !!(options && (options.modsOnly || options.sourceKind === 'project-mods')))
+  if (!all.length) {
+    // 目录里一个 jar 都没有：如果是项目 mods 目录（还没装 mod），给一句能照做的错，而不是"没有客户端 jar"
+    if (modsOnly) throw new Error('这个 mods 目录里还没有 mod jar：' + dir)
+    throw new Error('实例目录里没有客户端 jar：' + dir)
+  }
+  // ★ mods 目录：整目录都是 mod，不再挑一个当客户端（挑哪个都是错的）。
+  if (modsOnly) {
+    console.log(`[mc-pull] mods 目录：${all.length} 个 mod jar，无客户端 jar`)
+    return { instanceDir: dir, jars: all.sort().map((f) => path.join(dir, f)), clientJar: '', modsOnly: true }
+  }
   // ★ 客户端 jar 的命名约定是「<版本目录名>.jar」。直接 find 取首个，在实例里留有旧备份/PCL 残留时
   //   会**采错源**（读进别的版本）。优先精确名，取不到才退回，并明说选了谁。
   const want = path.basename(dir) + '.jar'
@@ -620,7 +651,7 @@ function jars(dirOverride) {
   const out = [path.join(dir, client)]
   const mods = path.join(dir, 'mods')
   if (fs.existsSync(mods)) for (const f of fs.readdirSync(mods).sort()) if (f.endsWith('.jar')) out.push(path.join(mods, f))
-  return { instanceDir: dir, jars: out, clientJar: client }
+  return { instanceDir: dir, jars: out, clientJar: client, modsOnly: false }
 }
 
 /** 游戏内探针的产出目录：`<实例>/.modmind/probe/pull2`（Pull.java 里用 `mc.gameDirectory` 直接拼的）。 */
@@ -692,13 +723,34 @@ function projectInstanceDirs(projectPath, onlyExisting) {
     if (!exists && n !== 'minecraft') continue
     out.push({ dir, kind: 'project', label: '项目内 ' + n, exists })
   }
+  // ★ 2026-12-08：**整合包项目自己的 mods**（`<project>/mods`、`<project>/overrides/mods`）。
+  //   这两个目录是用户整合包的真正所在地（见 src/main/modpackPaths.ts），但它既不是 versions 下的
+  //   实例、也不在上面四个"测试实例"里 ⇒ 旧版资源来源清单里根本看不到它，建筑只能跑原版。
+  //   只在目录里**确实有 jar** 时列出（空目录列出来只会误导）。
+  for (const rel of ['mods', path.join('overrides', 'mods')]) {
+    const dir = path.join(String(projectPath), rel)
+    let jarCount = 0
+    try { jarCount = fs.readdirSync(dir).filter((f) => f.endsWith('.jar')).length } catch { /* 没有这个目录 */ }
+    if (!jarCount) continue
+    out.push({
+      dir,
+      kind: 'project-mods',
+      label: rel === 'mods' ? '本项目 mods' : '本项目 overrides/mods',
+      exists: true,
+      jarCount,
+    })
+  }
   return out
 }
 
 /** 把一个"实例目录"描述成前端要的样子（探针是否已装 / 有没有产物 / 最后启动时间 / 一句结论）。 */
 function describeInstance(name, dir, extra = {}) {
+  // ★ mods 目录自己就是 mod 存放处（没有 `<dir>/mods` 这一层），也不能装探针、不会启动游戏。
+  const modsOnly = extra.kind === 'project-mods'
+  const modsDirOf = modsOnly ? dir : path.join(dir, 'mods')
   let mods = []
-  try { mods = fs.readdirSync(path.join(dir, 'mods')) } catch { /* 读不到 mods */ }
+  try { mods = fs.readdirSync(modsDirOf) } catch { /* 读不到 mods */ }
+  const jarCount = modsOnly ? mods.filter((f) => f.endsWith('.jar')).length : undefined
   let lastLaunch = ''
   for (const f of ['logs/latest.log', 'logs/debug.log']) {
     try {
@@ -708,7 +760,7 @@ function describeInstance(name, dir, extra = {}) {
   }
   const probes = mods.filter((f) => /^modmind-probe.*\.jar$/i.test(f)).map((f) => {
     let at = ''
-    try { at = fs.statSync(path.join(dir, 'mods', f)).mtime.toISOString() } catch { /* 取不到时间 */ }
+    try { at = fs.statSync(path.join(modsDirOf, f)).mtime.toISOString() } catch { /* 取不到时间 */ }
     return { name: f, at }
   })
   const probeAt = probes.map((p) => p.at).filter(Boolean).sort().pop() || ''
@@ -730,7 +782,8 @@ function describeInstance(name, dir, extra = {}) {
   const probeRange = build && build.range
     ? String(Array.isArray(build.range) ? build.range.join(' | ') : build.range) : ''
   let verdict
-  if (hasDump) verdict = '已有产物'
+  if (modsOnly) verdict = `整合包 mods：${jarCount ?? 0} 个 jar（静态读取，不需要启动游戏）`
+  else if (hasDump) verdict = '已有产物'
   else if (!probes.length) verdict = '未装探针'
   else if (!lastLaunch) verdict = '探针已装，但这个实例从没启动过游戏'
   else if (placementAt && placementAt > (probeAt || '')) {
@@ -945,7 +998,8 @@ export function activate() {
       //   把"没有可用实例"作为一个明确的空态呈现，而不是一片报错。
       let instanceDir = '', clientJar = '', instanceError = ''
       try {
-        const j = jars(input && input.instanceDir)
+        // ★ 传 input：`sourceKind === 'project-mods'` 时按「整目录都是 mod」解析（不挑客户端 jar）。
+        const j = jars(input && input.instanceDir, input)
         instanceDir = j.instanceDir; clientJar = j.clientJar
       } catch (e) {
         instanceDir = String((input && input.instanceDir) || process.env.PREVIEW_INSTANCE || '')
@@ -973,7 +1027,8 @@ export function activate() {
       for (const e of projectInstanceDirs(projectPath, false)) scanSources.push(e.dir)
       const instances = [
         ...findInstances(),
-        ...projectInstanceDirs(projectPath, false).map((e) => describeInstance(e.label, e.dir, { kind: 'project', exists: e.exists })),
+        // ★ 透传 e.kind：`project-mods` 的语义（整目录都是 mod、不装探针）不能在这里被压成 'project'。
+        ...projectInstanceDirs(projectPath, false).map((e) => describeInstance(e.label, e.dir, { kind: e.kind || 'project', exists: e.exists, jarCount: e.jarCount, rel: e.label })),
       ]
       if (instanceDir && !instances.some(e => path.resolve(e.dir) === path.resolve(instanceDir))) {
         instances.unshift(describeInstance(path.basename(instanceDir), instanceDir, { kind: 'selected' }))
@@ -1198,11 +1253,19 @@ export function activate() {
       input = input || {}
       // A recollection may read a replaced JAR at the same path.
       texCache.jar = ''; texCache.buf = null; texCache.byName = null
-      const { instanceDir, jars: list, clientJar: clientJarName } = jars(input.instanceDir)
+      const { instanceDir, jars: list, clientJar: clientJarName, modsOnly } = jars(input.instanceDir, input)
       const { names, items, tex, blockIds } = scanAssets(list)
 
       // 落点：项目内 packs/<实例名>/（与探针导入同 key ⇒ 高保真可直接覆盖升级）；
       //   显式 outDir 留给自测旁路；两者都没有才退回旧 DATA_DIR。
+      // ★ 2026-12-08：mods 目录没有客户端 jar，而 mod 的模型大量继承原版 parent（`block/cube_all` 之类），
+      //   没有原版客户端就解析不出 elements/贴图 ⇒ 方块在建筑里是"空壳"（实测 uv=[] 且 missing=[]）。
+      //   这里顺手把本机能找到的原版客户端记进 meta，预览侧直接取用，不必再靠宿主去猜
+      //   （外部启动器装在别的盘时，宿主那几个固定位置常常找不到）。
+      let clientJarPath = ''
+      if (modsOnly && MC_DIR) {
+        try { clientJarPath = jars(findInstanceDir(MC_DIR)).jars[0] || '' } catch { clientJarPath = '' }
+      }
       const key = packKeyOf(instanceDir)
       const root = input.projectPath ? captureRootOf(String(input.projectPath)) : ''
       // ★ B2：三种落点都没有时**不能**拼出一个相对路径写到 CWD 里去（那是最坏的一种"静默"）。
@@ -1307,6 +1370,11 @@ export function activate() {
           source: 'local-assets', fidelity: 'basic', attrProvenance: 'unknown',
           capturedAt: new Date().toISOString(),
           count: keptIds.length, icons: keptIds.length, iconPx: 48,
+          // ★ 2026-12-08：预览侧靠这两个字段决定"要不要再补原版客户端 jar"。
+          //   mods 目录 = 整目录都是 mod、没有客户端 jar ⇒ 原版方块必须由宿主补一份原版资源。
+          modsOnly: !!modsOnly, clientJar: clientJarName || '', jars: list.length,
+          /** ★ 2026-12-08：采集时顺带记下的本机原版客户端（可能为空字符串）。预览侧优先用它补原版 parent。 */
+          clientJarPath,
         }, null, 2))
         if (root) { try { fs.writeFileSync(path.join(root, 'active.txt'), key); becameActive = true } catch { /* 忽略 */ } }
       }
@@ -1317,6 +1385,7 @@ export function activate() {
         /** 恒等式：baked + kept + dropped === candidates */
         balanced: sum === all.length,
         langNames: names.size, textures: tex.size, jars: list.length, clientJar: clientJarName,
+        modsOnly: !!modsOnly,
         registryIds: regIds.length,
         /** 非空表示"这次降级了、且为什么"（§0.6：降级必须可见） */
         registryWarning: regWarning,

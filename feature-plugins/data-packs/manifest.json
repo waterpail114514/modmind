@@ -286,6 +286,12 @@
             "type": "string",
             "maxLength": 512
           },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "project-mods"
+            ]
+          },
           "maxIcons": {
             "type": "integer",
             "minimum": 0
@@ -442,6 +448,25 @@
         "workbench"
       ],
       "id": "source:sources",
+      "projectRequired": true
+    },
+    {
+      "permission": "read",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        }
+      },
+      "handler": "pull_status",
+      "surfaces": [
+        "workbench"
+      ],
+      "id": "source:status",
       "projectRequired": true
     },
     {
