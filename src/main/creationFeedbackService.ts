@@ -11,6 +11,7 @@ import { projectSearchFiles } from './projectSearch'
 import { artifactHash, buildInputFingerprint } from './creationBuildEvidence'
 import { beginCreationTarget, checkCreationTarget, finishCreationTarget, resolveCreationTarget } from './creationTargets'
 import { isModpackInstallRequest } from './smartWorkflow'
+import { retryTransientFileLock } from './fileLockRetry'
 
 const empty = (): CreationState => ({ revision: 0, requirements: [], logs: [], builds: [], checks: [], tasks: [] })
 const lanes = new Map<string, SerialState>()
@@ -38,9 +39,18 @@ export class CreationFeedbackService {
     return lanes.get(key)!.run(async () => {
       const state = await this.state(); await action(state); state.revision++
       await fs.mkdir(this.root, { recursive: true })
-      const temporary = path.join(this.root, `${randomUUID()}.tmp`)
-      await fs.writeFile(temporary, JSON.stringify(state), 'utf8')
-      await fs.rename(temporary, path.join(this.root, 'state.json'))
+      const target = path.join(this.root, 'state.json')
+      const payload = JSON.stringify(state)
+      // Windows can briefly reject replacing state.json while scanners or sync clients hold it open.
+      await retryTransientFileLock(async () => {
+        const temporary = path.join(this.root, `${randomUUID()}.tmp`)
+        try {
+          await fs.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+          await fs.rename(temporary, target)
+        } finally {
+          await fs.rm(temporary, { force: true }).catch(() => undefined)
+        }
+      })
       return state
     })
   }

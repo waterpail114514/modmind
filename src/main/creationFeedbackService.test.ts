@@ -1,13 +1,13 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { CreationFeedbackService } from './creationFeedbackService'
 import { summarizeLog } from '../shared/creationFeedback'
 import type { ProjectInfo } from '../shared/types'
 
 const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))) })
+afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))) })
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'creation-feedback-')); roots.push(root)
   return new CreationFeedbackService({ path: root, loader: 'paper', minecraftVersion: '1.20.1', namespace: 'test' } as ProjectInfo)
@@ -89,6 +89,31 @@ it('keeps explicit partial delivery after a final answer and across later turns'
   expect(await service.recover('继续', 'a')).not.toContain('实现七套卡表与展开')
 })
 
+it('retries transient state rename locks and leaves no temporary file behind', async () => {
+  const service = await fixture()
+  const originalRename = fs.rename.bind(fs)
+  let calls = 0
+  const rename = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    calls += 1
+    if (calls < 3) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM', syscall: 'rename' })
+    return originalRename(from, to)
+  })
+  await service.begin('retry-task', '重试后应当写入状态', 'c')
+  expect(rename).toHaveBeenCalledTimes(3)
+  expect((await service.state()).tasks.map(task => task.id)).toContain('retry-task')
+  expect((await fs.readdir(service.root)).filter(name => name.endsWith('.tmp'))).toEqual([])
+})
+it('keeps the previous state and removes temporary files when state replacement stays locked', async () => {
+  const service = await fixture()
+  await service.begin('existing', '原有任务', 'c')
+  const statePath = path.join(service.root, 'state.json')
+  const before = await fs.readFile(statePath, 'utf8')
+  const rename = vi.spyOn(fs, 'rename').mockRejectedValue(Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM', syscall: 'rename' }))
+  await expect(service.begin('locked', '被占用时保持旧状态', 'c')).rejects.toMatchObject({ code: 'EPERM' })
+  expect(rename).toHaveBeenCalledTimes(8)
+  expect(await fs.readFile(statePath, 'utf8')).toBe(before)
+  expect((await fs.readdir(service.root)).filter(name => name.endsWith('.tmp'))).toEqual([])
+})
 it('requires a build belonging to the requested task with the same inputs and artifact', async () => {
   const service = await fixture()
   const jar = path.join(service.project.path, 'build', 'test.jar')
