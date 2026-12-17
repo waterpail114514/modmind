@@ -73,6 +73,25 @@ it('makes combat animation and effect skills available for Java mods', async () 
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
+it('makes the YSM model workflow skill available for Java mods', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workbench-ysm-'))
+  const source = path.resolve('resources/codex-skills')
+  const target = path.join(root, 'skills')
+  const skill = 'ysm-model-creator'
+  try {
+    const project = { kind: 'mod', loader: 'fabric' } as ProjectInfo
+    expect(workbenchSkillNames(project)).toContain(skill)
+    await syncWorkbenchSkills(source, target, workbenchSkillNames(project)!)
+    expect(await fs.readFile(path.join(target, skill, 'SKILL.md'), 'utf8')).toContain('ysm-model-creator')
+    expect(await fs.readFile(path.join(target, skill, 'references', 'ysm-spec2-and-pitfalls.md'), 'utf8')).toEqual(
+      await fs.readFile(path.join(source, skill, 'references', 'ysm-spec2-and-pitfalls.md'), 'utf8'))
+    const prompt = await fs.readFile(path.join(root, 'AGENTS.md'), 'utf8')
+    expect(prompt).toContain('- ysm-model-creator：')
+    expect(workbenchSkillNames(project, true, 'inspiration')).not.toContain(skill)
+    expect(workbenchSkillNames({ ...project, loader: 'bedrock' })).not.toContain(skill)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
 it('isolates pack and module skill catalogs and removes stale bundled skills without removing custom ones', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workbench-skills-'))
   try {
