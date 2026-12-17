@@ -181,6 +181,7 @@
             "minecraft-combat-animation",
             "minecraft-combat-vfx",
             "modmind-blockbench-modeling",
+            "ysm-model-creator",
             "headless-minecraft-testing"
           ],
           "variants": [
@@ -204,6 +205,7 @@
                 "minecraft-combat-animation",
                 "minecraft-combat-vfx",
                 "modmind-blockbench-modeling",
+                "ysm-model-creator",
                 "headless-minecraft-testing"
               ]
             },
