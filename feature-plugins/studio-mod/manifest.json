@@ -181,7 +181,8 @@
             "minecraft-combat-animation",
             "minecraft-combat-vfx",
             "modmind-blockbench-modeling",
-            "headless-minecraft-testing"
+            "headless-minecraft-testing",
+            "procedural-3d-pipeline"
           ],
           "variants": [
             {
@@ -204,7 +205,8 @@
                 "minecraft-combat-animation",
                 "minecraft-combat-vfx",
                 "modmind-blockbench-modeling",
-                "headless-minecraft-testing"
+                "headless-minecraft-testing",
+                "procedural-3d-pipeline"
               ]
             },
             {
@@ -215,7 +217,8 @@
               "skills": [
                 "minecraft-content-assets",
                 "modmind-image-assets",
-                "minecraft-release"
+                "minecraft-release",
+                "procedural-3d-pipeline"
               ]
             },
             {
@@ -228,7 +231,8 @@
                 "minecraft-netease-development",
                 "minecraft-content-assets",
                 "modmind-image-assets",
-                "minecraft-release"
+                "minecraft-release",
+                "procedural-3d-pipeline"
               ]
             }
           ],

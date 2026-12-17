@@ -20,6 +20,7 @@ export const WORKBENCH_SKILL_ROUTES = [
   ['minecraft-combat-vfx', '制作或追改 Java Mod 特效，包括 Photon 刀光、像素附焰、冰晶法阵、场景光柱、故障材质和命中反馈。动作与效果共同交付时结合 minecraft-combat-animation。'],
   ['minecraft-sound-authoring', '制作、改编、试听或导出 Java Mod 的音效与音乐，或编辑声音事件；优先使用声音工作台工具，不用于仅解释声音概念。'],
   ['modmind-blockbench-modeling', '创建、修改或验收可编辑模型、UV、骨骼、动画、bbmodel。MC 风格人物按 YSM 原版造型规范制作。按用户措辞选风格与精度，多图也可做 MC 方块或粗模；补图用于核对结构。'],
+  ['procedural-3d-pipeline', '用 sculta、Python 与无头 Blender 的代码优先流程生成或改进 3D 模型，完成 PBR 纹理、lookdev、动画穿模验证和游戏/打印导出；按本机已装工具分级降级，不替代 Blockbench 的 bbmodel 交互编辑。'],
   ['modmind-image-assets', '生成或处理纹理、图标、参考图、宣传图、像素优化、去背景；复用现成图片路径不默认触发生图。'],
   ['minecraft-modpack-authoring', '组装和配置整合包、选择并安装兼容 Mod、解决包依赖、制作 FTB Quests/Patchouli 内容或优化配置；不用于 Java Mod 源码开发。'],
   ['minecraft-modpack-migration', '评估、执行或撤销整合包的版本/Loader 迁移、寻找替代 Mod、处理缺失项；不默认叠加普通整合包制作流程。'],
