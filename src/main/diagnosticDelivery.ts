@@ -112,19 +112,10 @@ export class DiagnosticAttachments {
   }
 }
 
-/** Pages are exported separately for the active window/project. Never include raw caches from the logs tree. */
-export function collectAdditionalAppLogs(collector: DiagnosticArchiveCollector, logs: string, primaryLogs: ReadonlySet<string> | 'recovery'): Promise<void> {
-  return collector.addDirectory(logs, 'app-logs', {
-    descend: relative => relative !== 'diagnostic-pages' && (primaryLogs === 'recovery' || relative !== 'diagnostic-history'),
-    include: relative => primaryLogs === 'recovery' ? /\.(?:log|json|jsonl)$/i.test(relative) : !primaryLogs.has(relative),
-    maxEntries: primaryLogs === 'recovery' ? 2000 : undefined
-  })
-}
-
 export async function exportRecoveryDiagnostics(options: { logs: string; userData: string; target: string }): Promise<string> {
   if (!path.isAbsolute(options.target) || !options.target.toLowerCase().endsWith('.zip')) throw new Error('恢复导出目标必须是 ZIP 的绝对路径')
   await collectDiagnosticArchive(options.target, async collector => {
-    await collectAdditionalAppLogs(collector, options.logs, 'recovery')
+    await collector.addDirectory(options.logs, 'app-logs', { include: file => /\.(?:log|json|jsonl)$/i.test(file), maxEntries: 2000 })
     await collector.addJson('recovery-export.json', { time: new Date().toISOString(), mode: 'without-main-window', userData: options.userData, note: '仅采集既有日志；没有创建新的应用会话标记或启动用户任务。' })
   })
   return options.target
@@ -132,8 +123,7 @@ export async function exportRecoveryDiagnostics(options: { logs: string; userDat
 
 export async function collectDiagnosticArchive(
   target: string,
-  collect: (collector: DiagnosticArchiveCollector) => Promise<Record<string, unknown> | void>,
-  options: { dedupeContent?: boolean } = {}
+  collect: (collector: DiagnosticArchiveCollector) => Promise<Record<string, unknown> | void>
 ): Promise<number> {
   let count = 0
   await streamDiagnosticArchive(target, async (write, temporary) => {
@@ -141,7 +131,7 @@ export async function collectDiagnosticArchive(
       await write(entry)
       count += 1
     }
-    const collector = new DiagnosticArchiveCollector({ excludeFiles: [target, temporary], dedupeContent: options.dedupeContent }, writeEntry)
+    const collector = new DiagnosticArchiveCollector({ excludeFiles: [target, temporary] }, writeEntry)
     const metadata = await collect(collector)
     for (const entry of collector.finalize(metadata ?? {})) await writeEntry(entry)
   })

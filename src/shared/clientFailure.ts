@@ -10,7 +10,6 @@ export function describeClientFailure(error: unknown): string {
   if (message.startsWith('快照恢复失败，自动回滚也失败。')) return rawErrorText(message)
   if (/已取消|已停止|\babort(?:ed)?\b|\bcancel(?:led|ed)\b/i.test(message)) return '操作已停止。'
   if (/ENOSPC|no space left|磁盘空间不足/i.test(message)) return '磁盘空间不足，请清理后重试。'
-  if (/\b(?:EPERM|EACCES)\b/i.test(message) && /\brename\b/i.test(message)) return '文件替换失败，请检查文件是否被占用或只读，并确认目录可写后重试。'
   if (/EACCES|EPERM|permission denied|access denied/i.test(message)) return '没有操作权限，请检查文件或目录权限。'
   if (/ENOENT|no such file|file not found/i.test(message)) return '找不到文件，请确认文件仍然存在。'
   if (/EBUSY|resource busy|being used by another process/i.test(message)) return '文件正在使用中，请关闭占用程序后重试。'

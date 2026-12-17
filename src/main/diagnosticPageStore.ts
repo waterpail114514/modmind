@@ -3,40 +3,6 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DiagnosticPageSnapshot } from '../shared/types'
 
-const MEDIA_HEADER = /data:((?:image|audio|video)\/[a-z0-9.+-]+)(?:;[a-z0-9._-]+=[a-z0-9._+-]+)*;base64,/i
-const MEDIA_URL = new RegExp(MEDIA_HEADER.source + '([a-z0-9+/]+={0,2})', 'gi')
-const SINGLE_MEDIA_URL = new RegExp('^' + MEDIA_HEADER.source + '([a-z0-9+/\\s]+={0,2})$', 'i')
-// Snapshots are serialized with outerHTML. Consume quoted values as a unit, including any literal ">".
-const TAG_OR_STYLE = /<style\b[^>]*>[\s\S]*?<\/style>|<[a-z][^"'<>]*(?:"[^"]*"[^"'<>]*|'[^']*'[^"'<>]*)*>/gi
-const ATTRIBUTE = /(\s([^\s"'<>/=]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/g
-
-function mediaMarker(_url: string, mime: string, data: string): string {
-  const payload = data.replace(/\s+/g, '')
-  const bytes = Buffer.byteLength(payload, 'base64')
-  const digest = createHash('sha256').update(payload, 'base64').digest('hex').slice(0, 16)
-  return 'modmind-omitted-media:' + mime + ';bytes=' + bytes + ';sha256=' + digest
-}
-
-/**
- * Inline media (usually a pasted screenshot) dominates diagnostic page captures.
- * Keep the rest of the DOM intact and record enough identity to correlate duplicates.
- */
-export function omitDiagnosticMediaData(html: string): string {
-  if (!MEDIA_HEADER.test(html)) return html
-  return html.replace(TAG_OR_STYLE, tag => {
-    if (!MEDIA_HEADER.test(tag)) return tag
-    if (/^<style\b/i.test(tag)) return tag.replace(MEDIA_URL, mediaMarker)
-    return tag.replace(ATTRIBUTE, (attribute, prefix: string, name: string, value: string) => {
-      if (/^(?:style|srcset|imagesrcset)$/i.test(name)) return prefix + value.replace(MEDIA_URL, mediaMarker)
-      if (!/^(?:src|href|xlink:href|poster|data|background)$/i.test(name)) return attribute
-      const quote = /^["']/.test(value) ? value[0] : ''
-      const url = (quote ? value.slice(1, -1) : value).trim()
-      const media = SINGLE_MEDIA_URL.exec(url)
-      return media ? prefix + quote + mediaMarker(media[0], media[1], media[2]) + quote : attribute
-    })
-  })
-}
-
 /** Keep the latest snapshot of every visited page on disk, rather than in the renderer heap. */
 export class DiagnosticPageStore {
   private readonly pending = new Map<string, Promise<void>>()
@@ -58,7 +24,7 @@ export class DiagnosticPageStore {
       await fs.mkdir(directory, { recursive: true })
       const temporary = `${target}.${randomUUID()}.tmp`
       try {
-        await fs.writeFile(temporary, JSON.stringify({ ...snapshot, html: omitDiagnosticMediaData(snapshot.html) }), { encoding: 'utf8', mode: 0o600 })
+        await fs.writeFile(temporary, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 })
         await fs.rename(temporary, target)
       } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
     })
@@ -74,9 +40,7 @@ export class DiagnosticPageStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     for (const name of names.sort()) {
       if (!/^[a-z0-9_-]+\.json$/i.test(name)) continue
-      const snapshot = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8')) as DiagnosticPageSnapshot
-      // Snapshots written by earlier versions may still carry inline media data.
-      yield typeof snapshot.html === 'string' ? { ...snapshot, html: omitDiagnosticMediaData(snapshot.html) } : snapshot
+      yield JSON.parse(await fs.readFile(path.join(directory, name), 'utf8')) as DiagnosticPageSnapshot
     }
   }
 }

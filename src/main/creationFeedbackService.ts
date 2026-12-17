@@ -11,7 +11,6 @@ import { projectSearchFiles } from './projectSearch'
 import { artifactHash, buildInputFingerprint } from './creationBuildEvidence'
 import { beginCreationTarget, checkCreationTarget, finishCreationTarget, resolveCreationTarget } from './creationTargets'
 import { isModpackInstallRequest } from './smartWorkflow'
-import { retryTransientFileLock } from './fileLockRetry'
 
 const empty = (): CreationState => ({ revision: 0, requirements: [], logs: [], builds: [], checks: [], tasks: [] })
 const lanes = new Map<string, SerialState>()
@@ -24,7 +23,7 @@ export class CreationFeedbackService {
   readonly root: string
   constructor(readonly project: ProjectInfo) { this.root = path.join(project.path, project.toolDataDirectory ?? '.modmind', 'creation') }
   async state(): Promise<CreationState> {
-    return retryTransientFileLock(() => fs.readFile(path.join(this.root, 'state.json'), 'utf8')).then(text => JSON.parse(text) as CreationState).catch(error => {
+    return fs.readFile(path.join(this.root, 'state.json'), 'utf8').then(text => JSON.parse(text) as CreationState).catch(error => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty()
       throw error
     })
@@ -39,19 +38,9 @@ export class CreationFeedbackService {
     return lanes.get(key)!.run(async () => {
       const state = await this.state(); await action(state); state.revision++
       await fs.mkdir(this.root, { recursive: true })
-      const target = path.join(this.root, 'state.json')
-      const payload = JSON.stringify(state)
-      // Windows can briefly reject replacing state.json while scanners or sync clients hold it open.
-      await retryTransientFileLock(async () => {
-        const temporary = path.join(this.root, `${randomUUID()}.tmp`)
-        try {
-          await fs.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-          await fs.rename(temporary, target)
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await fs.rm(temporary, { force: true }).catch(() => undefined)
-          throw error
-        }
-      })
+      const temporary = path.join(this.root, `${randomUUID()}.tmp`)
+      await fs.writeFile(temporary, JSON.stringify(state), 'utf8')
+      await fs.rename(temporary, path.join(this.root, 'state.json'))
       return state
     })
   }
