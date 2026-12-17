@@ -13,6 +13,9 @@ describe('client failure presentation', () => {
     expect(describeClientFailure(new Error('ENOENT: no such file or directory C:\\private\\project.json'))).toBe('找不到文件，请确认文件仍然存在。')
     expect(describeClientFailure('unexpected provider payload\n' + 'x'.repeat(300))).toBe('unexpected provider payload\n' + 'x'.repeat(300))
     expect(describeClientFailure('HTTP 503: <html>upstream unavailable</html>')).toBe('服务暂时不可用，请稍后重试。')
+    expect(describeClientFailure("Error invoking remote method 'ai:createCode': Error: EPERM: operation not permitted, rename 'state.tmp' -> 'state.json'")).toBe('文件替换失败，请检查文件是否被占用或只读，并确认目录可写后重试。')
+    expect(describeClientFailure('EACCES: permission denied, rename')).toContain('文件替换失败')
+    expect(describeClientFailure('EPERM: operation not permitted')).toBe('没有操作权限，请检查文件或目录权限。')
   })
 
   it('retains the unknown cause and request ID while redacting credentials, including after IPC presentation twice', () => {
