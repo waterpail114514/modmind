@@ -16,7 +16,7 @@ import { fetchDeviceModelCatalog } from './deviceModelCatalogApi'
 import { manageModpackLock } from './modpackLockService'
 import { installEditContextMenu } from './editContextMenu'
 import { collectDiagnosticEvidence } from './diagnosticEvidence'
-import { DiagnosticPageStore } from './diagnosticPageStore'
+import { DiagnosticPageStore, omitDiagnosticMediaData } from './diagnosticPageStore'
 import { installRendererRecovery } from './rendererRecovery'
 import { diagnosticValue } from './diagnosticContext'
 import { installNetworkDiagnostics } from './networkDiagnostics'
@@ -4687,7 +4687,7 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
       if (!page || typeof page !== 'object' || typeof page.view !== 'string' || typeof page.html !== 'string') continue
       const view = page.view.trim().replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '')
       if (!view || pageNames.has(view)) continue
-      const html = redactDiagnosticText(page.html)
+      const html = redactDiagnosticText(omitDiagnosticMediaData(page.html))
       if (!html.trim()) continue
       const archiveName = `pages/${view}.html`
       pageNames.add(view)
@@ -4754,7 +4754,7 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
     await collector.addDirectory(path.join(userData, 'server-pack-creator'), 'app-runtime/server-pack-creator', { include: (relative) => /\.(?:log|json)$/i.test(relative) })
     await collector.addDirectory(app.getPath('logs'), 'app-logs', { include: relative => !primaryLogs.has(relative) && !relative.startsWith('diagnostic-history/'), descend: relative => relative !== 'diagnostic-history' })
     return { journal: diagnosticJournal.status() }
-  })
+  }, { dedupeContent: true })
   diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'success', message: `Diagnostic archive exported with ${entryCount} files`, data: { target: result.filePath, entries: entryCount } })
   return result.filePath
   } catch (error) {

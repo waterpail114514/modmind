@@ -86,6 +86,34 @@ describe('DiagnosticArchiveCollector', () => {
     expect(report.totals.archiveBytes).toBeGreaterThan(160 * 1024 * 1024)
   }, 30_000)
 
+  it('records byte-identical evidence by reference when content dedupe is enabled', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-dedupe-'))
+    temporaryRoots.push(root)
+    const archiveBytes = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03, 0x00])
+    const primary = path.join(root, 'primary.snapshot.gz')
+    const mirror = path.join(root, 'mirror.snapshot.gz')
+    const other = path.join(root, 'other.snapshot.gz')
+    await fs.writeFile(primary, archiveBytes)
+    await fs.writeFile(mirror, archiveBytes)
+    await fs.writeFile(other, Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x04, 0x05, 0x06, 0x00]))
+    const collector = new DiagnosticArchiveCollector({ dedupeContent: true })
+    const first = 'project/evidence/workbench-store/a/revisions/1.snapshot.gz'
+    const second = 'app-runtime/project-evidence/workbench-mirror/a/revisions/1.snapshot.gz'
+    await collector.addFile(primary, first)
+    await collector.addFile(mirror, second)
+    await collector.addFile(other, 'project/evidence/workbench-store/a/revisions/2.snapshot.gz')
+    const entries = collector.finalize()
+    expect(entries.filter(entry => entry.name.endsWith('.snapshot.gz')).map(entry => entry.name)).toEqual([
+      'project/evidence/workbench-store/a/revisions/1.snapshot.gz',
+      'project/evidence/workbench-store/a/revisions/2.snapshot.gz'
+    ])
+    expect(reportFrom(entries)).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ archiveName: first, status: 'collected' }),
+      expect.objectContaining({ archiveName: second, status: 'skipped', duplicateOf: first, reason: expect.stringContaining('identical content') }),
+      expect.objectContaining({ archiveName: 'project/evidence/workbench-store/a/revisions/2.snapshot.gz', status: 'collected' })
+    ]) })
+  })
+
   it('preserves an existing ZIP and cleans up staging after collection fails', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-export-failure-'))
     temporaryRoots.push(root)

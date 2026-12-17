@@ -3,6 +3,24 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DiagnosticPageSnapshot } from '../shared/types'
 
+const INLINE_MEDIA_DATA = /data:(?:image|audio|video)\/[a-z0-9.+-]+;base64,[a-z0-9+/=\s]+/gi
+
+/**
+ * Inline media (usually a pasted screenshot) dominates diagnostic page captures.
+ * Keep the rest of the DOM intact and record enough identity to correlate duplicates.
+ */
+export function omitDiagnosticMediaData(html: string): string {
+  return html.replace(INLINE_MEDIA_DATA, (match) => {
+    const headerEnd = match.indexOf(',')
+    const mime = match.slice('data:'.length, match.indexOf(';'))
+    const payload = match.slice(headerEnd + 1).replace(/\s+/g, '')
+    const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0
+    const bytes = Math.max(0, Math.floor(payload.length * 3 / 4) - padding)
+    const digest = createHash('sha256').update(payload).digest('hex').slice(0, 16)
+    return `modmind-omitted-media:${mime};bytes=${bytes};sha256=${digest}`
+  })
+}
+
 /** Keep the latest snapshot of every visited page on disk, rather than in the renderer heap. */
 export class DiagnosticPageStore {
   private readonly pending = new Map<string, Promise<void>>()
@@ -24,7 +42,7 @@ export class DiagnosticPageStore {
       await fs.mkdir(directory, { recursive: true })
       const temporary = `${target}.${randomUUID()}.tmp`
       try {
-        await fs.writeFile(temporary, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 })
+        await fs.writeFile(temporary, JSON.stringify({ ...snapshot, html: omitDiagnosticMediaData(snapshot.html) }), { encoding: 'utf8', mode: 0o600 })
         await fs.rename(temporary, target)
       } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
     })
@@ -40,7 +58,9 @@ export class DiagnosticPageStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     for (const name of names.sort()) {
       if (!/^[a-z0-9_-]+\.json$/i.test(name)) continue
-      yield JSON.parse(await fs.readFile(path.join(directory, name), 'utf8')) as DiagnosticPageSnapshot
+      const snapshot = JSON.parse(await fs.readFile(path.join(directory, name), 'utf8')) as DiagnosticPageSnapshot
+      // Snapshots written by earlier versions may still carry inline media data.
+      yield typeof snapshot.html === 'string' ? { ...snapshot, html: omitDiagnosticMediaData(snapshot.html) } : snapshot
     }
   }
 }

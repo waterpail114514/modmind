@@ -123,7 +123,8 @@ export async function exportRecoveryDiagnostics(options: { logs: string; userDat
 
 export async function collectDiagnosticArchive(
   target: string,
-  collect: (collector: DiagnosticArchiveCollector) => Promise<Record<string, unknown> | void>
+  collect: (collector: DiagnosticArchiveCollector) => Promise<Record<string, unknown> | void>,
+  options: { dedupeContent?: boolean } = {}
 ): Promise<number> {
   let count = 0
   await streamDiagnosticArchive(target, async (write, temporary) => {
@@ -131,7 +132,7 @@ export async function collectDiagnosticArchive(
       await write(entry)
       count += 1
     }
-    const collector = new DiagnosticArchiveCollector({ excludeFiles: [target, temporary] }, writeEntry)
+    const collector = new DiagnosticArchiveCollector({ excludeFiles: [target, temporary], dedupeContent: options.dedupeContent }, writeEntry)
     const metadata = await collect(collector)
     for (const entry of collector.finalize(metadata ?? {})) await writeEntry(entry)
   })
