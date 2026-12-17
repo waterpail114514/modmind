@@ -16,7 +16,7 @@ import { fetchDeviceModelCatalog } from './deviceModelCatalogApi'
 import { manageModpackLock } from './modpackLockService'
 import { installEditContextMenu } from './editContextMenu'
 import { collectDiagnosticEvidence } from './diagnosticEvidence'
-import { DiagnosticPageStore } from './diagnosticPageStore'
+import { DiagnosticPageStore, omitDiagnosticMediaData } from './diagnosticPageStore'
 import { installRendererRecovery } from './rendererRecovery'
 import { diagnosticValue } from './diagnosticContext'
 import { installNetworkDiagnostics } from './networkDiagnostics'
@@ -24,7 +24,7 @@ import { readDiagnosticState, setContributionDiagnosticProvider } from './diagno
 import { ContributionService } from './contributionService'
 import { verifiedDiagnosticWrite } from './diagnosticFiles'
 import { osCrashEvidence } from './osCrashEvidence'
-import { DiagnosticAttachments, diagnosticExportOptions, exportRecoveryDiagnostics, collectDiagnosticArchive } from './diagnosticDelivery'
+import { DiagnosticAttachments, diagnosticExportOptions, exportRecoveryDiagnostics, collectDiagnosticArchive, collectAdditionalAppLogs } from './diagnosticDelivery'
 import type { DiagnosticExportOptions } from '../shared/diagnostics'
 import { AiRunClock, publishRunClocks, suspendRunClocks } from './aiRunClock'
 import { crashReporter, powerMonitor } from 'electron'
@@ -4687,7 +4687,7 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
       if (!page || typeof page !== 'object' || typeof page.view !== 'string' || typeof page.html !== 'string') continue
       const view = page.view.trim().replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '')
       if (!view || pageNames.has(view)) continue
-      const html = redactDiagnosticText(page.html)
+      const html = redactDiagnosticText(omitDiagnosticMediaData(page.html))
       if (!html.trim()) continue
       const archiveName = `pages/${view}.html`
       pageNames.add(view)
@@ -4752,9 +4752,9 @@ async function exportDiagnosticLogs(pageSnapshots: DiagnosticPageSnapshot[] = []
     await collector.addJson('app-runtime/minecraft-cache-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'minecraft-runtime')))
     await collector.addJson('app-runtime/server-pack-creator-summary.json', await summarizeDiagnosticDirectory(path.join(userData, 'server-pack-creator')))
     await collector.addDirectory(path.join(userData, 'server-pack-creator'), 'app-runtime/server-pack-creator', { include: (relative) => /\.(?:log|json)$/i.test(relative) })
-    await collector.addDirectory(app.getPath('logs'), 'app-logs', { include: relative => !primaryLogs.has(relative) && !relative.startsWith('diagnostic-history/'), descend: relative => relative !== 'diagnostic-history' })
+    await collectAdditionalAppLogs(collector, app.getPath('logs'), primaryLogs)
     return { journal: diagnosticJournal.status() }
-  })
+  }, { dedupeContent: true })
   diagnosticJournal.record({ subsystem: 'diagnostics', operation: 'export', phase: 'success', message: `Diagnostic archive exported with ${entryCount} files`, data: { target: result.filePath, entries: entryCount } })
   return result.filePath
   } catch (error) {

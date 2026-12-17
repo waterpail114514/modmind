@@ -4,7 +4,7 @@ import path from 'node:path'
 import extractZip from 'extract-zip'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DiagnosticArchiveCollector, summarizeDiagnosticDirectory } from './diagnosticArchive'
-import { collectDiagnosticArchive } from './diagnosticDelivery'
+import { collectDiagnosticArchive, collectAdditionalAppLogs, exportRecoveryDiagnostics } from './diagnosticDelivery'
 
 const temporaryRoots: string[] = []
 
@@ -85,6 +85,83 @@ describe('DiagnosticArchiveCollector', () => {
     ]) })
     expect(report.totals.archiveBytes).toBeGreaterThan(160 * 1024 * 1024)
   }, 30_000)
+
+  it('records byte-identical evidence by reference when content dedupe is enabled', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-dedupe-'))
+    temporaryRoots.push(root)
+    const archiveBytes = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03, 0x00])
+    const primary = path.join(root, 'primary.snapshot.gz')
+    const mirror = path.join(root, 'mirror.snapshot.gz')
+    const other = path.join(root, 'other.snapshot.gz')
+    await fs.writeFile(primary, archiveBytes)
+    await fs.writeFile(mirror, archiveBytes)
+    await fs.writeFile(other, Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x04, 0x05, 0x06, 0x00]))
+    const collector = new DiagnosticArchiveCollector({ dedupeContent: true })
+    const first = 'project/evidence/workbench-store/a/revisions/1.snapshot.gz'
+    const second = 'app-runtime/project-evidence/workbench-mirror/a/revisions/1.snapshot.gz'
+    await collector.addFile(primary, first)
+    await collector.addFile(mirror, second)
+    await collector.addFile(other, 'project/evidence/workbench-store/a/revisions/2.snapshot.gz')
+    const entries = collector.finalize()
+    expect(entries.filter(entry => entry.name.endsWith('.snapshot.gz')).map(entry => entry.name)).toEqual([
+      'project/evidence/workbench-store/a/revisions/1.snapshot.gz',
+      'project/evidence/workbench-store/a/revisions/2.snapshot.gz'
+    ])
+    expect(reportFrom(entries)).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ archiveName: first, status: 'collected' }),
+      expect.objectContaining({ archiveName: second, status: 'skipped', duplicateOf: first, reason: expect.stringContaining('identical content') }),
+      expect.objectContaining({ archiveName: 'project/evidence/workbench-store/a/revisions/2.snapshot.gz', status: 'collected' })
+    ]) })
+  })
+
+  it('keeps per-source offsets and capture times when only the complete JSONL records match', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-offsets-'))
+    temporaryRoots.push(root)
+    const row = '{"row":1}\n'
+    const target = path.join(root, 'support.zip')
+    const logs = [row, row + '{"row":2', '{"row":0}\n' + row]
+    await collectDiagnosticArchive(target, async collector => {
+      for (const [index, text] of logs.entries()) {
+        const name = index + '.jsonl'
+        await fs.writeFile(path.join(root, name), text)
+        await collector.addFile(path.join(root, name), name, index === 2 ? row.length : undefined)
+      }
+    }, { dedupeContent: true })
+    const dir = path.join(root, 'unpacked')
+    await extractZip(target, { dir })
+    expect((await fs.readdir(dir)).sort()).toEqual(['0.jsonl', 'collection-report.json'])
+    expect(await fs.readFile(path.join(dir, '0.jsonl'), 'utf8')).toBe(row)
+    const report = JSON.parse(await fs.readFile(path.join(dir, 'collection-report.json'), 'utf8'))
+    const duplicate = { status: 'skipped', duplicateOf: '0.jsonl', capturedAt: expect.any(String), truncated: true }
+    expect(report.items).toMatchObject([
+      { archiveName: '0.jsonl', status: 'collected', size: 10, startOffset: 0, endOffset: 10, truncated: false },
+      { ...duplicate, archiveName: '1.jsonl', size: 18, startOffset: 0, endOffset: 10 },
+      { ...duplicate, archiveName: '2.jsonl', size: 20, startOffset: 10, endOffset: 20 }
+    ])
+  })
+
+  it('leaves raw page caches out of normal and recovery ZIPs while retaining ordinary logs', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-cache-'))
+    temporaryRoots.push(root)
+    const logs = path.join(root, 'logs')
+    const cache = path.join(logs, 'diagnostic-pages', 'old-session', '2', 'other-project')
+    await fs.mkdir(cache, { recursive: true })
+    await fs.writeFile(path.join(cache, 'editor.json'), '{"html":"<img src=data:image/png;base64,QUJD>"}')
+    await fs.writeFile(path.join(logs, 'startup.log'), 'startup failure')
+    await fs.mkdir(path.join(logs, 'diagnostic-history'))
+    await fs.writeFile(path.join(logs, 'diagnostic-history', 'today.jsonl'), '{}\n')
+    for (const mode of ['normal', 'recovery']) {
+      const target = path.join(root, mode + '.zip')
+      if (mode === 'recovery') await exportRecoveryDiagnostics({ logs, userData: root, target })
+      else await collectDiagnosticArchive(target, collector => collectAdditionalAppLogs(collector, logs, new Set()))
+      const dir = path.join(root, mode)
+      await extractZip(target, { dir })
+      const files = await fs.readdir(path.join(dir, 'app-logs'))
+      expect(files).not.toContain('diagnostic-pages')
+      expect(files.includes('diagnostic-history')).toBe(mode === 'recovery')
+      expect(await fs.readFile(path.join(dir, 'app-logs', 'startup.log'), 'utf8')).toBe('startup failure')
+    }
+  })
 
   it('preserves an existing ZIP and cleans up staging after collection fails', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'modmind-diagnostic-export-failure-'))

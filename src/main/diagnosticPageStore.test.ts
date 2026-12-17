@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { DiagnosticPageStore } from './diagnosticPageStore'
+import { DiagnosticPageStore, omitDiagnosticMediaData } from './diagnosticPageStore'
 import type { DiagnosticPageSnapshot } from '../shared/types'
 
 const roots: string[] = []
@@ -46,6 +47,53 @@ it('serializes updates to a page without retaining stale snapshots after the lat
   await Promise.all(Array.from({ length: 20 }, (_, index) => store.save(1, snapshot('code', 'project-a', `revision-${index}`))))
   expect(await read(store)).toEqual([expect.objectContaining({ html: 'revision-19' })])
   await expect(store.save(1, snapshot('../outside'))).rejects.toThrow('无效')
+})
+
+it('omits inline base64 media from stored captures and from legacy files on read', async () => {
+  const { store, root } = await setup()
+  const payload = Buffer.from('a fake screenshot payload for the diagnostic store').toString('base64')
+  const html = `<html><body><img alt="chart" src="data:image/png;base64,${payload}"><p>after-image</p></body></html>`
+  await store.save(1, snapshot('code', 'project-a', html))
+  const [saved] = await read(store)
+  expect(saved.html).toContain('alt="chart"')
+  expect(saved.html).toContain('<p>after-image</p>')
+  expect(saved.html).not.toContain(payload)
+  expect(saved.html).toMatch(/modmind-omitted-media:image\/png;bytes=\d+;sha256=[0-9a-f]{16}/)
+  expect(saved.state).toEqual({ projectPath: 'project-a', editorDirty: true })
+
+  const scope = createHash('sha256').update('project-a').digest('hex')
+  const directory = path.join(root, '1', scope)
+  const stored = await fs.readFile(path.join(directory, 'code.json'), 'utf8')
+  expect(stored).not.toContain(payload)
+  await fs.writeFile(path.join(directory, 'legacy.json'), JSON.stringify(snapshot('legacy', 'project-a', html)))
+  const legacy = (await read(store)).find(page => page.view === 'legacy')
+  expect(legacy?.html).not.toContain(payload)
+  expect(legacy?.html).toContain('<p>after-image</p>')
+  expect(omitDiagnosticMediaData(html)).toBe(saved.html)
+})
+
+it('keeps literal data URLs and the following diagnostic text in text nodes and form controls', () => {
+  const text = 'data:image/png;base64,QUJD\nBuild failed at line 42: error'
+  const html = '<pre>' + text + '</pre><textarea>' + text + '</textarea><input value="' + text + '">'
+  expect(omitDiagnosticMediaData(html)).toBe(html)
+})
+
+it('bounds media replacements to their own URLs in attributes, source lists and CSS', () => {
+  const html = '<img src="data:image/png;base64,QU\nJD" srcset="data:image/png;base64,QUJD 1x, icon.png 2x">' +
+    '<video poster=" data:image/jpeg;base64,QQ== " src=\'data:video/mp4;base64,QUI=\'></video>' +
+    '<div style="background:url(&quot;data:image/png;base64,QUJD&quot;)">after</div>' +
+    '<style>b{background:url(data:image/png;base64,QUJD)}</style><audio src=data:audio/wav;base64,QUJD></audio>' +
+    '<a href="data:text/plain;base64,QUJD">download</a>'
+  const result = omitDiagnosticMediaData(html)
+  const marker = 'modmind-omitted-media:image/png;bytes=3;sha256=b5d4045c3f466fa9'
+  expect(result).toContain('<img src="' + marker + '" srcset="' + marker + ' 1x, icon.png 2x">')
+  expect(result).toContain('image/jpeg;bytes=1;')
+  expect(result).toContain('video/mp4;bytes=2;')
+  expect(result).toContain('url(&quot;' + marker + '&quot;)">after')
+  expect(result).toContain('url(' + marker + ')}</style>')
+  expect(result).toContain('audio/wav;bytes=3;')
+  expect(result).toContain('href="data:text/plain;base64,QUJD"')
+  expect(omitDiagnosticMediaData(result)).toBe(result)
 })
 
 it('reports a disk failure and can retry after the storage becomes writable', async () => {

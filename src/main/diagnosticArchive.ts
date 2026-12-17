@@ -1,5 +1,6 @@
 import { expandJournalLine } from './conversationJournalCodec'
 import { formatJournalExcerpt } from './readableWorkbenchJournal'
+import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { redactDiagnosticText } from './diagnosticLog'
@@ -16,6 +17,7 @@ export interface DiagnosticCollectionItem {
   size?: number
   modifiedAt?: string
   reason?: string
+  duplicateOf?: string
   capturedAt?: string
   startOffset?: number
   endOffset?: number
@@ -26,6 +28,8 @@ interface DiagnosticArchiveCollectorOptions {
   maxFileBytes?: number
   maxFiles?: number
   excludeFiles?: string[]
+  /** Record byte-identical evidence by reference instead of archiving another copy. */
+  dedupeContent?: boolean
 }
 
 interface AddDirectoryOptions {
@@ -127,9 +131,11 @@ function archivePath(value: string): string {
 export class DiagnosticArchiveCollector {
   private readonly maxFileBytes: number
   private readonly maxFiles: number
+  private readonly dedupeContent: boolean
   private readonly archiveEntries: DiagnosticArchiveEntry[] = []
   private readonly excludedFiles: Set<string>
   private readonly names = new Set<string>()
+  private readonly archivedContent = new Map<string, string>()
   private readonly collectionItems: DiagnosticCollectionItem[] = []
   private totalBytes = 0
   private readonly collectionStartedAt = new Date().toISOString()
@@ -137,6 +143,7 @@ export class DiagnosticArchiveCollector {
   constructor(options: DiagnosticArchiveCollectorOptions = {}, private readonly writeEntry?: (entry: DiagnosticArchiveEntry) => Promise<void>) {
     this.maxFileBytes = Math.max(64 * 1024, options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES)
     this.maxFiles = Math.max(10, options.maxFiles ?? DEFAULT_MAX_FILES)
+    this.dedupeContent = options.dedupeContent === true
     this.excludedFiles = new Set(options.excludeFiles?.map(filePathKey))
   }
 
@@ -232,17 +239,33 @@ export class DiagnosticArchiveCollector {
       this.collectionItems.push({ archiveName: safeName, status: 'error', size: stat.size, modifiedAt: stat.mtime.toISOString(), reason: redactDiagnosticText(error instanceof Error ? error.message : String(error)) })
       return
     }
-    await this.store(safeName, output)
-    if (readingCopy) await this.addBuffer(safeName.replace(/\.jsonl$/i, '.readable.txt'), Buffer.from(readingCopy))
-    this.collectionItems.push({
+    const sourceInfo = {
       archiveName: safeName,
-      status: 'collected',
       size: snapshot.originalSize,
       modifiedAt: stat.mtime.toISOString(),
       capturedAt: snapshot.capturedAt,
       startOffset: snapshot.startOffset,
       endOffset: snapshot.endOffset,
-      truncated: snapshot.truncated,
+      truncated: snapshot.truncated
+    }
+    let digest = ''
+    if (this.dedupeContent) {
+      digest = createHash('sha256').update(output).digest('hex')
+      const original = this.archivedContent.get(digest)
+      if (original) {
+        this.collectionItems.push({
+          ...sourceInfo, status: 'skipped',
+          reason: `identical content already archived as ${original}`, duplicateOf: original
+        })
+        return
+      }
+    }
+    await this.store(safeName, output)
+    if (digest) this.archivedContent.set(digest, safeName)
+    if (readingCopy) await this.addBuffer(safeName.replace(/\.jsonl$/i, '.readable.txt'), Buffer.from(readingCopy))
+    this.collectionItems.push({
+      ...sourceInfo,
+      status: 'collected',
       ...(snapshot.truncated ? { reason: `included complete records within ${byteLimit} bytes; omitted bytes are described by startOffset/endOffset` } : {})
     })
   }

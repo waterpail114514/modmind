@@ -69,7 +69,8 @@
     "projectPath",
     "conversationId",
     "features",
-    "requestedSelection"
+    "requestedSelection",
+    "request"
   ],
   "ai:steer": [
     "projectPath",
@@ -210,8 +211,8 @@
   "conversations:generateTitle": [
     "projectPath",
     "conversationId",
-    "userText",
-    "answer",
+    "_userText",
+    "_answer",
     "backend",
     "modelSelection"
   ],
@@ -224,6 +225,11 @@
     "projectPath",
     "surface",
     "includeArchived"
+  ],
+  "conversations:move": [
+    "sourcePath",
+    "targetPath",
+    "id"
   ],
   "conversations:pin": [
     "projectPath",
@@ -275,6 +281,12 @@
     "view",
     "title"
   ],
+  "conversations:turnPreviews": [
+    "projectPath",
+    "conversationId",
+    "generation",
+    "anchors"
+  ],
   "decompile:cancel": [
     "jarPath"
   ],
@@ -320,7 +332,6 @@
   "dependencies:versions": [
     "projectId"
   ],
-  "device:getModelPolicy": [],
   "device:getModelCatalog": [
     "force",
     "cached"
@@ -395,6 +406,9 @@
   "external-agents:saveProfile": [
     "input"
   ],
+  "external-agents:scanLocal": [
+    "readOnly"
+  ],
   "external-agents:setActiveProfile": [
     "id"
   ],
@@ -463,7 +477,8 @@
     "undo"
   ],
   "inspiration:listModels": [
-    "backend"
+    "backend",
+    "codexProfileId"
   ],
   "inspiration:readEvidence": [
     "projectPath",
