@@ -18,6 +18,7 @@ import { AiNoticeDetails } from './AiNoticeDetails'
 import WorkbenchFeatureControls from './WorkbenchFeatureControls'
 import ProjectKnowledgeButton from './ProjectKnowledgeButton'
 import UserSkillsDialog from './UserSkillsDialog'
+import StagedPlanPanel from './StagedPlanPanel'
 import type { WorkbenchFeatures } from '../../../shared/workbenchFeatures'
 /**
  * Copyright 2025 AionUi (aionui.com)
@@ -57,6 +58,7 @@ import {
   Download,
   Gamepad2,
   History,
+  ListTodo,
   LoaderCircle,
   Pin,
   PinOff,
@@ -379,6 +381,7 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
   const conversationTitle = activeConversation?.title ?? '选择对话'
   const legacyBeginnerConversation = activeConversation?.agentMode === 'beginner'
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const [stagedPlansOpen, setStagedPlansOpen] = useState(false)
   const [conversationPickerOpen, setConversationPickerOpen] = useState(false)
   useWorkbenchPopover(workbenchRef, conversationPickerOpen, setConversationPickerOpen, '.agent-conversation-menu', '.agent-conversation-picker > button')
   useLayoutEffect(() => {
@@ -522,6 +525,7 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
           <MoreActions label="工作台更多操作">
             <button type="button" onClick={props.onSnapshot}><History size={15} />保存版本</button>
             <button type="button" onClick={() => setSkillsOpen(true)}><BookOpen size={15} />Skills</button>
+            <button type="button" onClick={() => setStagedPlansOpen(true)}><ListTodo size={15} />待办工程</button>
             {modpack ? <button type="button" disabled={props.projectWriting || props.building} onClick={props.onExportServerPack}><Archive size={15} />导出服务端包</button> : null}
             <button type="button" onClick={props.onRename}><Pencil size={14} />重命名项目</button>
           </MoreActions>
@@ -556,5 +560,6 @@ export default function AgentWorkbench(props: AgentWorkbenchProps): React.JSX.El
 
     {conversationDeleteDialog}
     {skillsOpen ? <UserSkillsDialog onClose={() => setSkillsOpen(false)} /> : null}
+    {stagedPlansOpen ? <StagedPlanPanel projectPath={project.path} onClose={() => setStagedPlansOpen(false)} /> : null}
   </div>
 }

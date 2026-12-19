@@ -1,0 +1,45 @@
+.staged-plan-panel { position: fixed; top: 56px; right: 16px; bottom: 16px; width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px; box-sizing: border-box; border: 1px solid var(--agent-fill-3); border-radius: 8px; background: var(--agent-surface); color: var(--agent-text-1); font-size: 13px; overflow: hidden; z-index: 40; box-shadow: 0 8px 30px color-mix(in srgb, var(--theme-shadow) 25%, transparent); }
+.staged-plan-panel button { font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--agent-fill-3); border-radius: 5px; background: transparent; color: var(--agent-text-2); cursor: pointer; }
+.staged-plan-panel button:hover:not(:disabled) { background: var(--agent-fill-1); color: var(--agent-text-1); }
+.staged-plan-panel button:disabled { opacity: 0.5; cursor: default; }
+.staged-plan-panel button.staged-plan-primary { border-color: var(--agent-primary); color: var(--agent-primary); }
+.staged-plan-panel textarea, .staged-plan-panel input:not([type='checkbox']) { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--agent-fill-3); border-radius: 4px; background: var(--agent-fill-1); color: var(--agent-text-1); font: inherit; font-size: 12px; }
+.staged-plan-panel textarea { resize: vertical; min-height: 60px; }
+.staged-plan-panel label { display: flex; flex-direction: column; gap: 4px; color: var(--agent-text-3); font-size: 11px; }
+.staged-plan-panel label.staged-plan-toggle { flex-direction: row; align-items: center; gap: 6px; color: var(--agent-text-2); font-size: 12px; }
+.staged-plan-panel input[type='checkbox'] { accent-color: var(--agent-primary); }
+.staged-plan-header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+.staged-plan-header strong { font-size: 14px; }
+.staged-plan-header-actions { display: flex; gap: 4px; }
+.staged-plan-error { margin: 0; padding: 6px 8px; border-radius: 4px; background: color-mix(in srgb, var(--theme-danger) 12%, transparent); color: var(--theme-danger); font-size: 12px; overflow-wrap: anywhere; }
+.staged-plan-notice { margin: 0; padding: 6px 8px; border-radius: 4px; background: var(--agent-fill-1); color: var(--agent-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.staged-plan-empty { display: flex; flex-direction: column; gap: 10px; color: var(--agent-text-3); }
+.staged-plan-empty p { margin: 0; line-height: 1.6; }
+.staged-plan-create { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--agent-fill-3); border-radius: 6px; }
+.staged-plan-row { display: flex; gap: 8px; }
+.staged-plan-list { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+.staged-plan-list > button.active { background: var(--agent-fill-2); color: var(--agent-primary); }
+.staged-plan-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.staged-plan-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.staged-plan-meta strong { margin-right: auto; overflow-wrap: anywhere; }
+.staged-plan-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.staged-plan-stage { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--agent-fill-3); border-radius: 6px; }
+.staged-plan-stage.status-running, .staged-plan-stage.status-reviewing, .staged-plan-stage.status-repairing { border-color: var(--agent-primary); }
+.staged-plan-stage.status-held { border-color: var(--theme-danger); }
+.staged-plan-stage.status-done, .staged-plan-stage.status-skipped { opacity: 0.72; }
+.staged-plan-stage-head { display: flex; align-items: center; gap: 6px; }
+.staged-plan-index { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--agent-fill-2); color: var(--agent-text-2); font-size: 11px; flex-shrink: 0; }
+.staged-plan-title { font-weight: 500; overflow-wrap: anywhere; }
+.staged-plan-badge { margin-left: auto; font-size: 11px; color: var(--agent-text-3); white-space: nowrap; }
+.staged-plan-prompt { margin: 0; color: var(--agent-text-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 96px; overflow: hidden; }
+.staged-plan-acceptance, .staged-plan-paused { margin: 0; font-size: 11px; color: var(--agent-text-3); overflow-wrap: anywhere; }
+.staged-plan-paused { color: var(--theme-danger); }
+.staged-plan-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.staged-plan-edit { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.staged-plan-reviews, .staged-plan-summary { font-size: 11px; color: var(--agent-text-3); }
+.staged-plan-reviews ul { margin: 4px 0 0; padding-left: 16px; }
+.staged-plan-summary pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; }
+.staged-plan-add-stage { align-self: flex-start; }
+@media (max-width: 640px) {
+  .staged-plan-panel { top: 8px; right: 8px; bottom: 8px; width: calc(100vw - 16px); }
+}
