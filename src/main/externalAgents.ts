@@ -171,6 +171,8 @@ export interface ExternalAgentBridgeHandlers {
   setIntent: (intent: 'engineering' | 'informational', reason: string) => Promise<unknown>
   applyEdits: (edits: unknown[]) => Promise<unknown>
   updateTodo: (tasks: unknown[]) => Promise<unknown>
+  /** Stage review verdict from `modmind_stage_review`, wired only while a staged plan stage runs. */
+  stageReview?: (input: Record<string, unknown>) => Promise<unknown>
   mappingsSearch?: (query: string, limit?: number) => Promise<unknown>
   mappingsClass?: (className: string, memberQuery?: string) => Promise<unknown>
   dependencySearch?: (query: string, offset?: number) => Promise<unknown>
@@ -1845,7 +1847,7 @@ const READ_ONLY_DENIED_ACTIONS = new Set([
   'studio_adopt',
   'modpack_delegate_module',
   'resource_pack_operation', 'server_operation', 'sound_create',
-  'rename_project', 'set_intent', 'apply_edits', 'update_todo', 'dependency_install', 'maven_dependency_install', 'addon_prepare', 'addon_import', 'addon_link_project',
+  'rename_project', 'set_intent', 'apply_edits', 'update_todo', 'stage_review', 'dependency_install', 'maven_dependency_install', 'addon_prepare', 'addon_import', 'addon_link_project',
   'test_matrix', 'build_project', 'cancel_build', 'test_minecraft', 'modpack_apply_plan', 'modpack_download_content',
   'snapshot_delete', 'modpack_migration_apply', 'modpack_migration_undo',
   'modpack_write_ftb_quest', 'modpack_write_patchouli_book', 'modpack_apply_keybinds',
@@ -2095,6 +2097,7 @@ const tools = [
   {name:'modmind_set_intent', description:'Optionally label the current task as engineering or informational so ModMind can present better progress text.', inputSchema:{type:'object',properties:{intent:{type:'string',enum:['engineering','informational']},reason:{type:'string'}},required:['intent','reason']}, annotations:safeStateChange},
   {name:'modmind_apply_edits', description:'Convenience tool for exact project-relative text edits. Native Codex file tools are also available. For an existing file, oldText must match exactly once. To create a new file, omit oldText or pass an empty string.', inputSchema:{type:'object',properties:{edits:{type:'array',minItems:1,items:{type:'object',properties:{path:{type:'string'},purpose:{type:'string'},oldText:{type:'string'},newText:{type:'string'}},required:['path','newText']}}},required:['edits']}, annotations:managedAction},
   {name:'modmind_update_todo', description:'Optionally publish a task list to the ModMind progress UI. Tasks may be added, removed, reordered, or moved between statuses as the workflow evolves.', inputSchema:{type:'object',properties:{tasks:{type:'array',items:{type:'object',properties:{id:{type:'string'},title:{type:'string'},status:{type:'string',enum:['pending','in_progress','completed']}},required:['id','title','status']}}},required:['tasks']}, annotations:safeStateChange},
+  {name:'modmind_stage_review', description:'Record the review verdict for the current staged plan stage. Only call when the host asks for a stage review after a stage delivery. verdict pass accepts the stage and may start the next stage; hold means work is still missing and reason must say what is missing.', inputSchema:{type:'object',additionalProperties:false,properties:{verdict:{type:'string',enum:['pass','hold']},reason:{type:'string',minLength:1,maxLength:2000}},required:['verdict','reason']}, annotations:safeStateChange},
   {name:'modmind_mapping_search', description:'Search mappings.dev for the active Minecraft version.', inputSchema:{type:'object',properties:{query:{type:'string'},limit:{type:'number'}},required:['query']}, annotations:readOnlyRemote},
   {name:'modmind_mapping_class', description:'Inspect an exact mapped Minecraft class and optional member query.', inputSchema:{type:'object',properties:{className:{type:'string'},memberQuery:{type:'string'}},required:['className']}, annotations:readOnlyRemote},
   {name:'modmind_dependency_search', description:'Search Modrinth for projects compatible with the active Loader and Minecraft version.', inputSchema:{type:'object',properties:{query:{type:'string'},offset:{type:'number'}},required:['query']}, annotations:readOnlyRemote},
@@ -3467,6 +3470,10 @@ export class ModMindBridge {
         case 'update_todo': {
           if (!Array.isArray(input.tasks)) throw new Error('tasks must be an array')
           value = await this.handlers.updateTodo(input.tasks); break
+        }
+        case 'stage_review': {
+          if (!this.handlers.stageReview) throw new Error('stage review is unavailable')
+          value = await this.handlers.stageReview(input); break
         }
         case 'mappings_search': value = await this.featureHandler('mappingsSearch')(String(input.query ?? ''), Number(input.limit ?? 20)); break
         case 'mappings_class': value = await this.featureHandler('mappingsClass')(String(input.className ?? ''), typeof input.memberQuery === 'string' ? input.memberQuery : undefined); break

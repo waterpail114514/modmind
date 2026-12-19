@@ -52,6 +52,7 @@ const labels: Record<string, string> = {
   modmind_set_intent: '标记任务类型',
   modmind_apply_edits: '编辑文件',
   modmind_update_todo: '更新任务清单',
+  modmind_stage_review: '阶段审核',
   modmind_mapping_search: '搜索名称映射',
   modmind_mapping_class: '查看类映射',
   modmind_dependency_search: '搜索模组依赖',

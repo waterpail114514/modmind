@@ -86,6 +86,9 @@ import { CreationFeedbackService } from './creationFeedbackService'
 import { WorkbenchContextHistory } from './workbenchContextHistory'
 import { WorkbenchRequirementRecall, type RequirementRecallCheckpoint } from './workbenchRequirementRecall'
 import { WorkbenchCompletionGate, WorkbenchTaskPausedError, type VerificationAttempt } from './workbenchCompletion'
+import { StagedPlanService } from './stagedPlanService'
+import { StageReviewFlow, buildStageSummary, hardCheckStageDelivery, shouldAutoStart, stageStartPrompt, type StageFlowContext } from './stagedPlanFlow'
+import { currentStageIndex } from '../shared/stagedPlan'
 import { desktopProcessEnvironment } from './desktopEnvironment'
 import { DeviceDeepLinkQueue, isDeviceDeepLink } from './deviceDeepLinkQueue'
 import { collaborationLink, PendingCollaborationInvites } from './pendingCollaborationInvites'
@@ -8706,6 +8709,18 @@ async function runExternalCodingAgent(
     // The verification helpers above run before this declaration; keep the same gate
     // reachable from both places instead of duplicating attempt state.
     completionGate = gate
+    // Staged plan ("待办工程"): this conversation may be executing one stage of a project plan.
+    const stagedPlanService = new StagedPlanService(project.path)
+    const stagedFound = !isInspiration && surface === 'workspace' && conversationId
+      ? await stagedPlanService.findByConversation(conversationId).catch(() => undefined)
+      : undefined
+    const stagedFlowContext: StageFlowContext | undefined = stagedFound ? {
+      planTitle: stagedFound.plan.title, stageTitle: stagedFound.stage.title,
+      stageIndex: stagedFound.index, stageTotal: stagedFound.plan.stages.length,
+      ...(stagedFound.stage.acceptance ? { acceptance: stagedFound.stage.acceptance } : {})
+    } : undefined
+    const stagedFlow = stagedFlowContext ? new StageReviewFlow(stagedFlowContext) : undefined
+    let stagedAdvance: { planId: string; stageId: string } | undefined
     const completionInstructions = gate?.guidance(declaredIntent === 'engineering')
     // A native resume can reuse its original developer message. Deliver current
     // task and recovery details alongside this request on both transport paths.
@@ -9214,6 +9229,16 @@ async function runExternalCodingAgent(
           sendCodingProgress(pipelineEvent('planning', '外部代理 Todo 已更新', `${completed}/${next.length} 个任务完成`, completed === next.length ? 'success' : 'running', next))
           return { success: true, tasks: next }
         },
+        ...(stagedFlow && stagedFound ? {
+          stageReview: async (input: Record<string, unknown>) => {
+            const verdict = input.verdict === 'pass' ? 'pass' : input.verdict === 'hold' ? 'hold' : undefined
+            if (!verdict) throw new Error('verdict 必须是 pass 或 hold')
+            const reason = typeof input.reason === 'string' ? input.reason : ''
+            if (!reason.trim()) throw new Error('请填写审核理由')
+            stagedFlow.submitReview({ verdict, reason })
+            return { recorded: true, verdict, stageId: stagedFound.stage.id }
+          }
+        } : {}),
         modpackBuildServer: async (input) => {
           if (!isModpackProject(project)) throw new Error('current project is not a modpack')
           const outputDirectory = typeof input.outputDirectory === 'string' && input.outputDirectory.trim() ? input.outputDirectory : path.join(project.path, projectDataDirectory(project), 'server-pack')
@@ -9593,10 +9618,33 @@ async function runExternalCodingAgent(
           activeTask.restoreFiles = activeTask.changedFiles.filter(file => !changedSinceSnapshot.has(file))
           activeTask.pausedHashes = Object.fromEntries(activeTask.changedFiles.map(file => [file, hashes.get(file) ?? null]))
           targetChanges = targets
-          return gate.reviewProject({ root: project.path, task, targets, checks: state.checks, before, current: hashes, changedFiles: activeTask.changedFiles,
+          const runtimeVerifiedNow = currentVerification(runtimeUsed, lastRuntimeHashes, hashes)
+          const outcome = gate.reviewProject({ root: project.path, task, targets, checks: state.checks, before, current: hashes, changedFiles: activeTask.changedFiles,
             pendingModelReviews: specialists && await awaitWithAbort(specialists.modelDeliveryIssues(activeTask.changedFiles, hashes), reviewSignal),
-            buildVerified, runtimeVerified: currentVerification(runtimeUsed, lastRuntimeHashes, hashes), buildCount, verification: verificationAttempts,
+            buildVerified, runtimeVerified: runtimeVerifiedNow, buildCount, verification: verificationAttempts,
             answer: completedAnswer(candidate), todo: activeTask.state.todo ?? [], engineering: declaredIntent === 'engineering' })
+          if (!stagedFlow || !stagedFound || outcome.kind !== 'delivered') return outcome
+          const stageCheck = hardCheckStageDelivery({
+            ...(task.delivery ? { delivery: task.delivery } : {}),
+            needsBuild: gate.needsBuild, buildVerified, needsRuntime: gate.needsRuntime, runtimeVerified: runtimeVerifiedNow
+          })
+          const stageAction = stagedFlow.decide(stageCheck)
+          if (stageAction.kind === 'ask-review') {
+            await stagedPlanService.advanceStage(stagedFound.plan.id, stagedFound.stage.id, 'reviewing')
+            return { kind: 'continue' as const, followUp: stageAction.followUp }
+          }
+          if (stageAction.kind === 'repair') {
+            await stagedPlanService.advanceStage(stagedFound.plan.id, stagedFound.stage.id, 'repairing', { review: stageAction.review })
+            return { kind: 'continue' as const, followUp: stageAction.followUp }
+          }
+          if (stageAction.kind === 'pass') {
+            const summary = buildStageSummary(stagedFound.stage, stageAction.review, activeTask.changedFiles)
+            await stagedPlanService.advanceStage(stagedFound.plan.id, stagedFound.stage.id, 'done', { review: stageAction.review, summary })
+            stagedAdvance = { planId: stagedFound.plan.id, stageId: stagedFound.stage.id }
+            return outcome
+          }
+          await stagedPlanService.advanceStage(stagedFound.plan.id, stagedFound.stage.id, 'held', { review: stageAction.review, reason: stageAction.review.reason })
+          throw new WorkbenchTaskPausedError('阶段审核未通过，已暂停：' + stageAction.review.reason)
         } catch (error) {
           throwIfAborted(attemptSignal)
           if (error instanceof WorkbenchTaskPausedError) throw error
@@ -9841,7 +9889,8 @@ async function runExternalCodingAgent(
       ...(editedItems.size ? { itemEditorIds: [...editedItems] } : {}),
       changedFiles,
       intent: finalIntent,
-      todo: activeTask.state.todo
+      todo: activeTask.state.todo,
+      ...(stagedAdvance ? { stagedPlanAdvance: stagedAdvance } : {})
     }
   } catch (error) {
     if (!signal.aborted) await routeWatch?.check()
@@ -10550,6 +10599,60 @@ function registerIpc(): void {
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
     return conversationStore.read(project.path, conversationId)
   })
+  // ---- Staged plans ("待办工程") ----
+  const stagedPlanForProject = async (projectPath: string): Promise<{ project: ProjectInfo; service: StagedPlanService }> => {
+    const project = await readProjectInfo(path.resolve(projectPath))
+    if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
+    return { project, service: new StagedPlanService(project.path) }
+  }
+  /** Starts the plan's next stage: creates a fresh conversation, marks the stage running, then runs it. */
+  async function startStagedStage(event: Electron.IpcMainInvokeEvent, projectPath: string, planId: string, retry: boolean): Promise<{ conversationId: string }> {
+    const { project, service } = await stagedPlanForProject(projectPath)
+    const plan = await service.get(planId)
+    if (!plan) throw new Error('待办工程不存在')
+    const index = currentStageIndex(plan)
+    if (index < 0) throw new Error('待办工程没有待开始的阶段')
+    const stage = plan.stages[index]
+    if (retry) {
+      if (stage.status !== 'held') throw new Error('只有暂停中的阶段可以重试')
+      await service.transition(plan.id, stage.id, 'pending')
+    } else if (stage.status !== 'pending') {
+      throw new Error('当前阶段正在执行或等待审核')
+    }
+    const conversation = await conversationStore.create(project.path, {
+      surface: 'workspace',
+      title: '阶段 ' + (index + 1) + '/' + plan.stages.length + ' · ' + stage.title
+    })
+    const prompt = stageStartPrompt(plan, index)
+    await service.transition(plan.id, stage.id, 'running', { conversationId: conversation.id })
+    void runCodingRequest(event, prompt, 'stage-' + randomUUID(), undefined, 'standard', {
+      surface: 'workspace', projectPath: project.path, conversationId: conversation.id, generation: conversation.generation,
+      turnId: 'turn-' + randomUUID(), sessionScope: 'workspace/' + conversation.id,
+      displayPrompt: prompt, routingRequest: prompt, captureRequest: prompt
+    }).catch(error => {
+      diagnosticJournal.record({ subsystem: 'ai', operation: 'staged-plan', phase: 'error', message: describeAgentRunError(error) })
+    })
+    return { conversationId: conversation.id }
+  }
+  diagnosticHandle('stagedPlans:list', async (_event, projectPath: string) => (await stagedPlanForProject(projectPath)).service.list())
+  diagnosticHandle('stagedPlans:create', async (_event, projectPath: string, input) => (await stagedPlanForProject(projectPath)).service.create(input))
+  diagnosticHandle('stagedPlans:updateStage', async (_event, projectPath: string, planId: string, stageId: string, patch) => (await stagedPlanForProject(projectPath)).service.updateStage(planId, stageId, patch))
+  diagnosticHandle('stagedPlans:addStage', async (_event, projectPath: string, planId: string, input, afterStageId?: string) => (await stagedPlanForProject(projectPath)).service.addStage(planId, input, afterStageId))
+  diagnosticHandle('stagedPlans:removeStage', async (_event, projectPath: string, planId: string, stageId: string) => (await stagedPlanForProject(projectPath)).service.removeStage(planId, stageId))
+  diagnosticHandle('stagedPlans:moveStage', async (_event, projectPath: string, planId: string, stageId: string, toIndex: number) => (await stagedPlanForProject(projectPath)).service.moveStage(planId, stageId, toIndex))
+  diagnosticHandle('stagedPlans:setAutoAdvance', async (_event, projectPath: string, planId: string, enabled: boolean) => (await stagedPlanForProject(projectPath)).service.setAutoAdvance(planId, enabled))
+  diagnosticHandle('stagedPlans:remove', async (_event, projectPath: string, planId: string) => (await stagedPlanForProject(projectPath)).service.remove(planId))
+  diagnosticHandle('stagedPlans:skipStage', async (_event, projectPath: string, planId: string) => {
+    const { service } = await stagedPlanForProject(projectPath)
+    const plan = await service.get(planId)
+    if (!plan) throw new Error('待办工程不存在')
+    const index = currentStageIndex(plan)
+    if (index < 0) throw new Error('没有可跳过的阶段')
+    return service.advanceStage(plan.id, plan.stages[index].id, 'skipped')
+  })
+  diagnosticHandle('stagedPlans:startStage', async (event, projectPath: string, planId: string) => startStagedStage(event, projectPath, planId, false))
+  diagnosticHandle('stagedPlans:retryStage', async (event, projectPath: string, planId: string) => startStagedStage(event, projectPath, planId, true))
+
   diagnosticHandle('conversations:create', async (_event, projectPath: string, input) => {
     const project = await readProjectInfo(path.resolve(projectPath))
     if (!project) throw new Error('项目不存在或不是有效的 ModMind 项目')
@@ -11250,6 +11353,32 @@ function registerIpc(): void {
     return validateAiAttachments(copied, project.path)
   })
   diagnosticHandle('ai:validateAttachments', (_event, attachments: AiAttachment[], projectPath?: string) => validateAiAttachments(attachments, projectPath))
+  /** Starts the next stage of a staged plan in a fresh conversation after the previous stage passed its review. */
+  async function advanceStagedPlan(event: Electron.IpcMainInvokeEvent, project: ProjectInfo, advance: { planId: string; stageId: string }, backend: AgentSettings['codingBackend'], profile: AiExecutionProfile): Promise<void> {
+    const service = new StagedPlanService(project.path)
+    const plan = await service.get(advance.planId)
+    if (!plan) return
+    const index = currentStageIndex(plan)
+    if (index < 0) {
+      sendAiProgress(event, pipelineEvent('complete', '待办工程全部完成', '待办工程「' + plan.title + '」的 ' + plan.stages.length + ' 个阶段已结束', 'success'), undefined, project.path)
+      return
+    }
+    if (index <= plan.stages.findIndex(stage => stage.id === advance.stageId)) return
+    if (shouldAutoStart(plan) !== index) return
+    const stage = plan.stages[index]
+    const conversation = await conversationStore.create(project.path, {
+      surface: 'workspace',
+      title: '阶段 ' + (index + 1) + '/' + plan.stages.length + ' · ' + stage.title
+    })
+    const prompt = stageStartPrompt(plan, index)
+    await service.transition(plan.id, stage.id, 'running', { conversationId: conversation.id })
+    await runCodingRequest(event, prompt, 'stage-' + randomUUID(), backend, profile, {
+      surface: 'workspace', projectPath: project.path, conversationId: conversation.id, generation: conversation.generation,
+      turnId: 'turn-' + randomUUID(), sessionScope: 'workspace/' + conversation.id,
+      displayPrompt: prompt, routingRequest: prompt, captureRequest: prompt
+    })
+  }
+
   const runCodingRequest = async (event: Electron.IpcMainInvokeEvent, prompt: string, sessionId?: string, backend?: AgentSettings['codingBackend'], executionProfile?: AiExecutionProfile, options?: AiCreateCodeOptions, dispatchSignal?: AbortSignal) => {
     dispatchSignal?.throwIfAborted()
     const requestedSurface: AiSurface = options?.surface === 'inspiration' ? 'inspiration' : 'workspace'
@@ -11362,6 +11491,11 @@ function registerIpc(): void {
       if (run.surface === 'workspace' && run.conversationId && run.generation !== undefined && !quitRequested && !controller.signal.aborted) {
         void drainInbox(event, project, run.conversationId, run.generation, selectedBackend, normalizedExecutionProfile, conversationOptions).catch(error => {
           diagnosticJournal.record({ subsystem: 'ai', operation: 'followup', phase: 'error', message: describeAgentRunError(error) })
+        })
+      }
+      if (result.stagedPlanAdvance && run.surface === 'workspace' && !quitRequested && !controller.signal.aborted) {
+        void advanceStagedPlan(event, project, result.stagedPlanAdvance, selectedBackend, normalizedExecutionProfile).catch(error => {
+          diagnosticJournal.record({ subsystem: 'ai', operation: 'staged-plan', phase: 'error', message: describeAgentRunError(error) })
         })
       }
       return result

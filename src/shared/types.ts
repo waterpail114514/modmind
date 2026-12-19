@@ -1564,6 +1564,8 @@ export interface CodingResult extends AiPlan {
   intent?: 'engineering' | 'informational'
   finalResponse?: string
   todo?: Array<{ id: string; title: string; status: 'pending' | 'in_progress' | 'completed' }>
+  /** Set when this turn passed the stage review of a staged plan; the host may start the next stage. */
+  stagedPlanAdvance?: { planId: string; stageId: string }
 }
 
 export interface DiagnosticPageSnapshot {
@@ -1673,6 +1675,7 @@ export interface AppDialogRequest {
 export interface ModMindApi {
   community: import('./community').CommunityApi
   developer: import('./developerWorkbench').DeveloperApi
+  stagedPlans: import('./stagedPlanApi').StagedPlanApi
   skills: {
     list: () => Promise<import('./userSkills').UserSkill[]>
     read: (name: string) => Promise<import('./userSkills').UserSkillDocument>

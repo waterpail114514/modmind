@@ -594,6 +594,19 @@ const api: ModMindApi = {
       return () => ipcRenderer.removeListener('remote:state', handler)
     }
   },
+  stagedPlans: {
+    list: projectPath => invoke('stagedPlans:list', projectPath),
+    create: (projectPath, input) => invoke('stagedPlans:create', projectPath, input),
+    updateStage: (projectPath, planId, stageId, patch) => invoke('stagedPlans:updateStage', projectPath, planId, stageId, patch),
+    addStage: (projectPath, planId, input, afterStageId) => invoke('stagedPlans:addStage', projectPath, planId, input, afterStageId),
+    removeStage: (projectPath, planId, stageId) => invoke('stagedPlans:removeStage', projectPath, planId, stageId),
+    moveStage: (projectPath, planId, stageId, toIndex) => invoke('stagedPlans:moveStage', projectPath, planId, stageId, toIndex),
+    setAutoAdvance: (projectPath, planId, enabled) => invoke('stagedPlans:setAutoAdvance', projectPath, planId, enabled),
+    remove: (projectPath, planId) => invoke('stagedPlans:remove', projectPath, planId),
+    startStage: (projectPath, planId) => invoke('stagedPlans:startStage', projectPath, planId),
+    retryStage: (projectPath, planId) => invoke('stagedPlans:retryStage', projectPath, planId),
+    skipStage: (projectPath, planId) => invoke('stagedPlans:skipStage', projectPath, planId)
+  },
   mcpBridge: {
     getState: () => invoke('mcp-bridge:getState'),
     setEnabled: (enabled: boolean) => invoke('mcp-bridge:setEnabled', enabled),
